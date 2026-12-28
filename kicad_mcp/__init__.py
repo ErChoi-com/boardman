@@ -10,7 +10,7 @@ from .sim import firmware, bench, cosim_tools, renode_tools, fw_create  # noqa: 
 from .generated_tests import circuit_tests, property_tests  # noqa: F401
 from .calc import calculators, calculators_more  # noqa: F401
 from . import tool_profiles, recipes  # noqa: F401
-from .explore import explore_pcb, explore_sch, layout_checks, finish  # noqa: F401
+from .explore import explore_pcb, explore_sch, layout_checks, finish, stands  # noqa: F401
 from .datasheets import datasheet_tools  # noqa: F401
 from .silicon import own_chips  # noqa: F401
 from . import families  # noqa: F401  (last: it sorts the tools the modules above registered)

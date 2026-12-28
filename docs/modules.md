@@ -12,6 +12,7 @@ kicad_mcp/
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
   compact.py           the short forms of an answer's rows and texts
   families.py          tool families (add, set, list, get, delete, check, export, ...) and their instructions
+  several.py           one call of a family with several things in it: in turn, and all or nothing where files change
   recipes.py           MCP prompts: the tool chains for common edits, with the checks between them
   kicad/               KiCad itself: where it is, running kicad-cli, reading and splicing its files
     cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started
@@ -283,6 +284,7 @@ kicad_mcp/
     layout_checks.py     check_impedance (routed tracks and the planes along them against impedance targets),
                          check_part_heat (each part's dissipation and junction temperature, hot parts passed to the
                          search)
+    stands.py            how a layout stands, asked of a board as it is (check_layout)
     told.py              what finish_board says of a board that isn't done: what failed, what stood in the way, what to change next
     finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
                          side, the best kept)

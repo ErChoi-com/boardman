@@ -101,7 +101,7 @@ def test_modules_of_a_folder_dont_import_each_other_in_a_circle(work):
 
 def test_every_module_is_in_a_folder_of_the_map(work):
     """Catches a new module put loose into the package, or a folder MAP.md doesn't have."""
-    top = {"__init__", "app", "answer", "compact", "families", "tool_profiles", "recipes",
+    top = {"__init__", "app", "answer", "compact", "families", "several", "tool_profiles", "recipes",
            "bench", "fw_chips", "fwsim", "design_check"}      # the last four forward addresses that people use: they must stay
     now = {p.stem for p in PKG.glob("*.py")}
     assert now == top, f"put into a folder (MAP.md): {sorted(now - top)}; gone: {sorted(top - now)}"

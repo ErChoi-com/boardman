@@ -2,6 +2,8 @@
 
     edge    {ref: "left"}       the board edge a plug or a header goes to: a strip along it as deep as the part is
     at_pin  {ref: "U2.5"}       the pin a capacitor or a resistor is there for, where the drawing doesn't say it
+    rotation {ref: 180}         the angle a part stands at, as KiCad shows it: for a plug whose footprint doesn't say which way it opens, or
+            the main chip turned so that its pins face what they go to
     regions a plug whose region reaches the board's edge may hang over that edge as far as its mouth asks: a region is where it goes, not
             a wall that keeps its mouth inside the board
 
@@ -20,6 +22,26 @@ def edges(v, refs, ref_of) -> dict:
         if e not in EDGES:
             raise ValueError(f"edge of {ref} must be one of {', '.join(EDGES)}, got {e!r}")
     return {ref_of(r, refs, "edge"): e for r, e in v.items()}
+
+
+def turns(v, refs, ref_of) -> dict:
+    """{ref: 0 | 90 | 180 | 270}, KiCad's own angle, or ValueError / KeyError saying what is wrong."""
+    if not isinstance(v, dict):
+        raise ValueError(f"rotation must be a dict {{ref: 0 | 90 | 180 | 270}}, got {v!r}")
+    for ref, deg in v.items():
+        if isinstance(deg, bool) or not isinstance(deg, (int, float)) or deg % 90:
+            raise ValueError(f"rotation of {ref} must be 0, 90, 180 or 270, got {deg!r}")
+    return {ref_of(r, refs, "rotation"): int(deg % 360) for r, deg in v.items()}
+
+
+def both(ref: str, edge: str, along: list, region) -> list[float]:
+    """The part of the strip along an edge that also lies in the region given for the same part."""
+    if region is None:
+        return along
+    got = [max(along[0], region[0]), max(along[1], region[1]), min(along[2], region[2]), min(along[3], region[3])]
+    if got[2] <= got[0] or got[3] <= got[1]:
+        raise ValueError(f"{ref}: its region {region} doesn't reach the {edge} edge that it is to stand on")
+    return got
 
 
 def pins(v, footprints: list[dict]) -> dict:

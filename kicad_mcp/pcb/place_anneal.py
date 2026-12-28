@@ -45,7 +45,7 @@ from . import spacing as SP
 from . import track_room as TR
 from . import via_room as V
 
-KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room", "edge", "at_pin")
+KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room", "edge", "at_pin", "rotation")
 # every weight / share / count is a rule: place_rules.RULES (auto_place rules=..., kicad_mcp_layout.json)
 TOL = 1e-6
 NEAR_MM = 5.0           # what stands this near a part that misses a limit may be in its way
@@ -101,7 +101,7 @@ def named_region(name: str, bbox) -> list[float]:
 
 def validate(constraints, refs, outline_bbox) -> dict:
     """Normalised constraints, or ValueError / KeyError naming what is wrong."""
-    out = {"keepouts": [], "regions": {}, "side": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0, "room": {}, "edge": {}}
+    out = {"keepouts": [], "regions": {}, "side": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0, "room": {}, "edge": {}, "rotation": {}}
     if constraints is None:
         return out
     if not isinstance(constraints, dict):
@@ -164,8 +164,8 @@ def validate(constraints, refs, outline_bbox) -> dict:
         out["hot"] = _ref_list(hot, refs, "hot", 1)
     if constraints.get("edge") is not None:
         out["edge"] = CH.edges(constraints["edge"], refs, _ref)
-        if both := sorted(set(out["edge"]) & set(out["regions"])):
-            raise ValueError(f"{both} have a region and an edge: give one of them")
+    if constraints.get("rotation") is not None:
+        out["rotation"] = CH.turns(constraints["rotation"], refs, _ref)
     if constraints.get("hot_spacing_mm") is not None:
         s = _num(constraints["hot_spacing_mm"], "hot_spacing_mm")
         if s <= 0:
@@ -276,8 +276,9 @@ class ConstrainedPlacer(P.Placer):
     of polygonal keep-outs (rectangular keep-outs come in as locked #OBST parts, like holes), and whose cost
     knows the wishes `together` and `apart`: on a full board the annealing can't make up for a first layout that didn't."""
 
-    def __init__(self, parts, outline, regions=None, polys=None, together=(), apart=(), **kw):
+    def __init__(self, parts, outline, regions=None, polys=None, together=(), apart=(), turned=None, **kw):
         self.regions = regions or {}
+        self.turned = turned or {}      # {ref: the one angle it may stand at}
         self.polys = polys or []        # (bbox, polygon, the side it is on or None for both)
         super().__init__(parts, outline, **kw)
         self.together = [list(g) for g in together]
@@ -308,8 +309,14 @@ class ConstrainedPlacer(P.Placer):
             return sum(x for x, _ in near) / len(near), sum(y for _, y in near) / len(near)
         return super().target(p)
 
+    def rotations(self, p):
+        return [self.turned[p.ref]] if p.ref in self.turned else super().rotations(p)
+
+    def _edge_rot(self, p, edge):
+        return self.turned.get(p.ref, None) if p.ref in self.turned else super()._edge_rot(p, edge)
+
     def legal(self, p, x, y, rot, side=None):
-        if not super().legal(p, x, y, rot, side):
+        if rot != self.turned.get(p.ref, rot) or not super().legal(p, x, y, rot, side):
             return False
         if p.ref in self.regions or self.polys:
             r = p.rect(x, y, rot, side)
@@ -1297,8 +1304,10 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     by = {p.ref: p for p in parts}
     poly2 = [(bb, poly, on) for bb, poly, _, on in polys]
     if cons["edge"]:
-        bare = P.Placer(_parts(snapshot, refs, keep, keepouts, two), ol, rules=rules)
-        cons["regions"].update({ref: [round(v, 4) for v in CH.strip(by[ref], e, ol["bbox"], bare._edge_rot(by[ref], e), edge_clearance + grid)] for ref, e in cons["edge"].items()})
+        bare = ConstrainedPlacer(_parts(snapshot, refs, keep, keepouts, two), ol, rules=rules, turned=cons["rotation"])
+        for ref, e in cons["edge"].items():
+            along = [round(v, 4) for v in CH.strip(by[ref], e, ol["bbox"], bare._edge_rot(by[ref], e), edge_clearance + grid)]
+            cons["regions"][ref] = CH.both(ref, e, along, cons["regions"].get(ref))
         hard = True
     cons["regions"] = {ref: CH.over_the_edge(by[ref], reg, ol["bbox"]) for ref, reg in cons["regions"].items()}
     for ref, s in cons["side"].items():
@@ -1325,7 +1334,8 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
             of[y].avoid.add(x)
         got = ConstrainedPlacer(ps, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
                                 grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
-                                two_sided=two, want=cons["side"], hot=cons["hot"], keepouts=keepouts, tech=snapshot.get("tech"), facts=snapshot.get("facts"), together=cons["together"], apart=cons["apart"])
+                                two_sided=two, want=cons["side"], hot=cons["hot"], keepouts=keepouts, tech=snapshot.get("tech"), facts=snapshot.get("facts"), together=cons["together"], apart=cons["apart"],
+                                turned=cons["rotation"])
         if head is None:        # nothing set down yet
             return got
         got.goals, got.goal_sides = goals or {}, sides or {}

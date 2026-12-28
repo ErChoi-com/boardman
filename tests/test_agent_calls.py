@@ -105,7 +105,7 @@ def test_a_plug_goes_to_the_edge_it_was_given_and_a_capacitor_to_its_pin(netlist
 
 
 @pytest.mark.parametrize("cons, said", [({"edge": {"J1": "west"}}, "left, right, top, bottom"), ({"at_pin": {"C1": "U1.99"}}, "no pin"),
-                                        ({"edge": {"J1": "left"}, "regions": {"J1": "right"}}, "one of them")])
+                                        ({"edge": {"J1": "left"}, "regions": {"J1": "right"}}, "doesn't reach the left edge")])
 def test_a_choice_that_cant_be_is_said_before_the_work(netlist_board, cons, said):
     from kicad_mcp.explore.finish import finish_board
     was = Path(netlist_board).read_bytes()
@@ -128,7 +128,7 @@ def test_what_went_wrong_leads_to_a_next_choice():
 def test_a_long_tool_leaves_the_server_answering_and_says_how_far_it_is(monkeypatch):
     """A client gives up on a server that is silent for a minute; the layout of a board takes several."""
     import time
-    told = []
+    told, busy = [], []
 
     class Ctx:
         async def report_progress(self, done, total=None, message=None):
@@ -138,7 +138,9 @@ def test_a_long_tool_leaves_the_server_answering_and_says_how_far_it_is(monkeypa
 
     def slow():
         app.progress("routing")
+        busy.append(1)
         time.sleep(0.3)
+        busy.pop()
         return 7
 
     async def both():
@@ -146,7 +148,68 @@ def test_a_long_tool_leaves_the_server_answering_and_says_how_far_it_is(monkeypa
         await asyncio.sleep(0.1)
         t = time.time()
         assert len(await app.mcp.list_tools()) > 10 and time.time() - t < 0.15
-        quick = asyncio.ensure_future(app._here(lambda: long.done()))
+        quick = asyncio.ensure_future(app._here(lambda: not busy))
         return await long, await quick
     assert asyncio.run(both()) == (7, True)         # and two tools never touch KiCad's boards at once
     assert told and told[-1][1] == "routing" and [d for d, _ in told] == sorted(d for d, _ in told)
+
+
+def _chip_board(tmp_path):
+    """A board with a chip in the middle that has a heat pad, two resistors on its nets, and a ground pour below."""
+    import pcbnew
+    from kicad_mcp.pcb.routing import add_zone
+    create_project(str(tmp_path), "h")
+    pcb = str(next(tmp_path.rglob("h.kicad_pcb")))
+    set_board_outline(pcb, 100, 100, 40, 30)
+    place_footprint(pcb, "Package_DFN_QFN:QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm", x_mm=120, y_mm=115, ref="U1", value="x")
+    place_footprint(pcb, "Resistor_SMD:R_0603_1608Metric", x_mm=130, y_mm=115, ref="R1", value="1k")
+    b = app.load(pcb)
+    gnd, sig = (pcbnew.NETINFO_ITEM(b, n) for n in ("GND", "SIG"))
+    b.Add(gnd), b.Add(sig)
+    for p in b.FindFootprintByReference("U1").Pads():
+        if p.GetNumber() in ("17", "1"):
+            p.SetNet(gnd if p.GetNumber() == "17" else sig)
+    r1 = {p.GetNumber(): p for p in b.FindFootprintByReference("R1").Pads()}
+    r1["1"].SetNet(sig), r1["2"].SetNet(gnd)
+    app.save(b, pcb)
+    add_zone(pcb, "GND", layer="B.Cu")
+    return pcb
+
+
+def test_a_chips_heat_pad_gets_its_vias_and_the_check_stays_clean(tmp_path):
+    """Catches: a heat pad left with no way down that the answer calls done, and vias set on something else's copper."""
+    from kicad_mcp.explore import finish, told
+    pcb = _chip_board(tmp_path)
+    assert told.bare_heat_pads(app.load(pcb)) == ["U1.17"]
+    was = finish._measure(pcb)
+    put = finish._vias_under_chips(pcb)["vias_under_chips"]["U1.17"]
+    vias = [t for t in query_tracks(pcb) if t["kind"] == "via"]
+    assert put == len(vias) >= 1 and all(abs(v["x_mm"] - 120) < 0.85 and abs(v["y_mm"] - 115) < 0.85 and v["net"] == "GND" for v in vias)
+    assert finish._measure(pcb)["errors"] <= was["errors"] and not told.bare_heat_pads(app.load(pcb))
+
+
+def test_a_track_that_goes_all_round_is_named(tmp_path):
+    from kicad_mcp.explore import told
+    pcb = _chip_board(tmp_path)
+    add_track(pcb, points_mm=[[118.5, 114.2], [102, 114.2], [102, 102], [138, 102], [138, 115], [129.2, 115]], width_mm=0.2, net="SIG")
+    assert any(s.startswith("SIG takes 8") for s in told._long_way_round(app.load(pcb)))
+
+
+def test_a_chip_stands_at_the_angle_asked_for_and_a_capacitor_keeps_its_pin(tmp_path):
+    """Catches: rotation or at_pin taken and then forgotten by the next look at the board."""
+    from kicad_mcp.pcb.layout import auto_place
+    pcb = _chip_board(tmp_path)
+    for deg in (180, 270):
+        auto_place(pcb, constraints={"rotation": {"U1": deg}, "at_pin": {"R1": "U1.1"}}, effort=0.2)
+        u1 = app.load(pcb).FindFootprintByReference("U1")
+        assert u1.GetOrientationDegrees() % 360 == deg
+    assert app.load(pcb).FindFootprintByReference("R1").GetFieldText("Near") == "U1.1"
+    with pytest.raises(ValueError, match="0, 90, 180 or 270"):
+        auto_place(pcb, constraints={"rotation": {"U1": 45}})
+
+
+def test_a_plug_takes_an_edge_and_a_part_of_the_board(tmp_path):
+    from kicad_mcp.pcb import choices
+    assert choices.both("J1", "left", [0, 0, 5, 30], [0, 0, 20, 15]) == [0, 0, 5, 15]
+    with pytest.raises(ValueError, match="doesn't reach the left edge"):
+        choices.both("J1", "left", [0, 0, 5, 30], [20, 0, 40, 30])

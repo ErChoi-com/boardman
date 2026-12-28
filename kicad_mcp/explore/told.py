@@ -4,6 +4,7 @@ and what to change next. Short: the figures first, then the few rows that a next
 The trouble itself is pcb/trouble.py's report, the same that the placer's own loop reads; here it is only cut to what a choice needs."""
 from __future__ import annotations
 
+import math
 from collections import Counter
 
 import pcbnew
@@ -69,7 +70,7 @@ def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
     """{verdict, next}: one sentence on where it stands, and what is worth changing, made from this board's own trouble."""
     bad = [f"{n} {w}" for n, w in ((now["unplaced"], "parts with no place"), (now["open"], "connections open"), (now["errors"], "rule errors"),
                                    (now["limits_missed"], "placement limits missed")) if n]
-    verdict = ", ".join(bad) or "every part placed, every connection routed, every limit kept"
+    verdict = ", ".join(bad) or f"every part placed, {'nothing routed yet' if now.get('not_routed') else 'every connection routed'}, every limit kept"
     if worse:
         verdict += "; not better than the board that was there, which was left as it is"
     t, say = told.get("trouble") or {}, []
@@ -97,12 +98,66 @@ def look_at(pcb: str) -> dict:
     said = [f"{c['ref']}'s opening is {c['set_back_mm']} mm inside the board's edge: constraints.edge puts it there"
             for c in check_edge_connectors(pcb)["connectors"] if (c.get("set_back_mm") or 0) > 0.1]
     b = load(pcb)
-    said += _no_vias_under(b) + _thinner_than_asked(b)
+    if any(t.Type() != pcbnew.PCB_VIA_T for t in b.GetTracks()):
+        said += [f"{r.partition('.')[0]}'s heat pad ({r}) has no via under it: its heat stays on one side" for r in bare_heat_pads(b)]
+        said += _long_way_round(b) + _pairs_apart(pcb) + _thinner_than_asked(b)
     return {"look_at": said} if said else {}
 
 
-def _no_vias_under(b) -> list[str]:
-    """Chips whose heat pad has no hole down to the copper below: the pad in the middle, larger than all the pins together."""
+DETOUR, DETOUR_MM = 2.0, 15.0   # a net drawn this many times as long as its pads are apart, and this much longer, goes round something
+
+
+def _long_way_round(b) -> list[str]:
+    """Nets whose track is much longer than the shortest tree over their pads: a loop round the board that no rule calls an error."""
+    from ..pcb.part import mst_length
+    long: dict = {}
+    for t in b.GetTracks():
+        if t.Type() != pcbnew.PCB_VIA_T and t.GetNetname():
+            long[t.GetNetname()] = long.get(t.GetNetname(), 0.0) + t.GetLength() / 1e6
+    poured = {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()}
+    at: dict = {}
+    for p in b.GetPads():
+        at.setdefault(p.GetNetname(), []).append((p.GetPosition().x / 1e6, p.GetPosition().y / 1e6))
+    out = []
+    for n, mm in sorted(long.items(), key=lambda kv: -kv[1]):
+        least = mst_length(at.get(n) or [])
+        if n not in poured and mm > DETOUR * least and mm > least + DETOUR_MM:
+            out.append(f"{n} takes {mm:.0f} mm of track between pads {least:.0f} mm apart: something is in its way")
+    return out[:SHOWN]
+
+
+def _pairs_apart(pcb: str) -> list[str]:
+    """Pairs whose two halves differ in length by more than a tenth of the longer and more than 5 mm (30 ps, a hundredth of what the fastest edge of a 12 Mbit/s pair takes)."""
+    from ..pcb.highspeed import net_lengths
+    got = net_lengths(pcb)
+    rows = got["nets"]
+    return [f"{p['p']} and {p['n']} are a pair and differ by {p['skew_mm']:.1f} mm of {max(rows[p['p']]['length_mm'], rows[p['n']]['length_mm']):.1f}"
+            for p in got["pairs"] if p["skew_mm"] > max(5.0, 0.1 * max(rows[p["p"]]["length_mm"], rows[p["n"]]["length_mm"]))]
+
+
+def via_spots(b, pad) -> list[tuple[int, int, int, int]]:
+    """(x, y, size, drill) of vias on a grid inside a heat pad, clear of every other net's copper and hole on any layer."""
+    c = pad.GetNet().GetNetClassSlow()
+    size, drill, gap = c.GetViaDiameter(), c.GetViaDrill(), c.GetClearance()
+    step, w, h, mid = size + drill, pad.GetSize().x, pad.GetSize().y, pad.GetPosition()
+    others = [t for t in b.GetTracks() if t.GetNetCode() != pad.GetNetCode()] + [p for p in b.GetPads() if p.IsOnCopperLayer() and p.GetNetCode() != pad.GetNetCode()]
+    holes = [p for p in b.GetPads() if p.HasHole()] + [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
+    a = pad.GetOrientation().AsRadians()
+    cos, sin, out = math.cos(a), math.sin(a), []
+    nx, ny = max(int((w - size) // step) + 1, 0), max(int((h - size) // step) + 1, 0)
+    for i in range(nx):
+        for j in range(ny):
+            x, y = (i - (nx - 1) / 2) * step, (j - (ny - 1) / 2) * step
+            v = pcbnew.VECTOR2I(round(mid.x + x * cos + y * sin), round(mid.y - x * sin + y * cos))
+            near = pcbnew.SHAPE_CIRCLE(v, size // 2 + gap)
+            if any(o.GetEffectiveShape(pcbnew.F_Cu if o.IsOnLayer(pcbnew.F_Cu) else pcbnew.B_Cu).Collide(near) for o in others) or any((o.GetPosition() - v).EuclideanNorm() < step for o in holes):
+                continue
+            out.append((v.x, v.y, size, drill))
+    return out
+
+
+def bare_heat_pads(b) -> list[str]:
+    """Chips' heat pads ("U2.9") with no hole down to the copper below: a pad three times the size of any other."""
     vias = [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
     out = []
     for f in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
@@ -111,11 +166,11 @@ def _no_vias_under(b) -> list[str]:
             continue
         area = lambda p: p.GetSize().x * p.GetSize().y  # noqa: E731
         big = max(pads, key=area)
-        if big.GetAttribute() == pcbnew.PAD_ATTRIB_PTH or area(big) < sum(map(area, pads)) / 2:
+        if big.GetAttribute() == pcbnew.PAD_ATTRIB_PTH or area(big) < 3 * max(area(p) for p in pads if p.GetNumber() != big.GetNumber()):
             continue
         holes = [p for p in f.Pads() if p.HasHole() and p.GetNetCode() == big.GetNetCode() and big.HitTest(p.GetPosition())]
         if not holes and not any(v.GetNetCode() == big.GetNetCode() and big.HitTest(v.GetPosition()) for v in vias):
-            out.append(f"{f.GetReference()}'s heat pad ({f.GetReference()}.{big.GetNumber()}, {big.GetNetname()}) has no via under it: its heat stays on one side")
+            out.append(f"{f.GetReference()}.{big.GetNumber()}")
     return out
 
 

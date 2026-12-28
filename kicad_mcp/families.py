@@ -20,7 +20,7 @@ def _kinds(*prefixes: str, extra: dict | None = None, but: tuple = ()) -> dict:
 
 
 def _family(name: str, doc: str, kinds: dict, retired: dict | None = None) -> None:
-    family(name, " ".join(doc.split()) + f" Details of one kind: tool_help('{name}.<kind>').", kinds, retired)
+    family(name, " ".join(doc.split()) + f" Several at once: more kinds, or a list for one. Details: tool_help('{name}.<kind>').", kinds, retired)
 
 
 _family("calc", """Engineering calculators; nothing is read or written. trace_width / trace_resistance / via:
@@ -29,26 +29,27 @@ _family("calc", """Engineering calculators; nothing is read or written. trace_wi
     board_class: IPC-2221 clearances and classes. fusing_current, cable, wavelength, galvanic: the rest.
     Example: calc(trace_width={'current_a': 2, 'temp_rise_c': 10}).""", _kinds("calc_"))
 _family("list", """List what something holds, without changing it, filtered by the arguments. Board kinds (nets, tracks,
-    zones, layers, footprints, items_in_region, graphics, teardrops, diff_pairs, vias_by_type, net_classes,
-    drc_exclusions, 3d_models) take board_path; tracks and footprints filter by net, layer, value, side or rectangle.
+    zones, layers, footprints, items_in_region, graphics, teardrops, diff_pairs, net_classes,
+    drc_exclusions, 3d_models) take board_path; tracks (vias too: kind "via") and footprints filter by net, layer, value, side or rectangle.
     Schematic kinds (schematic_symbols, schematic_items, schematic_graphics, sheets, buses, symbol_units,
     unconnected_pins, variants) take schematic_path; library kinds (symbol_libraries, footprint_libraries,
     library_symbols, library_footprints, library_table) a library or project. renode_models: the MCUs and
     I2C / SPI parts a Renode simulation of a board can hold; renode_platforms: the chips Renode knows. Example: list(nets={'board_path': 'b.kicad_pcb'}).""",
-        _kinds("list_", but=("tracks", "footprints"), extra={
-            "tracks": "query_tracks", "footprints": "find_footprints", "items_in_region": "items_in_region"}))
-_family("get", """Read one thing in detail, or measure it. A board: board_info (summary), board_extents, layout_report (how
-    good is the placement), design_rules, stackup, board_origins, net_colors, layout_constraints. Nets: net_info,
+        _kinds("list_", but=("tracks", "footprints", "vias_by_type"), extra={
+            "tracks": "query_tracks", "footprints": "find_footprints", "items_in_region": "items_in_region"}),
+        retired={"vias_by_type": "list_vias_by_type"})
+_family("get", """Read one thing in detail, or measure it. A board: board_info (summary, with its extents), design_rules, stackup, board_origins, net_colors, layout_constraints. Nets: net_info,
     net_lengths (skew of pairs), ratsnest, net_at_point, via_report. Parts: pads, footprint_properties. clearance:
     distance between two items. A schematic: schematic_symbol, symbol_pins, netlist, schematic_connections_at,
     schematic_style. A library: symbol_info, library_symbol, library_footprint ('Library:Name').
     gerber_info, datasheet_tables (register maps of a PDF), kicad_version.
     Example: get(pads={'board_path': ..., 'ref': 'U1'}).""",
         _kinds("get_", but=("stackup_layers", "unit_pins"), extra={
-            **{n: n for n in ("board_info", "board_extents", "net_info", "footprint_properties", "via_report", "layout_report",
-                              "schematic_connections_at", "gerber_info", "kicad_version", "net_lengths")},
+            **{n: n for n in ("board_info", "net_info", "footprint_properties", "via_report", "schematic_connections_at",
+                              "gerber_info", "kicad_version", "net_lengths")},
             "clearance": "measure_clearance", "datasheet_tables": "read_datasheet_tables"}),
-        retired={"stackup_layers": "get_stackup_layers", "unit_pins": "get_unit_pins"})
+        retired={"stackup_layers": "get_stackup_layers", "unit_pins": "get_unit_pins", "board_extents": "board_extents",
+                 "layout_report": "layout_report"})
 _family("add", """Add an item. Schematic kinds (symbol, symbol_units, wire, label, junction, no_connect, power_flag, bus*,
     sheet, sheet_pin, schematic_text, schematic_graphic, netclass_directive) take schematic_path;
     board kinds (track, arc_track, via of any type, zone, keepout, text, textbox, table, graphic, dimension, board_cutout,
@@ -61,32 +62,34 @@ _family("add", """Add an item. Schematic kinds (symbol, symbol_units, wire, labe
                  **{f"schematic_{k}": f"add_schematic_{k}" for k in ("arc", "circle", "rectangle", "polyline")}})
 ARGUMENTS_NOW["add_via_advanced"] = {"size_mm": "diameter_mm"}
 _family("set", """Change a setting or property. Footprint kinds (footprint_field also for Value and Reference,
-    footprint_side, footprint_locked, footprint_attributes, 3d_model) take board_path and ref; board setup
+    footprint_attributes, 3d_model) take board_path and ref; board setup
     kinds (board_shape, fit_board_outline, board_thickness, board_origin, copper_layers, layers, stackup,
     design_rules, layout_rules, custom_rules, net_class, diff_pair, net (put pads on one), net_color, teardrops,
-    voltage_clearance_rules, items_locked, drc_violations (exclude them)) take board_path;
+    voltage_clearance_rules, items_locked (parts by refs too), drc_violations (exclude them)) take board_path;
     symbol and sheet kinds (symbol_field, fields_bulk, field_position, symbol_flags, symbol_pin_type,
     sheet_property, schematic_style, title_block, paper, drawing_sheet, variant_symbol) take schematic_path.
     Example: set(footprint_field={'board_path': ..., 'ref': 'R1', 'field': 'Value', 'value': '10k'}).""",
-        _kinds("set_", but=("footprint_value", "variant_dnp", "board_outline"), extra={
+        _kinds("set_", but=("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline"), extra={
             "fit_board_outline": "fit_board_outline", "layers": "configure_layers", "layout_rules": "layout_rules",
             "diff_pair": "define_diff_pair", "net": "assign_net", "drc_violations": "exclude_drc_violations",
             "drawing_sheet": "assign_drawing_sheet"}),
-        retired={k: f"set_{k}" for k in ("footprint_value", "variant_dnp", "board_outline")})
+        retired={k: f"set_{k}" for k in ("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline")})
 _family("delete", """Delete or remove items; the file is saved, so take a checkpoint first if unsure. Board kinds
     (footprint, items (anything, by uuid), tracks, track_at, zones, graphics, net_class, drc_exclusions, 3d_model)
     take board_path; schematic kinds (symbol, wire, junction, no_connect, label, sheet, schematic_graphics, symbol_field,
     variant) take schematic_path; library kinds (library_symbol, library_footprint, library_table_entry) a library.
     Example: delete(footprint={'board_path': ..., 'ref': 'R7'}).""",
         _kinds("delete_", "remove_", but=("graphic",)), retired={"graphic": "delete_graphic"})
-_family("edit", """Change existing items in place, keeping their identity: pad, tracks (by uuid), modify_tracks (every track
-    of a net or layer), round_track_corners, zone, text and graphic on a board (board_path; graphics and text by uuid),
+_family("edit", """Change existing items in place, keeping their identity: pad, tracks (by uuid, or every one of a net or layer),
+    round_track_corners, zone, text and graphic on a board (board_path; graphics and text by uuid),
     replace_footprint (swap a part's footprint), group_footprints, library_pad in a footprint library,
     drawing_sheet_item in a drawing sheet. Example: edit(pad={'board_path': ..., 'pads': ['U1.1'], 'size_mm': [1, 1.5]}).""",
         {**{k: v for k, v in _kinds("edit_").items() if k != "check"},
-         **{n: n for n in ("modify_tracks", "round_track_corners", "replace_footprint", "group_footprints")}})
+         **{n: n for n in ("round_track_corners", "replace_footprint", "group_footprints")}},
+        retired={"modify_tracks": "modify_tracks"})
 _family("check", """Check a design and report problems without changing it (run_drc and run_erc are KiCad's own checks).
-    board: everything below that applies, in one verdict. The board: copper, stress, signals, courtyard_overlaps, diff_pairs,
+    board: everything below that applies, in one verdict. layout: how a board's layout stands, what is open or missed, what stood
+    in the way and what to change, as finish_board says it. The board: copper, stress, signals, courtyard_overlaps, diff_pairs,
     impedance, part_heat, edge_connectors, 3d_models, track_crossings, via_nets (against a good copy), gerbers (against
     their board). The circuit: design, voltages, analog, worst_case; the drawing: schematic_layout, lint. property_tests:
     generated tests of firmware and circuit. own_chip: a chip of your own in Verilog, compiled and tested, and with stage
@@ -108,15 +111,17 @@ _family("create", """Create something new: project, symbol / footprint / library
     up from the schematic; run_firmware compiles and runs it),
     own_chip (a chip of your own in Verilog, from an example).
     Example: create(project={'directory': 'boards', 'name': 'blinky'}).""", _kinds("create_"))
-_family("move", """Move things that exist: footprint (board_path, ref, x_mm, y_mm), footprints (many at once), rotate, and
-    several in order: align, distribute, grid; footprint_text; schematic_symbol and label (schematic_path). Locked
-    footprints refuse to move. Example: move(footprint={'board_path': ..., 'ref': 'U1', 'x_mm': 20, 'y_mm': 15}).""",
-        _kinds("move_", extra={"rotate": "rotate_footprint", "align": "align_footprints",
-                               "distribute": "distribute_footprints", "grid": "arrange_grid"}))
-_family("place", """Put footprints on a board: footprint (one from a library), footprint_array (a grid of copies),
-    near (beside another part, e.g. a decoupling cap by its IC), duplicate (a copy of a placed one). For a whole board
-    use auto_place. Example: place(near={'board_path': ..., 'ref': 'C1', 'anchor': 'U1'}).""",
-        _kinds("place_", extra={"duplicate": "duplicate_footprint"}))
+_family("move", """Move things that exist: footprint (where a part stands: its place, angle and side), and several parts in
+    order: align, distribute, grid; footprint_text; schematic_symbol and label (schematic_path). Locked
+    footprints refuse to move. Many parts: move(footprint=[{...}, {...}]). Example: move(footprint={'board_path': ..., 'ref': 'U1', 'x_mm': 20, 'y_mm': 15}).""",
+        _kinds("move_", but=("footprints",), extra={"align": "align_footprints",
+                               "distribute": "distribute_footprints", "grid": "arrange_grid"}),
+        retired={"footprints": "move_footprints", "rotate": "rotate_footprint"})
+_family("place", """Put footprints on a board: board (all of its parts, or some, by the layout rules; finish_board does this in several ways,
+    routes each and keeps the best), footprint (one from a library), footprint_array (a grid of copies),
+    near (beside another part, e.g. a decoupling cap by its IC), duplicate (a copy of a placed one).
+    Example: place(near={'board_path': ..., 'ref': 'C1', 'anchor': 'U1'}).""",
+        _kinds("place_", but=("and_route",), extra={"duplicate": "duplicate_footprint"}), retired={"and_route": "place_and_route"})
 _family("import", """Bring outside data in: dxf_outline (board outline from DXF), svg_logo (silkscreen
     art), image_to_footprint and image_to_symbol (a bitmap as artwork), ses (an autorouter's session), board (another EDA
     tool's board), from_pcb (footprints changed on the board, back into the schematic). Example:
@@ -142,7 +147,7 @@ _family("tidy", """Make a drawing readable; no connection changes. A schematic: 
         {"schematic": "tidy_schematic", "labels": "untangle_labels", "fields": "autoplace_fields",
          "symbols": "arrange_symbols", "grid": "snap_schematic_to_grid", "annotate": "annotate_schematic",
          "silkscreen": "tidy_silkscreen"})
-_family("route", """Route a board's copper. board: autoroute every open connection with the built-in router; analyze: what is
+_family("route", """Route a board's copper. board: autoroute every open connection with the built-in router, the parts staying where they are; analyze: what is
     hard to route and a plan to edit, nothing changed; pads: one simple track between two pads; repair: after an edit,
     take up the tracks in DRC errors and route them again; teardrops: build them. Pour planes first, then route.
     Example: route(board={'board_path': ...}).""",
@@ -199,6 +204,11 @@ for _name, _now in {
         "delete_graphic": "delete(items=...)", "get_stackup_layers": "get(stackup=...)",
         "get_unit_pins": "get(symbol_pins=...)", "label_unit_pin": "connect(label=...)",
         "live_move_footprint": "live(move_footprints=...)",
+        # one job each: how a layout stands, laying a whole board out, where a part stands, which tracks to change
+        "auto_place": "place(board=...)", "place_and_route": "finish_board", "placement_trouble": "check(layout=...)",
+        "layout_report": "check(layout=...)", "move_footprints": "move(footprint=[...])", "rotate_footprint": "move(footprint={'turn_deg': ...})",
+        "set_footprint_side": "move(footprint={'side': ...})", "set_footprint_locked": "set(items_locked=...)",
+        "modify_tracks": "edit(tracks=...)", "list_vias_by_type": "list(tracks={'kind': 'via'})", "board_extents": "get(board_info=...)",
         **{f"add_schematic_{k}": "add(schematic_graphic=...)" for k in ("arc", "circle", "rectangle", "polyline")}}.items():
     replaced(_name, _now)
 
@@ -219,7 +229,7 @@ def _placed(r: dict) -> dict:
     return out
 
 
-_app.BRIEF["auto_place"] = _placed
+_app.BRIEF["auto_place"] = _app.BRIEF["place_board"] = _placed
 
 # what a tool says of other tools uses the names it is listed under
 for _name, (_fn, *_rest) in _ALL.items():
@@ -230,6 +240,7 @@ for _name, (_fn, *_rest) in _ALL.items():
 _SHAPES = "shape: rect (x, y a corner), circle (x, y the centre), obround, polygon"
 _app.HINTS.update({
     "add.zone": "One layer a zone",
+    "move.footprint": "side: top, bottom",
     "add.via": "via_type: through, blind, buried, micro",
     "get.net_info": "With the net's pads",
     "add.board_cutout": _SHAPES,

@@ -322,6 +322,7 @@ def placement_trouble(board_path: str) -> dict:
     return {"routed": routed, **trouble.report(parts, opens, rep["limits_missed"], rep["track_room"], snap["tech"], rules)}
 
 
+@mcp.tool(name="place_board")
 @mcp.tool()
 def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] | None = None,
                spacing_mm: float | None = None, edge_clearance_mm: float = 0.5, grid_mm: float = 0.5,
@@ -356,7 +357,9 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
       side {ref: "top" | "bottom"}  the board side of that part (hard; needs sides="both").
       hot [refs], hot_spacing_mm (5)  warm parts: at least that far from each other (soft), and off what heat harms.
       edge {ref: "left"|"right"|"top"|"bottom"}  the board edge that a plug or header goes to (hard).
-      at_pin {ref: "U2.5"}          the pin a capacitor or resistor is there for, where the drawing doesn't say it.
+      at_pin {ref: "U2.5"}          the pin a capacitor or resistor is there for, where the drawing doesn't say it. Kept with the part.
+      rotation {ref: 0|90|180|270}  the angle that part stands at, as KiCad shows it (hard): a main chip turned to face its plugs,
+                                    or a plug whose footprint doesn't tell which way it opens.
     Bad or infeasible constraints raise an error and leave the board unchanged. The result's
     constraints_report gives hard_ok, violations and the soft-constraint distances.
     rules not given come from the project's kicad_mcp_layout.json (see layout_rules), then defaults.
@@ -434,6 +437,9 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
                 flip(fp)
             fp.SetPosition(pcbnew.VECTOR2I(iu(m["x"]), iu(m["y"])))
             fp.SetOrientationDegrees(m["rot"])
+        for ref, pin in ((constraints or {}).get("at_pin") or {}).items():      # later judgements and layouts go by it too
+            by[ref].SetField(P.NEAR, pin)
+            by[ref].GetField(P.NEAR).SetVisible(False)
         save(b, board_path)
     after = snapshot(b, board_path) if apply else None
     return {"ok": not res["unplaced"] and not res["principles_report"]["limits_missed"], "applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],

@@ -58,18 +58,22 @@ What is worth deciding: the few big things that a list of connections doesn't sa
    their small parts follow by themselves. The chip with the most lines goes in the middle of what it talks to; two chips that share many
    lines stand side by side.
  C edge {ref: "left" ...}: the board edge a plug, a header or a button goes to, where its cable or a hand comes from.
- D at_pin {ref: "U2.5"}: which pin a capacitor is there for, when a rail has several chips and the values differ: a regulator's datasheet asks
+ D rotation {ref: 0 | 90 | 180 | 270}: the angle, as KiCad shows it. Two uses: the chip in the middle turned so that the pins of its busiest
+   lines face where those go (the search seldom finds that turn by itself, and it can halve the vias), and a plug or terminal block
+   that finish_board says it can't tell the open side of.
+ E at_pin {ref: "U2.5"}: which pin a capacitor is there for, when a rail has several chips and the values differ: a regulator's datasheet asks
    for its large one at its output.
- E apart [{refs, min_mm}], hot [refs]: warm parts, converters and radios away from clocks, sensors and wet capacitors.
- F room {ref: mm}: free space round a fine-pitch or ball-grid chip whose lines find no way out.
- G sides="both" with side {ref: "bottom"}: for a board that one side can't hold. Chips and tall parts on top; small parts may go below.
+ F apart [{refs, min_mm}], hot [refs]: warm parts, converters and radios away from clocks, sensors and wet capacitors.
+ G room {ref: mm}: free space round a fine-pitch or ball-grid chip whose lines find no way out.
+ H sides="both" with side {ref: "bottom"}: for a board that one side can't hold. Chips and tall parts on top; small parts may go below.
  Fewer choices are better than many, and each has a reason that you could tell the board's owner.
 
 The rounds: two or three calls
- 1 finish_board with the choices you are sure of, or with none. It takes minutes; it reports what it is at.
+ 1 finish_board with the choices you are sure of, or with none. It takes minutes; it reports what it is at. until="place" shows in seconds
+   where the parts would go, to look at before the routing (check(layout=...) says how any board stands, render shows it).
  2 ok: done. Else read `trouble` (what is open or missed, where, what stood in the way, how much room was missing) and `next`.
  3 Change one or two choices that answer the biggest trouble, keep the others, call again. A worse board is never written over a better one.
-   Where the same place fails twice, change a big choice (B, C, G) and not only the room.
+   Where the same place fails twice, change a big choice (B, C, D, H) and not only the room.
  4 Stop when all is joined and kept, or when two rounds in a row brought nothing: then say what is left and what would settle it.
  `look_at` in the answer names what no rule calls an error. A single thing is mended by pcb_apply, not by another round.
 

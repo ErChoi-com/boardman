@@ -74,8 +74,10 @@ mcp = FastMCP(
         "Drive KiCad 10. All coordinates are millimetres; KiCad's Y axis points DOWN. "
         "Pads are addressed as 'REF.PAD' (e.g. 'R1.2'). File tools edit files on disk: close the "
         "board/schematic in the KiCad GUI first or it will overwrite them. Tools named for a verb (add, set, "
-        "list, get, delete, move, connect, check, export...) take one keyword naming what they act on, with its "
-        "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. "
+        "list, get, delete, move, connect, check, export...) take a keyword naming what they act on, with its "
+        "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. Several in one call run in turn, "
+        "all or none of them where files change: move(footprint=[{...}, {...}]), get(pads=[{...}, {...}], net_info={...}); one that leaves out the "
+        "file means the one before it. "
         "Like rows are sent as {same, usual, columns, rows}: `same` holds for every row, `usual` unless the row's last {...} (column \"...\") "
         "says otherwise, null means the row has no such field, a map's rows are a map, groups share the fields beside their rows. Like texts are {text, values}: the "
         "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest of every list it names. "
@@ -86,7 +88,7 @@ mcp = FastMCP(
         "it says ok; that takes minutes a call. check(board=...) says "
         "what is wrong with the design itself, render(3d={..., 'show': true}) shows it. By hand, the same flow is "
         "create(project=...) -> add(symbol=...) and connect(label=...) -> sync_pcb_from_schematic -> "
-        "set(board_outline=...) -> auto_place -> add(zone=...) -> route(board=...) -> fill_zones -> "
+        "set(board_shape=...) -> place(board=...) -> add(zone=...) -> route(board=...) -> fill_zones -> "
         "tidy(silkscreen=...) -> run_drc. "
         "Use pcb_apply / sch_apply to make many edits in one call. To change part of a finished design "
         "(remove a part, move parts into an area, any selective edit), follow the prompts (recipes) of the "
@@ -111,7 +113,7 @@ GROUP_OF_MODULE = {
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "specctra": "pcb",
     "guided_route": "pcb", "place_route": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb",
-    "panelize": "pcb", "explore_pcb": "pcb",
+    "panelize": "pcb", "explore_pcb": "pcb", "stands": "pcb",
     "live": "live", "live_edit": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
@@ -123,10 +125,10 @@ GROUP_OF_MODULE = {
 LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_duplicate_symbols")  # lib tools in sch/pcb modules
 # the tools a netlist-first design agent needs end to end (profile "design" = core + these)
 DESIGN_TOOLS = {
-    "board_info", "set_board_shape", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
+    "board_info", "set_board_shape", "place_board", "layout_rules", "fit_board_outline",
     "tidy_silkscreen", "route_board", "repair_routing", "reconnect_pin", "name_net", "add_zone", "fill_zones",
     "set_net_class", "set_design_rules",
-    "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
+    "check_design", "check_board", "check_layout", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
     "check_edge_connectors", "check_3d_models", "estimate_cost", "lookup_price", "record_price",
 }
@@ -374,21 +376,24 @@ def family_signatures(name: str, kinds=None) -> dict:
     return {"type": "object", "properties": out}
 
 
-def _member_of(name: str, kw: dict) -> str:
-    """The tool behind family `name` that a call with these keywords runs; '' when it is no such call."""
+def _members_of(name: str, kw: dict) -> list:
+    """The tools behind family `name` that a call with these keywords runs."""
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
-    return next((kinds[k] for k in kw if k in kinds and kw[k] is not None), "")
+    return [kinds[k] for k in kw if k in kinds and kw[k] is not None]
 
 
 def call_family(name: str, /, **kw):       # a kind may be called name, too
-    """Run family `name` with one kind=arguments keyword, as the MCP tool does."""
+    """Run family `name` with its kind=arguments keywords, as the MCP tool does: one, or several in turn (several.py)."""
+    from . import several
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
-    unknown = sorted(set(kw) - set(kinds))
-    given = [k for k in kinds if kw.get(k) is not None]
-    if unknown or len(given) != 1:
-        raise ValueError(f"{name}: give exactly one of {sorted(FAMILIES.get(name) or kinds)}, got {unknown + given or 'none'}")
-    member = kinds[given[0]]
-    return _ALL[member][0](**_member_args(member, kw[given[0]]))
+    unknown, jobs = sorted(set(kw) - set(kinds)), several.jobs_of(kw)
+    if unknown or not jobs:
+        raise ValueError(f"{name}: give one or more of {sorted(FAMILIES.get(name) or kinds)}, each with its arguments or a list of them; "
+                         f"got {unknown or 'none'}")
+    if len(jobs) > 1:
+        return several.run(name, kinds, jobs)
+    kind, args = jobs[0]
+    return _ALL[kinds[kind]][0](**_member_args(kinds[kind], args))
 
 
 @functools.lru_cache(maxsize=None)
@@ -442,14 +447,18 @@ def _file_by_another_name(args: dict, has: list, required: list) -> tuple | None
 
 def _family_tool(name: str):
     """Swap the placeholder schema of a family for the real one (_Meta already dispatches it)."""
-    listed = family_schema if os.environ.get("KICAD_MCP_SCHEMAS", "short").lower() == "full" else family_signatures
-    mcp._tool_manager.get_tool(name).parameters = listed(name, _KINDS.get(name))
+    full = os.environ.get("KICAD_MCP_SCHEMAS", "short").lower() == "full"
+    listed = (family_schema if full else family_signatures)(name, _KINDS.get(name))
+    for kind in listed["properties"].values():      # its arguments, or a list of them (several.py)
+        kind["type"] = ["object", "array"]
+    mcp._tool_manager.get_tool(name).parameters = listed
 
 
 # ----------------------------------------------------------------------------- long runs
 # Tools that may take minutes. They run in a thread, so that the server still answers a ping or a list meanwhile, and tell a client that
 # asked for progress how far they are. pcbnew isn't made for two threads: one tool at a time all the same (_ONE).
-LONG = {"finish_board", "auto_place", "route_board", "place_and_route", "explore_layouts", "repair_routing", "check_board"}
+LONG = {"finish_board", "auto_place", "route_board", "place_and_route", "explore_layouts", "repair_routing", "check_board", "place_board", "check_layout"}
+NO_BOARD = {"tool_help", "read_answer"}      # texts and kept answers: they needn't wait for a long tool
 TELL_S = 5.0                 # seconds between two reports: often enough for a client that gives up on a silent server
 _ONE = threading.Lock()
 _SAID: dict = {"text": ""}
@@ -483,8 +492,10 @@ async def _aside(tool: str, run):
     return task.result()
 
 
-async def _here(run):
-    """run() in place, once no long tool is at work."""
+async def _here(run, waits: bool = True):
+    """run() in place, once no long tool is at work; at once when it touches no board (waits=False)."""
+    if not waits:
+        return run()
     if not _ONE.acquire(blocking=False):
         await asyncio.to_thread(_ONE.acquire)
     try:
@@ -520,14 +531,15 @@ class _Meta:
     async def call_fn_with_arg_validation(self, fn, is_async, arguments, direct):
         try:
             if self._name:
-                run, tool = functools.partial(call_family, self._name, **arguments), _member_of(self._name, arguments)
-                return _briefly(tool, await (_aside(tool, run) if tool in LONG else _here(run)))
+                run, tools = functools.partial(call_family, self._name, **arguments), _members_of(self._name, arguments)
+                got = await (_aside(long[0], run) if (long := [t for t in tools if t in LONG]) else _here(run))
+                return _briefly(tools[0], got) if len(tools) == 1 else got
             arguments = _known(self._tool, self._base.arg_model, arguments)
             if is_async or direct:
                 return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
             args = self._base.arg_model.model_validate(self._base.pre_parse_json(arguments)).model_dump_one_level()
             run = functools.partial(fn, **args)
-            return _briefly(self._tool, await (_aside(self._tool, run) if self._tool in LONG else _here(run)))
+            return _briefly(self._tool, await (_aside(self._tool, run) if self._tool in LONG else _here(run, self._tool not in NO_BOARD)))
         except Exception as e:
             said = str(e)
             if (now := answer.fit_error(now_names(said))) != said:
@@ -637,7 +649,7 @@ def angle(deg: float, what: str = "rotation") -> float:
 def movable(fp):
     """Refuse to move or rotate a locked footprint."""
     if fp.IsLocked():
-        raise PermissionError(f"{fp.GetReference()} is locked; unlock it with set_footprint_locked first")
+        raise PermissionError(f"{fp.GetReference()} is locked; unlock it with set_items_locked first")
     return fp
 
 

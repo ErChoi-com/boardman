@@ -1021,6 +1021,9 @@ def _kind(t) -> str:
     return "via" if isinstance(t, pcbnew.PCB_VIA) else "arc" if isinstance(t, pcbnew.PCB_ARC) else "track"
 
 
+_VIA_NAMES = {pcbnew.VIATYPE_THROUGH: "through", pcbnew.VIATYPE_BLIND: "blind", pcbnew.VIATYPE_BURIED: "buried", pcbnew.VIATYPE_MICROVIA: "microvia"}
+
+
 def _titem(t) -> dict:
     d = {"uuid": _u(t), "kind": _kind(t), "net": t.GetNetname(), "locked": t.IsLocked()}
     if d["kind"] == "via":
@@ -1031,7 +1034,7 @@ def _titem(t) -> dict:
         except TypeError:
             dia = t.GetWidth()
         d.update({"x_mm": mm(p.x), "y_mm": mm(p.y), "diameter_mm": mm(dia), "drill_mm": mm(t.GetDrillValue()),
-                  "layers": [_canon(top), _canon(bot)]})
+                  "type": _VIA_NAMES.get(t.GetViaType(), "?"), "layers": [_canon(top), _canon(bot)]})
     else:
         s, e = t.GetStart(), t.GetEnd()
         d.update({"start_mm": [mm(s.x), mm(s.y)], "end_mm": [mm(e.x), mm(e.y)], "width_mm": mm(t.GetWidth()),
@@ -1100,16 +1103,25 @@ def _by_uuid(b, uuids, kinds=("tracks", "drawings", "zones", "footprints")):
 
 
 @mcp.tool()
-def edit_tracks(board_path: str, uuids: list[str], width_mm: float | None = None, layer: str | None = None,
+def edit_tracks(board_path: str, uuids: list[str] | None = None, width_mm: float | None = None, layer: str | None = None,
                 net: str | None = None, start_mm: list[float] | None = None, end_mm: list[float] | None = None,
-                via_diameter_mm: float | None = None, via_drill_mm: float | None = None) -> list[dict]:
-    """Edit individual tracks / arcs / vias by uuid (from query_tracks): width and copper layer of
-    tracks, net of any of them, via diameter and drill; start_mm / end_mm move the ends of one straight
-    track. For bulk changes by net or layer use modify_tracks."""
+                via_diameter_mm: float | None = None, via_drill_mm: float | None = None, of_net: str | None = None,
+                on_layer: str | None = None, thinner_than_mm: float | None = None) -> list[dict] | dict:
+    """Change tracks / arcs / vias: width and copper layer of tracks, net of any of them, via diameter and drill; start_mm / end_mm
+    move the ends of one straight track. Which ones: uuids (from query_tracks), or every one of_net, on_layer, thinner_than_mm
+    (those given all hold; vias only when a via's size is what changes). Wider or moved tracks can clash: run_drc says."""
     b = load(board_path)
-    if not isinstance(uuids, list) or not uuids:
-        raise ValueError("uuids must be a non-empty list (see query_tracks)")
-    items = _by_uuid(b, uuids, ("tracks",))
+    chosen = [v for v in (of_net, on_layer, thinner_than_mm) if v is not None]
+    if chosen and uuids is not None:
+        raise ValueError("say which tracks by uuids, or by of_net / on_layer / thinner_than_mm, not both")
+    if chosen:
+        items = _tracks_that(b, of_net, on_layer, thinner_than_mm, via_diameter_mm is not None or via_drill_mm is not None)
+        if not items:
+            return {"changed": 0, "note": "no track is of that net, on that layer and that thin"}
+    elif not isinstance(uuids, list) or not uuids:
+        raise ValueError("say which tracks: uuids, a non-empty list (see query_tracks), or of_net, on_layer, thinner_than_mm")
+    else:
+        items = _by_uuid(b, uuids, ("tracks",))
     w = _num(width_mm, "width_mm", 0.01, 50) if width_mm is not None else None
     lid = None
     if layer is not None:
@@ -1155,7 +1167,17 @@ def edit_tracks(board_path: str, uuids: list[str], width_mm: float | None = None
         if e:
             t.SetEnd(pt(*e))
     save(b, board_path)
-    return [_titem(t) for t in items]
+    return {"changed": len(items)} if chosen else [_titem(t) for t in items]
+
+
+def _tracks_that(b, net, layer, thinner_than, vias: bool) -> list:
+    """Every track (every via, when a via's size is what changes) of that net, on that layer, below that width."""
+    if net is not None and b.FindNet(_str(net, "of_net")) is None:
+        raise KeyError(f"No net {net!r}")
+    lid = _layer(b, layer) if layer is not None else None
+    lim = iu(_num(thinner_than, "thinner_than_mm", 0, 50)) if thinner_than is not None else None
+    return [t for t in b.GetTracks() if (_kind(t) == "via") == vias and (net is None or t.GetNetname() == net)
+            and (lid is None or t.IsOnLayer(lid)) and (lim is None or vias or t.GetWidth() < lim)]
 
 
 @mcp.tool()
