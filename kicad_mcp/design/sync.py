@@ -43,7 +43,9 @@ def _read_netlist(schematic_path: str):
     nets = []
     for n in S.walk(S.first(tree, "nets"), "net"):
         nodes = [(S.first(nd, "ref")[1], S.first(nd, "pin")[1]) for nd in S.find(n, "node")]
-        nets.append({"name": S.first(n, "name")[1], "nodes": nodes})
+        what = {at: tuple(S.first(nd, k)[1] if S.first(nd, k) else "" for k in ("pinfunction", "pintype"))
+                for at, nd in zip(nodes, S.find(n, "node"))}
+        nets.append({"name": S.first(n, "name")[1], "nodes": nodes, "pins": what})
     return comps, nets
 
 
@@ -130,8 +132,9 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         on_board[c["ref"]] = fp
 
     # nets
-    pad_net = {}
+    pad_net, pins = {}, {}
     for n in nets:
+        pins.update(n["pins"])
         for ref, pin in n["nodes"]:
             pad_net[(ref, pin)] = n["name"]
     net_objs = {name: get_or_create_net(b, name) for name in {n["name"] for n in nets}}
@@ -141,6 +144,9 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
             name = pad_net.get((ref, pad.GetNumber()))
             if name:
                 pad.SetNet(net_objs[name])
+                name_, type_ = pins[ref, pad.GetNumber()]   # as Update PCB writes them; auto_place tells supply pins by them
+                pad.SetPinFunction(name_)
+                pad.SetPinType(type_)
                 assigned += 1
             elif ref in {c["ref"] for c in comps}:
                 pad.SetNetCode(0)

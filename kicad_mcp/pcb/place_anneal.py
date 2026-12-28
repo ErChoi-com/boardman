@@ -1,4 +1,4 @@
-"""Constraint-aware placement: the greedy placer (placer.Placer) as a start, then simulated annealing.
+"""Constraint-aware placement: a start (settle.py, placer.Placer), then simulated annealing.
 
 Pure Python, no pcbnew: input is layout.snapshot() (plus its rule-area "keepouts"), output is the
 same move list placer.auto_place returns, plus a constraints report.
@@ -16,12 +16,16 @@ Soft constraints (weighted penalties added to the ratsnest):
   * always: decoupling / crystal load caps no farther from the pin they serve than greedy put them
     plus 1 mm (min 3 mm), so shorter total wiring does not cost decoupling.
 
-Annealing: cost = ratsnest (placer.ratsnest: sum of per-net Euclidean MSTs) + penalties, updated
-incrementally (only the nets of the moved parts). Moves: grid shifts whose radius shrinks with the
+Limits (place_limits.py, spacing.py): a start may miss some; no move of the annealing makes them worse, and what is still
+missed is looked for by moves of the parts that miss it.
+
+Annealing: cost = wiring (per-net Euclidean MSTs, ground left out: it is poured) + crossings + room missed (spacing.Room), crowding
+(spacing.Even), track room (track_room.py), wires across a crystal, hot loops, capacitors off their pins (decaps.py) + the soft
+constraints, each by a weight of place_rules.py and updated incrementally. Moves: grid shifts whose radius shrinks with the
 temperature, relocations anywhere (with sides="both" on either side a part may stand on), rotations 0/90/180/270 about the
-courtyard centre, swaps of similar-sized parts; connectors the greedy placer put on an edge only slide along it. Geometric
-cooling from a sampled start temperature; the best state seen is kept (so never worse than greedy),
-then a short greedy polish. random.Random(seed) only: the same seed gives the same board.
+courtyard centre, swaps of similar-sized parts, whole groups, a chip with its block of capacitors; connectors on an edge slide along
+it or hop to another. Each start gets a short run (trial_share), the best a long one; the best state seen is kept, then polished.
+random.Random(seed) only: the same seed gives the same board. docs/auto-place.md says it in simple words.
 """
 from __future__ import annotations
 
@@ -29,10 +33,17 @@ import math
 import random
 import re
 
+from . import bounds as B
+from . import decaps as D
+from . import kept as G
+from . import place_limits as L
 from . import placer as P
+from . import settle as S
+from . import spacing as SP
+from . import track_room as TR
 
 KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm")
-# every weight / share / count is a rule: placer.RULES (auto_place rules=..., kicad_mcp_layout.json)
+# every weight / share / count is a rule: place_rules.RULES (auto_place rules=..., kicad_mcp_layout.json)
 TOL = 1e-6
 
 
@@ -212,6 +223,23 @@ def _crossings(some, others) -> int:
     return n
 
 
+def _inside_mm(wires, box) -> float:
+    """How many mm of the wires run inside the box."""
+    x0, y0, x1, y1 = box
+    tot = 0.0
+    for ax, ay, bx, by in wires:
+        if (ax <= x0 and bx <= x0) or (ax >= x1 and bx >= x1) or (ay <= y0 and by <= y0) or (ay >= y1 and by >= y1):
+            continue
+        lo, hi, dx, dy = 0.0, 1.0, bx - ax, by - ay
+        for d, a, near, far in ((dx, ax, x0, x1), (dy, ay, y0, y1)):
+            if d:
+                u, v = (near - a) / d, (far - a) / d
+                lo, hi = max(lo, min(u, v)), min(hi, max(u, v))
+        if hi > lo:
+            tot += (hi - lo) * math.hypot(dx, dy)
+    return tot
+
+
 # ----------------------------------------------------------------------------- the constrained greedy placer
 class ConstrainedPlacer(P.Placer):
     """placer.Placer whose legal() also keeps region parts inside their region and every part clear
@@ -382,7 +410,19 @@ class Annealer:
         self.nets = nets
         self.pnets = {p.ref: sorted({pd["net"] for pd in p.pads if pd.get("net") in nets}) for p in pl.parts}
         self.net_w = {st["sw_net"]: self.rules["sw_weight"] for st in pl.stages}
+        if pl.tech:             # poured: its pads need no wires
+            self.net_w.update({n: self.rules["ground_wire_weight"] for n in nets if P.is_ground(n)})
+        # each crystal with its capacitors, and the nets that have business there
+        self.quiet_of, self.calm = {}, []
+        for x in pl.parts if self.rules["quiet_weight"] > 0 else ():
+            if x.role == "crystal" and x.placed:
+                own = [x] + [p for p in pl.parts if p.role == "xtal_cap" and p.anchor and p.anchor[0] is x and p.placed]
+                self.calm.append((own, {n for p in own for n in p.nets}))
+                self.quiet_of.update({p.ref: True for p in own})
         self.crossable = {n for n in nets if not P.is_ground(n)} if self.rules["cross_weight"] > 0 else set()
+        self.tiles = TR.Tiles(pl.ol, pl.tech or B.TECH, self.rules) if self.rules["track_weight"] > 0 else None
+        self.jam, self.jammed, self.asks = 0.0, False, {}
+        self.even = SP.Even(pl.ol, pl.parts, self.rules) if self.rules["even_weight"] > 0 else None
         self._measure_nets()
         for p in pl.parts:
             pl.placed_rects.setdefault(p.ref, p.rect())
@@ -398,14 +438,14 @@ class Annealer:
         # named in a together / apart / hot constraint follows that instead (while soft_on).
         self.leash = []
         for p in self.mov:
-            if p.role in ("decap", "xtal_cap") and p.anchor:
+            if p.role in ("decap", "xtal_cap") and p.anchor and not (pl.blocks and p.ref in pl.blocks.refs):
                 q, qp = p.anchor
                 qi = next((i for i, pd in enumerate(q.pads) if pd is qp), None)
                 pi = next((i for i, pd in enumerate(p.pads) if pd.get("net") and pd.get("net") == qp.get("net")), None)
                 if qi is None or pi is None:
                     continue
                 (ax, ay), (bx, by) = self.pp[p.ref][pi], self.pp[q.ref][qi]
-                cap = P.decap_limit(p, self.rules) if p.role == "decap" else self.rules["xtal_cap_max_mm"]
+                cap = pl.most.get(p.ref) or P.decap_limit(p, self.rules) if p.role == "decap" else self.rules["xtal_cap_max_mm"]
                 # the rule's limit, tighter where greedy already did better (never looser than the rule)
                 self.leash.append((p.ref, pi, q.ref, qi, min(cap, max(1.5, math.hypot(ax - bx, ay - by) + 1.0)),
                                    p.ref in self.soft_refs))
@@ -415,18 +455,14 @@ class Annealer:
             ring = [(q.ref, _pad_index(q, pd)) for q, pd in st["ring"]]
             if all(i is not None for _, i in ring):
                 self.loops.append(ring)
-        # hard limits (placer.hard_limits): a move may never raise their total excess
-        self.limits = [l for l in pl.limits if all(r in self.by for r in P.limit_refs(l))]
-        self.limits_of = {}
-        for lim in self.limits:
-            for r in P.limit_refs(lim):
-                self.limits_of.setdefault(r, []).append(lim)
+        # hard limits (place_limits.py): a move may never raise their total excess
+        self.limits, self.limits_of = pl.limits, pl.limits_of
         # rigid groups the annealer can shift as one: each power stage, the MCU with its crystal + caps
         movable = {p.ref for p in self.mov}
         groups = []
         for st in pl.stages:
             groups.append([st["regulator"].ref] + [q.ref for q in st.get("members", [])])
-        if pl.two:           # and each other chip with its own caps: no cap can leave a tight spot alone
+        if pl.two or pl.blocks:           # and each other chip with its own caps: no cap can leave a tight spot alone
             of = {}
             for q in pl.parts:
                 if q.role == "decap" and q.anchor and q.anchor[0] is not pl.mcu:
@@ -446,11 +482,23 @@ class Annealer:
         self.groups = [[self.by[r] for r in g] for g in groups
                        if len(g) > 1 and all(r in movable and not self.edge.get(r) for r in g)]
 
-        self.pen_refs = set(self.soft_refs) | {t[0] for t in self.leash} | {t[2] for t in self.leash} | \
+        self.blocks: dict = {}  # chip -> whether its capacitors' best places are proven to be the best where it stands
+        self.capped = []        # chips whose capacitors are laid out as a block, and the capacitors
+        if pl.blocks:
+            self.capped = [(self.by[r], caps) for r, caps in sorted(pl.blocks.of.items()) if self.by[r].placed and all(c.placed and not c.fixed for c in caps)]
+        inside = {c.ref for _, caps in self.capped for c in caps}
+        with_caps = {q.ref for q, _ in self.capped}
+        self.single = [p for p in self.mov if p.ref not in inside]      # what a move picks one of: a chip then takes its block along
+        self.block_of = {q.ref: caps for q, caps in self.capped}
+        self.pen_refs = inside | with_caps | set(self.soft_refs) | {t[0] for t in self.leash} | {t[2] for t in self.leash} | \
             {r for ring in self.loops for r, _ in ring} | set(self.limits_of)
+        self.lw, self.strict = self.rules["limit_weight"], True
+        self.trial = False      # a short run, to see which start is worth a long one,
+        self.warm = False       # ... and one that goes on from such a run: it starts cooler
         self.pen = self.penalty()
+        self.tight, self.crowd = pl.room.around(pl.parts)       # least gaps broken (mm), cost of the room missed
         # similar-sized partners for swaps (free-moving parts only)
-        free = [p for p in self.mov if not self.edge[p.ref]]
+        free = [p for p in self.single if not self.edge[p.ref] and p.ref not in self.block_of]
         self.partners = {}
         for p in free:
             ap = p.area()
@@ -467,6 +515,8 @@ class Annealer:
     def _net(self, n) -> tuple[float, list]:
         """A net's weighted wiring length and its wires."""
         pp = self.pp
+        if self.net_w.get(n) == 0:
+            return 0.0, []
         length, wires = _mst_edges([pp[r][i] for r, i in self.nets[n]])
         if self.pl.two and n in self.crossable:
             by = self.by
@@ -492,6 +542,45 @@ class Annealer:
         self.wires = {n: v[1] for n, v in got.items()}
         self.crossed = self._cross(sorted(self.nets), self.wires)
         self.rats = sum(self.nl.values()) + self.rules["cross_weight"] * self.crossed
+        self.noisy = self._noisy(self.wires)
+        self._measure_tiles()
+
+    def _noisy(self, wires) -> float:
+        """How many mm of these nets' wires cross the ground of a crystal they don't belong to."""
+        tot = 0.0
+        for own, nets in self.calm:
+            r = [p.solid_rect() for p in own]
+            box = min(b[0] for b in r), min(b[1] for b in r), max(b[2] for b in r), max(b[3] for b in r)
+            tot += sum(_inside_mm(es, box) for n, es in wires.items() if n not in nets and n in self.crossable)
+        return tot
+
+    def _measure_tiles(self):
+        """What each tile has room for with the pads where they stand, and what the nets ask of it; self.jam is what is over."""
+        if not self.tiles:
+            return
+        wires = {n: es for n, es in self.wires.items() if n in self.crossable or not P.is_ground(n)}
+        t = self.tiles.measure([p for p in self.pl.parts if p.placed], [e for es in wires.values() for e in es])
+        self.jammed = bool((t.full() > 0.7 * t.most).any())        # else no single move fills one: not looked at until the next time
+        self.asks = {n: t.trace(es) for n, es in wires.items()} if self.jammed else {}
+        self.asked, self.can = t.asked.tolist(), (t.most * t.there).tolist()
+        self.jam = t.over() if self.jammed else 0.0
+
+    def _jam_by(self, new_wires) -> tuple[float, dict, dict]:
+        """(mm more, or less, that find no room with these nets' wires, each net's new tiles, what each tile is asked for then)."""
+        asks, more = {}, {}
+        for n, es in new_wires.items():
+            if n in self.asks:
+                asks[n] = self.tiles.trace(es)
+                for at, mm in asks[n].items():
+                    more[at] = more.get(at, 0.0) + mm
+                for at, mm in self.asks[n].items():
+                    more[at] = more.get(at, 0.0) - mm
+        off, now = 0.0, {}
+        for (i, j), mm in more.items():
+            was, can = self.asked[i][j], self.can[i][j]
+            now[i, j] = was + mm
+            off += max(0.0, was + mm - can) - max(0.0, was - can)
+        return off, asks, now
 
     def penalty(self) -> float:
         c = self.cons
@@ -503,6 +592,8 @@ class Annealer:
                 continue
             (ax, ay), (bx, by) = pp[a][ai], pp[b][bi]
             pen += self.rules["leash_weight"] * max(0.0, math.hypot(ax - bx, ay - by) - lim)
+        if self.capped:
+            pen += sum(self.pl.blocks.off(c) for _, caps in self.capped for c in caps) + D.SHARED * self.pl.blocks.unserved()
         pen += self.principles()
         if not self.soft_refs or not self.soft_on:
             return pen
@@ -526,17 +617,17 @@ class Annealer:
 
     def _excess(self, lims) -> float:
         pp, rects = self.pp, self.pl.placed_rects
-        return sum(P.limit_excess(l, lambda r, i: pp[r][i], lambda r: rects[r], self.pl.apart_mm(l)) for l in lims)
+        return sum(L.limit_excess(l, lambda r, i: pp[r][i], lambda r: rects[r], self.pl.apart_mm(l)) for l in lims)
 
     def principles(self) -> float:
         pp, r = self.pp, self.rules
-        pen = r["limit_weight"] * self._excess(self.limits)
+        pen = self.lw * self._excess(self.limits)
         for ring in self.loops:
             pen += r["loop_weight"] * _ring_len([pp[ref][i] for ref, i in ring])
         return pen
 
     def cost(self) -> float:
-        return self.rats + self.pen
+        return self.rats + self.pen + self.crowd + self.rules["quiet_weight"] * self.noisy + (self.even.cost if self.even else 0.0) + self.rules["track_weight"] * self.jam + self.lw * self.tight
 
     # ---- moves
     def _set(self, p, x, y, rot, side=None):
@@ -561,21 +652,31 @@ class Annealer:
             pl.placed_rects[p.ref] = r
         return ok
 
-    def attempt(self, changes, temp) -> bool | None:
+    def attempt(self, changes, temp, serve=None) -> bool | None:
         """Try a move: None if illegal, else whether it was accepted (temp=0: improvements only)."""
         if not self._legal(changes):
             return None
         old = [(p, p.x, p.y, p.rot, p.side) for p, *_ in changes]
         lims = list({id(l): l for p, *_ in changes for l in self.limits_of.get(p.ref, ())}.values())
         ex0 = self._excess(lims) if lims else 0.0
+        moved = [c[0] for c in changes]
+        tight0, crowd0 = self.pl.room.around(moved)
         nets = sorted({n for p, *_ in changes for n in self.pnets[p.ref]})
         old_nl = {n: self.nl[n] for n in nets}
         old_pen = self.pen
+        stirs = bool(self.calm) and any(p.ref in self.quiet_of for p in moved)
+        noisy0 = self.noisy if stirs else self._noisy({n: self.wires[n] for n in nets}) if self.calm else 0.0
         for c in changes:
             self._set(*c)
-        if lims and self._excess(lims) > ex0 + 1e-9:   # a hard limit got worse: not a legal move
+        if serve:
+            serve = self._serve(serve)      # from here on what they served before
+            lims = list({id(l): l for p, *_ in changes for l in self.limits_of.get(p.ref, ())}.values())
+        tight, crowd = self.pl.room.around(moved)
+        if self.strict and tight - tight0 + (self._excess(lims) - ex0 if lims else 0.0) > 1e-9:   # the limits are kept worse than before: not a legal move
             for c in old:
                 self._set(*c)
+            if serve:
+                self._serve(serve)
             return None
         new = {n: self._net(n) for n in nets}
         new_nl = {n: v[0] for n, v in new.items()}
@@ -586,16 +687,31 @@ class Annealer:
         if self.crossable:
             d_cross = self._cross(nets, new_wires) - self._cross(nets, {n: self.wires[n] for n in nets})
             d_rats += self.rules["cross_weight"] * d_cross
-        delta = d_rats + new_pen - old_pen
+        d_jam, asks, now = self._jam_by(new_wires) if self.jammed else (0.0, {}, {})
+        d_noisy = (self._noisy({**self.wires, **new_wires} if stirs else new_wires) - noisy0) if self.calm else 0.0
+        d_even, filled = self.even.by(old, moved) if self.even else (0.0, None)
+        delta = self.rules["quiet_weight"] * d_noisy + d_even + d_rats + new_pen - old_pen + crowd - crowd0 + self.lw * (tight - tight0) + self.rules["track_weight"] * d_jam
         if delta <= -1e-9 or (temp > 0 and (delta <= 0 or self.rng.random() < math.exp(-delta / temp))):
             self.nl.update(new_nl)
             self.wires.update(new_wires)
             self.crossed += d_cross
             self.rats += d_rats
+            self.noisy += d_noisy
+            if filled:
+                self.even.keep(filled, d_even)
+            if self.jammed:
+                self.jam += d_jam
+                self.asks.update(asks)
+                for (i, j), mm in now.items():
+                    self.asked[i][j] = mm
             self.pen = new_pen
+            self.tight += tight - tight0
+            self.crowd += crowd - crowd0
             return True
         for c in old:
             self._set(*c)
+        if serve:
+            self._serve(serve)
         return False
 
     def hop(self, p, temp) -> bool | None:
@@ -633,7 +749,7 @@ class Annealer:
 
     def propose(self, frac):
         rng, g, b = self.rng, self.g, self.box
-        p = self.mov[rng.randrange(len(self.mov))]
+        p = self.single[rng.randrange(len(self.single))]
         rot = int(round(p.rot)) % 360
         radius = max(g, self.rmax * (1.0 - frac) ** 2)
         k = max(1, int(radius / g))
@@ -660,7 +776,17 @@ class Annealer:
             return [(q, round(q.x + dx, 4), round(q.y + dy, 4), q.rot) for q in grp]
         u = rng.random()
         sw_, rt_, rl_ = self.rules["swap_share"], self.rules["rotate_share"], self.rules["relocate_share"]
-        if u < sw_ and self.partners[p.ref]:
+        if p.ref in self.block_of and u < sw_ + rt_ + rl_:      # a chip with its capacitors turns, or goes elsewhere, whole
+            turn, (dx, dy) = rng.choice((90, 180, 270)), (0.0, 0.0)
+            if u >= sw_ + rt_:
+                turn = rng.choice((0, 90, 180, 270))
+                dx, dy = self._snap(rng.uniform(b[0], b[2]) - p.x), self._snap(rng.uniform(b[1], b[3]) - p.y)
+            out = []
+            for q in [p, *self.block_of[p.ref]]:
+                ax, ay = P.tf(q.x - p.x, q.y - p.y, turn)
+                out.append((q, round(p.x + ax + dx, 4), round(p.y + ay + dy, 4), (q.rot + turn) % 360))
+            return out
+        if u < sw_ and self.partners.get(p.ref):
             q = self.partners[p.ref][rng.randrange(len(self.partners[p.ref]))]
             if p.side != q.side and not (q.side in self.pl.sides_of(p) and p.side in self.pl.sides_of(q)):
                 return [(p, p.x, p.y, p.rot)]
@@ -682,17 +808,38 @@ class Annealer:
         dx, dy = rng.randint(-k, k) * g, rng.randint(-k, k) * g
         if dx == 0 and dy == 0:
             dx = g * rng.choice((-1, 1))
-        return [(p, round(p.x + dx, 4), round(p.y + dy, 4), p.rot)]
+        return [(q, round(q.x + dx, 4), round(q.y + dy, 4), q.rot) for q in [p, *self.block_of.get(p.ref, ())]]
+
+    def relay(self, q, temp=0.0, last=False) -> bool | None:
+        """Lay chip q's block out again for where the chip and its neighbours stand now; kept as any other move is."""
+        caps, rects = self.block_of[q.ref], self.pl.placed_rects
+        was = [(c, rects.pop(c.ref)) for c in caps]
+        for c in caps:
+            c.placed = False
+        got = self.pl.blocks.solve(q, 2 if last else 1)
+        for c, r in was:
+            c.placed, rects[c.ref] = True, r
+        if not got:
+            return None
+        return self.attempt([t[:5] for t in got], temp, {t[0].ref: t[5] for t in got})
+
+    def _serve(self, serve):
+        return {r: self.pl.serve(self.by[r], pad) for r, pad in serve.items()}
 
     def _state(self):
-        return {p.ref: (p.x, p.y, p.rot, p.side, self.edge[p.ref], p.overhang) for p in self.mov}
+        return {p.ref: (p.x, p.y, p.rot, p.side, self.edge[p.ref], p.overhang, p.anchor) for p in self.mov}
 
     def _restore(self, st):
         for p in self.mov:
-            x, y, rot, side, self.edge[p.ref], p.overhang = st[p.ref]
+            x, y, rot, side, self.edge[p.ref], p.overhang, anchor = st[p.ref]
             self._set(p, x, y, rot, side)
+            if anchor is not p.anchor and anchor and p.ref in self.pl.blocks.refs:
+                self.pl.serve(p, anchor[1])
         self._measure_nets()
         self.pen = self.penalty()
+        self.tight, self.crowd = self.pl.room.around(self.pl.parts)
+        if self.even:
+            self.even.measure(self.pl.parts)
 
     def polish(self, passes=4):
         g = self.g
@@ -717,9 +864,49 @@ class Annealer:
             if not improved:
                 break
 
+    def missed(self) -> float:
+        """mm of the limits missed, all together; a supply pin without its capacitor as so many too."""
+        return self._excess(self.limits) + self.tight + (D.SHARED / self.rules["limit_weight"] * self.pl.blocks.unserved() if self.pl.blocks else 0.0)
+
+    def rank(self) -> tuple[float, float]:
+        """What the better of two layouts has less of: limits missed, then cost."""
+        return round(self.missed(), 2), self.cost()
+
+    def _find_limits(self, iters: int):
+        """From a start that misses limits, one that misses fewer: moves may break one on the way (at limit_weight_loose), and
+        half of them are of the parts that miss one. Takes over the best it saw only if that is better than the start."""
+        start = best = self._state()
+        least = was = self.missed(), self.cost()
+        self.strict, self.lw = False, self.rules["limit_weight_loose"]
+        self._restore(start)
+        t0, whole = self.rules["loose_mm"] * self.lw, self.single
+        for i in range(iters):
+            frac = i / iters
+            if i % 200 == 0:
+                off = {r for lim in self.limits if self._excess([lim]) > 1e-6 for r in L.limit_refs(lim)} | self.pl.room.misses(self.pl.parts)
+                torn = [p for p in whole if p.ref in off]
+            self.single = torn if torn and self.rng.random() < 0.5 else whole
+            if self.attempt(self.propose(frac), t0 * 0.01 ** frac):
+                got = self.missed(), self.cost()
+                if got < least:
+                    least, best = got, self._state()
+                    if least[0] < 1e-6 and frac > 0.5:
+                        break
+        self.single, self.strict, self.lw = whole, True, self.rules["limit_weight"]
+        self._restore(best if least[0] < was[0] - 1e-6 else start)
+
+    def _draw_in(self, passes=8):
+        """Small steps, finer than the grid, for the parts that miss a limit to another: the grid may keep them off it."""
+        for _ in range(passes):
+            near = [p for p in self.mov if not self.edge[p.ref] and any(lim[5] != "gap" and self._excess([lim]) > 1e-6 for lim in self.limits_of.get(p.ref, ()))]
+            moved = [self.attempt([(p, round(p.x + a * d, 4), round(p.y + b * d, 4), p.rot)], 0)
+                     for p in near for d in (0.2, 0.1) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))]
+            if not any(moved):
+                break
+
     def _chain(self, iters: int) -> dict:
         """One annealing run from the current state; ends in its best state (polished), returned."""
-        start = self._state()
+        start, R = self._state(), self.rules
         # start temperature: half the mean uphill step of a few probes (each probe undone)
         ups = []
         for _ in range(40):
@@ -728,17 +915,39 @@ class Annealer:
                 if self.cost() > before:
                     ups.append(self.cost() - before)
                 self._restore(start)
-        t0 = self.rules["temp_start_ratio"] * (sum(ups) / len(ups)) if ups else 1.0
-        t_end = t0 * self.rules["temp_end_ratio"]
+        t0 = R["temp_start_ratio"] * (sum(ups) / len(ups)) if ups else 1.0
+        if self.warm:
+            t0 *= R["reheat_ratio"]
+        t_end = t0 * R["temp_end_ratio"]
         best, best_cost = start, self.cost()
+        torn = []
+        every = max(1, iters // (R["block_turns"] * len(self.capped))) if self.capped else iters + 1
         for i in range(iters):
             frac = i / iters
+            if i % 1000 == 999:
+                self._measure_tiles()
+                torn = [q for q, caps in self.capped if self.pl.blocks.missed(caps)]
+            if torn and i % 100 == 99:      # a block that misses a limit gets its turn sooner: what stood in its way may have moved
+                self.relay(torn.pop(), t0 * (t_end / t0) ** frac)
+            if i % every == every - 1:
+                self.relay(self.capped[i // every % len(self.capped)][0], t0 * (t_end / t0) ** frac)
             if self.step(frac, t0 * (t_end / t0) ** frac):
                 c = self.cost()
                 if c < best_cost - 1e-9:
                     best, best_cost = self._state(), c
         self._restore(best)
         self.polish()
+        off = [self.missed()]
+        for k in range(1 if self.trial else R["limits_rounds"]):
+            if off[-1] < 1e-6 or k > 1 and off[-1] > 0.8 * off[-3]:        # all kept, or two rounds that gained little
+                break
+            self._find_limits(int(min(iters * R["limits_share"], R["limits_tries"])))
+            off.append(self.missed())
+        if self.capped:
+            done = [(q.ref, self.relay(q, last=True), self.pl.blocks.exact) for q, _ in self.capped]
+            self.blocks = {ref: exact for ref, _, exact in done}
+        self.polish()
+        self._draw_in()
         return self._state()
 
     def metrics(self):
@@ -840,36 +1049,57 @@ def report(parts, cons, keepouts, polys, rects=None) -> dict:
             "hot_spacing_mm": cons["hot_spacing"] if hot else None}
 
 
-def principles_report(snapshot, moves, rules, two: bool = False) -> dict:
+def principles_report(snapshot, moves, rules, two: bool = False, hot=(), keepouts=(), unplaced=()) -> dict:
     """The layout principles measured on the final placement (fresh parts, moves applied): per
     power stage its hot-loop perimeter and switch-node length (MST over the SW-net pads), the
     crystal's worst pad-to-oscillator-pin distance, the worst decap pad-to-pin distance, the
-    smallest inductor/diode-to-crystal courtyard gap, and the rules in force."""
+    smallest inductor/diode-to-crystal courtyard gap, the gaps between parts (room), and the rules in force."""
     parts = [P.Part(d) for d in snapshot["footprints"]]
     mv = {m["ref"]: m for m in moves}
     for p in parts:
         if p.ref in mv:
             p.x, p.y, p.rot, p.side = (mv[p.ref][k] for k in ("x", "y", "rot", "side"))
+        p.placed = True
     stages = []
     mcu = P.classify(parts, stages, rules)
+    if rules["decap_blocks"] == "on":
+        D.pair_up(parts, rules)
 
     def pos(q, pd):
         return q.pad_pos(pd)
 
     out = {"rules": dict(rules), "power_stages": [], "crystal_mm": None, "decap_worst_mm": None, "noise_min_mm": None}
     by = {p.ref: p for p in parts}
-    lims = P.hard_limits(parts, stages, rules)
+    tech, facts, bounds = snapshot.get("tech"), snapshot.get("facts"), []
+    lims = L.hard_limits(parts, stages, rules, tech, facts, bounds)
     broken = []
     for lim in lims:
         through = rules["side_change_mm"] if two and lim[5] == "max" and by[lim[1]].side != by[lim[3]].side else 0.0
-        ex = P.limit_excess(lim, lambda r, i: by[r].pad_pos(by[r].pads[i]), lambda r: by[r].rect(), through)
+        ex = L.limit_excess(lim, lambda r, i: by[r].pad_pos(by[r].pads[i]), lambda r: by[r].rect(), through)
         if ex > 0.01:
             name, a, _, b, _, kind, v = lim
-            broken.append({"rule": name, "parts": P.limit_refs(lim), "limit_mm": v,
+            broken.append({"rule": name, "parts": L.limit_refs(lim), "limit_mm": v,
                            "kind": "at least" if kind == "gap" else "at most",
                            "off_by_mm": round(ex, 2)})
+    out["bounds"] = bounds
+    area = SP.free_area(snapshot["outline"], keepouts, two)
+    room = SP.Room(parts, stages, rules, area, hot, tech, facts, snapshot["outline"])
+    out["room"] = room.report()
+    if (facts or {}).get("not_known"):
+        out["room"]["not_known"] = facts["not_known"]
+    nets: dict = {}
+    for p in parts:
+        for pd in p.pads:
+            n = pd.get("net")
+            if n and not n.startswith("unconnected-") and not P.is_ground(n):
+                nets.setdefault(n, []).append(p.pad_pos(pd))
+    out["track_room"] = TR.Tiles(snapshot["outline"], tech or B.TECH, rules).measure(parts, [e for at in nets.values() for e in _mst_edges(at)[1]]).report(parts)
     out["limits_checked"] = len(lims)
     out["limits_broken"] = broken
+    named = {(b["part"], b.get("what", "")): b for b in bounds}
+    out["limits_missed"] = G.missed([{**b, "bound": next((named[k] for k in ((r, b["rule"]) for r in b["parts"]) if k in named), None)} for b in broken],
+                                room, rules, tech or B.TECH, facts or {})
+    out["would_help"] = G.would_help(room, sorted(unplaced), snapshot["outline"], area, two, rules["fill_max_ratio"]) if unplaced or out["limits_missed"] else None
     for st in sorted(stages, key=lambda s_: s_["regulator"].ref):
         loops = []      # through each input cap: the current takes the tightest
         for c in st["cin"]:
@@ -915,6 +1145,21 @@ def principles_report(snapshot, moves, rules, two: bool = False) -> dict:
 
 
 # ----------------------------------------------------------------------------- entry point
+def grown(start, two: bool):
+    """The parts set down one by one, chips first, each round what it belongs to; again with what came out torn first."""
+    pl, head = start(()), []
+    rank = lambda q: (len(q.unplaced_refs), q.missed()[0])  # noqa: E731
+    while two and len(head) < TURNS:    # what goes down first takes the good place: a power stage torn apart goes before it next time
+        torn = [r for r, off in sorted(pl.missed()[1].items(), key=lambda x: -x[1]) if off > P.SPREAD_MM and r not in head]
+        if not torn:
+            break
+        head.insert(0, torn[0])
+        pl = min(pl, start(head), key=rank)
+    if pl.unplaced_refs and not two:        # no room for one: once more with the biggest first
+        pl = min(pl, start((), True), key=rank)
+    return pl
+
+
 def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5, grid=0.5, constraints=None,
           optimize="anneal", seed=0, effort=1.0, rules=None, sides="top") -> dict:
     """Validate constraints, place (greedy start, then annealing unless optimize="greedy"), check.
@@ -950,7 +1195,8 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
             raise ValueError(f"keep-out {b} covers the whole board: nothing can be placed")
     hard = bool(keepouts or polys or cons["regions"])
     if optimize == "greedy" and not hard and not two:
-        res = P.auto_place(snapshot, refs=refs, keep=keep, spacing=spacing, edge_clearance=edge_clearance, grid=grid,
+        # one part after another by the set figures, as it always was: nothing to anneal a miss of the formulas away
+        res = P.auto_place({**snapshot, "tech": None, "facts": None}, refs=refs, keep=keep, spacing=spacing, edge_clearance=edge_clearance, grid=grid,
                            rules=rules)
         parts = _parts(snapshot, refs, keep, [])
         mv = {m["ref"]: m for m in res["moves"]}
@@ -959,7 +1205,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
                 p.x, p.y, p.rot, p.side = mv[p.ref]["x"], mv[p.ref]["y"], mv[p.ref]["rot"], "top"
         res["constraints_report"] = report(parts, cons, [], [])
         res["anneal"] = None
-        res["principles_report"] = principles_report(snapshot, res["moves"], rules)
+        res["principles_report"] = principles_report(snapshot, res["moves"], rules, hot=cons["hot"], unplaced=res["unplaced"])
         return res
 
     parts = _parts(snapshot, refs, keep, keepouts, two)
@@ -981,7 +1227,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
                              "board clear of the keep-outs in any rotation")
     before = P.ratsnest(parts)
 
-    def start(head):
+    def start(head, big_first=False, goals=None):
         ps = _parts(snapshot, refs, keep, keepouts, two)
         of = {p.ref: p for p in ps}
         for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
@@ -989,25 +1235,54 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
             of[y].avoid.add(x)
         got = ConstrainedPlacer(ps, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
                                 grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
-                                two_sided=two, want=cons["side"], together=cons["together"], apart=cons["apart"])
+                                two_sided=two, want=cons["side"], hot=cons["hot"], keepouts=keepouts, tech=snapshot.get("tech"), facts=snapshot.get("facts"), together=cons["together"], apart=cons["apart"])
+        if head is None:        # nothing set down yet
+            return got
+        got.goals = goals or {}
+        got.big_first = big_first
         got.run(head)
+        got.goals = {}
         return got
-    pl, head = start(()), []
-    while two and len(head) < TURNS:    # what goes down first takes the good place: a power stage torn apart goes before it next time
-        torn = [r for r, off in sorted(pl.missed()[1].items(), key=lambda x: -x[1]) if off > P.SPREAD_MM and r not in head]
-        if not torn:
-            break
-        head.insert(0, torn[0])
-        other = start(head)
-        rank = lambda q: (len(q.unplaced_refs), q.missed()[0])  # noqa: E731
-        pl = min(pl, other, key=rank)
+    starts = []
+    if rules["start"] != "settled":
+        starts.append(("grown", grown(start, two)))
+    if rules["start"] != "grown":
+        for rest in S.settle(start(None), cons, seed)[:rules["settled_starts"]]:
+            q = start((), goals=rest["at"])
+            starts.append(("settled", min(q, start((), True, rest["at"]), key=lambda q: len(q.unplaced_refs)) if q.unplaced_refs else q))
+    if rules["start"] == "settled" and all(q.unplaced_refs for _, q in starts):
+        starts.append(("grown", grown(start, two)))
+    fewest = min(len(q.unplaced_refs) for _, q in starts)
+    starts = [(how, q) for how, q in starts if len(q.unplaced_refs) == fewest]
+    if optimize != "anneal":
+        starts = [min(starts, key=lambda t: Annealer(t[1], cons, random.Random(seed)).rank())]
+    tried = []
+    for how, q in starts:
+        an = Annealer(q, cons, random.Random(seed))
+        greedy = {"start": how, "greedy_ratsnest_mm": P.ratsnest(q.parts)}
+        an.trial = len(starts) > 1
+        share = rules["trial_share"] if an.trial else 1.0
+        tried.append((an, greedy, an.run(effort * share) if optimize == "anneal" else None))
+    # the start with the least cost gets the long run, for a longer one mends what limits it still misses; when that fails, so does a
+    # start that had missed less
+    tried.sort(key=lambda t: t[0].cost() + (rules["limit_weight_loose"] - rules["limit_weight"]) * t[0].missed())
+    an, greedy, info = tried[0]
+    if info:
+        runs = [{"start": g["start"], "missed_mm": round(a.rank()[0], 2), "cost": round(a.rank()[1], 1)} for a, g, _ in tried]
+        tries = sum(t["iterations"] for *_, t in tried)
+        done = []
+        for a, g, _ in tried if an.trial else ():
+            if done and a.missed() > min(d[0].missed() for d in done) - 0.05:
+                continue
+            a.trial, a.warm = False, True
+            done.append((a, g, a.run(effort)))
+            tries += done[-1][2]["iterations"]
+        if done:
+            an, greedy, info = min(done, key=lambda t: t[0].rank())
+        info = {**info, **greedy, "starts": runs, "iterations": tries, "capacitors_proven_best": an.blocks}
+    pl = an.pl
     parts = pl.parts
     unplaced = sorted(set(pl.unplaced_refs))
-    info = None
-    if optimize == "anneal":
-        greedy_rats = P.ratsnest(parts)
-        info = Annealer(pl, cons, random.Random(seed)).run(effort)
-        info["greedy_ratsnest_mm"] = greedy_rats
     rep = report(parts, cons, keepouts, polys, pl.placed_rects)
     if not rep["hard_ok"]:
         raise ValueError("hard constraints cannot be met (nothing was changed): "
@@ -1022,7 +1297,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         roles.setdefault(p.role, []).append(p.ref + (f"→{p.anchor[0].ref}.{p.anchor[1]['num']}" if p.anchor else ""))
     return {"moves": moves, "score_before": before, "score_after": P.ratsnest(parts), "unplaced": unplaced,
             "spacing": pl.spacing, "fill_ratio": round(pl.fill, 3), "roles": roles, "constraints_report": rep,
-            "anneal": info, "principles_report": principles_report(snapshot, moves, rules, two)}
+            "anneal": info, "principles_report": principles_report(snapshot, moves, rules, two, cons["hot"], keepouts, unplaced)}
 
 
 TURNS = 3       # how often a power stage that came out torn is put first and the board placed again

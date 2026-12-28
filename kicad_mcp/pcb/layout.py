@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pcbnew
 
+from . import bounds
 from . import placer as P
 from ..app import iu, flip, load, mcp, mm, save
+from ..calc.calculators import board_stackup, layer_geometry
 from .courtyard import courtyard_bbox_mm as _courtyard, courtyard_rects_mm
 from .edge_check import _mouth, is_edge_connector
 
@@ -46,6 +48,12 @@ def _local_geom(fp) -> dict:
             d["far"] = True     # copper of its own on the other side, as under a chip with a thermal pad
         pads.append(d)
     out = {"lbbox": bbox, "courtyard": has_cy, "pad_list": pads}
+    fab = [_bbox_mm(g.GetBoundingBox()) for g in c.GraphicalItems() if g.GetLayer() == pcbnew.F_Fab and g.GetClass() == "PCB_SHAPE"]
+    solids = [_bbox_mm(p.GetBoundingBox()) for p in c.Pads()]
+    if fab:
+        solids.append([f(b[i] for b in fab) for i, f in enumerate((min, min, max, max))])
+    if solids:
+        out["lsolids"] = solids     # each pad, and the body: what the gap to the next part is taken from
     cut = courtyard_rects_mm(c) if has_cy else []
     if cut:
         out["lrects"] = cut
@@ -156,6 +164,17 @@ def snapshot(b, board_path: str | None = None) -> dict:
     fps.sort(key=lambda d: (_natural(d["ref"]), d["footprint"], d["x"], d["y"]))
     keep = sorted(_footprint_keepouts(b), key=lambda d: (d["name"], d["bbox"]))
     return {"footprints": fps, "outline": _outline(b), "keepouts": keep}
+
+
+def _tech(b, board_path: str) -> dict:
+    """What bounds.py needs of the board: its default net class, how far under the parts the next copper is, how much copper."""
+    nc = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
+    line, stack = layer_geometry(board_path, "F.Cu"), board_stackup(board_path)
+    return {"track": mm(nc.GetTrackWidth()), "clearance": mm(nc.GetClearance()), "via": mm(nc.GetViaDiameter()),
+            "height": line["height_mm"], "er": line["er"], "foil": line["thickness_mm"],
+            "copper_mm": sum(s["thickness_mm"] for s in stack if s["type"] == "copper"),
+            "layers": max(1, b.GetCopperLayerCount() - len({z.GetFirstLayer() for z in b.Zones() if not z.GetIsRuleArea() and z.GetFirstLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu)})),
+            "thick": sum(s["thickness_mm"] for s in stack), "assumed": line.get("assumed", [])}
 
 
 def _natural(ref: str) -> list:
@@ -271,9 +290,11 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     connector below first (set_footprint_side or constraints.side). A power stage, a crystal with its capacitors and an
     ESD array with its connector share a side. Parts are then packed by their courtyards' own shapes, so a small one may
     stand in the corner cut out of a connector's or a chip's. A change of side counts as rules.side_change_mm (1.6) of wiring.
-    optimize="anneal" (default): the greedy placement above, then simulated annealing (moves, swaps,
-    rotations) for shorter wiring; never worse than greedy; deterministic for a given seed; effort
-    scales the run time (0.5 quick, 1 default, 3 thorough). optimize="greedy": greedy only.
+    optimize="anneal" (default): all parts are pushed apart and pulled by their nets at once until they come to rest, from many
+    random starts; the best few are laid out and annealed (moves, swaps, turns, whole groups), and the best of those is annealed on.
+    A chip's decoupling capacitors are one block to that search, laid out exactly inside it: which serves which pin, and where.
+    Deterministic for a given seed; effort scales the run time (0.5 quick, 1 default, 3 thorough). optimize="greedy": one part
+    after another, chips first, by the set figures.
     constraints (all optional; mm, board coordinates):
       keepouts [[x0,y0,x1,y1],...]  no courtyard inside (hard). Footprint rule areas on the board
                                     (add_keepout no_footprints=True) always count as keep-outs.
@@ -294,11 +315,18 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
       sw_ratio (1.0: switch-node wiring within this x the inductor's larger courtyard side),
       stage_ratio (1.0: a power-stage part's pad within this x its larger courtyard side of its
       regulator pin), fill_max_ratio (0.85, for fit), loop_weight (3, 0 = off), sw_weight (5).
-    The mm and ratio limits are hard: greedy only takes a spot that breaks one when no legal spot
-    meets it, and annealing never makes any limit worse. principles_report.limits_broken lists any
-    that could not be met.
-    principles_report gives per power stage loop_mm / sw_mm, crystal_mm, decap_worst_mm,
-    noise_min_mm and the rules used.
+    How near parts must and how far apart they may stand are limits worked out by formula from the board (stackup, net class),
+    its parts and its intent (volts, currents, watts, a crystal's load): the assembler's least gaps (part_gaps "jlcpcb" |
+    "nextpcb" | "none", min_gap_mm), room for a track or a via, volts, bending at edges and screws, heat, coils, loop
+    inductance, a crystal's stray load, voltage drop, sensitive pins, what belongs to a pin. rules.without [names] leaves some
+    out, bounds "fixed" all of them; layout_rules lists every rule. Room the board has to spare goes between the groups of related
+    parts first, then into them (spread "groups" | "even", room_weight).
+    ok is true only when every part is placed and every limit is kept. principles_report.limits_missed names each that is not: its
+    parts, the mm wanted and reached and what that means; would_help says what would make room (a board size, both sides, ...). The
+    layout is then the closest found, and it is still written.
+    principles_report.bounds gives each distance with its formula's figure, the makers' or our default, its inputs and which of
+    them were assumed; room the gaps, what is warm and by how much; track_room the tiles that tracks will fill most.
+    Also per power stage loop_mm / sw_mm, crystal_mm, decap_worst_mm, noise_min_mm and the rules used.
     fit {"width": w, "height": h} (mm): first redraw the rectangular outline at that size from the
     same top-left corner (corner radius kept), moving locked parts near a corner (mounting holes)
     so they keep their offset from that corner; refused if the board has tracks, the outline is
@@ -321,6 +349,7 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     snap = snapshot(b, board_path)
     if not snap["outline"]:
         raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
+    snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path) if rules_in["bounds"] == "formula" else {}
     resize = _plan_fit(b, snap, fit, rules_in, sides) if fit is not None else None
     res = PA.place(snap, refs=refs, keep=keep, spacing=spacing_mm, edge_clearance=edge_clearance_mm,
                    grid=grid_mm, constraints=constraints, optimize=optimize, seed=seed, effort=effort, rules=rules,
@@ -351,7 +380,7 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
             fp.SetOrientationDegrees(m["rot"])
         save(b, board_path)
     after = snapshot(b, board_path) if apply else None
-    return {"applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
+    return {"ok": not res["unplaced"] and not res["principles_report"]["limits_missed"], "applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
             "ratsnest_after_mm": res["score_after"], "unplaced": res["unplaced"], "skipped": skipped,
             **({"sides": {s: sum(d.get("side", "top") == s for d in (after or snap)["footprints"]) for s in ("top", "bottom")}}
                if sides == "both" and after else {}),
@@ -463,7 +492,7 @@ def layout_rules(board_path: str, rules: dict | None = None, save: bool = False,
         f = Path(board_path).parent / RULES_FILE
         f.write_text(json.dumps({"rules": {k: used[k] for k in new}}, indent=2), encoding="utf-8")
     return {"file": str(Path(board_path).parent / RULES_FILE), "saved": bool(save or reset),
-            "rules": {k: {"value": used[k], "default": d, "kind": kind, "range": [lo, hi], "meaning": doc,
+            "rules": {k: {"value": used[k], "default": d, "kind": kind, "range": lo if kind == "choice" else [lo, hi], "meaning": doc,
                           "overridden": k in new}
                       for k, (d, kind, lo, hi, doc) in P.RULES.items()}}
 

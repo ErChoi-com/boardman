@@ -1,0 +1,79 @@
+# How auto_place lays out a board
+
+**The idea in one line: spread the parts out, keep the wires short, and never break a limit.**
+
+Each part has a least distance to its neighbours and a farthest distance to what it serves. Both are limits. Between them the
+placer looks for the layout with the shortest wires, the fewest crossings and the most even room. A layout that misses a limit
+is never called done: `ok` is false, and the answer names the limit, the parts, the mm, what that means and what would help.
+
+## The steps
+
+1. **Limits, worked out once.** Every pair of parts gets a least gap; every part that serves a pin gets a farthest distance. From
+   the board's stackup and net class, the parts' sizes, and the volts, amps and watts in the intent (`bounds.py`, `place_limits.py`).
+2. **Let everything settle.** All parts move at once from 12 random starts: parts push each other apart by their size, nets
+   pull their pins together, what is locked stays (`settle.py`). The three that come to rest best are set down on the grid, each
+   part on the free place nearest where it came to rest, a power stage whole, and a part with a limit at its pin. A fourth start
+   is the older way, one part after another round the main chip.
+3. **Shuffle.** Each start gets a short run of simulated annealing and the best one a long run (`place_anneal.py`): move, turn, swap,
+   shift a whole group. A move that makes the layout better is kept. One that makes it worse is kept with chance
+   `e^(-worse / T)`, and T falls. A move that makes a limit worse is not made at all.
+4. **Decoupling capacitors as one block.** A chip takes its capacitors along. Which of them serves which pin, and where, is solved
+   as a small puzzle of its own each time (`decaps.py`). All other resistors and capacitors stay free.
+5. **Check.** Every limit is measured again on the finished layout (`kept.py`).
+
+## What the shuffle adds up
+
+All in mm of wire, so the weights say what a thing is worth in wire.
+
+| What | Formula | Weight |
+| --- | --- | --- |
+| wire | shortest tree of each net; ground is poured and doesn't count | 1, a switch node 5 |
+| crossings | each pair of nets that cross | 2 |
+| capacitor to its pin | w d, w = sqrt(least farads on the rail / its farads) | 4 |
+| hot loop | its length | 3 |
+| room missed beside a neighbour | (g - gap)^2 / g for a gap under g | 3 |
+| no room for a via between two parts | the same, g = via + 2 clearances | 20 |
+| crowding | tile side x (share covered - the board's share)^2, the board in 3 tiles along its longer side | 20 |
+| tracks that find no room | mm asked for over 30% of what a tile has copper room for | 3 |
+| other wires across a crystal | mm inside the box round it and its capacitors | 5 |
+| a limit missed | mm; only a start may miss one, and it is mended first | 1000 |
+
+**Room.** Spare room goes between the groups first (a chip or plug and what belongs to it), then inside them. The gap g between groups
+is where `sum of (sqrt(group's area) + g)^2 = 0.8 x free area`.
+
+**Tracks.** The board in tiles. Each net is drawn along both its L-shaped ways, half on each. Room = layers x area / (track + clearance),
+less the pads. It is an estimate, so it is a cost and not a limit.
+
+## The limits
+
+L' = nH and C' = pF per mm of track over its plane, from the microstrip formula (0.44 nH and 0.075 pF for a 0.25 mm track on
+a 1.6 mm two-layer board).
+
+**At least** (the most of these holds):
+
+| Limit | Formula | Where it comes from |
+| --- | --- | --- |
+| factory | a table by kind of part | JLCPCB's or NextPCB's published table (`data/part_gaps.json`) |
+| copper | track + 2 clearances; via + 2 clearances beside a chip the part doesn't belong to | the board's net class |
+| volts | IPC-2221 spacing, uncoated outer layer | IPC-2221; the volts from the intent |
+| heat | where T(r) = P K0(r / l) / (2 pi G) has fallen to 10 C (wet capacitors) or 5 C (crystal, thermistor); l = sqrt(G / 2h), G = sum of k t | a thin sheet that loses heat to air: general knowledge, checked here against a finite-difference sheet; watts from the intent |
+| coils | (V / (4 pi k))^(1/3) between middles, k = 1% | two dipoles: general knowledge |
+| bending | T ln(edge strain / (6 T 1 mm / (90 mm)^2)) from edges and screws, for ceramic capacitors | the bend test in Vishay 49088 (JIS C 5101-1 / IEC 60384-1); the fall-off along the board is our assumption |
+
+**At most** (the tighter of formula and makers' figure holds):
+
+| Limit | Formula | Makers' figure |
+| --- | --- | --- |
+| supply capacitor to pin | ripple V t / (I L') - its own length | 3 mm; "as close as possible" in most datasheets |
+| ... with more capacitors than pins | the biggest stand in a second row: one capacitor and its gap farther | |
+| reservoir | the same with t = C_small ripple V / I | 15 mm |
+| crystal, load capacitors | 2 dC / C' ; dC from the load and the gain margin | 5 mm, 3 mm |
+| hot loop | ring Vin t / (I L') | 2 x its parts' sizes |
+| regulator to chip | drop V w t / (rho I) | |
+| feedback and filtered inputs | v t / (Z Cc U) or v C / (Cc U) | 10 mm, our default |
+| what belongs to a pin | t / (10 sqrt(L' C')) | 10 mm, our default |
+| a plug's protection | V / (L' x 30 A / 0.8 ns) | "near the connector" (TI SLVA680), 10 mm our default |
+
+No limit is less than the two pads can stand from each other. Every number that no file holds (the current step of 50 mA in
+1 ns, 5% ripple, ...) is a rule with a default, and the answer lists it under `assumed` until you set it.
+

@@ -47,8 +47,10 @@ https://github.com/claynicholson/copper-kicad-mcp
 
 Used in `kicad_mcp/design/batch.py` (the `sch_apply` batch-of-ops design with a check after each op
 and example-shaped error hints).
-`kicad_mcp/pcb/placer.py` is copper's `pcb/place.py` (automatic placement) with only its imports changed,
-and `kicad_mcp/pcb/layout.py` builds the snapshot it reads in the same shape as copper's board worker.
+`kicad_mcp/pcb/placer.py` and `kicad_mcp/pcb/part.py` come from copper's `pcb/place.py` (automatic placement: roles, power stages,
+the greedy placer) and have been changed and added to since; the files beside them that the placer uses (`place_anneal.py`,
+`settle.py`, `decaps.py`, `bounds.py`, `spacing.py` and the like) are boardman's own.
+`kicad_mcp/pcb/layout.py` builds the snapshot it reads in the same shape as copper's board worker.
 `kicad_mcp/_copper/pcb/guided`, `_copper/pcb/v2` and `_copper/pcb/workers/{guided_board,_kiguard}.py` are
 copper's built-in autorouter, copied unchanged; the other files in `kicad_mcp/_copper` are shims written
 for this project. The antenna-region and "PCB Edge" detection in `layout.py` follow copper's

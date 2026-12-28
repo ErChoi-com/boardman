@@ -87,9 +87,20 @@ kicad_mcp/
                          board edge (the footprint's "PCB Edge" marker, else the body side away from its pads)
     layout.py            auto_place, place_near, fit_board_outline, tidy_silkscreen, layout_report
     placer.py            connectivity-driven placement engine (from copper-kicad-mcp)
-    place_anneal.py      auto_place's optimiser: greedy start, then seeded simulated annealing (moves, swaps,
+    place_anneal.py      auto_place's optimiser: settled starts, then seeded simulated annealing (moves, swaps,
                          rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                          the board's footprint rule areas) and per-part regions are never violated
+    part.py              a footprint as the placer sees it, and what is read off names and values (ground, farads)
+    part_gaps.py         how far apart two parts stand, and an assembler's table of least gaps (data/part_gaps.json)
+    place_rules.py       every number auto_place goes by, as data: default, range, meaning
+    bounds.py            the formulas its distances come from: copper, volts, bending, heat, coils, loop inductance, a crystal's
+                         load, voltage drop, sensitive pins, protection
+    place_limits.py      its limits, one small unit each: what stays together (upper) and what stays apart (lower)
+    spacing.py           the room between parts: each pair's least gap, and how spare room is shared out, between groups first
+    settle.py            its start: all parts at once, pushed apart and pulled by their nets until they come to rest
+    decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where
+    track_room.py        whether the tracks a placement asks for find room, tile by tile, before any is drawn
+    kept.py              which limits a layout misses, what that means, and what would help
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
@@ -113,6 +124,7 @@ kicad_mcp/
     custom_parts.py      create_symbol (box symbol from a pin list), create_footprint (pads, or row / dual / quad
                          patterns with optional thermal pad); written to project libraries and registered
   checks/              is the design right: ERC / DRC, voltages, stress, signals, copper
+    part_facts.py        amps, volts and watts of a board's parts, from its schematic and intent, for bounds.py
     dc_currents.py       each part's DC current from a solved ngspice operating point, and whether that point holds
     simulate.py          simulate: SPICE netlist from kicad-cli, run in KiCad's ngspice (op / tran / ac / dc / noise) in a child
                          process, optional PNG plot
@@ -303,6 +315,10 @@ tests/
   test_place_anneal.py annealed placement keeps every hard constraint (keep-outs, rule areas, regions, locked /
                        keep parts), never longer wiring than greedy, soft constraints pull their way, same seed
                        same board, routes DRC clean, hostile constraints refused, greedy mode unchanged
+  test_bounds.py       the distance formulas against sums by hand, the heat against a finite-difference sheet
+  test_place_stages.py  the capacitor block against every choice, settling, track room, each limit's unit on its own
+  test_part_spacing.py  least gaps kept on the saved board (one side, both, the caller's own), spare room shared out with the
+                       layout limits held, electrolytics off warm parts, a filter's capacitor not taken for a supply's
   test_pcb_vias_arcs.py  vias added iff legal, arcs survive reload, rounded corners stay connected, teardrops
   test_sch_units_buses.py  units of a part are one part (netlist, ERC), every unit pin reachable, buses connect
                        members across sheets, lint accepts bus labels, reused sheets keep units together
