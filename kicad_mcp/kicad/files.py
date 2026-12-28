@@ -80,12 +80,20 @@ def held_back():
             try:
                 path.unlink() if before is None else _swap(path, before)
             except OSError as again:
-                e.add_note(f"{path} was changed before this and could not be put back: {again}")
+                _add(e, f"{path} was changed before this and could not be put back: {again}")
         raise
 
 
 class HalfWritten(OSError):
-    """The file holds part of the new content; what was meant for it is kept beside it."""
+    """The file holds part of the new content, and what it held before could not be put back."""
+
+
+def _add(e: BaseException, what: str) -> None:
+    """Into the error's own text where it has one: a note is not in what a tool answers."""
+    if isinstance(e, OSError) and e.strerror:
+        e.strerror += "; " + what
+    else:
+        e.add_note(what)
 
 
 def _over(path: Path, data: bytes) -> None:
@@ -105,7 +113,7 @@ def _over(path: Path, data: bytes) -> None:
             try:
                 put(before)
             except OSError as again:
-                raise HalfWritten(errno.EIO, f"the file could be neither written ({e}) nor put back ({again})", str(path)) from e
+                raise HalfWritten(errno.EIO, f"the file could be neither written ({str(e) or type(e).__name__}) nor put back ({again})", str(path)) from e
             raise
 
 
@@ -156,7 +164,7 @@ def _swap(path: Path, data: bytes) -> None:
                                           str(path)) from e
                 time.sleep(_WAIT_S)
     except HalfWritten as e:
-        e.add_note(f"the whole new content is in {new}")
+        _add(e, f"the whole new content is in {new}")
         raise
     except BaseException:
         try:

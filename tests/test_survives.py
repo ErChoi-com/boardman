@@ -187,7 +187,7 @@ def test_a_place_that_refuses_the_swap_is_written_in_place(work, monkeypatch):
 @pytest.mark.parametrize("back", [True, False])
 def test_writing_in_place_that_is_stopped_loses_nothing(work, monkeypatch, back):
     """Catches: Ctrl-C between the write and the cut leaving the file half new; and, where putting back fails as well, the temporary file with the whole
-    new text deleted, so neither version is left."""
+    new text deleted, so neither version is left, or the answer not saying where it is."""
     import errno
     p, sync, calls = work / "t.kicad_sch", os.fsync, []
     p.write_bytes(b"old" * 900)
@@ -210,7 +210,7 @@ def test_writing_in_place_that_is_stopped_loses_nothing(work, monkeypatch, back)
     if back:
         assert p.read_bytes() == b"old" * 900 and not beside
     else:
-        assert [q.read_bytes() for q in beside] == [b"new"] and str(beside[0]) in "".join(e.value.__notes__)
+        assert [q.read_bytes() for q in beside] == [b"new"] and beside[0].name in str(e.value)
 
 
 def test_a_long_name_in_any_script_and_text_with_its_line_ends(work):
