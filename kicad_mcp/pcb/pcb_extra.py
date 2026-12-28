@@ -163,7 +163,8 @@ def add_stitching_vias(board_path: str, net: str = "GND", pitch_mm: float = 5.0,
             obst.append((pb.GetLeft(), pb.GetTop(), pb.GetRight(), pb.GetBottom(), -2))
     for t in b.GetTracks():
         tb = t.GetBoundingBox()
-        obst.append((tb.GetLeft(), tb.GetTop(), tb.GetRight(), tb.GetBottom(), t.GetNetCode()))
+        # a via of the same net is in the way too: a second call put another hole on each of the first's
+        obst.append((tb.GetLeft(), tb.GetTop(), tb.GetRight(), tb.GetBottom(), -3 if t.Type() == pcbnew.PCB_VIA_T else t.GetNetCode()))
     silk = {pcbnew.F_SilkS, pcbnew.B_SilkS}
     for fp in b.GetFootprints():
         for it in [fp.Reference(), fp.Value(), *fp.GraphicalItems()]:

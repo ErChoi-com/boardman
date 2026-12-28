@@ -149,3 +149,14 @@ def test_a_large_pad_keeps_as_many_vias_as_its_size_asks_for(board):
     pads, vias = _ground(board)
     near = {p.GetParentFootprint().GetReference(): sum(_gap(p, v) < NEAR for v in vias) for p in pads}
     assert near == {"TP1": 3, "R1": 1}
+
+
+def test_stitching_twice_puts_no_hole_on_a_hole(board):
+    from kicad_mcp.pcb import routing as R
+    from kicad_mcp.pcb.board import set_board_outline
+    from kicad_mcp.pcb.pcb_extra import add_stitching_vias
+    set_board_outline(board, 100, 100, 30, 20)
+    for layer in ("F.Cu", "B.Cu"):
+        R.add_zone(board, "GND", layer=layer)
+    assert add_stitching_vias(board, "GND", pitch_mm=4)["vias_added"] > 10
+    assert add_stitching_vias(board, "GND", pitch_mm=4)["vias_added"] == 0
