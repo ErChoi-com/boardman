@@ -81,7 +81,8 @@ def test_every_design_file_is_written_by_the_one_writer(work):
            ("output", "cost"): "the price record, swapped in under its own lock",
            ("output", "exports"): "outputs and backups", ("output", "fab"): "the order package",
            ("output", "part_ranking"): "a table for the ranking", ("pcb", "pcb_models_stackup"): "a new 3D model",
-           ("pcb", "pcb_more"): "KiCad's own save", ("pcb", "specctra"): "a router session"}
+           ("pcb", "pcb_more"): "KiCad's own save", ("pcb", "specctra"): "a router session",
+           ("sch", "nets_kept"): "a copy for KiCad to read"}
     writers = {"write_text", "write_bytes", "copyfile", "copy2", "SaveBoard", "FootprintSave"}
     pkg, seen = Path(files.__file__).parents[1], set()
     for folder in ("kicad", "sch", "pcb", "lib", "checks", "output", "design", "explore"):
