@@ -341,16 +341,33 @@ _ADDRESS_PIN = re.compile(r"A\d|AD\d?|AD(D|R|DR|DRESS)?_?(SEL)?\d?|ADDR\w*|SA\d|
 _WAKE_PIN = re.compile(r"X?SHUTD?N?|XSHUT|N?RE?SE?T|EN|ENABLE|CE|N?CS|CSB|SHDN|LDAC|POR|SDWN")
 
 
+def _held_by(b, ref: str, net: str):
+    """What sets a pin's level, so that two pins on nets of their own can be told alike or not: the rail it is on, else the two-pin parts there (a
+    resistor of this value to that net); the net itself when any other chip or connector is on it."""
+    if b.ground(net) or b.rail(net) is not None:
+        return net
+    far = []
+    for r, _ in b.nets.get(net, []):
+        ends = b.two_pin(r)
+        if r != ref and not (ends and re.match(r"(R|C|L|FB)\d", r)):
+            return net
+        if r != ref and ends[0] != ends[1]:
+            end = ends[ends[0] == net]
+            own = sorted(p for x, p in b.nets.get(end, []) if x == ref) if not (b.ground(end) or b.rail(end) is not None) else []
+            far.append((re.match(r"[A-Z]+", r)[0], str(b.parts[r].get("value", "")).strip().upper(), str(own) if own else end))      # own: a charge pump's capacitor
+    return tuple(sorted(far)) or net
+
+
 def i2c_addresses(b, findings, needs, corners, finding):
-    """Two parts of the same Value on the same two I2C lines with their address pins held alike answer to one address. Only what is
-    certain: not chips one can be kept asleep of (a pin like XSHUT or EN on a net of its own), nor two processors, nor parts of
-    different Values, whose addresses their datasheets say."""
+    """Two parts of the same Value on the same two I2C lines, held alike in every pin that could tell them apart, answer to one address. Only what is
+    certain fails: not chips one can be kept asleep of (a pin like XSHUT or EN on a net of its own), nor two processors, nor parts of different Values,
+    whose addresses their datasheets say. Where some other pin differs (ASEL, ADCIN, CONFIG: makers' names for address pins have no end) it is not checked."""
     at: dict = {}
     for r, info in sorted(b.parts.items()):
         lib = str(info.get("lib", ""))
         if not re.match(r"(U|IC)\d", r) or not _fitted(b, r) or re.match(r"(MCU|CPU|DSP|FPGA|RF_Module|Interface_Expansion:TCA9548|Isolator|Logic_)", lib):
             continue
-        line, held, wake, tied = {}, [], [], []
+        line, held, wake, rest = {}, [], [], {}
         for p, d in sorted(info.get("pins", {}).items()):
             name, net = str(d.get("name", "")).replace("~{", "").replace("}", ""), str(d.get("net", ""))
             role, sure = _i2c_role(name)
@@ -359,18 +376,28 @@ def i2c_addresses(b, findings, needs, corners, finding):
             if role and sure in ("pure", "serial", "spi") and not loose:
                 line.setdefault(role, set()).add(net)
             elif any(_ADDRESS_PIN.fullmatch(w) for w in words):
-                held.append((p, "open" if loose else net))
+                held.append((p, "open" if loose else _held_by(b, r, net.lstrip("/"))))
             elif any(_WAKE_PIN.fullmatch(w) for w in words):
                 wake.append((p, "open" if loose else net))
-            elif not loose and (b.ground(net) or b.rail(net) is not None):
-                tied.append((p, net))           # a strap by another name: held otherwise, it may be another address
+            elif d.get("type") not in ("output", "open_collector", "open_emitter", "power_out", "no_connect"):
+                rest[p] = "open" if loose else _held_by(b, r, net.lstrip("/"))
         if line.keys() == {"SCL", "SDA"} and all(len(v) == 1 for v in line.values()):
-            at.setdefault((lib, str(info.get("value", "")).upper(), line["SCL"].pop(), line["SDA"].pop(), tuple(held), tuple(wake), tuple(tied)), []).append(r)
-    for (_, value, _, sda, held, *_), refs in sorted(at.items()):
-        if len(refs) > 1:
-            pins = f"with pin{'s' if len(held) > 1 else ''} {', '.join(p for p, _ in held)} held alike" if held else "and this part has one address"
-            findings.append(finding("i2c_address", sda, refs, f"{' and '.join(refs)} ({value}) share the bus on {sda} {pins}: they answer to one address",
-                                    0, "", (0, 0), (1, 1)))
+            at.setdefault((lib, str(info.get("value", "")).upper(), line["SCL"].pop(), line["SDA"].pop(), str(held), str(wake)), []).append((r, held, rest))
+    for (_, value, _, sda, *_), chips in sorted(at.items()):
+        alike: dict = {}
+        for r, held, rest in chips:
+            alike.setdefault(str(rest), []).append(r)
+        for refs in alike.values():
+            if len(refs) > 1:
+                held = chips[0][1]
+                pins = f"with pin{'s' if len(held) > 1 else ''} {', '.join(p for p, _ in held)} held alike" if held else "and this part has one address"
+                findings.append(finding("i2c_address", sda, refs, f"{' and '.join(refs)} ({value}) share the bus on {sda} {pins}: they answer to one address",
+                                        0, "", (0, 0), (1, 1)))
+        if len(alike) > 1:
+            other = [f"{p} ({name})" if (name := b.parts[chips[0][0]]["pins"][p].get("name")) else p for p in chips[0][2] if len({str(c[2].get(p)) for c in chips}) > 1]
+            needs.append({"check": "i2c_address", "part": sda, "why": f"{' and '.join(refs[0] for refs in alike.values())} ({value}) share the bus on {sda}, and differ only "
+                          f"in how pin{'s' if len(other) > 1 else ''} {', '.join(other[:4])}{' ...' if len(other) > 4 else ''} {'are' if len(other) > 1 else 'is'} held: whether "
+                          "that sets the address is for the datasheet (not checked)"})
 
 
 def usb_side(name) -> str | None:

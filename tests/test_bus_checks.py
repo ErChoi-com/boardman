@@ -423,3 +423,69 @@ def test_i2c_lines_that_are_right_do_not_fail(work):
     pic = ("MCU_Microchip_PIC16:PIC16F1454-IML", "PIC16F1454")     # 9 SCK/SCL/RC0, 8 SDI/SDA/RC1: could be plain port pins here
     got, need = _order(work, {"U1": _EE, "U2": pic, **_PULL}, {**good, "I2C_SCL": ["R1.2", "U1.6", "U2.8"], "I2C_SDA": ["R2.2", "U1.5", "U2.9"]})
     assert all(got.values()) and set(need) == {"I2C_SCL", "I2C_SDA"}, (got, need)
+
+
+_STRAPS = ("GND", "+3V3", "open", "R 10k GND", "R 10k +3V3", "R 24k9 GND", "R 16k2 GND", "C 100n GND", "MCU")
+
+
+def _two_chips(c):
+    """Two like chips on one bus, each pin held as c says (nets of their own have a name of their own), as the check's own view of a netlist."""
+    from kicad_mcp.checks import design_check as D
+    parts, nets = {}, {"SCL": [("U1", "1"), ("U2", "1")], "SDA": [("U1", "2"), ("U2", "2")], "GND": [], "+3V3": []}
+
+    def add(ref, value, ends, lib="Device:X"):
+        parts[ref] = {"lib": lib, "value": value, "pins": {str(k): {"name": n, "net": net, "type": t} for k, (n, net, t) in enumerate(ends, 1)}}
+        for k, (_, net, _) in enumerate(ends, 1):
+            if not net.startswith("unconnected-") and (ref, str(k)) not in nets.setdefault(net, []):
+                nets[net].append((ref, str(k)))
+    small = 0
+    for u in (1, 2):
+        ends = [("SCL", "SCL", "input"), ("SDA", "SDA", "bidirectional")]
+        for i, (name, kind, straps) in enumerate(c["pins"]):
+            how = straps[u - 1]
+            net = f"unconnected-(U{u}-{name})" if how == "open" else how if how in ("GND", "+3V3") else f"U{u}_{i}"
+            ends.append((name, net, kind))
+            if " " in how:
+                letter, value, to = how.split()
+                small += 1
+                add(f"{letter}{small}", value, [("~", net, "passive"), ("~", to, "passive")])
+            elif how == "MCU":
+                nets.setdefault(net, []).append(("U9", f"{u}{i}"))
+        add(f"U{u}", "SENSOR", ends, "Sensor:SENSOR")
+    parts["U9"] = {"lib": "MCU_ST:X", "value": "X", "pins": {}}
+    b = object.__new__(D._Board)
+    b.parts, b.nets, b.it = parts, nets, {"rails": {}}
+    b.pins = {r: {} for r in parts}
+    for n, at in nets.items():
+        for r, p in at:
+            b.pins[r][p] = n
+    return b
+
+
+def test_two_like_chips_fail_only_when_every_pin_is_held_alike():
+    """Random pins under makers' names, each chip's held at random. Catches: two LTC3886 whose ASEL0 resistors differ (24k9, 16k2) failed as one address;
+    a difference that is dropped without a word; an address set by equal resistors not seen; a chip's INT output or its bypass capacitor taken for a strap."""
+    from kicad_mcp.checks import bus_checks as BC
+
+    def gen(rng):
+        pins = []
+        for name in rng.sample(["ASEL0", "ADCIN1", "GSA1", "CONFIG", "MODE", "A0", "ADDR", "INT", "VCAP", "XIN"], rng.randint(0, 4)):
+            one = rng.choice(_STRAPS)
+            pins.append((name, "open_collector" if name == "INT" else "input", (one, one if rng.random() < 0.7 else rng.choice(_STRAPS))))
+        return {"pins": pins}
+
+    def run(c):
+        findings, needs = [], []
+        BC.i2c_addresses(_two_chips(c), findings, needs, None, lambda *a: a)
+        return findings, needs
+
+    def holds(c, out):
+        findings, needs = out
+        differ = {n for n, kind, (a, b) in c["pins"] if kind == "input" and (a != b or a == "MCU")}     # a pin of the processor each: held as it likes
+        if differ & {"A0", "ADDR"}:
+            assert not findings and not needs, out
+        elif differ:
+            assert not findings and len(needs) == 1 and all(n in needs[0]["why"] for n in differ) and "not checked" in needs[0]["why"], (differ, out)
+        else:
+            assert len(findings) == 1 and findings[0][2] == ["U1", "U2"] and not needs, out
+    P.postcondition(run, gen, holds, seeds=range(300))
