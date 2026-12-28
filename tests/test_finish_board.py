@@ -352,13 +352,14 @@ def test_board_and_settings_are_written_together_or_not_at_all(work, monkeypatch
         (work / d).mkdir()
         for ext in (".kicad_pcb", ".kicad_pro"):
             (work / d / f"x{ext}").write_text(d + ext, encoding="utf-8")
-    move = Path.replace
+    from kicad_mcp.kicad import files
+    move = files.os.replace
 
-    def held(self, to):
+    def held(new, to):
         if str(to).endswith(".kicad_pro"):
             raise PermissionError("in use")
-        return move(self, to)
-    monkeypatch.setattr(Path, "replace", held)
+        return move(new, to)
+    monkeypatch.setattr(files.os, "replace", held)
     try:
         F._write(work / "a" / "x.kicad_pcb", work / "b" / "x.kicad_pcb")
     except PermissionError:
