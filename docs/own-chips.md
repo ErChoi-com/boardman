@@ -243,8 +243,8 @@ folder.
 - **It is a block, not a chip to order.** It has no pads, no protection against static, no seal ring and no package, and how evenly metal
   covers it (density) isn't checked. The next stage has those.
 - The proof finds each register of the Verilog among the gates by its name. If the tools renamed or moved one, the result is "not checked" with what is left open:
-  not proven isn't different. The same goes for a clock made by logic, for a register with a start value that the chip's own reset doesn't
-  bring, as a chip has no start values, and for an output that can let go of its wire (`1'bz`). Several clocks are fine. LibreLane itself doesn't compare the two.
+  not proven isn't different. The same goes for a clock made by logic, for a register with a start value and no reset of the chip's
+  own, as a chip has no start values, and for an output that can let go of its wire (`1'bz`). Several clocks are fine. LibreLane itself doesn't compare the two.
 - The tests on the gates have no delays in them. The timing checks cover those.
 
 ## The whole chip

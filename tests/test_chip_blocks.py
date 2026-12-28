@@ -387,12 +387,20 @@ def test_what_the_gates_leave_open_or_a_start_value_loses_is_not_called_equal(wo
         r = judged(begins + body, begins + body)
         assert r["passed"] is None and "start value" in r["why"], (body, r)
     brought = begins + "always @(posedge clk) if (!rst_n) f <= 1; else f <= f & d;"
-    assert judged(brought, brought)["passed"] is True
+    for body in (brought, "reg f = 0; assign y = f; always @(posedge clk) if (!rst_n) f <= 0; else f <= d;",
+                 "reg f = 0; assign y = f; always @(posedge clk) if (!rst_n | d) f <= 0; else if (en) f <= 1;",
+                 "reg [1:0] s; always @(posedge clk or negedge rst_n) if (!rst_n) s <= 0; else s <= {s[0], 1'b1};"          # the reset comes on in step
+                 " reg f = 1; assign y = f; always @(posedge clk or negedge s[1]) if (!s[1]) f <= 1; else f <= f & d;",
+                 "reg [3:0] f = 5; assign y = ^f; always @(posedge clk or negedge rst_n) if (!rst_n) f <= 4; else if (en) f <= {f[2:0], d};",
+                 "reg [4:1] f = 5; assign y = ^f; always @(posedge clk) if (!rst_n) f <= 6; else if (en) f <= {f[3:1], d};"):
+        assert judged(body, body)["passed"] is True, (body, judged(body, body))
     for pins in ({"reset": None}, {"reset": "resetn"}, {"clock": "ck"}):
         assert judged(brought, brought, **pins)["passed"] is None, pins
     for design, gates, why in (("assign y = 1'b0;", "", "nothing in the gates drives y"), ("assign y = d;", "wire open; assign y = en ? open : d;", "drives open"),
                                ("assign y = 1'b1;", "reg f; always @(posedge clk) f <= 1; assign y = f;", "no partner"),
-                               ("assign y = en ? d : 1'bz;", "assign y = d;", "lets go of its wire")):
+                               ("assign y = en ? d : 1'bz;", "assign y = d;", "lets go of its wire"),
+                               ("reg z; assign y = z; always @* case ({rst_n, en}) 2'd0: z = d; 2'd1: z = 1'b0; default: z = 1'bz; endcase", "assign y = d & ~en;", "lets go of its wire"),
+                               ("assign y = 1'bz;", "assign y = 1'b0;", "lets go of its wire")):
         r = judged(design, gates)
         assert r["passed"] is None and why in r["why"], (design, gates, r)
     assert judged("assign y = d & en;", "assign y = ~(~d | ~en);")["passed"] is True

@@ -4,7 +4,7 @@ Three parts. Each register of the Verilog is found among the gates by its name. 
 reset. And whatever the registers hold and the pins get, both come to the same outputs and the same next values: for that the registers are
 taken out, so nothing is left that has a clock, and it doesn't matter how many clocks there are. So the gates do what the Verilog does from
 whatever state the registers wake up in, which in a chip is any. A start value in the Verilog (`reg r = 1;`) isn't there in a chip: for a
-register that has one, is read, and isn't brought there by the chip's reset, the answer is "not checked".
+register that has one, is read, and isn't surely set by the chip's reset, the answer is "not checked".
 
 "Not proven" isn't "different": a register that the tools moved or renamed has no partner, and then the answer is "not checked".
 """
@@ -26,25 +26,27 @@ REGISTER = re.compile(r"\$_(?:S?DFFE?|DFFSR|DLATCH|ALDFFE?|FF)_(\w*?)_?$")
 NAME = "boardman_register_"
 
 
-def _comes_from(module: dict, bit, pin: str | None) -> bool:
-    """Whether a wire is that input pin, upside down or not."""
-    driven = {c["connections"]["Y"][0]: c["connections"]["A"][0] for c in module["cells"].values() if c["type"] in ("$_NOT_", "$not", "$logic_not")}
-    its = module["ports"].get(pin, {}).get("bits", [])
-    for _ in range(9):
-        if bit in its:
-            return True
-        bit = driven.get(bit)
-    return False
-
-
-def _starts(first: dict, module: dict, clock: str | None, reset: str | None) -> list[str]:
-    """The registers whose start value the Verilog gives, and that the chip's reset doesn't surely bring there. first: the design as it was read;
-    module: once Yosys has found which registers are reset by the clock."""
-    names, later = _names(first), _names(module)
+def _starts(exe: Path, first: dict, kept: Path, top: str, cwd: Path, seconds: float, clock: str | None, reset: str | None, active: int) -> list[str]:
+    """The registers whose start value the Verilog gives, and that the chip's own reset doesn't surely set. first: the design as it was read;
+    kept: the same for Yosys. It is simplified with the reset held: a register then is a constant (its reset doesn't wait for the clock), or gets
+    one with each clock of the chip."""
+    names = _names(first)
     init = {b for v in first["netnames"].values() for b, x in zip(v["bits"], reversed(v["attributes"].get("init", "").rjust(len(v["bits"]), "x"))) if x in "01"}
-    brought = {n for c in _registers(module).values() if (at := c["connections"]).get("R") and _comes_from(module, at["R"][0], reset)
-               and (not c["type"].startswith("$_SDFF") or re.match(r"\$_SDFFE?_", c["type"]) and _comes_from(module, at["C"][0], clock)) for n in later[at["Q"][0]]}
-    lost = {min(names[b], key=len) for c in _registers(first).values() for b in c["connections"]["Q"] if b in init and not names[b] & brought}
+    starts, seen, brought = {b for c in _registers(first).values() for b in c["connections"]["Q"] if b in init}, [], set()
+    if starts and first["ports"].get(reset, {}).get("direction") in ("input", "inout"):
+        text, out = kept.read_text(encoding="utf-8"), kept.with_suffix(".json")
+        for other in ("01", "10"):          # and with the other start values, as one that begins and goes on with the same is a constant too
+            kept.write_text(re.sub(r"(?m)^(\s*attribute \\init \d+')([01x]+)$", lambda m: m[1] + m[2].translate(str.maketrans("01", other)), text), encoding="utf-8")
+            _said(exe, f"read_rtlil {_quoted(kept)}\nsetattr -set keep 1 a:init\nconnect -set {reset} 1'b{active}\nopt -fine\nsimplemap t:$*ff* t:$*latch*\nwrite_json {_quoted(out)}", cwd, seconds)
+            module = json.loads(out.read_text(encoding="utf-8"))["modules"][top]
+            pin, later = module["ports"].get(clock, {}).get("bits"), _names(module)
+            seen.append({n: b for b, its in later.items() if b in ("0", "1") for n in its})
+            for c in _registers(module).values():
+                at = c["connections"]
+                if set(at) == {"C", "D", "Q"} and at["C"] == pin and at["D"][0] in ("0", "1"):
+                    brought |= later[at["Q"][0]]
+        brought |= {n for n, b in seen[0].items() if seen[1].get(n) == b}
+    lost = {min(names[b], key=lambda n: (len(n), n)) for b in starts if not names[b] & brought}
     return sorted(lost, key=lambda n: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", n)])
 
 
@@ -53,7 +55,10 @@ def _open(module: dict, pads: bool) -> str:
     pads give out, and when, are pins of their own (layout.EXPOSE)."""
     names, inout = _names(module), {b for p in module["ports"].values() if p["direction"] == "inout" for b in p["bits"]}
     lets_go = {b for c in module["cells"].values() if c["type"] in ("$tribuf", "$_TBUF_") for b in c["connections"]["Y"]} - (inout if pads else set())
-    return _some(sorted(min(names.get(b, {str(b)}), key=len) for b in lets_go))
+    # and a z that isn't in one of those
+    lets_go |= {n for n, p in module["ports"].items() if p["direction"] == "output" and "z" in p["bits"]}
+    lets_go |= {n for n, c in module["cells"].items() if any("z" in bits for way, bits in c["connections"].items() if c["port_directions"].get(way) == "input")}
+    return _some(sorted({min(names.get(b, {str(b)}), key=lambda n: (len(n), n)) for b in lets_go}))
 
 
 def _undriven(module: dict) -> str:
@@ -70,26 +75,25 @@ def _undriven(module: dict) -> str:
                     made.update(bits)
                 else:
                     reads.update(dict.fromkeys(bits, n))
-    return _some(sorted({min(names.get(b, {by}), key=len) for b, by in reads.items() if b not in made}))
+    return _some(sorted({min(names.get(b, {by}), key=lambda n: (len(n), n)) for b, by in reads.items() if b not in made}))
 
 
-def _module(exe: Path, reads: list[str], top: str, more: list[str], cwd: Path, seconds: float, clock: str | None, reset: str | None, gates: bool) -> dict:
+def _module(exe: Path, reads: list[str], top: str, more: list[str], cwd: Path, seconds: float, gates: bool, **pins) -> dict:
     """The design as Yosys's JSON, its registers single bits, with all their names."""
     with tempfile.TemporaryDirectory(prefix="boardman-same-", ignore_cleanup_errors=True) as tmp:
-        first, second, out = (Path(tmp) / f"{n}.json" for n in ("first", "second", "design"))
+        first, out, kept = (Path(tmp) / n for n in ("first.json", "design.json", "kept.il"))
         bits = "simplemap t:$*ff* t:$*latch*"
-        _said(exe, "\n".join([*reads, f"hierarchy -top {top}", "proc", f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "flatten", *more, "memory_map",
-                              "design -push-copy", "opt_clean", "tribuf", bits, f"write_json {_quoted(first)}", "design -pop", "setattr -unset init w:*",
+        _said(exe, "\n".join([*reads, f"hierarchy -top {top}", "proc", f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "flatten", *more, "memory_map", "opt_clean",
+                              f"write_rtlil {_quoted(kept)}", "design -push-copy", "tribuf", "opt_clean", bits, f"write_json {_quoted(first)}", "design -pop",
                               # what is left open may become what suits in the Verilog, never in the gates: they are what is there
-                              *(["opt_expr", "opt_clean"] if gates else ["opt -full"]),
-                              "design -push-copy", bits, f"write_json {_quoted(second)}", "design -pop", "dffunmap", "opt_clean", "splitnets -ports", bits, "opt_clean",
-                              f"write_json {_quoted(out)}"]), cwd, seconds)
-        first, second, module = (json.loads(f.read_text(encoding="utf-8"))["modules"][top] for f in (first, second, out))
-    if open_ := _open(first, bool(more)):
-        raise LookupError(f"an output that lets go of its wire can't be compared: {open_}")
-    if gates and (open_ := _undriven(first)):
-        raise LookupError(f"nothing in the gates drives {open_}")
-    module["starts"] = [] if gates else _starts(first, second, clock, reset)
+                              "setattr -unset init w:*", *(["opt_expr", "opt_clean"] if gates else ["opt -full"]),
+                              "dffunmap", "opt_clean", "splitnets -ports", bits, "opt_clean", f"write_json {_quoted(out)}"]), cwd, seconds)
+        first, module = (json.loads(f.read_text(encoding="utf-8"))["modules"][top] for f in (first, out))
+        if open_ := _open(first, bool(more)):
+            raise LookupError(f"an output that lets go of its wire can't be compared: {open_}")
+        if gates and (open_ := _undriven(first)):
+            raise LookupError(f"nothing in the gates drives {open_}")
+        module["starts"] = [] if gates else _starts(exe, first, kept, top, cwd, seconds, **pins)
     module["cells"] = {c: v for c, v in module["cells"].items() if v["type"].startswith("$") or v["connections"]}       # a supply's pad has no signal
     if strange := sorted({v["type"] for v in module["cells"].values() if not v["type"].startswith("$")}):
         raise ValueError(f"it isn't known here what {_some(strange)} does")
@@ -125,12 +129,12 @@ def _still(module: dict, partners: dict) -> dict:
     return {**module, "ports": ports, "cells": cells, "netnames": {n: {"hide_name": 0, "bits": p["bits"], "attributes": {}} for n, p in ports.items()}}
 
 
-def same(design: list[str], gates: list[str], top: str, cwd: Path, more: list[str] = (), seconds: float = SECONDS, clock: str | None = None, reset: str | None = None) -> dict:
+def same(design: list[str], gates: list[str], top: str, cwd: Path, more: list[str] = (), seconds: float = SECONDS, clock: str | None = None, reset: str | None = None, active: int = 0) -> dict:
     """The verdict {status, passed, why?, registers} on gates against design, each as Yosys's lines that read it. more: Yosys's commands
-    for both, once they are flat. clock, reset: the chip's pins for them."""
+    for both, once they are flat. clock, reset: the chip's pins for them; active: the level that resets."""
     exe = yosys()
     try:
-        a, b = (_module(exe, reads, top, list(more), cwd, seconds, clock, reset, reads is gates) for reads in (design, gates))
+        a, b = (_module(exe, reads, top, list(more), cwd, seconds, reads is gates, clock=clock, reset=reset, active=active) for reads in (design, gates))
     except LookupError as e:
         return verdict([], str(e.args[0]))
     for n, p in a["ports"].items():         # a pad: the gates have the way out as a pin of its own (layout.EXPOSE)
@@ -139,7 +143,7 @@ def same(design: list[str], gates: list[str], top: str, cwd: Path, more: list[st
     if {n: p["direction"] for n, p in a["ports"].items()} != {n: p["direction"] for n, p in b["ports"].items()}:
         return verdict([], f"their pins differ: {', '.join(sorted(a['ports'].keys() ^ b['ports'].keys())[:SHOWN])}")
     if starts := a.pop("starts"):
-        return verdict([], f"{len(starts)} registers have a start value that the reset doesn't surely bring, and a chip has no start values: {_some(starts)}")
+        return verdict([], f"{len(starts)} registers have a start value that the reset doesn't surely replace, and a chip has no start values: {_some(starts)}")
     b.pop("starts")
     names, ra, rb = (_names(a), _names(b)), _registers(a), _registers(b)
     by_name = {n: c for c, v in rb.items() for n in names[1].get(v["connections"]["Q"][0], ())}

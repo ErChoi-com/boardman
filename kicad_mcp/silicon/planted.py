@@ -277,13 +277,13 @@ def _child(path: str, planted: str, job: str) -> None:
             with ChipSim(built) as chip:
                 test(chip)
                 most[name] = chip.done * PATIENCE + 1000
-        except Exception as e:
+        except (Exception, SystemExit) as e:
             out.write(json.dumps({"trouble": f"{name} passes {when} ({type(e).__name__}: {str(e)[:200]})"}) + "\n")
             return False
         return True
     with open(Path(job).with_suffix(".out"), "w", encoding="utf-8", buffering=1) as out:
         # each hand tries its share of the tests, and hears of the others'
-        fine = all([goes(n, t, "on the Verilog and not on what Yosys makes of it, so no fault could be planted") for n, t in tests[of["hand"]::of["hands"]]])
+        fine = all([goes(n, t, "in its turn, and not alone on what Yosys makes of the Verilog, so no fault could be planted") for n, t in tests[of["hand"]::of["hands"]]])
         mine = Path(job).with_suffix(".new")
         mine.write_text(json.dumps(most if fine else None), encoding="utf-8")
         mine.replace(Path(job).with_suffix(".most"))
