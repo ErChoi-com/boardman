@@ -21,7 +21,7 @@ Another board and program, another page: [a thermostat with a display](bench/roo
 - **Live** runs the firmware in its simulator at about the board's own pace, or slower when the computer can't keep up (the
   page says how fast it is). Inputs are ideal: a knob puts its exact volts on the net.
 - **Circuit** runs the same firmware beside the board's real circuit in ngspice, from the firmware's reset. Volts and amps
-  come from the circuit. It is much slower: the gamepad takes about 20 seconds for each simulated second, a board whose PWM
+  come from the circuit. It is much slower: the gamepad takes 15 to 60 seconds for each simulated second, a board whose PWM
   drives a motor about three minutes. The page says the pace. Run a stretch, then play it back at any speed. A part without
   a circuit model is listed under Not simulated.
 
