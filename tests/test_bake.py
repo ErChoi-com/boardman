@@ -231,11 +231,12 @@ def test_every_slice_ends_where_a_pwm_has_left_the_filter(node):
 def test_slow_nodes_and_zeners_follow_their_equations(node):
     """A 100 s RC given 9 mV gets 1 - exp(-2) of it in 200 s; a Zener with N = 2 breaks down along N Vt, as in ngspice.
     Catches: a slow node put to sleep before it has got there, the breakdown's slope taken without N."""
-    slow = [FILTER[0], _line("in", "in", 0), "R1 in a 100k", "C1 a 0 1m"]
-    p = K.Probe({"vin": 0.0}, [[1, "vin", 0.009]], 10.0, 21)
-    b = K.bake(slow, ["v(a)"], p, node)
-    got = K.tried(b.model, b.save, K.read(slow), p, node)["rows"][-1][0][0]
-    assert abs(got - 0.009 * (1 - math.exp(-2))) < 3e-4, got
+    for store in (["C1 a 0 1m"], ["C1 a 0 500u", "R2 a b 1", "C2 b 0 500u"]):
+        slow = [FILTER[0], _line("in", "in", 0), "R1 in a 100k", *store]
+        p = K.Probe({"vin": 0.0}, [[1, "vin", 0.009]], 10.0, 21)
+        b = K.bake(slow, ["v(a)"], p, node)
+        got = K.tried(b.model, b.save, K.read(slow), p, node)["rows"][-1][0][0]
+        assert abs(got - 0.009 * (1 - math.exp(-2))) < 3e-4, (store, got)
     rows = []
     _against_ngspice([FILTER[0], ".model z d (is=1e-14 n=2 rs=1 bv=5.1 ibv=1m cjo=1p)", _line("in", "in", 0), "R1 in a 100", "D1 0 a z"], ["v(a)"],
                      {"vin": {"levels": (0, 12)}}, node, 5e-4, rows)

@@ -28,7 +28,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             machine.MachineReset += _ => Again();
         }
 
-        private const double SliceWork = 5e8;   // operations: a slice that needs half a second has gone wrong
+        private const double SliceWork = 1e8;   // operations, 5 to 20 ns each: a slice that needs a second has gone wrong
 
         public void Reset() { }                 // the circuit goes on when the chip is reset
 

@@ -23,7 +23,7 @@ FLOORS = (1e-7, 3e-7, 1e-6)     # shortest steps tried: what is over sooner is n
 WORTH = 0.9                     # a change has to bring the cost below this share of what it was
 STILL = 0.01                    # V or A in a slice
 LATE = 0.01                     # of a slice: how far a cut may move an edge in time, for blocks see each other a round late
-MOST_WORK = 1e10                # operations of one run of a model, some ten seconds: past it the model is taken for one that doesn't settle
+MOST_WORK = 2e9                 # operations of one run of a model, 5 to 20 ns each: past it the model is taken for one that doesn't settle
 CORE = Path(__file__).resolve().parents[1] / "data" / "bake" / "BakedCircuit.cs"
 
 
@@ -193,9 +193,14 @@ def random_probe(ranges: dict, slice_s: float, slices: int = 60, seed: int = 0, 
     for group in turns:
         rng.shuffle(group)
     turns = [g for g in turns if g]
-    for k, s in enumerate(range(2, slices, 3) if names else ()):
-        group = turns[k % len(turns)]
-        n = rng.choice(pwms) if pwms and rng.random() < 0.25 else group[k // len(turns) % len(group)]
+    k = 0
+    for s in range(2, slices, 3) if names else ():
+        if pwms and rng.random() < 0.25:
+            n = rng.choice(pwms)
+        else:
+            group = turns[k % len(turns)]
+            n = group[k // len(turns) % len(group)]
+            k += 1
         r = ranges[n]
         if r.get("pwm") and rng.random() < 0.8:
             changes.append([s, n, float(rng.choice(r["pwm"])), round(rng.uniform(0.02, 0.98), 4)])

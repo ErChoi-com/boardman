@@ -181,7 +181,7 @@ By hand, or to change what came out:
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
 - `renode`: after a trace of instructions Renode 1.17.1 can't save a snapshot. A chip's part that Renode has no model of is named
   in `not_simulated`, not simulated. A Cortex-M0 has no fault registers, so a crash there shows only where it is.
-- `cosimulate` takes many minutes per simulated second while a PWM drives a motor. Its `engine='live'` runs about in real time, with values
+- `cosimulate` takes many minutes per simulated second while a PWM drives a motor. Its `engine='live'` runs at about real time, with values
   that are close to ngspice's and not the same ([docs/live-cosim.md](docs/live-cosim.md)).
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
 - KiCad's IPC-2581 export can draw an outline of a turned part with width and height swapped, and not the same way each

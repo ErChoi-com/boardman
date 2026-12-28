@@ -2,7 +2,7 @@
 // firmware left them, runs the circuit on, and gives the chip its levels, volts and supply.
 import { load } from './load.mjs';
 
-const SLICE_WORK = 5e8;                       // operations: a slice that needs half a second has gone wrong
+const SLICE_WORK = 1e8;                       // operations, 5 to 20 ns each: a slice that needs a second has gone wrong
 
 export class Live {
   constructor(chip, q) {

@@ -51,6 +51,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public double[] atol;       // what counts as an error of one, per unknown, and its share of the value
         public double rtol;
         public int[] seen;          // 1: someone reads it from outside
+        public double slowest;      // the longest time constant of all it stores
         public double[] mem;        // how long each unknown remembers, seconds: what forgets within a period is set anew in each
         // state
         public double t;
@@ -117,7 +118,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public double lastStep;
         public bool squared;        // that step went by Newton: what jumped did so at its start
         public bool takenAll;
-        public double work;         // operations done, about a nanosecond each
+        public double work;         // operations done, 5 to 20 ns each
         public double floor;        // the shortest step: what is over sooner is not followed, only its end (set by the loader)
         public bool jump;           // an input stepped: the next step starts with Newton
 
@@ -778,7 +779,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                         if(v < _lo[i]) _lo[i] = v;
                         if(v > _hi[i]) _hi[i] = v;
                         _area[i] += newton ? s * v : half * (v + was);
-                        big = Math.Max(big, Math.Abs(v - was) / _atol[i] * Math.Max(this.mem[i], 1.0));
+                        big = Math.Max(big, Math.Abs(v - was) / _atol[i] * Math.Max(this.slowest, 1.0));
                         if(!(Math.Abs(v) < 1e9)) this.failed = true;        // blocks that drive each other apart
                         _x[i] = v;
                     }

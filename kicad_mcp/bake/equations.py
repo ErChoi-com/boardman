@@ -7,6 +7,7 @@ Nothing here knows a board, a firmware or a kind of circuit."""
 from __future__ import annotations
 
 import ast
+import contextlib
 import math
 import random
 import re
@@ -460,13 +461,13 @@ class Block:
         big[big == 0] = 1
         return int(np.linalg.matrix_rank(a / big / big[:, None], tol=1e-9)) if self.n else 0
 
-    def memory(self) -> list:
+    def memory(self) -> tuple:
         """How long each unknown remembers: the time after which half of a push on it alone is gone, the longest over the states of
-        the parts. Seconds; 0 for one that stores nothing."""
-        n, out = self.n, np.zeros(self.n)
+        the parts. Seconds; 0 for one that stores nothing. And the block's longest time constant, of all it stores together."""
+        n, out, slowest = self.n, np.zeros(self.n), 0.0
         own = sorted({r for r, c, _ in self.store if r == c})
         if not own:
-            return out.tolist()
+            return out.tolist(), slowest
         store = np.zeros((n, n))
         for r, c, v in self.store:
             if c < n:
@@ -475,6 +476,8 @@ class Block:
             a = np.zeros((n, n))
             for (r, c), v in m.items():
                 a[r, c] = v
+            with contextlib.suppress(np.linalg.LinAlgError):
+                slowest = max(slowest, float(np.abs(np.linalg.eigvals(np.linalg.solve(a, store))).max()))
             for h in 10.0 ** np.arange(-8, 3.1, 0.25):           # what is left after a backward Euler step of h
                 try:
                     left = np.linalg.solve(a + store / h, store / h)
@@ -483,7 +486,7 @@ class Block:
                 for i in own:
                     if abs(left[i, i]) > 0.5:
                         out[i] = max(out[i], h * 10 ** 0.25)        # the next one tried: rather too long than too short
-        return out.tolist()
+        return out.tolist(), slowest
 
     def _order(self, seed: int):
         """Pivots that are large enough in every sample and fill in least (Markowitz), then the elimination as lists."""
@@ -607,7 +610,8 @@ class Block:
             store[r, c] = store.get((r, c), 0.0) + v
         own = {k: v for k, v in store.items() if k[1] < n}
         far = {k: v for k, v in store.items() if k[1] >= n}
-        return {"mem": self.memory(), "n": n, "np": self.np, "nu": len(self.inputs), "nz": len(place), "inputs": [model_inputs[i] for i in self.inputs],
+        mem, slowest = self.memory()
+        return {"mem": mem, "slowest": slowest, "n": n, "np": self.np, "nu": len(self.inputs), "nz": len(place), "inputs": [model_inputs[i] for i in self.inputs],
                 "cPos": [place[k] for k in own], "cRow": [k[0] for k in own], "cCol": [k[1] for k in own], "cVal": list(own.values()),
                 "cpRow": [k[0] for k in far], "cpCol": [k[1] - n for k in far], "cpVal": list(far.values()),
                 "gRow": [k[0] for k in lin_sum], "gVar": [k[1] for k in lin_sum],

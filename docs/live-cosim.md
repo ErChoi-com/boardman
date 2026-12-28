@@ -7,9 +7,9 @@ uses baked models; every other simulation and check stays on ngspice.
 
 | One 2.8 GHz cloud core, 28 December 2026 | ngspice | live | largest difference | short peaks | baking |
 |---|---|---|---|---|---|
-| Example gamepad, motor off | 25 to 29 s a second | 0.8 to 1.0 s | 5 mV, 1 mA | 0.16 V, 32 mA | 4 s |
-| the same, motor on PWM | 820 to 1080 s | 0.9 to 1.2 s | | | |
-| ATmega328P with a pot, an RC filter, an LED and a motor | 23 s | 0.5 to 0.7 s | 16 mV, 4 mA | 2.7 V, 0.14 A | 2 s |
+| Example gamepad, motor off | 25 to 29 s a second | 0.8 to 1.1 s | 5 mV, 1 mA | 0.16 V, 32 mA | 4 s |
+| the same, motor on PWM | 820 to 1080 s | 0.9 to 1.4 s, up to 1.6 s while it starts | | | |
+| ATmega328P with a pot, an RC filter, an LED and a motor | 23 s | 0.5 to 0.8 s | 16 mV, 4 mA | 2.7 V, 0.14 A | 2 s |
 | Tiny Tapeout's demo board (KiCad's demos, RP2040; 150 parts on the sheet, about 90 passive ones and LEDs in the circuit), 192 kHz PWM | 966 s | 0.4 s | 4 mV | 0.25 V | 4 s |
 
 Largest difference: of a slice's mean, and of the value at its end where the net holds still, over 56 slices of 0.5 ms with random inputs: levels, switches, a
@@ -50,6 +50,7 @@ has no logic chips in its circuits.
 - Several PWMs with periods that don't fit each other in one block: every period is followed. That is right but slower; the AVR board above is one.
 - Firmware that never sleeps on a fast core: the chip's own simulator is then the slow part. The RP2040 above, polling at 125 MHz, takes 5.4 s a second, the circuit half
   a second of it. Of the gamepad's time about four fifths went into reading one USB register in a loop.
+  `Cosim(mips=24)`, a chip that computes half as fast, takes a quarter off it.
 - Peaks and spikes of a microsecond or less (above).
 - Exact timing. The firmware sees the circuit at its last slice, as with ngspice, and the blocks see each other up to a few microseconds late.
   A register that firmware polls (USB events, pin levels) may be up to three reads old.

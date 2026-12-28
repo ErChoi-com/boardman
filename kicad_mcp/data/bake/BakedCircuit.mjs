@@ -37,6 +37,7 @@ export class BakedBlock
     atol;       // what counts as an error of one, per unknown, and its share of the value
     rtol;
     seen;          // 1: someone reads it from outside
+    slowest;      // the longest time constant of all it stores
     mem;        // how long each unknown remembers, seconds: what forgets within a period is set anew in each
     // state
     t;
@@ -103,7 +104,7 @@ export class BakedBlock
     lastStep;
     squared;        // that step went by Newton: what jumped did so at its start
     takenAll;
-    work;         // operations done, about a nanosecond each
+    work;         // operations done, 5 to 20 ns each
     floor;        // the shortest step: what is over sooner is not followed, only its end (set by the loader)
     jump;           // an input stepped: the next step starts with Newton
 
@@ -764,7 +765,7 @@ export class BakedBlock
                     if(v < _lo[i]) _lo[i] = v;
                     if(v > _hi[i]) _hi[i] = v;
                     _area[i] += newton ? s * v : half * (v + was);
-                    big = Math.max(big, Math.abs(v - was) / _atol[i] * Math.max(this.mem[i], 1.0));
+                    big = Math.max(big, Math.abs(v - was) / _atol[i] * Math.max(this.slowest, 1.0));
                     if(!(Math.abs(v) < 1e9)) this.failed = true;        // blocks that drive each other apart
                     _x[i] = v;
                 }
