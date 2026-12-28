@@ -35,8 +35,8 @@ FOLDER = "blocks"                   # beside the chip.json: copies of the blocks
 MADE = "// Made by boardman from chip.json's `blocks`. Change those and create it again; your own Verilog goes in a block of your own."
 READ, LAST = 0x80, 0x7F
 FIELDS = {"says", "parameters", "pins", "registers", "events", "takes_events", "joins", "gives", "least_hz", "whole_mhz"}
-INSIDE = {"address", "taken_address", "load", "taken", "write", "active", "data", "sent", "value", "held", "unused"}     # what the joined module calls its own wires
-RESERVED = {"clk", "rst_n", *HOST_PINS, "host", *INSIDE}
+INSIDE = {"address", "taken_address", "load", "taken", "write", "active", "data", "sent", "value", "held", "unused"}     # what the joined module calls its own wires: not for a block whose pin has just its name
+RESERVED = {"clk", "rst_n", *HOST_PINS, "host"}
 
 
 @dataclass
@@ -209,7 +209,7 @@ def verilog(top: str, blocks: list[Block]) -> str:
     """The module that joins the blocks."""
     regs, happen = registers(blocks), sources(blocks)
     pins = ["input  wire clk", "input  wire rst_n", *(f"{w:<6} wire {p}" for p, w in HOST_PINS.items())]
-    wires, made, taken_names = [], [], {"clk", "rst_n", *HOST_PINS}
+    wires, made, taken_names = [], [], {"clk", "rst_n", *HOST_PINS, *INSIDE}
     held = [r for r in regs if r.write]
     for b in blocks:
         ports, joins = _ports(b, "".join(s.read_text(encoding="utf-8") for s in b.sources)), []
@@ -225,7 +225,7 @@ def verilog(top: str, blocks: list[Block]) -> str:
             elif port in outside:
                 to = f"{b.name}_{outside[port]}" if outside[port] else b.name
                 if to in taken_names:
-                    raise ValueError(f"blocks: two pins would be called {to}")
+                    raise ValueError(f"blocks: a pin would be called {to}, and so is another wire. Give the block {b.name} another name")
                 taken_names.add(to)
                 pins.append(f"{'output' if output else 'input '} wire {width + ' ' if width else ''}{to}")
             elif port in b.joined:
@@ -375,14 +375,20 @@ def make(folder: Path, part: str, hz: int, asked: dict, must: dict, keep: dict) 
     with tempfile.TemporaryDirectory(prefix="boardman-chip-", ignore_cleanup_errors=True) as tmp:
         new = Path(tmp) / folder.name
         new.mkdir()
-        for f in (f"{part.lower()}.v", "test.py", "README.md"):
-            if (folder / f).is_file():
-                shutil.copy2(folder / f, new / f)
+        for f in (folder / n for n in (f"{part.lower()}.v", "test.py", "README.md")):
+            if f.is_file():
+                shutil.copy2(f, new / f.name)
+        for f in folder.rglob("*.*vh"):             # what a block of one's own includes
+            (new / f.relative_to(folder)).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, new / f.relative_to(folder))
         names = _write(new, folder, part, hz, asked, must, keep)
         build(load(new))
-        compile((new / "test.py").read_text(encoding="utf-8-sig"), "test.py", "exec")
-        (folder / FOLDER).mkdir(parents=True, exist_ok=True)
+        try:
+            compile((new / "test.py").read_text(encoding="utf-8-sig"), "test.py", "exec")
+        except SyntaxError as e:
+            raise ValueError(f"Python can't read {folder / 'test.py'}, line {e.lineno}: {e.msg}. The chip is as it was; mend that line first") from e
         for f in names:
+            (folder / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(new / f, folder / f)
     return names
 
@@ -405,13 +411,16 @@ def _write(folder: Path, beside: Path, part: str, hz: int, asked: dict, must: di
             if name in files and files[name].read_bytes() != s.read_bytes():
                 raise ValueError(f"two blocks have a file {s.name}, and they differ")
             files[name] = s
-    d = {"part": part.upper(), "top": top, "sources": [frame.name, *files], "clock": {"pin": "clk", "hz": hz}, "reset": {"pin": "rst_n", "active": "low"},
+        for s in b.folder.rglob("*.*vh"):
+            files[f"{FOLDER}/{s.relative_to(b.folder).as_posix()}"] = s
+    d = {"part": part.upper(), "top": top, "sources": [frame.name, *(f for f in files if Path(f).suffix in (".v", ".sv"))], "clock": {"pin": "clk", "hz": hz}, "reset": {"pin": "rst_n", "active": "low"},
          "spi": {**SPI, "hz": hz // SPI_PART}, **({"must": must} if must else {}), "blocks": asked,
          "registers": {r.name: {"address": r.address, "bits": r.bits, "count": r.count, "write": r.write, "reset": r.reset, "signed": r.signed} for r in regs},
          "number": number_of(regs, events), **({"events": {n: i for i, (n, _) in enumerate(events, 1)}} if events else {}), **keep}
     (folder / FOLDER).mkdir(parents=True, exist_ok=True)
     for name, source in files.items():
         if source.resolve() != (folder / name).resolve():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, folder / name)
     frame.write_text(text, encoding="utf-8")
     (folder / "chip.json").write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")

@@ -179,13 +179,13 @@ def _gates(exe: Path, run: Path, netlist: Path, top: str, out: Path, pads: Path 
     return shortened(r.stderr or r.stdout, f"{top}-gates") if r.returncode or not out.is_file() else None
 
 
-def _same(config: dict, gates: Path, pads: Path | None) -> dict:
+def _same(config: dict, gates: Path, pads: Path | None, reset: str | None) -> dict:
     """The verdict of same.py on the laid out gates."""
     pads = [f"read_verilog {_quoted(pads)}"] if pads else []
     options = [f"-D{d}" for d in config.get("VERILOG_DEFINES") or []] + [f"-I{d}" for d in config.get("VERILOG_INCLUDE_DIRS", []) if " " not in str(d)]
     try:
         return same([*pads, *(f"read_verilog -sv {' '.join(options)} {_quoted(Path(f))}" for f in config["VERILOG_FILES"])], [f"read_verilog {_quoted(gates)}"],
-                    config["DESIGN_NAME"], gates.parent, [EXPOSE] if pads else [])
+                    config["DESIGN_NAME"], gates.parent, [EXPOSE] if pads else [], reset=reset)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         return verdict([], f"the proof stopped: {str(e)[:500]}")
 
@@ -338,7 +338,7 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     if models:
         models.write_text(by.models, encoding="utf-8")
     trouble = _gates(exe, run, final / "nl" / f"{top}.nl.v", top, made["gates"], models)
-    if trouble or (proof := _same(config, made["gates"], models))["passed"] is None:
+    if trouble or (proof := _same(config, made["gates"], models, desc.reset))["passed"] is None:
         unknown[SAME] = f"no Verilog of the gates: {trouble}" if trouble else proof["why"]
     elif proof["passed"]:
         passed.append(SAME)

@@ -1,5 +1,5 @@
 // What happened, in the order it happened: a queue of numbers, so that the microcontroller can look when it has time. Source i is number i + 1,
-// and 0 means that the queue is empty. Those less than N clocks apart count as at once: the lowest goes first.
+// and 0 means that the queue is empty. One goes in with each clock: of those that wait for that, the lowest goes first.
 `default_nettype none
 module events #(
     parameter N = 4,                // sources

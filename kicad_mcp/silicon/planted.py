@@ -33,6 +33,7 @@ ENOUGH = 0.95               # of the faults that change something. The share tha
 SECONDS = 45.0              # for running the tests on them; what is not run by then is told
 PROOF_S = 8.0               # for one proof that a fault changes nothing, and
 PROOFS_S = 30.0             # for all of them: one that isn't proven by then counts as missed
+HOLDS = re.compile(r"\$(?:\w*ff\w*|\w*latch\w*|sr|mem\w*)")          # Yosys's cells that hold something
 SHOWN = 8
 PATIENCE = 4                # times the work a test needs on the chip without a fault, before it counts as waiting for ever
 YOSYS_HOW = "Linux: apt install yosys. Windows: in MSYS2, pacman -S mingw-w64-ucrt-x86_64-yosys"
@@ -65,7 +66,7 @@ def _said(exe: Path, script: str, cwd: Path, seconds: float) -> str:
 def plant(desc: Description, many: int) -> tuple[Path, list[dict]]:
     """(the Verilog with the faults in it, [{at: file:line, line, fault}], the first of them being number 1)."""
     exe = yosys()
-    h = hashlib.sha256(repr((8, many, desc.top, _run([exe, "-V"], desc.folder, 60, exe).stdout)).encode())
+    h = hashlib.sha256(repr((9, many, desc.top, _run([exe, "-V"], desc.folder, 60, exe).stdout)).encode())
     for f in sorted(p for p in desc.folder.rglob("*") if p.suffix in (".v", ".sv", ".vh", ".svh", ".hex", ".mem", ".bin") and p.is_file()):
         h.update(f.as_posix().encode() + b"\0" + f.read_bytes())
 
@@ -74,7 +75,7 @@ def plant(desc: Description, many: int) -> tuple[Path, list[dict]]:
         own = [f"setattr -mod -set keep_hierarchy 1 {b} $paramod*\\\\{b} $paramod*\\\\{b}\\\\*" for b in blocks.ready(desc)]
         said = _said(exe, "\n".join([*_reads(desc), f"hierarchy -check -top {desc.top}", "proc", *own, f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "flatten",
                               # a register that waits is one with an enable, not one that feeds itself: upside down it would swing with every clock
-                              "opt_expr", "opt_dff -nosdff", "wreduce", "opt_clean -purge", f"write_rtlil {base}", f"mutate -list {2 * many} -seed 1 {desc.top}",
+                              "opt_expr", "opt_dff -nosdff", "wreduce", "opt_clean -purge", f"write_rtlil {base}", f"write_json {_quoted(d / 'base.json')}", f"mutate -list {2 * many} -seed 1 {desc.top}",
                               f"scc -all_cell_types -max_depth {ROUND} -select", "select -list % t:$add t:$sub t:$mux t:$pmux t:$*dff* %u %u %u %u %i"]), desc.folder, 120)
         lines = [ln for ln in said.splitlines() if ln.startswith("mutate -mode ")]
         # a counter with a bit upside down often only counts in another order, and no pin shows that: there, bits are always 0 or always 1
@@ -117,49 +118,62 @@ def _told(desc: Description, line: str) -> dict:
     return {**out, "fault": f"{bit} {SAYS.get(of.get('mode'), of.get('mode'))}"}
 
 
-def _beyond_proof(rtlil: str, line: str) -> bool:
-    """Whether Yosys's proofs can't judge this fault: they take all registers to move together, from any state that both chips share. So a fault
-    that may reach a clock or a reset counts, and so does any in a chip with two clocks, a clock made inside, or a register with a start value."""
-    if re.search(r"^ +attribute \\init \S*'[01x]*[01]|^  cell \$meminit", rtlil, re.M):
-        return True
-    clocks, resets, found = {"CLK"}, {"ARST"}, True
-    while found:                                    # what a block's own clock pin is called, too
-        found = False
-        for ports in (clocks, resets):
-            on = set(re.findall(rf"^    connect \\(?:{'|'.join(map(re.escape, ports))}) ([^\d\s].*)$", rtlil, re.M))
-            if new := {w[1:] for w in on} - ports:
-                ports |= new
-                found = True
-    inputs = set(re.findall(r"^  wire (?:attribute .* )?input \d+ \\(\S+)$", rtlil, re.M))      # of a single bit
-    names = (clocks | resets) - {"CLK", "ARST"}
-    return len(clocks) > 2 or not names <= inputs or re.search(r"-port \\?(\S+)", line)[1] in clocks | resets
+def _in_step(module: dict) -> set[str]:
+    """The registers of a module of Yosys's JSON that move together, from a reset: they have the same edge of one pin for a clock, and one pin for
+    their reset. A proof over several clocks takes all registers for such."""
+    pins = {b for p in module["ports"].values() if p["direction"] == "input" for b in p["bits"]}
+    groups: dict = {}
+    for n, c in module["cells"].items():
+        if c["type"] in ("$adff", "$adffe") and {*c["connections"]["CLK"], *c["connections"]["ARST"]} <= pins:
+            groups.setdefault((*c["connections"]["CLK"], int(c["parameters"]["CLK_POLARITY"], 2), *c["connections"]["ARST"]), set()).add(n)
+    return max(groups.values(), key=len, default=set())
+
+
+def _wires(cell: dict) -> str:
+    """The pins of a cell in Yosys's JSON, as Verilog has them in a module's head."""
+    return ", ".join(f"{way} [{len(bits) - 1}:0] {p}" for p, way in cell["port_directions"].items() if (bits := cell["connections"].get(p)))
 
 
 def _changes_nothing(exe: Path, planted: Path, desc: Description, line: str) -> bool:
-    """Whether it is proven that the chip with this one fault (its line of Yosys's) does at every pin, for all time, what it does without: register
-    by register, or, as a counter may only count its own steps in another order, over all that both chips can come to from their reset.
-    The ready blocks stay outside: what goes to them counts as a pin, and what comes from them may be anything."""
-    il = planted.with_name("base.il").read_text(encoding="utf-8")
-    if _beyond_proof(il, line):
-        return False
+    """Whether it is proven that the chip with this one fault (its line of Yosys's) does at every pin, for all time, what it does without. First with
+    its registers taken out: whatever they hold, each gets the same next value, clock and reset, and each pin is the same. Then with those that move
+    in step left in, as a counter may only count its own steps in another order: over all that both chips can come to from their reset. The ready
+    blocks stay outside: what goes to them counts as a pin, and what comes from them may be anything."""
     base = _quoted(planted.with_name("base.il"))
-    ready = set(re.findall(r"^attribute \\keep_hierarchy 1\n(?:attribute .*\n)*module (\S+)$", il, re.M))
-    cells = [n for kind, n in re.findall(r"^  cell (\S+) \\(\S+)$", il, re.M) if kind in ready]
-    outside = f"\nexpose -evert {' '.join(f'{desc.top}/{n}' for n in cells)}\nhierarchy -top {desc.top}" if cells else ""
-    made = "\n".join(f"design -reset\nread_rtlil {base}\n{fault}{outside}\nsetattr -mod -unset keep_hierarchy *\nflatten\nopt -full\nmemory_map\nasync2sync\nopt -full\nsplitnets -ports\nopt_clean\nrename {desc.top} {m}\ndesign -stash {m}"
-                     for m, fault in (("gold", ""), ("gate", line)))
-    both = f"{made}\ndesign -copy-from gold -as gold gold\ndesign -copy-from gate -as gate gate"
+    design = json.loads(planted.with_name("base.json").read_text(encoding="utf-8"))["modules"]
+    cells = design[desc.top]["cells"]
+    ready = [n for n, c in cells.items() if int(design.get(c["type"], {}).get("attributes", {}).get("keep_hierarchy", "0"), 2)]
+    # a register is made a block whose inside nobody knows, and then goes outside like the ready ones
+    holds = {n: f"boardman_holds_{i}" for i, (n, c) in enumerate(cells.items()) if HOLDS.fullmatch(c["type"])}
+    inside = _in_step(design[desc.top])
+
+    def both(steps: str, out: set[str]) -> str:
+        outside = [*ready, *(holds[n] for n in out)]
+        boxes = ["read_verilog -lib <<BOXES", *(f"module {holds[n]}({_wires(cells[n])}); endmodule" for n in out), "BOXES", f"cd {desc.top}",
+                 *(f"rename {n} {holds[n]}\nchtype -set {holds[n]} {holds[n]}" for n in out), "cd .."] if out else []
+        out_there = [*boxes, f"expose -evert {' '.join(f'{desc.top}/{n}' for n in outside)}", f"hierarchy -top {desc.top}"] if outside else []
+        # as plant() writes the chip: of two that are chosen at once both count, and what the Verilog leaves open is 0, not what suits the proof
+        made = "\n".join("\n".join(["design -reset", f"read_rtlil {base}", fault, *out_there, "setattr -mod -unset keep_hierarchy *", "flatten", "pmuxtree", "setundef -undriven -zero", steps, "splitnets -ports",
+                                    "opt_clean -purge", f"rename {desc.top} {m}", f"design -stash {m}"]) for m, fault in (("gold", ""), ("gate", line)))
+        return f"{made}\ndesign -copy-from gold -as gold gold\ndesign -copy-from gate -as gate gate"
+    equal = "equiv_make gold gate equiv\nhierarchy -top equiv\nopt_clean\nequiv_simple\n"
     try:
-        said = _said(exe, f"{both}\nequiv_make gold gate equiv\nhierarchy -top equiv\nopt_clean\n"
-                     "equiv_simple -undef\nequiv_induct -undef -seq 4\nequiv_status", desc.folder, PROOF_S)
-        if "Equivalence successfully proven" in said:
+        if "Equivalence successfully proven" in _said(exe, f"{both('opt -fine', set(holds))}\n{equal}equiv_status", desc.folder, PROOF_S):
+            return True
+    except (ValueError, subprocess.TimeoutExpired):
+        pass
+    try:
+        if not inside or re.search(r"-port \\?(CLK|ARST) ", line):
+            return False
+        moves = both("opt -fine\nasync2sync\nopt -fine", set(holds) - inside)
+        if "Equivalence successfully proven" in _said(exe, f"{moves}\n{equal}equiv_induct -seq 4\nequiv_status", desc.folder, PROOF_S):
             return True
         abc = exe.with_name("yosys-abc" + exe.suffix)
-        if re.search(r"^  cell \$(dff|dffe|mem\w*) ", il, re.M) or not abc.is_file():       # what no reset puts in order may start in any state
+        if not abc.is_file():
             return False
         with tempfile.TemporaryDirectory(prefix="boardman-proof-", ignore_cleanup_errors=True) as tmp:
             aig = Path(tmp) / "both.aig"
-            _said(exe, f"{both}\nmiter -equiv -flatten gold gate both\nhierarchy -top both\nopt -full\ntechmap\nopt\ndffunmap\nzinit -all\nopt_clean\naigmap\n"
+            _said(exe, f"{moves}\nmiter -equiv -flatten gold gate both\nhierarchy -top both\nopt -full\ntechmap\nopt\ndffunmap\nzinit -all\nopt_clean\naigmap\n"
                   f"write_aiger {_quoted(aig)}", desc.folder, PROOF_S)
             return "Property proved" in _run([abc, "-c", f"read_aiger both.aig; pdr -T {PROOF_S / 2:g}"], Path(tmp), PROOF_S, abc).stdout
     except (ValueError, subprocess.TimeoutExpired):

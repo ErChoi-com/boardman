@@ -6,9 +6,12 @@ of the count though a pin shows it, and gates that are called equal to the Veril
 Needs Verilator, a C++ compiler and Yosys."""
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import random
 import re
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -108,6 +111,26 @@ def test_what_is_refused_leaves_a_working_chip_as_it_was(work):
         assert not (work / part.lower()).exists(), part
 
 
+def test_a_block_of_ones_own_may_include_a_file(work):
+    own = work / "blink"
+    own.mkdir()
+    (own / "k.vh").write_text("`define HALF 8'd9\n", encoding="utf-8")
+    (own / "blink.v").write_text('`include "k.vh"\nmodule blink(input wire clk, input wire rst_n, output reg led);\n    reg [7:0] n;\n    always @(posedge clk or negedge rst_n)\n'
+                                 "        if (!rst_n) begin n <= 0; led <= 0; end else begin n <= n == `HALF ? 8'd0 : n + 8'd1; if (n == `HALF) led <= !led; end\nendmodule\n", encoding="utf-8")
+    (own / "chip.json").write_text(json.dumps({"part": "BLINK", "top": "blink", "sources": ["blink.v"], "clock": {"pin": "clk", "hz": 1000000},
+                                               "reset": {"pin": "rst_n", "active": "low"}, "block": {"says": "blinks", "pins": {"led": "led"}}}), encoding="utf-8")
+    for _ in range(2):          # and again, with what is there
+        _, chip = _made(work, blocks={"active": {"use": str(own)}})
+        with ChipSim(build(load(chip))) as sim:
+            sim.run(10)
+            before = sim.get("active_led")
+            sim.run(10)
+            assert sim.get("active_led") != before
+    (chip / C.TESTS).write_text("def test_r1(:\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="line 1"):
+        _made(work, blocks={"active": {"use": str(own)}})
+
+
 def test_any_sentence_makes_a_test_that_python_reads(work):
     said = {"R1": 'The lamp shows "ready"', "R2": 'a \\ and """ and \'\'\' "', "R3": "ends in a backslash \\"}
     r, chip = _made(work, must=said)
@@ -201,11 +224,26 @@ INSIDE = """module plain(input wire clk, input wire rst_n, input wire en, output
     always @(posedge c[1] or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= ~q;
 endmodule
 """
-TWO = """module plain(input wire clk, input wire rst_n, input wire ck2, output wire y);
+TWO = """module plain(input wire clk, input wire rst_n, input wire ck2, output wire z, output wire [1:0] held);
     reg a, b;
     always @(posedge clk or negedge rst_n) if (!rst_n) a <= 1'b0; else a <= ~a;
     always @(posedge ck2 or negedge rst_n) if (!rst_n) b <= 1'b0; else b <= ~b;
-    assign y = a ^ b;
+    assign z = a ^ b;
+    assign held = {a, b};
+endmodule
+"""
+EDGES = """module plain(input wire clk, input wire rst_n, input wire d, output wire z, output wire [2:0] held);
+    reg a, b, e;
+    always @(posedge clk or negedge rst_n) if (!rst_n) begin a <= 1'b0; e <= 1'b0; end else begin a <= d; e <= a; end
+    always @(negedge clk or negedge rst_n) if (!rst_n) b <= 1'b0; else b <= a;
+    assign z = b ^ e;
+    assign held = {a, b, e};
+endmodule
+"""
+WAKES = """module plain(input wire clk, input wire rst_n, input wire en, output wire ok);
+    reg [2:0] s;
+    always @(posedge clk) if (en) s <= {s[1:0], 1'b1};
+    assign ok = s[2] & rst_n;
 endmodule
 """
 START = """module plain(input wire clk, input wire rst_n, input wire go, output wire q);
@@ -216,13 +254,34 @@ endmodule
 """
 
 
-def test_where_the_proofs_cannot_judge_no_fault_is_left_out(work):
-    """A clock made inside, a second clock, a start value: the proofs would call faults harmless there that a pin shows."""
-    for name, verilog in (("inside", INSIDE), ("two", TWO), ("start", START)):
+def test_what_a_pin_shows_is_never_called_harmless(work):
+    """A clock made inside, a second clock or edge, no reset, a start value: a proof that takes all registers to move together from their
+    reset would call faults harmless there that a pin shows. So each fault called harmless is run beside the chip without it."""
+    for name, verilog in (("inside", INSIDE), ("two", TWO), ("start", START), ("edges", EDGES), ("wakes", WAKES)):
         d = load(_plain(work, name, verilog))
         planted, where = P.plant(d, 200)
         lines = planted.with_name("chosen.txt").read_text(encoding="utf-8").splitlines()
-        assert lines and not any(P._changes_nothing(P.yosys(), planted, d, ln) for ln in lines), name
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            harmless = [k for k, same_ in enumerate(pool.map(lambda ln: P._changes_nothing(P.yosys(), planted, d, ln), lines), 1) if same_]
+        assert len(harmless) < len(lines), name
+        built = build(replace(d, sources=(planted,)), planted=True)
+
+        def shown(fault: int, seed: int) -> list:
+            rng, out = random.Random(seed), []
+            with ChipSim(built, seed=seed, fault=fault) as chip:
+                for _ in range(120):
+                    for pin in ("en", "ck2", "go", "d"):
+                        if re.search(rf"\b{pin}\b", verilog) and rng.random() < 0.4:
+                            chip.set(pin, rng.randrange(2))
+                    out.append([chip.get(p) for p in outs])
+                    chip.run(rng.randrange(1, 4))
+                    out.append([chip.get(p) for p in outs])
+            return out
+        outs = re.findall(r"output (?:wire|reg) (?:\[.*?\] )?(\w+)", verilog)
+        for seed in (1, 2, 3):
+            right = shown(0, seed)
+            for k in harmless:
+                assert shown(k, seed) == right, (name, lines[k - 1])
 
 
 def test_a_test_that_fails_after_a_while_by_itself_notices_nothing(work):
@@ -275,7 +334,7 @@ def test_what_the_proof_cannot_see_is_not_called_equal(work):
         for name, text in (("a.v", design), ("b.v", gates)):
             (work / name).write_text(text, encoding="utf-8")
         a, b = ([f'read_verilog -sv "{(work / n).as_posix()}"'] for n in ("a.v", "b.v"))
-        return same(a, b, "plain", work)
+        return same(a, b, "plain", work, reset="rst_n")
     gated = """module plain(input wire clk, input wire rst_n, input wire en, input wire d, output reg q);
     wire c = clk & en;
     always @(posedge c or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= d;
@@ -284,9 +343,16 @@ endmodule
     for other in (gated, gated.replace("clk & en", "clk | en"), gated.replace("clk & en", "clk ^ en")):
         r = judged(gated, other)
         assert r["passed"] is None and "wasn't compared" in r["why"], r
-    r = judged(TWO, "module plain(input wire clk, input wire rst_n, input wire ck2, output wire y); assign y = 1'b0; endmodule\n")
+    r = judged(TWO, "module plain(input wire clk, input wire rst_n, input wire ck2, output wire z, output wire [1:0] held); assign z = 1'b0; assign held = 2'd0; endmodule\n")
     assert r["passed"] is None and "2 of its 2 none among the gates" in r["why"], r
     for gates in (START, START.replace(" = 1'b1;", ";", 1), "module plain(input wire clk, input wire rst_n, input wire go, output wire q); assign q = 1'b0; endmodule\n"):
         r = judged(START, gates)
         assert r["passed"] is None and "start value and no reset" in r["why"], r
-    assert judged(TWO, TWO)["passed"] is True
+    for verilog, was in ((TWO, "a ^ b"), (EDGES, "b ^ e")):          # equal only if all registers moved together
+        assert judged(verilog, verilog)["passed"] is True
+        r = judged(verilog, verilog.replace(was, "1'b0 & " + was))
+        assert r["passed"] is None and "not proven for 1 outputs" in r["why"], r
+    # a start value that the reset brings back, or that nothing reads, is nothing to lose
+    for body in ("always @(posedge clk) if (!rst_n) f <= 1'b1; else if (go) f <= 1'b0;", "reg [2:0] dbg = 0; always @(posedge clk) dbg <= dbg + go; always @(posedge clk or negedge rst_n) if (!rst_n) f <= 1'b1; else if (go) f <= 1'b0;"):
+        same_ = START.replace("always @(posedge clk) if (go) f <= 1'b0;", body)
+        assert judged(same_, same_)["passed"] is True, judged(same_, same_)

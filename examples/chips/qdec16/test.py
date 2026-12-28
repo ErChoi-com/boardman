@@ -56,6 +56,19 @@ def test_every_register_has_its_own_address(chip):
     assert [read(chip, at)[0] for at in (6, 7, 8, 16, 32, 33, 34, 64, 65, 66)] == [0] * 10
 
 
+def test_an_address_it_does_not_have_reads_0_and_takes_nothing(chip):
+    chip.spi([CTRL, ENABLE | 5 << IRQ])
+    chip.spi([FILTER, 0xA5])
+    chip.spi([COUNT, 0x34, 0x12])
+    has = read(chip, 0, 6)
+    assert has[1:3] == [ENABLE | 5 << IRQ, 0xA5] and has[4:] == [0x34, 0x12]
+    for address in range(6, 128):
+        chip.spi([address, 0xFF])
+        assert read(chip, address) == [0], address
+        if address % 16 == 15 or address & address - 1 == 0:
+            assert read(chip, 0, 6) == has, address
+
+
 def test_a_transfer_broken_off_changes_nothing(chip):
     chip.spi([CTRL, 0x52, 0xA5])
     for clocks in (*range(1, 8), *range(9, 16)):
@@ -91,7 +104,7 @@ def test_each_flag_is_cleared_alone(chip):
 
 def test_a_wrap_needs_a_step_at_the_end(chip):
     chip.spi([CTRL, ENABLE])
-    for start, way in ((0xFFFF, -1), (0, 1), (0xFFFE, 1), (1, -1), (0x7FFF, 1), (0xFEFF, 1), (0x0100, -1)):
+    for start, way in ((0xFFFF, -1), (0, 1), *((0xFFFF ^ 1 << i, 1) for i in range(16)), *((1 << i, -1) for i in range(16))):
         position = count(chip)
         go_to(chip, start + 8)                      # the lines to where the count is put
         chip.run(LATENCY)
