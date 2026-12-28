@@ -19,6 +19,7 @@ import pcbnew
 from ..app import check_not_open, forget, load, mcp, save
 from .._copper.mcp.registry import ours
 from .._copper.project import Project
+from . import route_conditions
 from .track_ends import _drc_json, drop_islands, seat_ends, trim_tails
 
 
@@ -56,7 +57,7 @@ def _pr(board_path: str) -> Project:
 
 @mcp.tool()
 def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "none", plan: dict | None = None,
-                dry_run: bool = False, pour_vias: bool = True) -> dict:
+                dry_run: bool = False, pour_vias: bool = True, conditions: list | None = None) -> dict:
     """Autoroute with the built-in router (pure Python, nothing to install). Routes every unrouted
     connection; tracks already on the board are kept. KiCad's DRC checks the result and any copper it
     rejects is removed again, so what's left is clean.
@@ -67,6 +68,11 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
       "time_budget_s": 5..14400 (default 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
       "max_vias","skip"}}, "diff_pairs":[{"p","n","gap","width"}], "regions":[{"rect","cost"|"forbid"}]}.
       route_analyze returns a suggested plan to start from.
+    conditions: what the tracks must keep to, as ranges, on top of those in the project's kicad_mcp_conditions.json: [{"quantity":
+      "track width", "of": ["net:+5V"], "lower": 0.8, "why": "heater"}]. Quantities on nets ("net:NAME" or a pattern): track width,
+      clearance, via size, wire length (mm), length difference (two nets, mm), layer (1 = top), and area with "outside": [x0,y0,x1,y1].
+      They only narrow the board's rules and the width a current needs; what leaves no range is refused, both entries named. The answer's
+      conditions lists each range, what set it and the value reached.
     Ground/power nets with a zone are left to the pour, so add the zone (add_zone) BEFORE routing. A
     ground net with 6 or more pads and no zone is not routed at all (listed under skipped with the
     reason; plan.nets[net].skip=false routes it as tracks), other nets with no zone are routed as
@@ -91,6 +97,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
     from .._copper.pcb.guided import session
     check_not_open(board_path)
+    plan, held = _with_conditions(board_path, plan, conditions)
     asked = plan
     plan, wide = _with_current_widths(board_path, _clear_of_screws(load(board_path), plan))
     need = _least(plan, wide)
@@ -160,6 +167,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out.update(_too_thin(board_path, had))
             if long := _long_ways(board_path, had, plan):
                 out["long_way_round"] = long
+            if held:
+                out["conditions"] = route_conditions.reached(load(board_path), held)
         elif not dry_run and Path(board_path).read_bytes() != was:      # looking fills the pours; nothing routed is nothing written
             Path(board_path).write_bytes(was)
     except BaseException:
@@ -224,6 +233,20 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
             for n, w in least.items() if not said[n] & {"neck", "neck_at_pins", "widths", "z"}}
     return ({**(plan or {}), "nets": {**mine, **add, **held}} if add or held else plan,
             {"widths_for_current": {n: wide[n] for n in add}} if add else {})
+
+
+def _with_conditions(board_path: str, plan: dict | None, more: list | None) -> tuple[dict | None, dict]:
+    """The plan with the project's conditions and these in it (route_conditions), and their ranges. None given: the plan as it came."""
+    entries = route_conditions.of_project(board_path) + route_conditions.read(more or [])
+    if not entries:
+        return plan, {}
+    from ..checks.power_widths import needed_widths
+    try:
+        wide = needed_widths(board_path)
+    except Exception:  # noqa: BLE001  (route_board says so itself: widths_for_current)
+        wide = {}
+    current = [{"quantity": "track width", "of": ["net:" + n], "lower": w["width_mm"], "from": "formula", "why": "IPC-2221, for its current"} for n, w in wide.items()]
+    return route_conditions.into(plan, entries, load(board_path), current)
 
 
 def _least(plan: dict | None, wide: dict) -> dict:

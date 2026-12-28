@@ -38,6 +38,7 @@ NET_FIELDS = {
     "priority": "0..100, higher routes earlier (ignored for nets matched by 'order')",
     "width": "track width mm (default: the net class width)",
     "clearance": "clearance mm (never below the net class / board minimum)",
+    "via_size": "mm, diameter its vias have at least (default: the net class's; the drill stays)",
     "layers": "[layer, ...] the only layers this net may use",
     "prefer": "[layer, ...] preferred layers (others cost 2.5x)",
     "layer_cost": "{layer: multiplier >= 1}",
@@ -79,7 +80,7 @@ SCHEMA_TEXT = """plan = {
  global: {grid:0.1|"auto", via_cost:5, bend_cost:0.3, style:"45"|"90",
           layer_directions:{"F.Cu":"h","B.Cu":"v"}, direction_bias:0.5, layer_cost:{"B.Cu":1.5},
           layers:["F.Cu","B.Cu"], ripup_rounds:3, time_budget_s:90, effort:1},
- nets: {"<name|glob>": {priority:0..100, width, clearance, layers:[..], prefer:[..], layer_cost:{..},
+ nets: {"<name|glob>": {priority:0..100, width, clearance, via_size, layers:[..], prefer:[..], layer_cost:{..},
           direction:{layer:"h"|"v"|"any"}, via_cost, max_vias, max_length, keep_short:true,
           avoid:[[x0,y0,x1,y1]], corridor:[[x,y],..], corridor_width:3, corridor_strict:false,
           neck:true|false|mm, neck_at_pins:true, skip:true}},
@@ -523,6 +524,8 @@ def resolve(board, plan: dict | None) -> Config:
                                     f"using {net.clearance} (KiCad DRC would reject less)")
             nc.clearance = max(c, net.clearance)
         nc.via, nc.drill = net.via, net.drill
+        if d.get("via_size") is not None:
+            nc.via = max(nc.via, _num(d["via_size"], f"{where}.via_size", 0.01, 20.0))
         nc.neck_widths = []
         least = d.get("neck", True)
         if least is not False and least is not None:
