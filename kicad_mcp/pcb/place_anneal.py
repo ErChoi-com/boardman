@@ -45,6 +45,7 @@ from . import track_room as TR
 KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm")
 # every weight / share / count is a rule: place_rules.RULES (auto_place rules=..., kicad_mcp_layout.json)
 TOL = 1e-6
+NEAR_MM = 5.0           # what stands this near a part that misses a limit may be in its way
 
 
 # ----------------------------------------------------------------------------- validation
@@ -729,7 +730,9 @@ class Annealer:
         return ok
 
     def step(self, frac, temp) -> bool | None:
-        """One random move, tried at this temperature."""
+        """One random move, tried at this temperature. Nothing but capacitors to move: laying their block out again does that (_chain)."""
+        if not self.single:
+            return None
         if self.hoppers and self.rng.random() < self.hop_rate:
             return self.hop(self.rng.choice(self.hoppers), temp)
         return self.attempt(self.propose(frac), temp)
@@ -820,6 +823,7 @@ class Annealer:
         for c, r in was:
             c.placed, rects[c.ref] = True, r
         if not got:
+            self.pl.blocks.exact = False
             return None
         return self.attempt([t[:5] for t in got], temp, {t[0].ref: t[5] for t in got})
 
@@ -872,9 +876,12 @@ class Annealer:
         """What the better of two layouts has less of: limits missed, then cost."""
         return round(self.missed(), 2), self.cost()
 
-    def _find_limits(self, iters: int):
-        """From a start that misses limits, one that misses fewer: moves may break one on the way (at limit_weight_loose), and
-        half of them are of the parts that miss one. Takes over the best it saw only if that is better than the start."""
+    def _find_limits(self, iters: int, local: bool = False):
+        """From a layout that misses limits, one that misses fewer: moves may break one on the way (at limit_weight_loose), half of
+        them are of the parts that miss one, and as many as half of the rest of what stands round those. local: small moves, for
+        a layout that is good but for these. Takes over the best it saw only if that is better than the start."""
+        if not self.single:
+            return
         start = best = self._state()
         least = was = self.missed(), self.cost()
         self.strict, self.lw = False, self.rules["limit_weight_loose"]
@@ -885,8 +892,11 @@ class Annealer:
             if i % 200 == 0:
                 off = {r for lim in self.limits if self._excess([lim]) > 1e-6 for r in L.limit_refs(lim)} | self.pl.room.misses(self.pl.parts)
                 torn = [p for p in whole if p.ref in off]
-            self.single = torn if torn and self.rng.random() < 0.5 else whole
-            if self.attempt(self.propose(frac), t0 * 0.01 ** frac):
+                boxes = [self.by[r].rect() for r in off]
+                round_ = [p for p in whole if p.ref not in off and any(_rect_gap(p.rect(), b) < NEAR_MM for b in boxes)] or whole
+            u = self.rng.random()
+            self.single = torn if torn and u < 0.5 else round_ if u < 0.75 or local else whole
+            if self.attempt(self.propose(0.6 + 0.4 * frac if local else frac), t0 * 0.01 ** frac):
                 got = self.missed(), self.cost()
                 if got < least:
                     least, best = got, self._state()
@@ -941,7 +951,7 @@ class Annealer:
         for k in range(1 if self.trial else R["limits_rounds"]):
             if off[-1] < 1e-6 or k > 1 and off[-1] > 0.8 * off[-3]:        # all kept, or two rounds that gained little
                 break
-            self._find_limits(int(min(iters * R["limits_share"], R["limits_tries"])))
+            self._find_limits(int(min(iters * R["limits_share"], R["limits_tries"])), local=k % 2 == 0)
             off.append(self.missed())
         if self.capped:
             done = [(q.ref, self.relay(q, last=True), self.pl.blocks.exact) for q, _ in self.capped]
@@ -1049,17 +1059,20 @@ def report(parts, cons, keepouts, polys, rects=None) -> dict:
             "hot_spacing_mm": cons["hot_spacing"] if hot else None}
 
 
-def principles_report(snapshot, moves, rules, two: bool = False, hot=(), keepouts=(), unplaced=()) -> dict:
+def principles_report(snapshot, moves, rules, two: bool = False, hot=(), keepouts=(), unplaced=(), stay=(), apart=()) -> dict:
     """The layout principles measured on the final placement (fresh parts, moves applied): per
     power stage its hot-loop perimeter and switch-node length (MST over the SW-net pads), the
     crystal's worst pad-to-oscillator-pin distance, the worst decap pad-to-pin distance, the
-    smallest inductor/diode-to-crystal courtyard gap, the gaps between parts (room), and the rules in force."""
+    smallest inductor/diode-to-crystal courtyard gap, the gaps between parts (room), and the rules in force.
+    stay: parts that were not to move, like locked ones; apart: pairs the caller wants apart, so neither is there for the other."""
     parts = [P.Part(d) for d in snapshot["footprints"]]
     mv = {m["ref"]: m for m in moves}
     for p in parts:
         if p.ref in mv:
             p.x, p.y, p.rot, p.side = (mv[p.ref][k] for k in ("x", "y", "rot", "side"))
         p.placed = True
+        p.fixed = p.fixed or p.ref in stay
+        p.avoid |= {r for pair in apart for r in pair[:2] if p.ref in pair[:2] and r != p.ref}
     stages = []
     mcu = P.classify(parts, stages, rules)
     if rules["decap_blocks"] == "on":
@@ -1173,6 +1186,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     cons = validate(constraints, board_refs, ol["bbox"])
     rules = P.validate_rules(rules)
     two = sides == "both"
+    stay = set(keep or ()) | (board_refs - set(refs) if refs else set())
     if cons["side"] and not two:
         raise ValueError("constraints.side needs sides='both'")
     x0, y0, x1, y1 = ol["bbox"]
@@ -1205,7 +1219,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
                 p.x, p.y, p.rot, p.side = mv[p.ref]["x"], mv[p.ref]["y"], mv[p.ref]["rot"], "top"
         res["constraints_report"] = report(parts, cons, [], [])
         res["anneal"] = None
-        res["principles_report"] = principles_report(snapshot, res["moves"], rules, hot=cons["hot"], unplaced=res["unplaced"])
+        res["principles_report"] = principles_report(snapshot, res["moves"], rules, hot=cons["hot"], unplaced=res["unplaced"], stay=stay, apart=cons["apart"])
         return res
 
     parts = _parts(snapshot, refs, keep, keepouts, two)
@@ -1272,8 +1286,10 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         tries = sum(t["iterations"] for *_, t in tried)
         done = []
         for a, g, _ in tried if an.trial else ():
-            if done and a.missed() > min(d[0].missed() for d in done) - 0.05:
+            if done and a.missed() > done[0][0].missed() - 0.05:
                 continue
+            if len(done) == 2:
+                break
             a.trial, a.warm = False, True
             done.append((a, g, a.run(effort)))
             tries += done[-1][2]["iterations"]
@@ -1297,7 +1313,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         roles.setdefault(p.role, []).append(p.ref + (f"→{p.anchor[0].ref}.{p.anchor[1]['num']}" if p.anchor else ""))
     return {"moves": moves, "score_before": before, "score_after": P.ratsnest(parts), "unplaced": unplaced,
             "spacing": pl.spacing, "fill_ratio": round(pl.fill, 3), "roles": roles, "constraints_report": rep,
-            "anneal": info, "principles_report": principles_report(snapshot, moves, rules, two, cons["hot"], keepouts, unplaced)}
+            "anneal": info, "principles_report": principles_report(snapshot, moves, rules, two, cons["hot"], keepouts, unplaced, stay, cons["apart"])}
 
 
 TURNS = 3       # how often a power stage that came out torn is put first and the board placed again

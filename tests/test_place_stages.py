@@ -93,6 +93,17 @@ def test_the_block_is_the_least_of_every_choice():
     assert b.exact and math.isclose(mine, best, abs_tol=1e-6), (mine, best)
 
 
+def test_capacitors_share_the_only_free_pin():
+    """Three of the four supply pins walled in: all four capacitors go to the fourth, each in a place of its own."""
+    pl = _placer(_board(4), rules={"decap_max_mm": 8.0})
+    u = pl.by_ref["U1"]
+    pl.commit(u, 20, 20, 0)
+    own = pl.blocks._choices
+    pl.blocks._choices = lambda q, c, side: [o for o in own(q, c, side) if q.pads[o[1]]["num"] == "1"]
+    got = pl.blocks.solve(u, 2)
+    assert got and {pd["num"] for *_, pd in got} == {"1"} and len({(x, y) for _, x, y, *_ in got}) == 4
+
+
 def test_a_block_that_does_not_fit_says_so():
     pl = _placer(_board(4), size=(12, 12))
     u = pl.by_ref["U1"]
@@ -183,3 +194,40 @@ def test_crowding_costs_and_a_moves_cost_is_what_measuring_again_gives():
     d, now = even.by(old, [p])
     even.keep(now, d)
     assert d < 0 and math.isclose(even.cost, was + d) and math.isclose(even.cost, SP.Even({"bbox": [0, 0, 60, 40]}, parts, rules).cost, abs_tol=1e-9)
+
+
+def _hot(side_b="top", **extra):
+    """A chip of 1.5 W and an electrolytic 1 mm beside it, both locked but for the electrolytic."""
+    cap = _two("C1", 32, 20, "A", "GND", "100u", "Capacitor_THT:CP_Radial_D6.3mm_P2.50mm", (6.3, 6.3)) | {"side": side_b}
+    return {"footprints": [_chip(["A", *(f"S{k}" for k in range(31))]) | {"locked": True}, cap | extra], "outline": {"bbox": [0, 0, 60, 40]}, "tech": B.TECH,
+            "facts": {"watts": {"U1": (1.5, "given")}}}
+
+
+def test_heat_goes_through_the_board():
+    """The same two parts on one side or on both: too near is a limit missed either way."""
+    rules = P.validate_rules(None)
+    for side in ("top", "bottom"):
+        rep = PA.principles_report(_hot(side), [], rules, two=True)
+        assert ["C1", "U1"] in [m["parts"] for m in rep["limits_missed"] if m["bound"] == "heat"], side
+
+
+def test_a_locked_part_is_still_held_to_a_chip_that_moves():
+    """A locked crystal 25 mm from its chip's pins is named, once for each pin; with the chip locked too it is the caller's own."""
+    fps = [*_board(0), _two("Y1", 45, 20, "S3", "S4", "8MHz", "Crystal:Crystal_SMD_3225-2Pin_3.2x2.5mm", (3.2, 2.5)) | {"locked": True}]
+    snap = {"footprints": fps, "outline": {"bbox": [0, 0, 60, 40]}, "tech": B.TECH, "facts": {}}
+    missed = lambda **kw: [m["parts"] for m in PA.principles_report(snap, [], P.validate_rules(None), **kw)["limits_missed"]]  # noqa: E731
+    assert missed() == [["U1", "Y1"]] * 2 and missed(stay={"U1"}) == []
+
+
+def test_volts_count_as_far_as_they_are_known():
+    fps = [_two("R1", 10, 10, "HV", "MID", "1M", "Resistor_SMD:R_1206_3216Metric", (3.2, 1.6)), _two("R2", 10, 12, "+3V3", "S1", "1k", "Resistor_SMD:R_0603_1608Metric")]
+    snap = {"footprints": fps, "outline": {"bbox": [0, 0, 60, 40]}, "tech": B.TECH, "facts": {"volts": {"HV": 400.0, "+3V3": 3.3}}}
+    rep = PA.principles_report(snap, [], P.validate_rules(None))
+    assert [m["parts"] for m in rep["limits_missed"] if m["bound"] == "voltage"] == [["R1", "R2"]] and rep["room"]["volts_not_known"] == ["MID", "S1"]
+
+
+def test_only_capacitors_to_place():
+    """refs= names a chip's capacitors alone: they are laid out round it and nothing else moves."""
+    snap = {"footprints": _board(3), "outline": {"bbox": [0, 0, 40, 40]}, "tech": B.TECH, "facts": {}}
+    got = PA.place(snap, refs=["C0", "C1", "C2"], effort=0.2)
+    assert not got["unplaced"] and {m["ref"] for m in got["moves"]} == {"C0", "C1", "C2"} and got["principles_report"]["limits_missed"] == []

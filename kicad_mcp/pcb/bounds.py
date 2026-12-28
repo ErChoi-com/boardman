@@ -3,7 +3,7 @@
     least gap       the most of   what the assembler's table asks for between the two kinds of part
                                   the copper that has to fit between their pads: one track and its two clearances, w + 2 c;
                                   a via and its two, d + 2 c, beside a chip, whose other pins have to get out there; one
-                                  track for what belongs at its pin
+                                  track for what belongs at its pin, unless the pins are 0.65 mm apart or closer
                                   (only as far as the board has room: never more than all parts could have alike)
                                   the IPC-2221 spacing for the volts between the two, where the intent gives them
     fair gap  g     a group (a chip or plug and what belongs to it) as one block, its parts a via and its clearances apart: the gap between
@@ -13,7 +13,7 @@
                     free area: the outline less the keep-outs, both sides of it for a board placed on both
     target gap      the fair gap, but no more than a pair has a use for: a label each, and a track for every pin on their
                     fullest sides, 2 label + (n1 + n2)(w + c) + c; round a warm part also copper to cool on, a ring as wide
-                    as takes its watts away at COOL_K over the air: pi (r + s)^2 = P / (2 h COOL_K)
+                    as takes its watts away at cool_k over the air: pi (r + s)^2 = P / (2 h cool_k)
     farthest        a supply capacitor: the pin's current steps by I in t and the loop's inductance may drop ripple x volts:
                         d = ripple V t / (I L') - its own length
                     a reservoir: the same, but the small capacitors beside it hold the rail meanwhile: t = C ripple V / I
@@ -53,7 +53,6 @@ TECH = {"track": 0.2, "clearance": 0.2, "via": 0.6, "height": 1.53, "er": 4.5, "
         "assumed": ["track 0.2, clearance 0.2, via 0.6 mm, 1.6 mm of FR-4 with two layers: this board was not asked"]}
 CHIP_PADS = 6           # from this many pads on a part is a chip, whose other pins need a way out past what stands beside it
 K_CU, K_FR4 = 0.390, 0.0003     # W / (mm K); FR-4 through and along it, the lower figure
-COOL_K = 40.0           # how much warmer than the air a power part's own copper may be
 U0 = 4e-7 * math.pi
 RHO_CU = 1.72e-5         # ohm mm
 BEND_TEST = 6 / 90 ** 2  # strain per mm of board thickness: 1 mm of bend over a 90 mm span (IEC 60384-22), three points
@@ -75,6 +74,7 @@ INPUTS = {
     "pickup_mv": (50.0, "mV", 0.001, 1e5, "what a coil may induce in a crystal's loop"),
     "heat_rise_k": (10.0, "C", 0.1, 200, "how much a neighbour may warm a wet capacitor or another warm part"),
     "heat_drift_k": (5.0, "C", 0.1, 200, "... a crystal or a thermistor"),
+    "cool_k": (40.0, "C", 1, 200, "how much warmer than the air a power part's own copper may be: how much room it likes round it"),
     "drop_ratio": (0.02, "ratio", 0.0001, 1, "how much of a rail's volts may be lost in the track from its regulator to a chip"),
     "sense_mv": (10.0, "mV", 0.0001, 1e5, "how far a neighbouring track may move a feedback or filtered input"),
     "esd_over_v": (150.0, "V", 0.1, 1e5, "how much the track from a plug to its protection may add to a discharge"),
@@ -266,7 +266,7 @@ def cooler_than(limit: float, watts: float, rules: dict, tech: dict) -> float:
 
 def cooling_ring(watts: float, w: float, h: float, rules: dict) -> float:
     """How wide a ring of copper round a w x h part takes its watts away."""
-    return max(0.0, math.sqrt(watts / (2 * rules["air_w_m2k"] * 1e-6 * COOL_K) / math.pi) - math.sqrt(w * h / math.pi))
+    return max(0.0, math.sqrt(watts / (2 * rules["air_w_m2k"] * 1e-6 * rules["cool_k"]) / math.pi) - math.sqrt(w * h / math.pi))
 
 
 def losses(facts: dict) -> dict[str, tuple[float, str]]:

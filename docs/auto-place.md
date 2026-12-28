@@ -16,7 +16,8 @@ is never called done: `ok` is false, and the answer names the limit, the parts, 
    is the older way, one part after another round the main chip.
 3. **Shuffle.** Each start gets a short run of simulated annealing and the best one a long run (`place_anneal.py`): move, turn, swap,
    shift a whole group. A move that makes the layout better is kept. One that makes it worse is kept with chance
-   `e^(-worse / T)`, and T falls. A move that makes a limit worse is not made at all.
+   `e^(-worse / T)`, and T falls. A move that makes the limits worse, all of them added up, is not made. What a start still
+   misses is looked for on its own: moves of the parts that miss it and of what stands round them, during which others may be broken.
 4. **Decoupling capacitors as one block.** A chip takes its capacitors along. Which of them serves which pin, and where, is solved
    as a small puzzle of its own each time (`decaps.py`). All other resistors and capacitors stay free.
 5. **Check.** Every limit is measured again on the finished layout (`kept.py`).
@@ -29,14 +30,15 @@ All in mm of wire, so the weights say what a thing is worth in wire.
 | --- | --- | --- |
 | wire | shortest tree of each net; ground is poured and doesn't count | 1, a switch node 5 |
 | crossings | each pair of nets that cross | 2 |
-| capacitor to its pin | w d, w = sqrt(least farads on the rail / its farads) | 4 |
+| capacitor to its pin | w d, w = sqrt(least farads on the rail / its farads); a reservoir: its limit against a small one's | 4 |
 | hot loop | its length | 3 |
 | room missed beside a neighbour | (g - gap)^2 / g for a gap under g | 3 |
 | no room for a via between two parts | the same, g = via + 2 clearances | 20 |
 | crowding | tile side x (share covered - the board's share)^2, the board in 3 tiles along its longer side | 20 |
 | tracks that find no room | mm asked for over 30% of what a tile has copper room for | 3 |
 | other wires across a crystal | mm inside the box round it and its capacitors | 5 |
-| a limit missed | mm; only a start may miss one, and it is mended first | 1000 |
+| a limit missed | mm | 1000 |
+| a change of side (boards placed on both) | 1.6 mm for each net that has one | 1 |
 
 **Room.** Spare room goes between the groups first (a chip or plug and what belongs to it), then inside them. The gap g between groups
 is where `sum of (sqrt(group's area) + g)^2 = 0.8 x free area`.
@@ -46,17 +48,17 @@ less the pads. It is an estimate, so it is a cost and not a limit.
 
 ## The limits
 
-L' = nH and C' = pF per mm of track over its plane, from the microstrip formula (0.44 nH and 0.075 pF for a 0.25 mm track on
-a 1.6 mm two-layer board).
+L' = nH and C' = pF per mm of track over its plane, from the microstrip formula (0.73 nH and 0.044 pF for a 0.25 mm track on
+a 1.6 mm two-layer board, 0.44 nH and 0.075 pF where a plane lies close under it, as on NodeX's four layers).
 
 **At least** (the most of these holds):
 
 | Limit | Formula | Where it comes from |
 | --- | --- | --- |
 | factory | a table by kind of part | JLCPCB's or NextPCB's published table (`data/part_gaps.json`) |
-| copper | track + 2 clearances; via + 2 clearances beside a chip the part doesn't belong to | the board's net class |
-| volts | IPC-2221 spacing, uncoated outer layer | IPC-2221; the volts from the intent |
-| heat | where T(r) = P K0(r / l) / (2 pi G) has fallen to 10 C (wet capacitors) or 5 C (crystal, thermistor); l = sqrt(G / 2h), G = sum of k t | a thin sheet that loses heat to air: general knowledge, checked here against a finite-difference sheet; watts from the intent |
+| copper | track + 2 clearances; via + 2 clearances beside a chip (for a part at its own pin only where the pins are 0.65 mm apart or closer) | the board's net class |
+| volts | IPC-2221 spacing, uncoated outer layer | IPC-2221; the volts from the intent. Nets whose volts it doesn't give are listed under `volts_not_known` |
+| heat | where T(r) = P K0(r / l) / (2 pi G) has fallen to 10 C (wet capacitors, other warm parts) or 5 C (crystal, thermistor), on either side of the board; l = sqrt(G / 2h), G = sum of k t | a thin sheet that loses heat to air: general knowledge, checked here against a finite-difference sheet; watts from the intent |
 | coils | (V / (4 pi k))^(1/3) between middles, k = 1% | two dipoles: general knowledge |
 | bending | T ln(edge strain / (6 T 1 mm / (90 mm)^2)) from edges and screws, for ceramic capacitors | the bend test in Vishay 49088 (JIS C 5101-1 / IEC 60384-1); the fall-off along the board is our assumption |
 

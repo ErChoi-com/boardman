@@ -159,7 +159,7 @@ class Blocks:
         got = []
         pad, reach = supply_pad(c, net), max(self._most(c), P.decap_limit(c, self.pl.rules)) + REACH
         keep = 12 * STEP ** 2 * (PLACES + FARTHER)
-        floor = max((f for o, _, f in self.pl.room.held.get(c.ref, ()) if o is q), default=0.0)
+        floor = max((f for o, _, f, _ in self.pl.room.held.get(c.ref, ()) if o is q), default=0.0) if side == q.side else 0.0
         gap, body, solid = self.pl._gap(c, q), q.rect(), q.solid_rect()
         notched = side == q.side and (q.cut or len(q.pads) < 6)        # the space beside a small part's leads counts
         n = int(reach / g) + 1
@@ -250,7 +250,7 @@ class Blocks:
                 a, b = cs[0], next((d for d in ds if d is not cs[0]), None)
                 if b is not None:
                     gap[i, j] = pl._gap(a, b)
-                    floor[i, j] = max(least, next((f for o, _, f in room.held.get(a.ref, ()) if o is b), 0.0))
+                    floor[i, j] = max(least, next((f for o, _, f, _ in room.held.get(a.ref, ()) if o is b), 0.0))
         apart = lambda b: np.maximum(np.maximum(b[:, None, :2] - b[None, :, 2:], b[None, :, :2] - b[:, None, 2:]), -1e9)  # noqa: E731
         d, e = apart(box), np.maximum(apart(solid), 0)
         bad = (d < gap[of][:, of][..., None] - 1e-9).all(-1) | (np.hypot(e[..., 0], e[..., 1]) < floor[of][:, of] - 1e-6)
@@ -320,7 +320,7 @@ class Blocks:
                 cand = []
                 for pin, mask in groups[k]:
                     m, spare = mask & free, fair[net[k]] - on.get((net[k], pin), 0)
-                    for t in range(min(r, max(spare, 0) + 1)):
+                    for t in range(r):
                         if not m:
                             break
                         j = (m & -m).bit_length() - 1

@@ -45,7 +45,7 @@ class Field:
         self.free = np.array([not p.fixed for p in parts])
         self.box = np.array(pl.box)
         mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)  # noqa: E731
-        self.off = np.array([mid(p.lbox) for p in parts])       # from a part's origin to its middle, unturned
+        self.off = np.array([p.ltf(*mid(p.lbox), 0) for p in parts])       # from a part's origin to its middle, unturned, as it lies on its side
         size = np.array([(p.lbox[2] - p.lbox[0], p.lbox[3] - p.lbox[1]) for p in parts])
         room, fair = pl.room, pl.room.fair
         for i, p in enumerate(parts):
@@ -60,7 +60,7 @@ class Field:
                 self.size[i] = (r[2] - r[0], r[3] - r[1]) if self.fixed_turn[i] % 2 == 0 else (r[3] - r[1], r[2] - r[0])
         need = np.zeros((n, n))
         for ref, rows in room.near.items():
-            for q, *_, reach in rows:
+            for q, *_, reach, _ in rows:
                 if ref in self.at and q.ref in self.at:
                     need[self.at[ref], self.at[q.ref]] = reach
         for lim in pl.limits:
@@ -79,7 +79,8 @@ class Field:
             for pd in p.pads:
                 net = pd.get("net")
                 if net and not net.startswith("unconnected-") and not P.is_ground(net):
-                    nets.setdefault(net, []).append((self.at[p.ref], pd["lx"] - self.off[self.at[p.ref]][0], pd["ly"] - self.off[self.at[p.ref]][1]))
+                    x, y = p.ltf(pd["lx"], pd["ly"], 0)
+                    nets.setdefault(net, []).append((self.at[p.ref], x - self.off[self.at[p.ref]][0], y - self.off[self.at[p.ref]][1]))
         sw = {st["sw_net"] for st in pl.stages}
         rows = [(k, v) for k, v in sorted(nets.items()) if len({b for b, *_ in v}) > 1]
         self.pin_body = np.array([b for _, v in rows for b, *_ in v], int)
@@ -88,7 +89,7 @@ class Field:
         self.starts = np.cumsum([0] + [len(v) for _, v in rows])[:-1]
         self.weight = np.array([pl.rules["sw_weight"] if k in sw else 1.0 for k, _ in rows])
         ties = [lim for lim in pl.limits if lim[5] == "max" and lim[1] in self.at and lim[3] in self.at]
-        pad = lambda ref, i: np.array([pl.by_ref[ref].pads[i][k] for k in ("lx", "ly")]) - self.off[self.at[ref]]  # noqa: E731
+        pad = lambda ref, i: np.array(pl.by_ref[ref].ltf(*(pl.by_ref[ref].pads[i][k] for k in ("lx", "ly")), 0)) - self.off[self.at[ref]]  # noqa: E731
         self.tie = np.array([(self.at[t[1]], self.at[t[3]]) for t in ties], int).reshape(-1, 2)
         self.tie_off = np.array([(pad(t[1], t[2]), pad(t[3], t[4])) for t in ties]).reshape(-1, 2, 2)
         self.tie_most = np.array([t[6] for t in ties])

@@ -50,8 +50,10 @@ class Board:
 
 
 def via_beside(a, b) -> bool:
-    """Whether a via has to fit between the two: beside a chip, so that its other pins get out, but not for what belongs at its pin."""
-    return max(len(a.pads), len(b.pads)) >= B.CHIP_PADS and not SP.serves(a, b)
+    """Whether a via has to fit between the two: beside a chip, so that its other pins get out. What belongs at its pin stands in their
+    way only where the pins are close together."""
+    chips = [p for p in (a, b) if len(p.pads) >= B.CHIP_PADS]
+    return bool(chips) and (not SP.serves(a, b) or any(p.fine_pitch() for p in chips))
 
 
 def upper(name: str, source: str, *what: str):
@@ -62,10 +64,11 @@ def upper(name: str, source: str, *what: str):
     return keep
 
 
-def lower(name: str, source: str, hard: bool = False):
-    """hard: a board that breaks it can't be built, so it counts GAP_FIRST times where not all limits can be kept."""
+def lower(name: str, source: str, hard: bool = False, through: bool = False):
+    """hard: a board that breaks it can't be built, so it counts GAP_FIRST times where not all limits can be kept. through: it
+    holds between two parts on opposite sides of the board too."""
     def keep(f):
-        LOWER[name] = f, source, hard
+        LOWER[name] = f, source, hard, through
         return f
     return keep
 
@@ -89,6 +92,11 @@ def _no_nearer(bd, p, pi, q, pad, got) -> dict:
     return got | {"at_most_mm": round(near, 2), "by": "the pads' own size"} if near > got["at_most_mm"] else got
 
 
+def _stands(p) -> bool:
+    """Nothing to keep p to: it is there for no pin, or it and the part that has it are both locked."""
+    return not p.anchor or p.fixed and p.anchor[0].fixed
+
+
 def ohms(v: str) -> float | None:
     """'10k', '4k7', '330', '330R', '1M' -> ohms."""
     m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([RkKMm]?)(\d*)", v or "")
@@ -110,7 +118,7 @@ def _farthest(bd, p, pi, q, qi, advice, name, held=0.0):
 def capacitors(bd):
     small = bd.rules["decap_max_mm"]
     for p in bd.parts:
-        if p.fixed or p.role != "decap" or not p.anchor:
+        if p.role != "decap" or _stands(p):
             continue
         q, pad = p.anchor
         pi, qi, advice, held = _on_net(p, pad), _pad(q, pad), P.decap_limit(p, bd.rules), 0.0
@@ -139,7 +147,7 @@ def _behind(bd, p, q, net) -> float:
 @upper("stray", "pF of track a crystal's load can take; no more than crystal_max_mm / xtal_cap_max_mm", "crystal", "crystal load cap")
 def crystals(bd):
     for p in bd.parts:
-        if p.fixed or p.role not in ("crystal", "xtal_cap") or not p.anchor:
+        if p.role not in ("crystal", "xtal_cap") or _stands(p):
             continue
         q, pad = p.anchor
         if p.role == "xtal_cap":
@@ -161,7 +169,7 @@ def power_stage(bd):
     boots = [b for st in bd.stages for b in st["boot"]]
     ring = {id(x) for st in bd.stages for x, _ in st["ring"]}
     for p in bd.parts:
-        if p.fixed or p.role != "stage" or not p.anchor:
+        if p.role != "stage" or _stands(p):
             continue
         q, pad = p.anchor
         pi, qi = _on_net(p, pad), _pad(q, pad)
@@ -224,7 +232,7 @@ def sensitive_pins(bd):
         for n in p.nets:
             on.setdefault(n, []).append(p)
     for p in bd.parts:
-        if p.fixed or p.role != "attached" or p.prefix() not in ("R", "C") or len(p.pads) != 2:
+        if p.role != "attached" or _stands(p) or p.prefix() not in ("R", "C") or len(p.pads) != 2:
             continue
         q, pad = p.anchor
         net = pad.get("net")
@@ -252,7 +260,7 @@ def related_parts(bd):
     """What belongs to a pin and has no limit of its own yet: a series or pull resistor, a filter, an LED's resistor and its LED, a plug's
     protection. A part between two groups belongs to the chip it is drawn with, and only pulls at the other."""
     for p in bd.parts if bd.formula else ():
-        if p.fixed or p.role not in ("attached", "esd") or not p.anchor or p.ref in bd.done:
+        if p.role not in ("attached", "esd") or _stands(p) or p.ref in bd.done:
             continue
         q, pad = p.anchor
         pi = _on_net(p, pad)
@@ -313,17 +321,17 @@ def voltage(room, a, b) -> float:
     return B.spacing_for_volts(max(hi - lo2, hi2 - lo))
 
 
-@lower("copper", "one track and its clearances between them; a via's beside a chip it doesn't belong to")
+@lower("copper", "one track and its clearances between them; a via's beside a chip, or only beside one with fine pins for what belongs there")
 def copper(room, a, b) -> float:
     return min(B.copper_room(via_beside(a, b), room.tech), room.even) if room.formula else 0.0
 
 
-@lower("heat", "where a part's warmth has fallen to heat_rise_k / heat_drift_k in the board's copper")
+@lower("heat", "where a part's warmth has fallen to heat_rise_k / heat_drift_k in the board's copper", through=True)
 def heat(room, a, b) -> float:
     return max((room.cool(s, p) for s, p in ((a, b), (b, a)) if SP.WET.search(p.fpid) or not SP.one_stage(a, b)), default=0.0)
 
 
-@lower("coils", "where two coils couple by no more than coil_coupling, as magnets do")
+@lower("coils", "where two coils couple by no more than coil_coupling, as magnets do", through=True)
 def coils(room, a, b) -> float:
     if a.ref not in room.volume or b.ref not in room.volume:
         return 0.0
@@ -332,7 +340,7 @@ def coils(room, a, b) -> float:
 
 def least_gaps(room, a, b) -> dict[str, float]:
     """{unit: mm it asks for} of two parts."""
-    return {name: f(room, a, b) for name, (f, _, _) in LOWER.items() if name not in room.off}
+    return {name: f(room, a, b) for name, (f, *_) in LOWER.items() if name not in room.off}
 
 
 # ----------------------------------------------------------------------------- measuring a row

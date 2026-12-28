@@ -62,7 +62,7 @@ def missed(lims: list[dict], room: SP.Room, rules: dict, tech: dict, facts: dict
         reached = lim["limit_mm"] + (-1 if lim["kind"] == "at least" else 1) * lim["off_by_mm"]
         add(L.BOUND_OF[lim["rule"]], lim["rule"], lim["parts"], lim["limit_mm"], reached, _means(lim, lim["off_by_mm"], reached, rules, tech, facts))
     for g, a, b, _, asks in room.gaps():
-        for name, mm in {**asks, "min_gap_mm": rules["min_gap_mm"]}.items():
+        for name, mm in {**asks, "min_gap_mm": rules["min_gap_mm"] if a.side == b.side else 0.0}.items():
             if g < mm - 0.005:
                 add(name, "gap", (a.ref, b.ref), mm, g, _gap_means(name, room, a, b, g))
     for p, g, need in room.bending():

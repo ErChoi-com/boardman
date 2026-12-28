@@ -168,11 +168,12 @@ class Room:
         ring = {p.ref: B.cooling_ring(self.watts[p.ref][0], p.solid[2] - p.solid[0], p.solid[3] - p.solid[1], rules)
                 for p in real if p.ref in self.watts}
         self.formula = formula
+        self.volts_not_known: dict = {}
         self.volts = self._volts(real) if formula else {}
         self.near: dict[str, list] = {p.ref: [] for p in real}
         self.pairs, self.held = [], {p.ref: [] for p in real}
         self._bends(parts, real, outline, formula and "bending" not in off)
-        firm = {name for name, (_, _, hard) in L.LOWER.items() if hard}
+        firm, through = {n for n, u in L.LOWER.items() if u[2]}, {n for n, u in L.LOWER.items() if u[3]}
         for i, a in enumerate(real):
             for b in real[:i]:
                 if a.fixed and b.fixed:
@@ -187,20 +188,24 @@ class Room:
                 if own or serves(a, b) or a.role == b.role == "decap" and a.anchor[0] is b.anchor[0]:
                     wish = 0.0 if own else self.first
                 self.pairs.append((a, b, hard, asks))
+                far = max((mm for name, mm in asks.items() if name in through), default=0.0)      # what holds on opposite sides too
                 if least or wish:
-                    row = (hard, least, wish, 0.0 if own else self.first, max(least, wish))
+                    row = (hard, least, wish, 0.0 if own else self.first, max(least, wish), far)
                     self.near[a.ref].append((b, *row))
                     self.near[b.ref].append((a, *row))
                 if least:
-                    self.held[a.ref].append((b, hard, least))
-                    self.held[b.ref].append((a, hard, least))
+                    self.held[a.ref].append((b, hard, least, far))
+                    self.held[b.ref].append((a, hard, least, far))
 
     def _volts(self, parts) -> dict:
-        """{ref: (lowest, highest volts on its pads)}, for parts whose every net's volts are known."""
-        known, out = self.facts.get("volts") or {}, {}
+        """{ref: (lowest, highest volts on its pads)} of the nets whose volts are known; self.volts_not_known names the others."""
+        known, out, self.volts_not_known = self.facts.get("volts") or {}, {}, {}
         for p in parts:
             v = [0.0 if is_ground(n) else known.get(n.lstrip("/")) for n in p.nets if not n.startswith("unconnected-")]
-            if v and None not in v:
+            if None in v and known:
+                self.volts_not_known[p.ref] = sorted(n for n in p.nets if not n.startswith("unconnected-") and not is_ground(n) and known.get(n.lstrip("/")) is None)
+            v = [x for x in v if x is not None]
+            if v:
                 out[p.ref] = min(v), max(v)
         return out
 
@@ -247,8 +252,10 @@ class Room:
         r = p.solid_rect(x, y, rot, side)
         tot = self.bent(p, r)
         side = side or p.side
-        for q, hard, floor in self.held.get(p.ref, ()):
-            if q.placed and q.side == side:
+        for q, hard, floor, far in self.held.get(p.ref, ()):
+            if q.side != side:
+                hard, floor = 0.0, far
+            if q.placed and floor:
                 o = q.solid_rect()
                 if r[0] < o[2] + floor and o[0] < r[2] + floor and r[1] < o[3] + floor and o[1] < r[3] + floor:
                     g = exact_gap(p.solid_rects(x, y, rot, side), q.solid_rects())
@@ -259,7 +266,7 @@ class Room:
         """What it costs p to stand there beside the parts that are placed: the room it misses."""
         r, tot = p.solid_rect(x, y, rot, side), 0.0
         kr, kf = self.rules["room_weight"], self.rules["first_weight"]
-        for q, _, _, wish, first, _ in self.near.get(p.ref, ()):
+        for q, _, _, wish, first, *_ in self.near.get(p.ref, ()):
             if q.placed and q.side == side:
                 g = rect_gap(r, q.solid_rect())
                 if g < wish:
@@ -276,13 +283,17 @@ class Room:
             if p.ref in self.bend:
                 tight += self.bent(p, r)
             r0, r1, r2, r3 = r
-            for q, hard, floor, wish, first, reach in self.near.get(p.ref, ()):
+            for q, hard, floor, wish, first, reach, far in self.near.get(p.ref, ()):
+                if q.side != side:
+                    if not far:
+                        continue
+                    hard, floor, wish, reach = 0.0, far, 0.0, far
                 o = q.solid_rect()
                 dx = r0 - o[2] if r0 > o[2] else o[0] - r2
                 if dx >= reach:
                     continue
                 dy = r1 - o[3] if r1 > o[3] else o[1] - r3
-                if dy >= reach or q.side != side or not q.placed or q.ref in seen:
+                if dy >= reach or not q.placed or q.ref in seen:
                     continue
                 g = math.hypot(dx, dy) if dx > 0 and dy > 0 else max(dx, dy, 0.0)
                 if g < floor:
@@ -302,7 +313,9 @@ class Room:
         """[(gap, part, part, the least that a board can be built with, {unit: mm it asks for})], the closest first."""
         got = []
         for a, b, hard, asks in self.pairs:
-            if a.side == b.side and a.placed and b.placed:
+            if a.side != b.side:
+                hard, asks = 0.0, {n: mm for n, mm in asks.items() if L.LOWER[n][3] and mm}
+            if (a.side == b.side or asks) and a.placed and b.placed:
                 g = rect_gap(a.solid_rect(), b.solid_rect())
                 got.append((exact_gap(a.solid_rects(), b.solid_rects()) if g < max(hard, 0.5, *asks.values()) else g, a, b, hard, asks))
         return sorted(got, key=lambda t: (t[0], t[1].ref, t[2].ref))
@@ -340,7 +353,7 @@ class Room:
 
     def report(self) -> dict:
         """The gaps as they came out, and what they were worked out from."""
-        got = self.gaps()
+        got = [t for t in self.gaps() if t[1].side == t[2].side]
         near = {}
         for g, a, b, *_ in got:
             near.setdefault(a.ref, g)
@@ -356,6 +369,7 @@ class Room:
                 "watts_not_known": {**{r: "no load or rail for it in the intent" for r in sorted(self.warm - set(self.watts) - set(self.volume))},
                                     **self.facts.get("unknown", {}),
                                     **{r: "its resistance is not given; its loss is in its chip's" for r in self.volume}},
+                "volts_not_known": sorted({n for ns in self.volts_not_known.values() for n in ns}),       # a part on one is held to its other nets' volts
                 "no_figure_for": sorted(r for r, k in self.kinds.items() if who != "none" and
                                         all(table_gap(who, k, o) is None for o in (*KINDS, None)))}
 
