@@ -175,6 +175,8 @@ def _clock_rules(S, fw: dict) -> tuple[list, list]:
     elif hz > float(m[1]) * 1.001e6:
         findings.append({"check": "clock", "pin": None, "ok": False, "value": hz, "limit": float(m[1]) * 1e6,
                          "why": f"the firmware runs {S.part_names[0]} at {hz / 1e6:g} MHz; it takes {m[1]} at most"})
+    if (given := [k for k in ("apb1_prescaler", "apb2_prescaler") if fw.get(k)]) and _stm32(S) and stm32_clocks.limits(S.part_names[0]) is None:
+        unknown.append({"check": "clock", "why": f"the most that the APBs of {S.part_names[0]} take is not known here: {', '.join(given)} not checked"})
     for n, of, most in stm32_clocks.over(fw, S.part_names[0]):
         findings.append({"check": "clock", "pin": None, "ok": False, "value": of, "limit": most, "why": f"APB{n} runs at {of / 1e6:g} MHz with apb{n}_prescaler {fw[f'apb{n}_prescaler']}; it takes {most / 1e6:g} at most"})
     return findings, unknown

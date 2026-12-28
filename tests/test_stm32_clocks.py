@@ -7,13 +7,15 @@ bits from the reference manuals (memory map, vector table, RCC), so nothing of b
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from types import SimpleNamespace
 
 import pytest
 
-from kicad_mcp.sim import bench as B, firmware as F, stm32_clocks as K
+from kicad_mcp.kicad.paths import SYMBOL_DIR
+from kicad_mcp.sim import bench as B, firmware as F, fw_pin_rules as R, stm32_clocks as K
 from kicad_mcp.sim.cosim import Cosim
 from fw_boards import board
 from quality import properties as P
@@ -243,3 +245,41 @@ def test_cubemx_clocks_are_read(work):
                  encoding="utf-8")
     d = F.read_firmware(str(f))
     assert (d["sysclk_hz"], d["apb1_timer_hz"]) == (480_000_000, 240_000_000)
+
+
+# the APBs' most as a part of the AHB's, from "General operating conditions" of the datasheets of F100, F101, F102, F103, F105, F401, F407, F413, F423,
+# F446, F723, H723, H743 and L072: (APB1, APB2); by family where all of its lines agree
+APB_OF_AHB = {"F0": (1, 1), "F100": (1, 1), "F101": (1, 1), "F1": (1 / 2, 1), "F401": (1 / 2, 1), "F41": (1 / 2, 1), "F423": (1 / 2, 1), "F405": (1 / 4, 1 / 2),
+              "F407": (1 / 4, 1 / 2), "F415": (1 / 4, 1 / 2), "F417": (1 / 4, 1 / 2), "F4": (1 / 4, 1 / 2), "F7": (1 / 4, 1 / 2), "H7": (1 / 2, 1 / 2), "L0": (1, 1)}
+
+
+def test_no_chip_is_judged_by_another_lines_limits():
+    """Every STM32 of KiCad's libraries, against the clock that KiCad has from ST for that very symbol. Catches: a line that falls through to its
+    neighbour's row (F413 held to an F405's 42 MHz, H723 to an H743's 120, F100 to an F103's 72), and a line without a row that is judged all the same."""
+    names, judged = 0, set()
+    for f in sorted(SYMBOL_DIR.glob("MCU_ST_STM32*.kicad_sym")):
+        for block in f.read_text(encoding="utf-8").split("\n\t(symbol ")[1:]:
+            name, mhz = re.match(r'"([^"]+)"', block)[1], re.search(r'"Description" "[^"]*?(\d+) MHz', block)
+            names, line = names + 1, name[5:9]
+            if (row := K.limits(name)) is None:
+                assert K.of_timers({}, name, 24e6, {"timer2": 0x40000000})[0] == {} and K.apb_clocks({"sysclk_hz": 24_000_000}, name) is None, name
+                assert K.over({"sysclk_hz": 900_000_000, "apb1_prescaler": 1}, name) == [], name
+                continue
+            judged.add(line)
+            if mhz:
+                assert row[0] in ({int(mhz[1]), int(mhz[1]) / 2} if line[:2] == "H7" else {int(mhz[1])}), (name, row, mhz[1])
+            part = next(v for k, v in sorted(APB_OF_AHB.items(), key=lambda x: -len(x[0])) if line.startswith(k))
+            assert row[1:] == (row[0] * part[0], row[0] * part[1]), (name, row)
+    assert names > 1000 and len(judged) == len(K.LIMITS), (names, set(K.LIMITS) - judged)      # and no row for a chip that there isn't
+
+
+@pytest.mark.parametrize("part, mhz, apb1, apb2, slow", [("STM32F413CGU6", 100, 2, 1, []), ("STM32F423CHU6", 100, 2, 1, []), ("STM32H723VGT6", 550, 2, 2, []),
+                                                         ("STM32F413CGU6", 100, 1, 1, ["APB1"]), ("STM32F102C8T6", 48, 1, 1, ["APB1"]), ("STM32F100C8T6", 24, 1, 1, []),
+                                                         ("STM32H7A3VIT6", 280, 2, 1, ["APB2"]), ("STM32F205RET6", 120, 1, 1, None)])
+def test_the_clocks_of_a_right_program_pass(part, mhz, apb1, apb2, slow):
+    """The settings that each datasheet allows at full speed. Catches: right firmware failed by a neighbour's limits; an APB too fast let through; a chip
+    whose limits aren't known here passed in silence (slow None: it has to be named as not checked)."""
+    S = SimpleNamespace(parts={"U1": {"description": f"{mhz} MHz"}}, mcu="U1", part_names=[part])
+    findings, unknown = R._clock_rules(S, {"sysclk_hz": mhz * 1_000_000, "apb1_prescaler": apb1, "apb2_prescaler": apb2})
+    assert [f["why"][:4] for f in findings] == (slow or []), findings
+    assert [part in u["why"] and "apb2_prescaler" in u["why"] for u in unknown] == [True] * (slow is None), unknown
