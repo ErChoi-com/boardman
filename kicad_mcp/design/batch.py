@@ -219,7 +219,7 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
                 raise RuntimeError(f"op #{i} {name} {op} failed: {e}. Nothing was saved.") from e
         dirty = _app._BATCH["dirty"]
     except BaseException:
-        _app.forget(path)
+        _app.undo(path)
         raise
     finally:
         _app._BATCH.update(key=None, board=None, dirty=False)

@@ -184,6 +184,35 @@ def test_a_place_that_refuses_the_swap_is_written_in_place(work, monkeypatch):
     P.postcondition(write, gen, lambda c, out: out == ((errno.ENOSPC, c["old"], [p.name]) if c["full"] else (None, c["new"], [p.name])), seeds=range(120))
 
 
+@pytest.mark.parametrize("back", [True, False])
+def test_writing_in_place_that_is_stopped_loses_nothing(work, monkeypatch, back):
+    """Catches: Ctrl-C between the write and the cut leaving the file half new; and, where putting back fails as well, the temporary file with the whole
+    new text deleted, so neither version is left."""
+    import errno
+    p, sync, calls = work / "t.kicad_sch", os.fsync, []
+    p.write_bytes(b"old" * 900)
+
+    def refuse(*a):
+        raise OSError(errno.EBUSY, "Device or resource busy")
+
+    def synced(fd):
+        calls.append(fd)
+        if len(calls) == 2:         # 1: the temporary file, 2: in place, 3: putting back
+            raise KeyboardInterrupt
+        if len(calls) == 3 and not back:
+            raise OSError(errno.EIO, "Input/output error")
+        sync(fd)
+    monkeypatch.setattr(files.os, "replace", refuse)
+    monkeypatch.setattr(files.os, "fsync", synced)
+    with pytest.raises(KeyboardInterrupt if back else files.HalfWritten) as e:
+        files.write_bytes(p, b"new")
+    beside = [q for q in work.iterdir() if q != p]
+    if back:
+        assert p.read_bytes() == b"old" * 900 and not beside
+    else:
+        assert [q.read_bytes() for q in beside] == [b"new"] and str(beside[0]) in "".join(e.value.__notes__)
+
+
 def test_a_long_name_in_any_script_and_text_with_its_line_ends(work):
     """Catches: a name of 78 Japanese characters refused as too long, since the temporary one was cut by characters; CR CR LF where the text already
     ends its lines as the file does."""

@@ -84,6 +84,10 @@ def held_back():
         raise
 
 
+class HalfWritten(OSError):
+    """The file holds part of the new content; what was meant for it is kept beside it."""
+
+
 def _over(path: Path, data: bytes) -> None:
     """Write over the file where it is, for a place that lets no other file take its name. If that fails, what it held is put back."""
     with open(path, "r+b", buffering=0) as f:
@@ -97,8 +101,11 @@ def _over(path: Path, data: bytes) -> None:
         before = f.readall()
         try:
             put(data)
-        except OSError:
-            put(before)
+        except BaseException as e:          # a stop from the keyboard too
+            try:
+                put(before)
+            except OSError as again:
+                raise HalfWritten(errno.EIO, f"the file could be neither written ({e}) nor put back ({again})", str(path)) from e
             raise
 
 
@@ -148,6 +155,9 @@ def _swap(path: Path, data: bytes) -> None:
                                           "replaced; nothing in it was changed. Close it there and try again",
                                           str(path)) from e
                 time.sleep(_WAIT_S)
+    except HalfWritten as e:
+        e.add_note(f"the whole new content is in {new}")
+        raise
     except BaseException:
         try:
             os.unlink(new)

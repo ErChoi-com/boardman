@@ -152,7 +152,7 @@ def _tool(*args, **kwargs):
                 return fn(*a, **kw)
             except BaseException:
                 if _BATCH["key"] is None:
-                    forget()
+                    undo()
                 raise
         name = kwargs.get("name") or fn.__name__
         _ALL[name] = (guarded, args, kwargs, _group(fn, name))
@@ -611,6 +611,16 @@ def forget(board_path: str | None = None):
         _CACHE.clear()
     else:
         _CACHE.pop(_ckey(Path(board_path)), None)
+
+
+def undo(board_path: str | None = None):
+    """Drop what a failed edit left in memory of one board, or of all: the board, and at its next reading the project too
+    (a net class lives there)."""
+    forget(board_path)
+    key = None if board_path is None else _ckey(Path(board_path))
+    for name, known in _PROJECTS.items():
+        if key is None or _ckey(Path(name)) == key:
+            known[0] = None
 
 
 def load(board_path: str):

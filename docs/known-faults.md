@@ -50,6 +50,11 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - the clock that a program sets (PLL) is held against the pin file's sysclk_hz in run_firmware on F0, F4, F7 and L0; not on an F1 (Renode doesn't give its RCC back) and not on the bench or in cosimulate
 - a design file that has a second name (a hard link): the other name keeps the old text
 - an STM32F1 as SPI slave with its inputs floating is judged as three dead lines (not reachable while Renode has no SPI for it), and a timer's input capture on an F1 is listed as set up otherwise
+- parts list: a part with a tolerance or an MPN among like ones without it goes into their line, or gets a line whose label doesn't say what differs; like parts whose references start with other letters (SW, RST_SW) get lines of their own
+- a program that slows its clock at the end of a run is told that its ticks are wrong (F0, F4, F7, L0; read, not run)
+- I2C address resistors: two whose Value was never filled in count as alike; 0 ohm and a wire, 10k and 10K0 don't
+- a step response with a slow part of 1000 runs gives rise and overshoot without a word (settling is refused)
+- "exclude from placement" set on the board alone, a pad's mask opening removed or a pad shrunk by hand: fab says nothing
 
 ## Left out of the connection fixes (0e40d2b)
 - router, autoplace and moving a part with its wires pass over a part whose drawing is missing, without naming it
