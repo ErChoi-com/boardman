@@ -74,7 +74,7 @@ def test_the_window_search_is_the_same(monkeypatch):
         dist = {(x, y): 0.3 * (x + y) for x in range(8) for y in range(8) if rng.random() < 0.9} if n % 3 == 0 else None
         soft = (None, 6.0, {k: 0.5 * k for k in range(1, 60)}, {None: 9.0, 3: None, 4: 1.0})[n % 4]
         kw = dict(turn=TURN, via_cost=None if n % 10 == 0 else 7.0, layers_ok=(0, 1, 2), cmul=cmul if n % 2 else None,
-                  hist=hist if n % 5 else None, soft_cost=soft, limit=rng.choice((300, 10 ** 6)), moves=moves)
+                  hist=hist if n % 5 else None, soft_cost=soft, limit=rng.choice((300, 10 ** 6)), moves=moves, wall=0.125 if n % 3 == 1 else 0.0)
 
         def do():
             h = None if n % 7 == 0 else S2.heuristic(win, tgt, dist, 1.05)

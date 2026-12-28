@@ -86,13 +86,13 @@ def test_vias_can_be_turned_off(board):
 
 
 def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
-    """The vias go in before the router starts; when the router then fails, they are gone again."""
+    """A router that stops with half its copper written: the board is what it was before the call."""
     from kicad_mcp._copper.pcb.guided import session
     _parts(board)
-    before, seen = Path(board).read_bytes(), []
+    before = Path(board).read_bytes()
 
     def broken(*a, **kw):
-        seen.append(Path(board).read_bytes() != before)
+        R.add_via(board, 125, 110, "GND")
         raise RuntimeError("the router went away")
     monkeypatch.setattr(session, "route", broken)
     try:
@@ -101,7 +101,6 @@ def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
         assert "went away" in str(e)
     else:
         raise AssertionError("no error")
-    assert seen == [True], "the vias were not there yet: the test shows nothing"
     assert Path(board).read_bytes() == before
 
 

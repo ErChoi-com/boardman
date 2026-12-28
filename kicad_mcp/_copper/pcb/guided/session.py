@@ -143,9 +143,10 @@ def _protect(cfg, board, rects):
 
 def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] | None = None,
           dry_run: bool = False, compare: bool = False, while_open: str = "refuse", progress=None,
-          pour_rescue: bool = True) -> dict:
+          pour_rescue: bool = True, still: list[str] | None = None) -> dict:
     """Route the board with the guided router. See tools/route_tools.py for the user-facing contract.
-    pour_rescue: a pad left to its pour that the run's own tracks closed in is routed again (see _rescue_pour_pads)."""
+    pour_rescue: a pad left to its pour that the run's own tracks closed in is routed again (see _rescue_pour_pads).
+    ripup='move': the copper of nets may move; still: nets to route as well, whose copper stays where it is."""
     t0 = time.time()
     _need_board(pr)
     if compare:
@@ -182,6 +183,7 @@ def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] 
     ripped, kept = 0, None
     if ripup == "move":                         # what these nets have leaves the board and comes back as copper the search may move
         rip = {n for n, nc in cfg.nets.items() if not nc.skip and n in b.nets and not b.nets[n].has_pour}
+        nets = [*nets, *still] if nets and still else nets
         ripup, rip_nets = "nets", sorted(rip)
         kept = {"tracks": [t for t in ex["tracks"] if t[0] in rip and not t[8]], "vias": [v for v in ex["vias"] if v[0] in rip and not v[8]]}
     if ripup != "none":

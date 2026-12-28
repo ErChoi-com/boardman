@@ -51,7 +51,7 @@ from __future__ import annotations
 import math
 import re
 
-from ..guided import geom
+from ..guided import geom, native
 from ..guided.geom import Shape, ShapeIndex
 from .types import HOLE_TO_PAD, TOL_MM, Blocker, Piece, q
 
@@ -60,6 +60,7 @@ NO_NEED = -INF        # need() result meaning "these two never conflict"
 FUZZ = 5e-7           # mm (0.5 nm): float noise of the distance functions, far below KiCad's 1 nm unit
 EXPOSED_MM2 = 3.0   # a pad at least this big is an exposed one under a chip: its vias go inside it
 SOFT_RULES = ("thermal", "reserve")
+SOFT_PRICE = {"thermal": 6.0, "reserve": 6.0}     # what a cell inside a soft shape of another net costs, times its own cost
 PLAN_FIRST_AUTO = 1000  # plan.regions idx from here on are the router's own feedback regions (judge, halos): not rules
 CORRIDOR_SLACK = 0.3    # mm a centre line may leave a strict corridor by (the searches judge it per grid cell)
 CORRIDOR_STEP = 0.1     # mm between the points of a segment that are tested against a strict corridor
@@ -311,9 +312,15 @@ class Oracle:
         # dynamic copper and soft shapes
         self._dyn = ShapeIndex()
         self._pieces = {}                   # piece id -> (Piece, [Shape])
+        self.blind = False                  # while true a check looks past other nets' routed copper (together.py: tracks may lie over each other)
+        self.table = native.Copper(9)        # the same copper as flat numbers, for the windows' maps (window.build)
+        self._still = 0                     # bumps when anything but routed copper changes: the soft shapes, the plan's areas
+        self._softs_near = {}               # what _soft_ids has answered since then
         self._soft = ShapeIndex()
         self._softs = {}                    # soft id -> (rule, net id, Shape, hard)
         self._soft_seq = 0
+        self.prices = native.Copper(8)      # the soft shapes that aren't hardened, as flat numbers like table ...
+        self.uneven = set()                 # ... and the ids of those that are no straight box and so not in it
         self._ally = {}                     # net id -> net id whose copper is not looked at (set_ally)
         self._hard = ShapeIndex()           # hardened soft shapes
         clrs = [board.default_clr, self.min_clr] + [n.clearance for n in board.nets.values()] \
@@ -350,6 +357,7 @@ class Oracle:
         (``window.clear_cache``)."""
         na, nb = self.b.nets.get(a or ""), self.b.nets.get(b or "")
         self._ally = {na.id: nb.id} if na is not None and nb is not None and na.id and nb.id else {}
+        self._still += 1
 
     def pair_need(self, a: str, b: str) -> float:
         """The gap this oracle asks between copper of net ``a`` and copper of net ``b`` (no local pad
@@ -371,6 +379,7 @@ class Oracle:
         n = self.b.nets.get(net)
         self.net_clr[net] = max(clearance, n.clearance if n else self.b.default_clr)
         self._reach = max(self._reach, self.net_clr[net] + 0.01)
+        self._still += 1
 
     def inside(self, x: float, y: float) -> bool:
         k = (x, y)
@@ -497,6 +506,7 @@ class Oracle:
         self._plan_cache = {}
         self.plan_on = bool(regs or avoid or cor)
         self._version += 1
+        self._still += 1
         return len(regs) + sum(len(v) for v in avoid.values()) + len(cor)
 
     def _plan_rects(self, net):
@@ -560,12 +570,12 @@ class Oracle:
         """Violations of one segment: [(margin, dist, need, rule, shape, dyn)], margin = dist - need < -tol."""
         out = []
         bb = (x1 if x1 < x2 else x2, y1 if y1 < y2 else y2, x1 if x1 > x2 else x2, y1 if y1 > y2 else y2)
-        grow = hw + self._reach
+        grow = hw + max(self._reach, clr)       # (more than any rule where the caller asks for a gap)
         lim = -self.tol - FUZZ
         need_of = self._need
         for idx, dyn, lay in ((self._static, False, layer), (self._dyn, True, layer), (self._edge, False, 0),
                               (self._hard, False, layer)):
-            if not idx.b:
+            if not idx.b or dyn and self.blind:
                 continue
             for s in idx.near(lay, bb, grow):
                 if dyn and ignore and s.tag in ignore:
@@ -588,7 +598,7 @@ class Oracle:
     def _scan_via(self, x, y, hw, drill, nid, clr, raised, ignore, first):
         out = []
         bb = (x, y, x, y)
-        grow = hw + self._reach
+        grow = hw + max(self._reach, clr)       # (more than any rule where the caller asks for a gap)
         lim = -self.tol - FUZZ
         need_of = self._need
         seen = set()
@@ -598,6 +608,8 @@ class Oracle:
                 if not idx.b or (lay == 0 and layer and idx is self._edge):
                     continue
                 for s in idx.near(lay, bb, grow):
+                    if dyn and self.blind and s.net != nid:
+                        continue
                     k = id(s)
                     if k in seen:
                         continue
@@ -769,7 +781,12 @@ class Oracle:
         s = Shape(kind, g, "soft", self.net_id(net), 0.0, lays, tag=(rule, sid))
         self._softs[sid] = [rule, s, False]
         self._soft.add(s)
+        if native.straight(s):
+            self.prices.add(sid, s.net, -1 if layer < 0 else layer, *g, SOFT_PRICE.get(rule, 6.0))
+        else:
+            self.uneven.add(sid)
         self._version += 1
+        self._still += 1
         return sid
 
     def harden(self, soft_id: int) -> None:
@@ -777,16 +794,27 @@ class Oracle:
         e = self._softs[soft_id]
         if not e[2]:
             self._soft.remove(e[1])
+            self._not_priced(soft_id)
             e[1].alive = True
             self._hard.add(e[1])
             e[2] = True
             self._version += 1
+            self._still += 1
+
+    def _not_priced(self, soft_id: int) -> None:
+        if soft_id in self.prices.at:
+            self.prices.remove(soft_id)
+        else:
+            self.uneven.discard(soft_id)
 
     def remove_soft(self, soft_id: int) -> None:
         e = self._softs.pop(soft_id, None)
         if e is not None:
             (self._hard if e[2] else self._soft).remove(e[1])
+            if not e[2]:
+                self._not_priced(soft_id)
             self._version += 1
+            self._still += 1
 
     def soft_hits(self, layer: int, x1, y1, x2, y2, w: float, net: str) -> list[Blocker]:
         """Soft shapes of other nets this segment's copper would overlap (thermal / reserve), nearest first.
@@ -828,6 +856,7 @@ class Oracle:
         for s in shapes:
             self._dyn.add(s)
         self._pieces[p.id] = (p, shapes)
+        self.table.add(p.id, nid, -1 if p.kind == "via" else p.layer, *shapes[0].g, clr, p.drill / 2)
         self._version += 1
 
     def remove_piece(self, p: Piece) -> None:
@@ -836,6 +865,7 @@ class Oracle:
             return
         for s in e[1]:
             self._dyn.remove(s)
+        self.table.remove(e[0].id)
         self._version += 1
 
     def has_piece(self, pid: int) -> bool:
@@ -846,13 +876,34 @@ class Oracle:
         """Every hard shape that can matter on ``layer`` within ``bbox`` grown by ``grow``: static shapes
         (board order), outline segments (cls 'edge'), hardened soft shapes (cls 'soft'), then the dynamic
         copper sorted by piece id (``shape.tag`` is the piece id). Feed each to ``need()``."""
+        return self.near_still(layer, bbox, grow) + self.near_routed(layer, bbox, grow)
+
+    def near_routed(self, layer: int, bbox, grow: float) -> list:
+        """The routed copper of ``near``."""
+        return sorted(self._dyn.near(layer, bbox, grow), key=lambda s: (s.tag, s.cls)) if self._dyn.b else []
+
+    def near_still(self, layer: int, bbox, grow: float) -> list:
+        """``near`` without the routed copper."""
         out = list(self._static.near(layer, bbox, grow))
         out += self._edge.near(0, bbox, grow)
         if self._hard.b:
             out += sorted(self._hard.near(layer, bbox, grow), key=lambda s: s.tag[1])
-        if self._dyn.b:
-            out += sorted(self._dyn.near(layer, bbox, grow), key=lambda s: (s.tag, s.cls))
         return out
+
+    def soft_ids(self, layers, bbox, grow: float, drawn: bool) -> tuple:
+        """(soft id, hardened) of the soft shapes near ``bbox``: with the plan's areas all that can change in a window but the
+        routed copper. ``drawn``: without those in ``prices``."""
+        still, key = self._still, (layers, bbox, grow, drawn)
+        if drawn and not self._hard.b and not self.uneven:
+            return ()
+        got = self._softs_near.get(key)
+        if got is None or got[0] != still:
+            if len(self._softs_near) > 5000:
+                self._softs_near.clear()
+            ids = {(s.tag[1], hard) for idx, hard in ((self._soft, False), (self._hard, True)) if idx.b for l in layers for s in idx.near(l, bbox, grow)
+                   if hard or not drawn or s.tag[1] in self.uneven}
+            got = self._softs_near[key] = (still, tuple(sorted(ids)))
+        return got[1]
 
     def near_soft(self, layer: int, bbox, grow: float) -> list:
         """Soft (not hardened) shapes near ``bbox``, by soft id; ``shape.tag`` = (rule, soft id), ``shape.net`` = owner."""

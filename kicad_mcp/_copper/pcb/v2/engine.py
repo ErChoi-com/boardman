@@ -5,7 +5,7 @@
 runs the stage pipeline on one ``Ctx`` and leaves the judged result in ``scratch.pcb``; the session-level write
 (checkpoint, all-or-nothing, dry_run, compare) stays in ``guided/session.py``::
 
-    classify → power → fanout → global → detail → repair → polish → judge (+ pours pass)
+    classify → power → fanout → global → detail → together → repair → vias → room → polish → judge (+ pours pass)
 
 Rules this file enforces:
 
@@ -65,8 +65,11 @@ RETREE_LEGACY = False        # ... v1's search as well for a re-aimed pair (meas
 RETREE_SHARE = 0.15          # ... with this share of the budget (a floor)
 PLANE_LADDER = True          # ... then the repair ladder for what is still open, planes open to every unpoured net
 PLANE_LADDER_SHARE = 0.10    # ... with this share of the budget (a floor as well)
-CONTEST_MIN = 3              # rip-up over the whole board runs when at least this many connections are open (fewer are
-CONTEST_SHARE = 0.5          # the ladder's work), with this share of the budget, a floor
+CONTEST_MIN = 3              # all connections planned at once (together.py) when at least this many are open; fewer are the ladder's work
+CONTEST_SHARE = 0.3          # ... and rip-up over the whole board for what that leaves: its share of the budget, a floor
+ROOM_SHARE = 0.10            # room between tracks (room.py), once nothing is open: its share, a floor
+TOGETHER_SHARE = 2.0         # the most the two may take, whatever the others used. The planning ends by itself,
+                             # at 0.2 budgets on 100 to 280 connections; one of 469 needed 1.8 to get from 59 open to 7
 LADDER_FLOOR = 0.0           # the repair ladder's guaranteed share on a board without plane layers when the fallback
                              # used the search budget up. Off: measured at 0.10 on the one board it applies to
                              # (2 layers, 164 connections): 0 of 7 rips accepted, 0 repaired, one connection lost
@@ -401,9 +404,7 @@ class _Run:
             # polish: nothing but length may get worse, and length by no more than the clean-up allowance plus what
             # its spread pass spent on room between tracks (capped there at polish.SPREAD_GROW of the routed length)
             slack = float(getattr(self.x, "polish_slack_mm", 0.0) or 0.0) + float((rep.data or {}).get("spread_mm", 0.0))
-            k0, k1 = score0.key(), score1.key()
-            worse = k1[:4] > k0[:4] or (k1[:4] == k0[:4] and score1.length_mm > score0.length_mm + slack + 1e-6)
-            if worse:
+            if not score1.longer_only(score0, slack):
                 state.restore(snap)
                 rep.notes.append("made the result worse (score " + _fmt(score1) + " vs " + _fmt(score0) + "): undone")
                 rep.data = dict(rep.data or {}, undone=True)
@@ -646,13 +647,11 @@ class _Run:
         searched = False
         kept = getattr(self.x, "kept", None)
         if kept:            # on from a routed board: a supply pad still without its via chooses first, then the copper there was stands as far
-            #                 as it may, and only the stages that move copper follow
+            #                 as it may, and the stages after that lay what is open
             if built["power"]:
                 self.stage("power", lambda b: _module("power").run(ctx, b), total.sub(STAGE_SHARE["power"]), "legal")
                 built["power"] = False
             self.stage("kept", lambda b: _module("kept").lay(ctx, kept, b), total.sub(STAGE_SHARE["power"]), "legal")
-            built.update(fanout=False, detail=False, **{"global": False})
-            sel, searched = [s for s in sel if s != "detail"], True
         for name in ("power", "fanout", "global"):
             if not built[name]:
                 continue
@@ -704,7 +703,9 @@ class _Run:
             return Budget(min(room, int(cap * total.total)), parent=total)
 
         def fallback():
-            left = self._failed_ids()
+            # not a supply pad with a via of its own down to its plane: a track to the next such pad joins nothing that isn't
+            has_via = {k.split("@")[0] for k in (ctx.history.get("power") or {}).get("dogbones") or ()}
+            left = [i for i in self._failed_ids() if not (_is_open_conn(ctx, i) and ctx.state.conn(i).a.pad in has_via)]
             if left and searched and built["detail"] and legacy is not None and self.fallback_on():
                 b = rest()
                 if b.total > 0:
@@ -722,14 +723,14 @@ class _Run:
                     mod = _module("repair")
                     self.stage("repair", lambda b: mod.run(ctx, b), b, "score")
 
-        def contest():
+        def together():
             # a floor of its own: what is open now is open because the stages before found no way within theirs
             if "repair" in sel and built["repair"] and searched and \
                     sum(1 for i in self._failed_ids() if not _is_open_conn(ctx, i)) >= (1 if kept else CONTEST_MIN):
-                self.stage("contest", lambda b: _module("repair").contest(ctx, b),
-                           Budget(int(CONTEST_SHARE * total.total), parent=total), "score")
+                self.stage("together", lambda b: _module("together").run(ctx, b, CONTEST_SHARE * total.total),
+                           Budget(int(TOGETHER_SHARE * total.total), parent=total), "score")
 
-        for step in ((fallback, contest, ladder) if self.fallback_first() else (ladder, contest, fallback)):
+        for step in ((together, fallback, ladder) if self.fallback_first() else (ladder, together, fallback)):
             step()
         if searched:
             self.plane_rescue()
@@ -754,6 +755,8 @@ class _Run:
                 vb = total.sub(REVIA_SHARE)
                 if vb.total >= 200_000 and not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
                     self.stage("vias", lambda b: mod.revia(ctx, b), vb, "score")
+            if self.avail.get("detail", False) and not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
+                self.stage("room", lambda b: _module("room").run(ctx, b), total.sub(ROOM_SHARE, floor=int(ROOM_SHARE * total.total)), "tidy")
             # (a floor: the rescue rungs before it may have used the budget up, and an unpolished board is not
             # what "out of budget" should mean)
             self.stage("polish", lambda b: mod.run(ctx, b),

@@ -269,13 +269,6 @@ def _add_via(b, at, net, via: int, drill: int):
     return v
 
 
-def _touched(b, pad, lid: int) -> bool:
-    """A track or via of the pad's net already ends in it."""
-    shape = pad.GetEffectiveShape(lid)
-    return any(shape.Collide(q, 0) for t in b.GetTracks() if t.GetNetCode() == pad.GetNetCode() and t.IsOnLayer(lid)
-               for q in ((t.GetPosition(),) if t.Type() == pcbnew.PCB_VIA_T else (t.GetStart(), t.GetEnd())))
-
-
 def _via_size(b, net: str) -> tuple[int, int]:
     """The net class's via, no smaller than the board's own minimums."""
     from .rules import net_class_widths
@@ -284,13 +277,12 @@ def _via_size(b, net: str) -> tuple[int, int]:
     return max(w["via"], ds.m_ViasMinSize, drill + 2 * ds.m_ViasMinAnnularWidth), drill
 
 
-def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
-    """The vias (and their stubs) for every pad of nets that lacks one; untouched: only for pads no copper reaches
-    yet. {"uuids", "pads", "no_room": [pads]}."""
+def add_pad_vias(board_path: str, nets: set) -> dict:
+    """The vias (and their stubs) for every pad of nets that lacks one. {"uuids", "pads", "no_room": [pads]}."""
     from .rules import net_class_widths
     b = load(board_path)
     out = {"uuids": set(), "pads": 0, "no_room": []}
-    todo = [(p, lid) for p, lid in _pads(b, nets) if _own(b, p, lid)[0] < _want(p, lid) and not (untouched and _touched(b, p, lid))]
+    todo = [(p, lid) for p, lid in _pads(b, nets) if _own(b, p, lid)[0] < _want(p, lid)]
     spaces: dict = {}
     for pad, lid in todo:
         code = pad.GetNetCode()
@@ -371,7 +363,9 @@ def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
     keep = keep | {t.m_Uuid.AsString() for p, lid in _pads(b, nets) for n, parts in [_own(b, p, lid)]
                    if n <= _want(p, lid) for t in parts}       # a big pad's second via carries its current: not needless
     todo = [t for t in b.GetTracks() if t.m_Uuid.AsString() in mine - keep and t.GetNetname() in nets]
-    for t in sorted(todo, key=lambda t: -t.GetLength() if t.Type() != pcbnew.PCB_VIA_T else 1):
+    at = lambda p: (p.x, p.y)  # noqa: E731
+    # (down to the place: which of two equal vias goes would otherwise hang on the order KiCad happens to list them in)
+    for t in sorted(todo, key=lambda t: (-t.GetLength() if t.Type() != pcbnew.PCB_VIA_T else 1, t.GetNetname(), t.GetLayer(), at(t.GetStart()), at(t.GetEnd()))):
         b.Remove(t)         # try without it, then put it back at once: the board must stay its owner
         needed = _opens(b) > base
         b.Add(t)

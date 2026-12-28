@@ -91,20 +91,27 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     plan = whole or plan        # the planes stay whole for as long as anything else is a way
     try:
         clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
+        old = {t.GetNetname() for t in load(board_path).GetTracks()} & set(wide.get("widths_for_current") or {})
+        n_old = len(_look(board_path, sorted(old), {})[0]) if old and ripup == "none" and not dry_run else 0
         first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
             if ripup == "none" and not dry_run else {}
-        early = _vias_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
         if ripup == "move":
             nets, begun = _movable(board_path, plan, nets, set()), _look(board_path, nets, {})
             had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks() if t.GetNetname() not in set(nets)}
-        out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
+        way = _moving(board_path, plan, nets, had) if first else {}     # the power tracks had the empty board to themselves; now they are tracks among others
+        if way.get("nets"):
+            # what moves is counted again by the main run; a net with copper from before this call doesn't move
+            first["closed"] = n_old - len(_look(board_path, sorted(old), {})[0]) if old else 0
+            out = _clean(session.route(_pr(board_path), plan=plan, ripup="move", **way))
+        else:
+            out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
         if ripup == "move" and out.get("written"):
             opens, bad = _look(board_path, nets, out)
             if len(opens) > len(begun[0]) or bad > begun[1]:
                 Path(board_path).write_bytes(was)
                 out.update(written=False, routed=0, unrouted_after=len(begun[0]), note="nothing gained: the board is as it was")
         out.update(wide)
-        for before in filter(None, (early, first, clock)):
+        for before in filter(None, (first, clock)):
             out["checkpoint"], out["written"] = before["checkpoint"], True
             out["routed"] += before["closed"]
             out["total"] += before["closed"]
@@ -121,7 +128,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             if cut := _crossings(board_path, had):
                 out["crosses_planes"] = cut
             if pour_vias:
-                out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
+                out.update(_join_pours(board_path, had, set(out.get("nets") or {})))
             clean = lambda: (drop_islands(board_path, had) + trim_tails(board_path, had), remove_dangling(board_path, had))  # noqa: E731
             tails, n = clean()
             grown = _widened(board_path, had, wide.get("widths_for_current") or {})
@@ -293,6 +300,13 @@ def _movable(board_path: str, plan: dict | None, nets: list[str] | None, had: se
     still = {*_delicate(b, plan), *(n for d in _read_pairs(board_path) for n in (d["p"], d["n"])),
              *(t.GetNetname() for t in b.GetTracks() if t.m_Uuid.AsString() in had)}
     return sorted({n for n in (p.GetNetname() for p in b.GetPads()) if n and n not in still and (nets is None or any(_names(p, n) for p in nets))})
+
+
+def _moving(board_path: str, plan: dict | None, nets: list[str] | None, had: set) -> dict:
+    """For session.route(ripup='move'): the nets this run may lay again, and the others it is to route around what they have."""
+    may = _movable(board_path, plan, nets, had)
+    every = {n for n in (p.GetNetname() for p in load(board_path).GetPads()) if n and (nets is None or any(_names(p, n) for p in nets))}
+    return {"nets": may, "still": sorted(every - set(may))}
 
 
 def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict], int]:
@@ -617,48 +631,14 @@ def _poured(b) -> set:
     return {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea() and not z.IsTeardropArea()}
 
 
-def _vias_first(board_path: str, nets: list[str] | None) -> dict:
-    """Before anything is routed: a via to its pour for each surface-mount pad that no copper reaches yet, while there
-    is room for it. {} when there is none to add."""
-    from .._copper import project as projmod
-    from .pour_vias import add_pad_vias
-    from .routing import _fill
-    b = load(board_path)
-    want = {n for n in _poured(b) if nets is None or any(fnmatch(n, p) for p in nets)}
-    b.BuildConnectivity()
-    if not want or not b.GetConnectivity().GetUnconnectedCount(False):
-        return {}
-    was, cp = Path(board_path).read_bytes(), projmod.checkpoint(_pr(board_path), "before-guided-route")
-    _fill(board_path)           # so that what the pours reach by themselves isn't counted as closed here
-    forget(board_path)
-    open0 = _open(board_path)
-    new = add_pad_vias(board_path, want, untouched=True)
-    forget(board_path)
-    if not new["uuids"]:
-        Path(board_path).write_bytes(was)       # not even its fill has changed
-        return {}
-    _fill(board_path)
-    forget(board_path)
-    return {"checkpoint": cp, "pads": new["pads"], "closed": max(open0 - _open(board_path), 0)}
-
-
-def _open(board_path: str) -> int:
-    b = load(board_path)
-    b.BuildConnectivity()
-    return b.GetConnectivity().GetUnconnectedCount(False)
-
-
-def _join_pours(board_path: str, had: set, routed: set, early: int = 0) -> dict:
-    """Vias for the surface-mount pads of the poured nets this run routed (see pour_vias). early: pads given one
-    before the run."""
+def _join_pours(board_path: str, had: set, routed: set) -> dict:
+    """Vias for the surface-mount pads of the poured nets this run routed (see pour_vias)."""
     from .pour_vias import join_pour_pads
     b = load(board_path)
     poured = _poured(b) & routed
     mine = {t.m_Uuid.AsString() for t in b.GetTracks()} - had
     late = join_pour_pads(board_path, poured, mine) if poured and mine else {"pads_joined": 0}
-    if not early and "vias" not in late and not late.get("no_room"):
-        return {}
-    return {"pour_vias": {**late, "pads_joined": late["pads_joined"] + early}}
+    return {"pour_vias": late} if "vias" in late or late.get("no_room") else {}
 
 
 def _recount(board_path: str, had: set, out: dict) -> None:

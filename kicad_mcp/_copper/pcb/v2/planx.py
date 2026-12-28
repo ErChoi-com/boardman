@@ -41,7 +41,7 @@ V2_GLOBAL: dict = {
     "fanout": "v2: 'auto' (default) or 'none' = no fine-pitch escape stage",
     "polish": "v2: true (default) = pull tight, remove vias, re-widen after routing",
     "spread": "v2: true (default) = after pulling tight, slide track runs away from other nets' copper where there "
-              "is room, up to 2 x the clearance, for at most 2 % more length; a number = that target gap in mm "
+              "is room, up to where a neighbour sees 5 % of a signal (from the height over the plane); a number = that target gap in mm "
               "(a net whose clearance is already that wide is left alone); false = off",
     "plane_rescue": "v2: true (default) = a connection with no way on the signal layers may cross a plane layer "
                     "(inner layer a pour covers); false keeps planes untouched, and is what a plan that names "

@@ -13,6 +13,7 @@ import pcbnew
 from kicad_mcp.pcb import board as B
 from kicad_mcp.pcb import guided_route as G
 from kicad_mcp.pcb import routing as R
+from conftest import unconnected
 from kicad_mcp.app import forget, load, pt, save
 
 R0603 = "Resistor_SMD:R_0603_1608Metric"
@@ -51,12 +52,12 @@ def test_the_runs_own_copper_gives_way_and_older_copper_does_not(board):
     _walled_in(board)
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2}
     mine = set(_tracks(board))
-    assert G._open(board) == 1
+    assert unconnected(board) == 1
     out = G._give_way(board, mine, None, None, failed)      # every track was there before the run
     assert out == {} and set(_tracks(board)) == mine, out
     out = G._give_way(board, set(), None, None, failed)
     assert out["unrouted_after"] == 0 and out["routed"] == 2 and out["gave_way"][-1]["open_after"] == 0, out
-    assert G._open(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error"
+    assert unconnected(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error"
                                         and v["type"] in ("clearance", "shorting_items", "tracks_crossing")]
 
 
@@ -224,7 +225,7 @@ def test_the_runs_copper_gives_way_again_with_the_supplys_layer_open_before_grou
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2}
     out = G._across_planes(board, set(), {"global": {"time_budget_s": 10}}, ["S", "W"], failed)
     assert out["unrouted_after"] == 0 and out["gave_way"][-1]["open_after"] == 0, out
-    assert "In1.Cu" not in G._crossings(board, set()) and G._open(board) == 0
+    assert "In1.Cu" not in G._crossings(board, set()) and unconnected(board) == 0
 
 
 def test_a_run_that_routes_nothing_writes_nothing(board):
@@ -251,22 +252,22 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     _walled_in(board)
     plan = {"global": {"time_budget_s": 10}}
     out = G.route_board(board, plan=plan)
-    assert G._open(board) == 1 and "gave_way" not in out, out
+    assert unconnected(board) == 1 and "gave_way" not in out, out
     b = load(board)
     for t in b.GetTracks():
         t.SetLocked(True)
     save(b, board), forget(board)
     G.route_board(board, ripup="move", plan=plan)
-    assert G._open(board) == 1
+    assert unconnected(board) == 1
     b = load(board)
     for t in b.GetTracks():
         t.SetLocked(False)
     save(b, board), forget(board)
     out = G.route_board(board, ripup="move", plan=plan)
-    assert out["written"] and G._open(board) == 0 and {t.GetNetname() for t in load(board).GetTracks()} == {"S", "W"}, out
+    assert out["written"] and unconnected(board) == 0 and {t.GetNetname() for t in load(board).GetTracks()} == {"S", "W"}, out
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
-    assert G._open(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+    assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
 def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
     """Up to three millimetres round an open end was taken up, wide supply tracks with it, and what came back was thin: a
     battery's 1.5 A over 0.13 mm. A net with a stated current goes only where it stands right at the end."""
@@ -329,7 +330,7 @@ def test_what_crosses_a_plane_without_need_is_brought_back(board):
     whole = G._kept_whole(load(board), given)
     uid = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
     assert G._crossings(board, set()) and not G._back_from_planes(board, uid, whole, given, None, {})     # copper from before the run
-    assert G._back_from_planes(board, set(), whole, given, None, {}) and G._open(board) == 0
+    assert G._back_from_planes(board, set(), whole, given, None, {}) and unconnected(board) == 0
     assert not G._crossings(board, set())
 
 
@@ -365,10 +366,10 @@ def test_what_can_come_back_from_a_plane_does_though_another_net_cannot(board):
     forget(board)
     R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
     given = {"global": {"time_budget_s": 10}}
-    was = G._open(board)
+    was = unconnected(board)
     assert set(G._crossings(board, old)["In2.Cu"]) == {"S", "T"}
     assert G._back_from_planes(board, old, G._kept_whole(load(board), given), given, None, {})
-    assert set(G._crossings(board, old)["In2.Cu"]) == {"T"} and G._open(board) <= was
+    assert set(G._crossings(board, old)["In2.Cu"]) == {"T"} and unconnected(board) <= was
 
 
 def test_no_track_goes_under_a_screws_head(board):

@@ -133,6 +133,9 @@ class Cut:
     nets: list[str] = field(default_factory=list)
 
 
+SUM_NOISE = 0.001       # mm: two sums of lengths this close are the same
+
+
 @dataclass(order=True)
 class Score:
     """Compared lexicographically, smaller is better."""
@@ -145,6 +148,14 @@ class Score:
 
     def key(self) -> tuple:
         return (self.new_errors, self.opens, self.necked_mm, self.vias, self.length_mm, self.bends)
+
+    def longer_only(self, other: "Score", mm: float) -> bool:
+        """Nothing is worse than in ``other`` but the length, and that by no more than ``mm``. The narrow millimetres count as equal
+        within SUM_NOISE: they are a sum over hundreds of pieces, each cut to whole nanometres."""
+        a, b, n = (self.new_errors, self.opens), (other.new_errors, other.opens), self.necked_mm - other.necked_mm
+        if a != b or abs(n) > SUM_NOISE:
+            return a < b or (a == b and n < 0)
+        return self.vias < other.vias or (self.vias == other.vias and self.length_mm <= other.length_mm + mm + 1e-6)
 
 
 @dataclass

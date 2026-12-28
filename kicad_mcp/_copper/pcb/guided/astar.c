@@ -3,6 +3,7 @@
    compiles this with the C compiler it finds; -ffp-contract=off, or a fused multiply-add would round otherwise. */
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct { double f, g; int64_t q; int32_t s; } entry;          /* q: a sequence number (v2), or 0 (v1) */
 typedef struct { entry *at; int64_t n, room; } heap;
@@ -93,6 +94,7 @@ typedef struct {
     const int32_t *samples; int32_t n_samples;                          /* what fills it: x, y of target cells */
     const int32_t *col, *row; const double *tile; int32_t n_col;        /* and the way there by tiles, NULL = none */
     double slack, pitch;
+    const int32_t *wall; double wall_unit;                              /* what copper in the way costs from here on at least (route_walls), NULL = not asked */
     int64_t cap;
     /* answers */
     int64_t expanded; int32_t goal, best, touched, n_front; int32_t front[8];
@@ -166,7 +168,8 @@ int route_search(job *j)
     for (int32_t k = 0; k < j->n_src && !bad; k++) {
         int32_t s = j->src[k];
         j->st[s] = j->sid; j->gs[s] = j->src_g[k]; j->par[s] = -1; j->pd[s] = 8;
-        bad = !push(&h, j->src_g[k] + estimate(j, s % G), j->src_g[k], v2 ? ++q : 0, s);
+        if (j->wall && j->wall[s] < 0) continue;
+        bad = !push(&h, j->src_g[k] + (j->wall ? j->wall[s] * j->wall_unit : estimate(j, s % G)), j->src_g[k], v2 ? ++q : 0, s);
     }
     while (h.n && !bad) {
         entry e = pop(&h);
@@ -200,8 +203,9 @@ int route_search(job *j)
             double ng = e.g + c + tc[d] + extra;
             if (j->hist) ng += j->hist[n];
             if (j->st[n] == j->sid && j->gs[n] <= ng) continue;
+            if (j->wall && j->wall[n] < 0) continue;
             j->st[n] = j->sid; j->gs[n] = ng; j->par[n] = s; j->pd[n] = d;
-            if (!push(&h, ng + estimate(j, i + step), ng, v2 ? ++q : 0, n)) { bad = 1; break; }
+            if (!push(&h, ng + (j->wall ? j->wall[n] * j->wall_unit : estimate(j, i + step)), ng, v2 ? ++q : 0, n)) { bad = 1; break; }
         }
         if (!j->vias || bad) continue;
         int32_t o = j->vocc[i];
@@ -229,13 +233,92 @@ int route_search(job *j)
             if (j->cmul && j->cmul[n] < 0) continue;
             double ng = e.g + j->via_cost + e2;
             if (j->st[n] == j->sid && j->gs[n] <= ng) continue;
+            if (j->wall && j->wall[n] < 0) continue;
             j->st[n] = j->sid; j->gs[n] = ng; j->par[n] = s; j->pd[n] = 8;
-            if (!push(&h, ng + hh, ng, v2 ? ++q : 0, n)) { bad = 1; break; }
+            if (!push(&h, ng + (j->wall ? j->wall[n] * j->wall_unit : hh), ng, v2 ? ++q : 0, n)) { bad = 1; break; }
         }
     }
     if (v2 && j->goal < 0 && !bad) j->n_front = frontier(&h, j->front);
     j->expanded = n_exp;
     free(h.at); free(targets.key); free(prices.key); free(prices.val);
+    return bad;
+}
+
+typedef struct { int32_t *at, n, room; } list;
+
+static int put(list *l, int32_t v)
+{
+    if (l->n == l->room) {
+        int32_t room = l->room ? 2 * l->room : 1024, *at = realloc(l->at, room * sizeof *at);
+        if (!at) return 0;
+        l->at = at; l->room = room;
+    }
+    l->at[l->n++] = v;
+    return 1;
+}
+
+/* What the way from each state to a target costs, bends left out, in units of wall_unit: a flood back from the targets that ends when it meets a
+   source. A state it hasn't come to costs at least as much as the last one did; -1 = no way. With it the search goes straight along the best way,
+   where it would else look at all that is cheaper to reach than the first copper it has to cross. */
+#define DEAREST 8191                                                    /* one step counts for this many units at most */
+static int32_t units(double cost, double unit) { return cost >= DEAREST * unit ? DEAREST : (int32_t)(cost / unit); }
+
+int route_walls(const job *j, int32_t *wall)
+{
+    const int32_t G = j->G, N = G * j->n_layers, net = j->net;
+    list *due = calloc(DEAREST + 1, sizeof *due);
+    table prices = {0};
+    uint8_t *done = calloc(N, 1), *goal = calloc(N, 1);
+    int64_t left = 0;
+    int32_t at = 0, met = 0;
+    int bad = !due || !done || !goal || (j->n_price && !table_make(&prices, j->price_key, j->price, j->n_price));
+    for (int32_t s = 0; s < N; s++) wall[s] = -1;
+    for (int32_t k = 0; k < j->n_src && !bad; k++) goal[j->src[k]] = 1;
+    for (int32_t k = 0; k < j->n_tgt && !bad; k++)
+        if (wall[j->tgt[k]] < 0) { wall[j->tgt[k]] = 0; bad = !put(&due[0], j->tgt[k]); left++; }
+    for (; left && !bad; at++) {
+        list *now = &due[at & DEAREST];
+        while (now->n && !bad) {
+            int32_t s = now->at[--now->n], l = s / G, i = s - l * G, o = j->occ[s];
+            double in = 0.0, more = 1.0;
+            left--;
+            if (done[s] || wall[s] != at) continue;                     /* it was reached for less */
+            done[s] = 1;
+            if (goal[s]) { met = 1; break; }
+            if (j->cmul && (more = j->cmul[s]) < 0) continue;           /* nobody comes in here */
+            if (o && o != net) {
+                if (o == j->masked || (j->S[s] && j->S[s] != net) || !j->soft) continue;
+                in = price(j, &prices, j->owner[s]);
+                if (in < 0) continue;
+            }
+            double here = in + (j->hist ? j->hist[s] : 0.0);
+            for (int32_t d = 0; d < 8 && !bad; d++) {
+                int32_t n = s - j->delta[8 * l + d], w;
+                if (n == s || done[n]) continue;
+                w = at + units(j->cost[8 * l + d] * more + here, j->wall_unit);
+                if (wall[n] >= 0 && wall[n] <= w) continue;
+                wall[n] = w; bad = !put(&due[w & DEAREST], n); left++;
+            }
+            if (!j->vias) continue;
+            o = j->vocc[i];
+            if (o && o != net) {
+                if ((j->SV[i] && j->SV[i] != net) || !j->soft) continue;
+                double p = price(j, &prices, j->vowner[i]);
+                if (p < 0) continue;
+                if (p > in) in = p;
+            }
+            int32_t w = at + units(j->via_cost + in, j->wall_unit);
+            for (int32_t k = 0; k < j->n_ok && !bad; k++) {
+                int32_t n = j->layers_ok[k] * G + i;
+                if (n == s || done[n] || (wall[n] >= 0 && wall[n] <= w)) continue;
+                wall[n] = w; bad = !put(&due[w & DEAREST], n); left++;
+            }
+        }
+        if (met) break;
+    }
+    for (int32_t s = 0; s < N && met; s++) if (!done[s]) wall[s] = at;
+    for (int k = 0; due && k <= DEAREST; k++) free(due[k].at);
+    free(due); free(done); free(goal); free(prices.key); free(prices.val);
     return bad;
 }
 
@@ -334,4 +417,208 @@ void route_share(int32_t *map, int32_t *owner, int32_t base, int32_t W, const in
             map[i] = -1;
             if (!owner[i]) owner[i] = piece;
         }
+}
+
+/* ---- all routed copper near a search's window, drawn into its maps in one go: what v2/window.py's loops over Oracle.near do piece by
+   piece, with the gaps of Oracle._need for routed copper. */
+typedef struct {
+    int32_t n; const int32_t *id, *net, *layer;                         /* one per piece; layer -1 = a via, on all of them */
+    const double *shape;                                                /* 9 per piece: the box (geom.py), its clearance, its hole's radius */
+    int32_t nid, ally, partner, raised;                                 /* the window's net, and the nets it may come close to */
+    double clr, partner_gap, hole_clr, hole_to_hole;
+    double x0, y0, step; int32_t W, H;
+    int32_t n_layers; const int32_t *layers; int32_t all_layers;
+    double hw, tol, guard, vr, vdrill; int32_t vias, soft;
+    int32_t *occ, *owner, *vocc, *vowner;
+    int32_t *rows;                                                      /* room for 3 * H */
+    const int32_t *cells; int32_t n_cells, via_cells;                   /* route_on: these cells, sorted, tracks or via sites */
+    int32_t *out; int32_t room;
+} copper;
+
+typedef struct { int32_t id, at; } piece;
+
+static int by_id(const void *a, const void *b)
+{
+    const piece *p = a, *q = b;
+    return p->id < q->id ? -1 : p->id > q->id;
+}
+
+/* the rows of cells one piece's copper (hole = 0) or hole closes for a track (via = 0) or a via; 0 = none */
+static int32_t closed(const copper *c, int32_t k, int hole, int via)
+{
+    const double *g = c->shape + 9 * k, half = via ? c->vr : c->hw;
+    const int own = c->nid && c->net[k] == c->nid, allied = c->ally && c->net[k] == c->ally;
+    double need;
+    if (hole) {
+        int any = 0;
+        need = 0;
+        if (!own && !allied) { need = c->hole_clr > 0 ? c->hole_clr : 0.0; any = 1; }
+        if (via && c->hole_to_hole > 0) {
+            double h = c->hole_to_hole + c->vdrill / 2 - half;
+            if (!any || h > need) need = h;
+            any = 1;
+        }
+        if (!any) return 0;
+    } else {
+        if (own || allied) return 0;
+        need = c->clr > g[7] ? c->clr : g[7];
+        if (c->partner && !c->raised && c->net[k] == c->partner && c->partner_gap < need) need = c->partner_gap;
+        if (via) {
+            double h = c->hole_clr + c->vdrill / 2 - half;
+            if (h > need) need = h;
+        }
+    }
+    const int track = c->layer[k] >= 0;                                 /* beside a track's straight side a step between two free cells is legal all along: with a
+                                                                           margin for corners, tracks kept a whole cell more apart than they have to */
+    double grow = need + half - c->tol, extra = track && !via ? 0.0 : c->guard;
+    if (!via && !track) {
+        double reach = half + need, sag = sqrt(reach * reach + c->step * c->step / 2.0) - reach;
+        if (sag > extra) extra = sag;
+    }
+    grow += extra;
+    double R = (hole ? g[8] : g[6]) + grow;
+    if (R <= 0) return 0;
+    double ux = hole ? 1.0 : g[2], uy = hole ? 0.0 : g[3], half_len = hole ? 0.0 : g[4], s = c->step;
+    double ax = (g[0] - ux * half_len - c->x0) / s, ay = (g[1] - uy * half_len - c->y0) / s;
+    double bx = (g[0] + ux * half_len - c->x0) / s, by = (g[1] + uy * half_len - c->y0) / s;
+    R /= s;
+    if ((ax < bx ? ax : bx) - R > c->W || (ax < bx ? bx : ax) + R < 0 || (ay < by ? ay : by) - R > c->H || (ay < by ? by : ay) + R < 0)
+        return 0;
+    return route_capsule(ax, ay, bx, by, R, hypot(bx - ax, by - ay), c->W, c->H, c->rows);
+}
+
+static piece *in_order(const copper *c)
+{
+    piece *p = malloc((c->n + 1) * sizeof *p);
+    int sorted = 1;
+    if (!p) return NULL;
+    for (int32_t k = 0; k < c->n; k++) {
+        p[k].id = c->id[k]; p[k].at = k;
+        if (k && p[k].id < p[k - 1].id) sorted = 0;
+    }
+    if (!sorted) qsort(p, c->n, sizeof *p, by_id);
+    return p;
+}
+
+/* how many shapes were drawn, -1 = out of memory */
+int32_t route_draw(const copper *c)
+{
+    const int32_t G = c->W * c->H;
+    int32_t drawn = 0;
+    piece *p = in_order(c);
+    if (!p) return -1;
+    for (int32_t li = 0; li < c->n_layers + c->all_layers; li++) {      /* the tracks' maps, then the vias', layer after layer */
+        int via = li >= c->n_layers;
+        int32_t l = via ? li - c->n_layers : c->layers[li];
+        if (via && !c->vias) break;
+        int32_t *map = via ? c->vocc : c->occ, *own = via ? c->vowner : c->owner, base = via ? 0 : li * G;
+        for (int32_t k = 0; k < c->n; k++) {
+            int32_t at = p[k].at, on = c->layer[at];
+            if (on != l && !(on < 0 && (!via || l == 0))) continue;
+            for (int hole = 0; hole <= (on < 0); hole++) {
+                int32_t n = closed(c, at, hole, via);
+                if (!n) continue;
+                drawn++;
+                if (c->soft) route_share(map, own, base, c->W, c->rows, n, p[k].id);
+                else route_mark(map, own, base, c->W, c->rows, n, -1, p[k].id);
+            }
+        }
+    }
+    free(p);
+    return drawn;
+}
+
+/* a price on the cells that lie nearer to routed copper than each of n gaps, a layer's own n; the prices of the gaps a cell is in add up */
+int route_near(copper *c, const double *gap, const float *price, int32_t n, float *out)
+{
+    const int32_t G = c->W * c->H;
+    uint8_t *in = malloc(G);
+    if (!in) return 1;
+    for (int32_t g = 0; g < n * c->n_layers; g++) {
+        const int32_t li = g / n;
+        memset(in, 0, G);
+        c->clr = gap[g];
+        for (int32_t k = 0; k < c->n; k++) {
+            if (c->layer[k] >= 0 && c->layer[k] != c->layers[li]) continue;
+            int32_t m = closed(c, k, 0, 0);
+            for (int32_t r = 0; r < m; r++)
+                memset(in + c->rows[3 * r] * c->W + c->rows[3 * r + 1], 1, c->rows[3 * r + 2] - c->rows[3 * r + 1] + 1);
+        }
+        for (int32_t i = 0; i < G; i++) if (in[i]) out[li * G + i] += price[g];
+    }
+    free(in);
+    return 0;
+}
+
+/* which pieces stand on each of the given cells: pairs of cell and piece in out. How many pairs there are (only the first room of them are written) */
+int32_t route_on(const copper *c)
+{
+    const int32_t G = c->W * c->H;
+    int32_t found = 0;
+    for (int32_t li = 0; li < (c->via_cells ? 1 : c->n_layers); li++)
+        for (int32_t k = 0; k < c->n; k++) {
+            if (!c->via_cells && c->layer[k] >= 0 && c->layer[k] != c->layers[li]) continue;
+            for (int hole = 0; hole <= (c->layer[k] < 0); hole++) {
+                int32_t n = closed(c, k, hole, c->via_cells), i = 0;
+                for (int32_t r = 0; r < n; r++) {
+                    int32_t a = li * G + c->rows[3 * r] * c->W, lo = 0, hi = c->n_cells;
+                    while (lo < hi) { int32_t m = (lo + hi) / 2; if (c->cells[m] < a + c->rows[3 * r + 1]) lo = m + 1; else hi = m; }
+                    for (i = lo; i < c->n_cells && c->cells[i] <= a + c->rows[3 * r + 2]; i++) {
+                        if (found < c->room) { c->out[2 * found] = c->cells[i]; c->out[2 * found + 1] = c->id[k]; }
+                        found++;
+                    }
+                }
+            }
+        }
+    return found;
+}
+
+/* a price on the cells within reach of each point: x, y, reach (mm), cost per cell, layer (index in the window, -1 = every one) */
+int route_heat(const double *points, int32_t n, double x0, double y0, double step, int32_t W, int32_t H, int32_t n_layers, float *out)
+{
+    int32_t *rows = malloc(3 * (size_t)H * sizeof *rows);
+    if (!rows) return 1;
+    for (int32_t k = 0; k < n; k++) {
+        const double *p = points + 5 * k;
+        double x = (p[0] - x0) / step, y = (p[1] - y0) / step, R = p[2] / step;
+        int32_t only = (int32_t)p[4], m = R > 0 ? route_capsule(x, y, x, y, R, 0.0, W, H, rows) : 0;
+        for (int32_t l = 0; l < n_layers; l++)
+            for (int32_t r = 0; r < m && (only < 0 || only == l); r++)
+                for (int32_t i = l * W * H + rows[3 * r] * W + rows[3 * r + 1], e = l * W * H + rows[3 * r] * W + rows[3 * r + 2]; i <= e; i++)
+                    out[i] = (float)(out[i] + p[3]);
+    }
+    free(rows);
+    return 0;
+}
+
+/* what a cell costs inside soft shapes (a supply via's spokes, a place kept free) of other nets: the dearest price that covers it. shape: 8 per piece,
+   the box (geom.py; straight ones only) and the price; layer -1 = every one. A cell with a price below 0 stays closed. */
+int route_prices(const int32_t *net, const int32_t *layer, const double *shape, int32_t n, int32_t nid, double x0, double y0, double step, int32_t W, int32_t H,
+                 const int32_t *layers, int32_t n_layers, double grow, float *out)
+{
+    int32_t *rows = malloc(3 * (size_t)H * sizeof *rows);
+    if (!rows) return 1;
+    for (int32_t k = 0; k < n; k++) {
+        const double *g = shape + 8 * k, R = g[6] + grow, reach = g[4] + g[5] + fabs(R);
+        int32_t m;
+        if (nid && net[k] == nid) continue;
+        if (g[0] + reach < x0 || g[0] - reach > x0 + W * step || g[1] + reach < y0 || g[1] - reach > y0 + H * step) continue;
+        if (R > 0 && (g[5] == 0 || g[4] == 0)) {
+            double dx = g[5] == 0 ? g[2] * g[4] : -g[3] * g[5], dy = g[5] == 0 ? g[3] * g[4] : g[2] * g[5];
+            double ax = (g[0] - dx - x0) / step, ay = (g[1] - dy - y0) / step, bx = (g[0] + dx - x0) / step, by = (g[1] + dy - y0) / step;
+            m = route_capsule(ax, ay, bx, by, R / step, hypot(bx - ax, by - ay), W, H, rows);
+        } else {
+            double ex = fabs(g[2]) > 0.5 ? g[4] : g[5], ey = fabs(g[2]) > 0.5 ? g[5] : g[4], r = R;
+            if (r < 0) { ex += r; ey += r; r = 0; if (ex < 0 || ey < 0) continue; }
+            m = route_box((g[0] - x0) / step, (g[1] - y0) / step, ex / step, ey / step, r / step, W, H, rows);
+        }
+        for (int32_t l = 0; l < n_layers; l++) {
+            if (layer[k] >= 0 && layer[k] != layers[l]) continue;
+            for (int32_t r = 0; r < m; r++)
+                for (int32_t i = l * W * H + rows[3 * r] * W + rows[3 * r + 1], e = l * W * H + rows[3 * r] * W + rows[3 * r + 2]; i <= e; i++)
+                    if (out[i] >= 0 && out[i] < g[7]) out[i] = (float)g[7];
+        }
+    }
+    free(rows);
+    return 0;
 }

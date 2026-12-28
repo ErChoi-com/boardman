@@ -895,7 +895,7 @@ def _soft_table(ctx: Ctx, conn: ConnV2, win: Window, soft_cost) -> dict:
 
 def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: float, limit: int, pitch_scale: float,
                   extra_vias: int, soft_cost, lays, strict: bool, bridge=None, via_limit: int | None = None,
-                  via_scale: float = 1.0, accept=None) -> dict:
+                  via_scale: float = 1.0, accept=None, over: bool = False) -> dict:
     """One rung of the ladder: build the window, find a path, emit it. -> {ok, ...} | {fail...} | {plan...}"""
     st = _stats(ctx)
     orc, state = ctx.oracle, ctx.state
@@ -962,7 +962,7 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
         path, info = srch.search(win, nid, sources, tgt, h=h, turn=turn,
                                  via_cost=None if via_cost is None else via_cost * via_mult, layers_ok=lays,
                                  cmul=win.cmul, hist=win.hist, soft_cost=sc, bend_state=bend, limit=limit,
-                                 budget=budget, moves=moves)
+                                 budget=budget, moves=moves, wall=0.125 if over else 0.0)
         st["search_s"] += time.perf_counter() - t0
         st["searches"] += 1
         st["expansions"] += info["expanded"]
@@ -980,7 +980,7 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
             cr = dict(info["crossed"])
             for pid in sorted(stub_victims):
                 cr.setdefault(pid, 1)
-            if cr:
+            if cr and not over:
                 res.update(plan=True, crossed=cr, path=path, crossed_at=_crossed_at(win, path, nid))
                 return res
         nv = sum(1 for i in range(1, len(path)) if path[i] // win.grid.G != path[i - 1] // win.grid.G)
@@ -993,7 +993,11 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
             return last
         checks = orc.checks
         t0 = time.perf_counter()
-        out = emit(ctx, conn, win, path, width)
+        orc.blind = over
+        try:
+            out = emit(ctx, conn, win, path, width)
+        finally:
+            orc.blind = False
         st["emit_s"] += time.perf_counter() - t0
         _charge_checks(ctx, budget, checks)
         if isinstance(out, Blocker):
@@ -1193,7 +1197,7 @@ def _crossed_at(win, path, net_id) -> list:
 def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_scale: float = 1.0,
                extra_vias: int = 0, soft_cost=None, bridge: dict | None = None, via_limit: int | None = None,
                via_scale: float = 1.0, rungs_max: int | None = None, lateral: float | None = None,
-               accept=None) -> dict:
+               accept=None, over: bool = False) -> dict:
     """Route one connection (design §4.8 steps 1-6).
 
     accept       None = normal. Else ``accept(specs, win) -> [Piece] | Blocker | None``: the path found (piece
@@ -1221,6 +1225,8 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                  default} or callable(Piece) -> mm | None): routed copper of other nets may be crossed at that
                  price. When the cheapest path crosses something NOTHING is added and the result is
                  ``{ok: False, plan: True, crossed: {conn idx: pieces crossed}, crossed_pieces: {piece id: cells}}``.
+
+    over         with soft_cost: the path is laid although it crosses other nets' copper (together.py takes that apart again)
 
     -> {ok, pieces: [Piece], fail: {...} | None, crossed: {conn: n}, how: 'pattern'|'window'|'already', width, step}
        fail = {reason (text, v1 phrases), code ('enclosed'|'no_start'|'no_target'|'exhausted'|'limit'|'budget'|
@@ -1260,7 +1266,7 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                            "width": conn.width}
             return out
     # 1: pattern
-    if soft_cost is None and pitch_scale == 1.0 and bridge is None:
+    if soft_cost is None and pitch_scale == 1.0 and bridge is None and not (ctx.history or {}).get("aim"):     # (a pattern asks no price)
         tried.append("pattern")
         if budget.left() >= CHARGE_PATTERN:
             n0, c0 = st["pattern_tries"], orc.checks
@@ -1339,12 +1345,12 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
         strict = False
         r = _route_window(ctx, conn, budget, mask=mask, box=box, width=width, limit=limit, pitch_scale=pitch_scale,
                           extra_vias=extra_vias, soft_cost=soft_cost, lays=rl, strict=strict, bridge=bridge,
-                          via_limit=via_limit, via_scale=via_scale, accept=accept)
+                          via_limit=via_limit, via_scale=via_scale, accept=accept, over=over)
         if not r["ok"] and r.get("reason") == "not_connected" and conn.tree_target and bridge is None:
             tried.append(label + "/strict")
             r = _route_window(ctx, conn, budget, mask=mask, box=box, width=width, limit=limit,
                               pitch_scale=pitch_scale, extra_vias=extra_vias, soft_cost=soft_cost, lays=rl,
-                              strict=True, via_limit=via_limit, via_scale=via_scale)
+                              strict=True, via_limit=via_limit, via_scale=via_scale, over=over)
         if r["ok"]:
             state.set_status(conn.idx, "routed")
             if width < conn.width - 1e-6:

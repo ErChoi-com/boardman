@@ -118,7 +118,7 @@ def _soft_get(soft_cost):
 
 def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, turn, via_cost: float | None,
            layers_ok, cmul=None, hist=None, soft_cost=None, bend_state: bool = False, limit: int, budget: Budget,
-           moves=None) -> tuple[list | None, dict]:
+           moves=None, wall: float = 0.0) -> tuple[list | None, dict]:
     """Cheapest path from any source state to any target state.
 
     sources    {state: initial cost in steps}
@@ -134,6 +134,8 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
                the pieces crossed by the returned path are reported in ``info['crossed']``.
     bend_state True = the incoming direction is part of the state (exact bend costs; ~3x slower, dict based).
     moves      per-window-layer move tables (``guided.astar.layer_moves``) for direction-biased layers.
+    wall       > 0 (steps): the estimate is what the rest of the way really costs, to this precision, with the copper to be crossed in it
+               (``walls``). For a search that may cross: without it, it looks at all that is cheaper than the first crossing.
 
     -> (path states | None, info) with info = {expanded, reason: 'ok'|'limit'|'budget'|'exhausted',
        crossed: {piece id: cells}, frontier: [states nearest to the target], best: state | -1,
@@ -160,13 +162,14 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
         h = [0.0] * G
     fill = getattr(h, "fill", None)
     done = None if bend_state else _compiled(win, net_id, sources, targets, h, turn, via_cost if vias else None, lis, cmul, hist,
-                                             soft_cost, cap, moves)
+                                             soft_cost, cap, moves, wall)
     if done is not None:
         goal, n_exp, best_s, touched, par = done.goal if done.goal >= 0 else None, done.expanded, done.best, bool(done.touched), g.par
         nearest = done.front[:done.n_front]
     else:
         args = (win, net_id, sources, targets, h, fill, turn, via_cost if vias else None, lis, cmul, hist, scget, cap, moves)
-        goal, n_exp, best_s, touched, par, heap = (_run_bend if bend_state else _run)(*args)
+        ahead = walls(win, net_id, sources, targets, via_cost if vias else None, lis, cmul, hist, scget, moves, wall) if wall and not bend_state else None
+        goal, n_exp, best_s, touched, par, heap = _run_bend(*args) if bend_state else _run(*args, ahead, wall)
         nearest = [] if goal is not None else [
             s // 9 if bend_state else s for _h, _q, s in sorted((e[0] - e[1], e[2], e[3]) for e in heap)[:H_SAMPLES - 1]]
     budget.charge(CHARGE_SEARCH + CHARGE_EXPANSION * min(n_exp, cap))
@@ -199,7 +202,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     return path, info
 
 
-def _compiled(win, net, sources, targets, hc, turn, via_cost, lis, cmul, hist, soft_cost, cap, moves):
+def _compiled(win, net, sources, targets, hc, turn, via_cost, lis, cmul, hist, soft_cost, cap, moves, wall=0.0):
     """``_run`` by astar.c; None where there is no compiler."""
     if native.lib() is None:
         return None
@@ -210,7 +213,7 @@ def _compiled(win, net, sources, targets, hc, turn, via_cost, lis, cmul, hist, s
                       soft=soft_cost is not None, soft_cost=soft_cost.get(None) if each else soft_cost, cap=cap,
                       owner=win.owner, vowner=win.vowner,
                       prices={k: v for k, v in soft_cost.items() if k is not None} if each else None, masked=MASKED,
-                      estimate=est)
+                      estimate=est, wall_unit=wall)
 
 
 def crossed(win: Window, net_id: int, path) -> dict:
@@ -220,15 +223,62 @@ def crossed(win: Window, net_id: int, path) -> dict:
     G = win.grid.G
     tracks = [s for s in path if occ[s] and occ[s] != net_id and owner[s]]
     vias = [s % G for prev, s in zip(path, path[1:]) if prev // G != s // G and vowner[s % G]]
-    for cells, stamps, one in ((tracks, win.stamps, owner), (vias, win.vstamps, vowner)):
-        on = on_cells(stamps, win.grid.W, cells) if stamps else {}
+    asked = getattr(win, "asked", None)
+    for cells, stamps, one, via in ((tracks, win.stamps, owner, False), (vias, win.vstamps, vowner, True)):
+        if asked and cells:
+            job, _keep = asked[0].table.asked(win.grid, win.layers, **asked[1])
+            on = native.on(job, cells, via)
+        else:
+            on = on_cells(stamps, win.grid.W, cells) if stamps else {}
         for s in cells:
             for q in on.get(s) or (one[s],):
                 out[q] = out.get(q, 0) + 1
     return dict(sorted(out.items()))
 
 
-def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, scget, cap, moves):
+DEAREST = 8191          # one step counts for this many units at most (astar.c has the same)
+
+
+def walls(win, net, sources, targets, via_cost, lis, cmul, hist, scget, moves, unit: float) -> list[int]:
+    """``route_walls`` of astar.c: what the way from each state to a target costs, bends left out, in units; -1 = no way."""
+    G, cm = win.grid.G, win.cm
+    occ, vocc, S, SV, owner, vowner = cm.occ, cm.vocc, cm.S, cm.SV, win.owner, win.vowner
+    out = [-1] * win.grid.N
+    done = bytearray(win.grid.N)
+    heap = [(0, s) for s in sorted(set(targets))]
+    for _w, s in heap:
+        out[s] = 0
+
+    def price(o, fixed, piece) -> float | None:
+        if not o or o == net:
+            return 0.0
+        return None if o == MASKED or (fixed and fixed != net) or scget is None else scget(piece)
+
+    units = lambda cost: DEAREST if cost >= DEAREST * unit else int(cost / unit)  # noqa: E731
+    while heap:
+        at, s = heappop(heap)
+        if done[s]:
+            continue
+        done[s] = 1
+        if s in sources:
+            return [w if d else at for w, d in zip(out, done)]
+        l, i = divmod(s, G)
+        more = 1.0 if cmul is None else cmul[s]
+        into = None if more < 0 else price(occ[s], S[s], owner[s])
+        if into is None:
+            continue
+        here = into + (hist[s] if hist is not None else 0.0)
+        ways = [(s - delta, at + units(c * more + here)) for delta, _dx, _dy, _d, c in moves[l]]
+        if via_cost is not None and (p := price(vocc[i], SV[i], vowner[i])) is not None:
+            ways += [(k * G + i, at + units(via_cost + max(into, p))) for k in lis if k != l]
+        for n, w in ways:
+            if not done[n] and (out[n] < 0 or w < out[n]):
+                out[n] = w
+                heappush(heap, (w, n))
+    return out
+
+
+def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, scget, cap, moves, ahead=None, unit=0.0):
     """-> (goal | None, expansions, state nearest to the target, touched a MASKED cell, way back, open states)."""
     g = win.grid
     cm = win.cm
@@ -248,8 +298,10 @@ def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, 
         par[s] = -1
         pd[s] = 8
         i = s % G
-        hv = hc[i]
+        hv = hc[i] if ahead is None else ahead[s] * unit
         if hv < 0.0:
+            if ahead is not None:
+                continue
             hv = fill(i)
         seq += 1
         heap.append((g0 + hv, g0, seq, s))
@@ -302,14 +354,16 @@ def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, 
                 ng += hist[n]
             if st[n] == sid and gs[n] <= ng:
                 continue
+            ni = i + delta
+            hv = hc[ni] if ahead is None else ahead[n] * unit
+            if hv < 0.0:
+                if ahead is not None:
+                    continue
+                hv = fill(ni)
             st[n] = sid
             gs[n] = ng
             par[n] = s
             pd[n] = d
-            ni = i + delta
-            hv = hc[ni]
-            if hv < 0.0:
-                hv = fill(ni)
             seq += 1
             heappush(heap, (ng + hv, ng, seq, n))
         if via_cost is not None:
@@ -346,6 +400,10 @@ def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, 
                 ng = gc + via_cost + e2
                 if st[n] == sid and gs[n] <= ng:
                     continue
+                if ahead is not None:
+                    if ahead[n] < 0:
+                        continue
+                    hh = ahead[n] * unit
                 st[n] = sid
                 gs[n] = ng
                 par[n] = s

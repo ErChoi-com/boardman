@@ -30,8 +30,17 @@ class Job(C.Structure):
                 + [(n, _i32) for n in ("vias", "soft", "masked")] + [("via_cost", _f64), ("soft_cost", _f64)]
                 + [("price_key", _ptr), ("price", _ptr), ("n_price", _i32), ("hweight", _f64), ("tx", _i32), ("ty", _i32)]
                 + [("hc", _ptr), ("samples", _ptr), ("n_samples", _i32), ("col", _ptr), ("row", _ptr), ("tile", _ptr),
-                   ("n_col", _i32), ("slack", _f64), ("pitch", _f64), ("cap", C.c_int64)]
+                   ("n_col", _i32), ("slack", _f64), ("pitch", _f64), ("wall", _ptr), ("wall_unit", _f64), ("cap", C.c_int64)]
                 + [("expanded", C.c_int64)] + [(n, _i32) for n in ("goal", "best", "touched", "n_front")] + [("front", _i32 * 8)])
+
+
+class Drawn(C.Structure):
+    """``copper`` of astar.c, field by field."""
+    _fields_ = ([("n", _i32)] + [(n, _ptr) for n in ("id", "net", "layer", "shape")] + [(n, _i32) for n in ("nid", "ally", "partner", "raised")]
+                + [(n, _f64) for n in ("clr", "partner_gap", "hole_clr", "hole_to_hole", "x0", "y0", "step")] + [("W", _i32), ("H", _i32)]
+                + [("n_layers", _i32), ("layers", _ptr), ("all_layers", _i32)] + [(n, _f64) for n in ("hw", "tol", "guard", "vr", "vdrill")]
+                + [("vias", _i32), ("soft", _i32)] + [(n, _ptr) for n in ("occ", "owner", "vocc", "vowner", "rows", "cells")]
+                + [("n_cells", _i32), ("via_cells", _i32), ("out", _ptr), ("room", _i32)])
 
 
 def _cache() -> Path:
@@ -64,11 +73,105 @@ def lib():
     except (OSError, subprocess.SubprocessError):       # no working compiler, or nowhere to keep the result
         return None
     so.route_search.argtypes, so.route_search.restype = [C.POINTER(Job)], C.c_int
+    so.route_walls.argtypes, so.route_walls.restype = [C.POINTER(Job), _ptr], C.c_int
     so.route_capsule.argtypes, so.route_capsule.restype = [_f64] * 6 + [_i32, _i32, _ptr], _i32
     so.route_box.argtypes, so.route_box.restype = [_f64] * 5 + [_i32, _i32, _ptr], _i32
     so.route_mark.argtypes, so.route_mark.restype = [_ptr, _ptr, _i32, _i32, _ptr, _i32, _i32, _i32], None
     so.route_share.argtypes, so.route_share.restype = [_ptr, _ptr, _i32, _i32, _ptr, _i32, _i32], None
+    so.route_draw.argtypes, so.route_draw.restype = [C.POINTER(Drawn)], _i32
+    so.route_on.argtypes, so.route_on.restype = [C.POINTER(Drawn)], _i32
+    so.route_near.argtypes, so.route_near.restype = [C.POINTER(Drawn), _ptr, _ptr, _i32, _ptr], C.c_int
+    so.route_heat.argtypes, so.route_heat.restype = [_ptr, _i32, _f64, _f64, _f64, _i32, _i32, _i32, _ptr], C.c_int
+    so.route_prices.argtypes = [_ptr, _ptr, _ptr, _i32, _i32, _f64, _f64, _f64, _i32, _i32, _ptr, _i32, _f64, _ptr]
+    so.route_prices.restype = C.c_int
     return so
+
+
+def straight(shape) -> bool:
+    """A round, a track at any angle or a rectangle along the axes: what ``rows`` can draw."""
+    if shape.kind != "box":
+        return False
+    _x, _y, ux, uy, w, h, _r = shape.g
+    return w == 0 or h == 0 or abs(abs(ux) - 1) < 1e-6 or abs(abs(uy) - 1) < 1e-6
+
+
+class Copper:
+    """The routed copper, or the soft shapes, as flat numbers, kept by the oracle beside its shapes: a window's map is drawn from it in one call."""
+    def __init__(self, numbers: int):
+        self.numbers = numbers                  # per piece in shape: the box, then for copper its clearance and its hole's radius, for a soft shape its price
+        self.id, self.net, self.layer, self.shape = array("i"), array("i"), array("i"), array("d")
+        self.at: dict[int, int] = {}            # piece id -> its place
+
+    def add(self, pid: int, net: int, layer: int, *numbers) -> None:
+        self.at[pid] = len(self.id)
+        self.id.append(pid)
+        self.net.append(net)
+        self.layer.append(layer)
+        self.shape.extend(numbers)
+
+    def remove(self, pid: int) -> None:
+        k, last = self.at.pop(pid), len(self.id) - 1
+        if k != last:                           # the last one takes its place
+            self.at[self.id[last]] = k
+            for a in (self.id, self.net, self.layer):
+                a[k] = a[last]
+            self.shape[self.numbers * k:self.numbers * (k + 1)] = self.shape[self.numbers * last:]
+        for a in (self.id, self.net, self.layer):
+            a.pop()
+        del self.shape[self.numbers * last:]
+
+    def asked(self, grid, layers, **what) -> tuple:
+        """-> (the question for ``draw`` and ``on``, what must stay alive while it is asked)."""
+        keep = array("i", layers), array("i", bytes(12 * grid.H))
+        return Drawn(n=len(self.id), id=_at(self.id), net=_at(self.net), layer=_at(self.layer), shape=_at(self.shape), x0=grid.x0, y0=grid.y0,
+                     step=grid.step, W=grid.W, H=grid.H, n_layers=len(layers), layers=_at(keep[0]), rows=_at(keep[1]), **what), keep
+
+
+def prices(table: Copper, grid, layers, net: int, grow: float, out: array) -> None:
+    """Raises the cells inside other nets' soft shapes to that shape's price."""
+    if lib().route_prices(_at(table.net), _at(table.layer), _at(table.shape), len(table.id), net, grid.x0, grid.y0, grid.step, grid.W, grid.H,
+                          _at(lays := array("i", layers)), len(lays), grow, _at(out)):
+        raise MemoryError("drawing the prices ran out of memory")
+
+
+def draw(job: Drawn, occ: array, owner: array, vocc: array, vowner: array) -> int:
+    """All routed copper into a window's maps; how many shapes that were."""
+    job.occ, job.owner, job.vocc, job.vowner = map(_at, (occ, owner, vocc, vowner))
+    n = lib().route_draw(C.byref(job))
+    if n < 0:
+        raise MemoryError("drawing the routed copper ran out of memory")
+    return n
+
+
+def on(job: Drawn, cells, via: bool) -> dict:
+    """{cell: the pieces that stand on it} for a path's cells."""
+    cells, room = array("i", sorted(set(cells))), 256
+    while True:
+        out = array("i", bytes(8 * room))
+        job.cells, job.n_cells, job.via_cells, job.out, job.room = _at(cells), len(cells), via, _at(out), room
+        n = lib().route_on(C.byref(job))
+        if n <= room:
+            break
+        room = n
+    got: dict = {}
+    for k in range(0, 2 * n, 2):
+        at = got.setdefault(out[k], [])
+        if out[k + 1] not in at:
+            at.append(out[k + 1])
+    return {c: sorted(at) for c, at in got.items()}
+
+
+def near(job: Drawn, levels, out: array) -> None:
+    """Adds a price to the cells nearer to routed copper than a gap, for each (gap, price) of levels: as many for each layer of the window."""
+    gaps, costs = array("d", [g for of in levels for g, _ in of]), array("f", [c for of in levels for _, c in of])
+    if lib().route_near(C.byref(job), _at(gaps), _at(costs), len(levels[0]), _at(out)):
+        raise MemoryError("drawing the prices ran out of memory")
+
+
+def heat(points: array, grid, n_layers: int, out: array) -> None:
+    """Adds each point's price (x, y, reach, cost per cell, layer or -1) to the cells within its reach."""
+    if lib().route_heat(_at(points), len(points) // 5, grid.x0, grid.y0, grid.step, grid.W, grid.H, n_layers, _at(out)):
+        raise MemoryError("drawing the prices ran out of memory")
 
 
 def rows(grid, shape, grow: float):
@@ -113,7 +216,7 @@ def _at(a):
 
 
 def run(grid, cm, net, sources: dict, targets, *, moves, turn, vias, via_cost, layers_ok, cmul, hist, soft, soft_cost, cap,
-        owner=None, vowner=None, prices=None, masked=-(2 ** 31), hweight=1.0, tx=0, ty=0, estimate=None):
+        owner=None, vowner=None, prices=None, masked=-(2 ** 31), hweight=1.0, tx=0, ty=0, estimate=None, wall_unit=0.0):
     """One search by astar.c, on the grid's own scratch arrays (par holds the way back). None when this search is not one it
     can do; else the job, with goal (-1 = none), best, expanded, touched and front. estimate: v2's ``Estimate``."""
     so = lib()
@@ -136,10 +239,15 @@ def run(grid, cm, net, sources: dict, targets, *, moves, turn, vias, via_cost, l
             n_tgt=len(keep["tgt"]), sid=grid.sid, gs=_at(grid.gs), st=_at(grid.st), par=_at(grid.par), pd=C.addressof(pd),
             occ=_at(cm.occ), vocc=_at(cm.vocc), S=_at(cm.S), SV=_at(cm.SV), owner=_at(owner), vowner=_at(vowner),
             cmul=_at(cmul), hist=_at(hist), vias=bool(vias), soft=bool(soft), masked=masked, via_cost=via_cost or 0.0,
-            soft_cost=-1.0 if soft_cost is None else soft_cost, n_price=len(prices or ()), hweight=hweight, tx=tx, ty=ty,
+            soft_cost=-1.0 if soft_cost is None else soft_cost, n_price=len(prices or ()), wall_unit=wall_unit, hweight=hweight, tx=tx, ty=ty,
             cap=cap, **{k: _at(a) for k, a in keep.items()})
     if estimate is not None:
         estimate.into(j)
+    if wall_unit:               # the least that crossing copper will cost from each state on is part of the estimate
+        wall = array("i", bytes(4 * grid.N))
+        if so.route_walls(C.byref(j), _at(wall)):
+            raise MemoryError("the path search ran out of memory")
+        j.wall, j.wall_unit = _at(wall), wall_unit
     if so.route_search(C.byref(j)):
         raise MemoryError("the path search ran out of memory")
     return j

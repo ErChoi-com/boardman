@@ -799,7 +799,7 @@ def _stub_paths(px, py, vx, vy) -> list[list[tuple]]:
 
 
 def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool = False,
-                  lanes: bool = True) -> list[Piece] | None:
+                  lanes: bool = True, price=None) -> list[Piece] | None:
     """Reserve the dog-bone of one pad: a stub from the pad centre and a through via inside the net's pour, added
     to ``ctx.state`` as ``protected`` pieces (``stage='power'``, ``conn=-1``; the via is the last piece). A pad
     with no usable site of its own gets a stub to a neighbouring dog-bone via of its net instead (no via in the
@@ -822,6 +822,9 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
     clr = info["clearance"]
     width, neck = info["width"], info["neck"]
     layer = _layer_of(pad)
+    # as broad as the pad and the via's ring, where that fits: it takes no room the two don't take already, and carries the pad's heat and its
+    # current's quick changes better
+    broad = max(width, min([size, *(2 * (min(s.g[4], s.g[5]) + s.g[6]) for s in pad.shapes.get(layer) or () if s.kind == "box")]))
     px, py = q(pad.x), q(pad.y)
     cands = [(v, False) for _se, v in dogbone_candidates(pad, (size, drill), clr)]
     key = pad_key(board, pad)
@@ -874,13 +877,13 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
             if w is not None:                               # legal, but it would close another pad's way out
                 walled = walled or w
                 continue
-        stub = _stub_to(ctx, layer, px, py, v, width, neck, net.name, clr)
+        stub = _stub_to(ctx, layer, px, py, v, broad, neck, net.name, clr)
         if stub is None:
             continue
         pen = pour_penalty(board, net.name, v[0], v[1], size / 2)
         if pen is None:
             continue
-        total = round(base + pen, 6)
+        total = round(base + pen + (price(v, stub) if price else 0.0), 6)
         if best is None or total < best[0]:
             best = (total, i, v, stub)
     if best is None:

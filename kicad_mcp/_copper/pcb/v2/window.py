@@ -30,7 +30,7 @@ from collections import OrderedDict
 
 from ..guided import native
 from ..guided.grid import ClassMap, Grid
-from .oracle import NO_NEED, PLAN_FIRST_AUTO, raster_guard
+from .oracle import NO_NEED, PLAN_FIRST_AUTO, SOFT_PRICE, raster_guard
 from .types import GUARD_MM, HOLE_TO_PAD, TOL_MM, ConnV2, Ctx
 
 PITCHES = (0.25, 0.2, 0.15, 0.125, 0.1, 0.075, 0.05)     # the ladder of design §4.7
@@ -38,7 +38,6 @@ COARSE = (0.3, 0.4, 0.5)          # only when even 0.25 mm gives more than MAX_S
 MAX_STATES = 400_000              # cells x layers of one window
 FINE_PITCH = 1.3                  # mm: footprints whose pad pitch is at most this constrain the window pitch
 MASKED = -2
-SOFT_PRICE = {"thermal": 6.0, "reserve": 6.0}     # cost multiplier inside a soft shape of another net
 PAD_REPEL = 1.25                  # cost multiplier within one cell of a foreign pad's halo (0 = off)
 VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from a pad of its own net (v1 policy),
 #                                   and its hole HOLE_TO_PAD
@@ -51,8 +50,8 @@ _ZERO = array("i", [0])
 
 class Window:
     """One rasterised box. ``state = layer_index * G + iy * W + ix`` (layer_index = position in ``layers``)."""
-    __slots__ = ("grid", "pitch", "layers", "lidx", "box", "cm", "owner", "vowner", "stamps", "vstamps", "cmul", "hist",
-                 "net", "net_id", "width", "clearance", "via", "soft", "col_tile", "row_tile", "tile_t", "key",
+    __slots__ = ("grid", "pitch", "layers", "lidx", "box", "cm", "owner", "vowner", "stamps", "vstamps", "asked", "cmul", "hist",
+                 "net", "net_id", "width", "clearance", "via", "soft", "points", "col_tile", "row_tile", "tile_t", "key",
                  "shapes", "last_reject", "ends", "_undo", "_vundo", "__weakref__")
 
     def cell(self, x: float, y: float, layer: int) -> int:
@@ -275,6 +274,8 @@ def allowed_layers(ctx: Ctx, conn: ConnV2, corridor: bool = True) -> tuple[int, 
 
 # ── LRU ───────────────────────────────────────────────────────────────────
 _CACHES = weakref.WeakKeyDictionary()      # oracle -> OrderedDict(key -> Window)
+_STILL = weakref.WeakKeyDictionary()       # oracle -> OrderedDict(key -> _Still): the part of a window that a rip-up search meets again
+KEEP_CELLS = 60_000_000                    # states kept that way at most, 12 bytes each
 STATS = {"builds": 0, "hits": 0}
 
 
@@ -282,8 +283,10 @@ def clear_cache(oracle=None) -> None:
     """Drop the window LRU (of one oracle, or of all)."""
     if oracle is None:
         _CACHES.clear()
+        _STILL.clear()
     else:
         _CACHES.pop(oracle, None)
+        _STILL.pop(oracle, None)
 
 
 def _reach(ctx, hw_max) -> float:
@@ -379,74 +382,40 @@ def _block(cells, b0, W, spans, neg_row):
         cells[a:a + i1 - i0 + 1] = neg_row[:i1 - i0 + 1]
 
 
-def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: float, pitch: float | None = None,
-          soft: bool = False, layers: tuple | None = None, cache: bool = True) -> Window:
-    """Rasterise the window for ``conn`` at track width ``width``.
+class _Still:
+    """What of a window doesn't change while tracks are laid: the closed cells of pads, holes, edges and areas, and the prices."""
+    __slots__ = ("grid", "S", "SV", "cmul", "col_tile", "row_tile", "tile_t", "shapes")
 
-    tiles_mask  corridor tiles (needs ``ctx.tiles``); cells outside are MASKED. None = the whole box.
-    box         (x0, y0, x1, y1) mm; clipped to the board.
-    pitch       force the pitch (rescue: half pitch); default ``choose_pitch``.
-    soft        copper may be crossed: a cell's owner is the first piece on it; ``on_cells`` names them all.
-    layers      board layers of the window (default ``allowed_layers``).
-    cache       use the 8-entry LRU (a hit returns the same window after ``reset()``; equal to a rebuild).
-    """
-    board, orc = ctx.board, ctx.oracle
-    net = conn.net
+
+class _Kept(OrderedDict):
+    cells = 0                       # states in all of them
+
+
+class _Scratch(Grid):
+    """A grid whose search arrays are one set for every window: only the newest search's are ever read, and an array for each
+    window took longer to fill than the search in it."""
+    shared: list = [array("d"), array("I"), array("i"), bytearray(), 0]
+
+    def __init__(self, bbox, step, n_layers):
+        x0, y0, x1, y1 = bbox
+        self.step, self.x0, self.y0 = step, x0 - step, y0 - step
+        self.W, self.H = int(math.ceil((x1 - x0) / step)) + 3, int(math.ceil((y1 - y0) / step)) + 3
+        self.G, self.L = self.W * self.H, n_layers
+        self.N, self.classes = self.G * n_layers, {}
+        if len(self.shared[0]) < self.N:
+            n = max(self.N, 2 * len(self.shared[0]))
+            self.shared[:4] = array("d", [0.0]) * n, array("I", [0]) * n, array("i", [0]) * n, bytearray(n)
+
+    gs, st, par, pd = (property(lambda self, k=k: self.shared[k]) for k in range(4))
+    sid = property(lambda self: self.shared[4], lambda self, v: self.shared.__setitem__(4, v))
+
+
+def _still_map(ctx, conn, tiles_mask, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late) -> _Still:
+    board, orc, net = ctx.board, ctx.oracle, conn.net
     nid = orc.net_id(net)
-    hw = width / 2
-    cl = max(conn.clearance or 0.0, orc.clearance(net))
-    vsize, vdrill = conn.via if conn.via and conn.via[0] > 0 else (0.0, 0.0)
-    vr = vsize / 2
-    lays = tuple(sorted(layers if layers is not None else allowed_layers(ctx, conn)))
-    bb = board.bbox
-    box = (max(box[0], bb[0] - 0.5), max(box[1], bb[1] - 0.5), min(box[2], bb[2] + 0.5), min(box[3], bb[3] + 0.5))
-    if box[2] <= box[0] or box[3] <= box[1]:
-        box = (box[0], box[1], box[0] + 1.0, box[1] + 1.0)
-    if pitch is None:
-        p, ox, oy = choose_pitch(board, box, width, cl, len(lays))
-    else:
-        p = pitch
-        ox, oy = _origin(board, box, p)
-    pref = _terminal_origin(board, conn, p)
-    if pref is not None:
-        ox, oy = pref
-    gx0 = math.floor((box[0] - ox) / p + 1e-9) * p + ox
-    gy0 = math.floor((box[1] - oy) / p + 1e-9) * p + oy
-    use_vias = len(lays) > 1 and vsize > 0
-
-    # ── everything near, per board layer (a via needs all of them) ────────
-    grow_max = _reach(ctx, max(hw, vr)) + 0.2 * p + p + GUARD_MM
-    near = {}
-    for l in (range(board.L) if use_vias else lays):
-        near[l] = orc.near(l, box, grow_max)
-    softs = {l: orc.near_soft(l, box, hw + p) for l in lays}
-    hist_pts = (ctx.history or {}).get("points") or ()
-    regs, nc = _plan_fields(ctx, net)
-
-    key = None
-    lru = None
-    if cache:
-        dyn = tuple(sorted({s.tag for l in near for s in near[l] if isinstance(s.tag, int)}))
-        hard = tuple(sorted({s.tag[1] for l in near for s in near[l] if s.cls == "soft"}))
-        sf = tuple(sorted({s.tag[1] for l in softs for s in softs[l]}))
-        key = (tuple(round(v, 6) for v in box), p, round(ox, 6), round(oy, 6), lays, net, round(width, 6),
-               round(cl, 6), round(vsize, 6), round(vdrill, 6), tiles_mask, bool(soft),
-               (round(conn.a.x, 6), round(conn.a.y, 6), round(conn.b.x, 6), round(conn.b.y, 6)),
-               dyn, hard, sf, tuple(tuple(pt) for pt in hist_pts),
-               tuple((tuple(r.rect), r.cost, bool(r.forbid), None if r.layers is None else tuple(r.layers),
-                      r.idx < PLAN_FIRST_AUTO) for r in regs), orc.mask_openings_hard)
-        lru = _CACHES.get(orc)
-        if lru is None:
-            lru = _CACHES[orc] = OrderedDict()
-        win = lru.get(key)
-        if win is not None:
-            lru.move_to_end(key)
-            win.reset()
-            STATS["hits"] += 1
-            return win
-    STATS["builds"] += 1
-
-    g = Grid((gx0, gy0, box[2], box[3]), p, len(lays))
+    near = {l: orc.near_still(l, box, grow_max) for l in looked}
+    softs = {l: [s for s in orc.near_soft(l, box, hw + p) if not late or s.tag[1] in orc.uneven] for l in lays}
+    g = _Scratch((gx0, gy0, box[2], box[3]), p, len(lays))
     G, W, H = g.G, g.W, g.H
     nl = len(lays)
 
@@ -496,19 +465,13 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
                 masked[a + i0:a + i1 + 1] = base[a + i0:a + i1 + 1]
         base = masked
 
-    cm = ClassMap.__new__(ClassMap)
-    cm.key = (round(hw, 4), round(cl, 4), round(vr, 4), round(vdrill, 4))
-    cm.h, cm.c, cm.vr, cm.vd = cm.key
     S = array("i", base) * nl
-    cm.S = S
     SV = array("i", base) if use_vias else array("i", [-1]) * G
-    cm.SV = SV
 
     # ── static shapes ─────────────────────────────────────────────────────
     spc = {}
     need = orc.need
     neg_row = _NEG * W
-    dyn_t, dyn_v = [], []            # (state base, spans, piece id) stamped after the static map is frozen
     cmul = None
     rep = array("f", [PAD_REPEL]) * W
     for li, l in enumerate(lays):
@@ -519,9 +482,6 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
                 continue
             grow = n + hw - TOL_MM + max(GUARD_MM, raster_guard(p, hw + n))
             spans = _spans(g, s, grow, spc)
-            if isinstance(s.tag, int):
-                dyn_t.append((b0, spans, s.tag))
-                continue
             _block(S, b0, W, spans, neg_row)
             if PAD_REPEL and s.cls == "cu" and hasattr(s.tag, "name"):
                 if cmul is None:
@@ -537,7 +497,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
                         cmul[a + W:a + W + n] = rep[:n]
     if use_vias:
         seen, in_pad = set(), max(vr * VIA_IN_PAD, vdrill / 2 + HOLE_TO_PAD)
-        for l in range(board.L):
+        for l in looked:
             for s in near[l]:
                 n = need(net, vr, s, l, "via", vdrill, cl)
                 own_pad = (s.cls == "cu" and s.net == nid and nid and getattr(s.tag, "kind", None))
@@ -554,21 +514,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
                     continue
                 seen.add(k)
                 spans = _spans(g, s, grow, spc)
-                if isinstance(s.tag, int):
-                    dyn_v.append((spans, s.tag))
-                    continue
                 _block(SV, 0, W, spans, neg_row)
-
-    # ── routed copper: hard in occ / vocc, remembered by piece id ─────────
-    occ = array("i", S)
-    vocc = array("i", SV)
-    cm.occ, cm.vocc = occ, vocc
-    owner = array("i", [0]) * (nl * G)
-    vowner = array("i", [0]) * G
-    for b0, spans, pid in dyn_t:
-        _stamp_owner(occ, owner, soft, b0, W, spans, pid, neg_row)
-    for spans, pid in dyn_v:
-        _stamp_owner(vocc, vowner, soft, 0, W, spans, pid, neg_row)
 
     # ── prices ────────────────────────────────────────────────────────────
     for li, l in enumerate(lays):
@@ -589,35 +535,199 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
         if cmul is None:
             cmul = array("f", [1.0]) * (nl * G)
         _plan_prices(g, lays, cmul, regs, nc, board.nets[net].pads if net in board.nets else ())
-    hist = None
-    if hist_pts:
-        for pt in hist_pts:
-            x, y, r, cost = pt[0], pt[1], pt[2], pt[3]
-            lay = pt[4] if len(pt) > 4 else None
-            if x + r < box[0] or x - r > box[2] or y + r < box[1] or y - r > box[3]:
+    out = _Still()
+    out.grid, out.S, out.SV, out.cmul = g, S, SV, cmul
+    out.col_tile, out.row_tile, out.tile_t = col_tile, row_tile, tile_t
+    out.shapes = sum(len(v) for v in near.values())
+    return out
+
+
+def _heat(g, lays, box, points, p: float, compiled: bool):
+    """The prices of the spots fought over (x, y, reach, mm[, layer]) as one number per state, or None where there are none."""
+    here = []
+    for pt in points:
+        x, y, r = pt[:3]
+        lay = pt[4] if len(pt) > 4 else None
+        if not (x + r < box[0] or x - r > box[2] or y + r < box[1] or y - r > box[3]):
+            here.append((x, y, r, pt[3] / p, lay))
+    if not here:
+        return None
+    hist = array("f", [0.0]) * (len(lays) * g.G)
+    if compiled:
+        index = {l: i for i, l in enumerate(lays)}
+        native.heat(array("d", [v for x, y, r, c, lay in here for v in (x, y, r, c, -1 if lay is None else index.get(lay, len(lays)))]),
+                    g, len(lays), hist)
+        return hist
+    for x, y, r, cost, lay in here:
+        sp = list(g.capsule_spans(x, y, x, y, r))
+        for li, l in enumerate(lays):
+            if lay is not None and lay != l:
                 continue
-            if hist is None:
-                hist = array("f", [0.0]) * (nl * G)
-            sp = list(g.capsule_spans(x, y, x, y, r))
-            for li, l in enumerate(lays):
-                if lay is not None and lay != l:
-                    continue
-                b0 = li * G
-                for iy, i0, i1 in sp:
-                    a = b0 + iy * W
-                    for i in range(a + i0, a + i1 + 1):
-                        hist[i] += cost / p
+            for iy, i0, i1 in sp:
+                a = li * g.G + iy * g.W
+                for i in range(a + i0, a + i1 + 1):
+                    hist[i] += cost
+    return hist
+
+
+def _margin(s, pitch: float, reach: float) -> float:
+    """What a cell keeps from routed copper beyond the rule: nothing beside a track (astar.c, closed), and round a via as beside any corner."""
+    return 0.0 if s.cls == "cu" and len(s.layers) == 1 else max(GUARD_MM, raster_guard(pitch, reach))
+
+
+def _room(ctx, conn, g, lays, aim, hw: float, cl: float, near: dict, asked, hist) -> None:
+    """Adds what a cell costs for being nearer to other nets' routed copper than it should."""
+    if asked is not None:
+        job, _keep = ctx.oracle.table.asked(g, lays, **{**asked, "partner": 0})
+        return native.near(job, [aim[l] for l in lays], hist)
+    orc = ctx.oracle
+    nid = orc.net_id(conn.net)
+    for li, l in enumerate(lays):
+        for gap, price in aim[l]:
+            cells = set()
+            for s in near[l]:
+                if s.cls == "cu" and s.net != nid and s.net != orc._ally.get(nid, 0):
+                    n = max(gap, s.clr)
+                    for iy, i0, i1 in g.shape_spans(s, n + hw - TOL_MM + _margin(s, g.step, hw + n)):
+                        cells.update(range(li * g.G + iy * g.W + i0, li * g.G + iy * g.W + i1 + 1))
+            for i in cells:
+                hist[i] += price
+
+
+def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: float, pitch: float | None = None,
+          soft: bool = False, layers: tuple | None = None, cache: bool = True) -> Window:
+    """Rasterise the window for ``conn`` at track width ``width``.
+
+    tiles_mask  corridor tiles (needs ``ctx.tiles``); cells outside are MASKED. None = the whole box.
+    box         (x0, y0, x1, y1) mm; clipped to the board.
+    pitch       force the pitch (rescue: half pitch); default ``choose_pitch``.
+    soft        copper may be crossed: a cell's owner is the first piece on it; ``on_cells`` names them all.
+    layers      board layers of the window (default ``allowed_layers``).
+    cache       use the 8-entry LRU (a hit returns the same window after ``reset()``; equal to a rebuild).
+    """
+    board, orc = ctx.board, ctx.oracle
+    net = conn.net
+    nid = orc.net_id(net)
+    hw = width / 2
+    cl = max(conn.clearance or 0.0, orc.clearance(net))
+    vsize, vdrill = conn.via if conn.via and conn.via[0] > 0 else (0.0, 0.0)
+    vr = vsize / 2
+    lays = tuple(sorted(layers if layers is not None else allowed_layers(ctx, conn)))
+    bb = board.bbox
+    box = (max(box[0], bb[0] - 0.5), max(box[1], bb[1] - 0.5), min(box[2], bb[2] + 0.5), min(box[3], bb[3] + 0.5))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        box = (box[0], box[1], box[0] + 1.0, box[1] + 1.0)
+    if pitch is None:
+        p, ox, oy = choose_pitch(board, box, width, cl, len(lays))
+    else:
+        p = pitch
+        ox, oy = _origin(board, box, p)
+    pref = _terminal_origin(board, conn, p)
+    if pref is not None:
+        ox, oy = pref
+    gx0 = math.floor((box[0] - ox) / p + 1e-9) * p + ox
+    gy0 = math.floor((box[1] - oy) / p + 1e-9) * p + oy
+    grow_max = _reach(ctx, max(hw, vr)) + 0.2 * p + p + GUARD_MM
+    use_vias = len(lays) > 1 and vsize > 0
+    drawn = native.lib() is not None            # the routed copper is drawn by astar.c, from Oracle.table
+    looked = tuple(range(board.L)) if use_vias else lays
+    hist_pts = (ctx.history or {}).get("points") or ()
+    aim = (ctx.history or {}).get("aim") or ()     # ((gap, price), ...) for each board layer: room.py
+    regs, nc = _plan_fields(ctx, net)
+    # the soft shapes' prices come last, on a copy, where nothing of the plan's is worked out from them: supply vias move, the rest of the map stays.
+    # Not the slanted ones, the spokes of round pads: they stay as long as the pad
+    late = drawn and all(r.forbid for r in regs) and not getattr(nc, "corridor", None)
+    still = (tuple(round(v, 6) for v in box), p, round(ox, 6), round(oy, 6), lays, net, round(width, 6),
+             round(cl, 6), round(vsize, 6), round(vdrill, 6), tiles_mask,
+             (round(conn.a.x, 6), round(conn.a.y, 6), round(conn.b.x, 6), round(conn.b.y, 6)) if tiles_mask is not None else None,
+             orc.soft_ids(looked, box, max(grow_max, hw + p), late), late, tuple(orc._ally.items()),
+             tuple((tuple(r.rect), r.cost, bool(r.forbid), None if r.layers is None else tuple(r.layers),
+                    r.idx < PLAN_FIRST_AUTO) for r in regs), orc.mask_openings_hard)
+    seen = max([grow_max, *(hw + gap + 2 * p + GUARD_MM for l in lays if aim for gap, _ in aim[l])])
+    near = {} if drawn else {l: orc.near_routed(l, box, seen) for l in looked}
+    key = None
+    lru = None
+    if cache:
+        dyn = orc._version if drawn else tuple(sorted({s.tag for l in near for s in near[l]}))
+        key = (still, bool(soft), dyn, id(hist_pts), len(hist_pts), aim)
+        lru = _CACHES.setdefault(orc, OrderedDict())
+        win = lru.get(key)
+        if win is not None:
+            lru.move_to_end(key)
+            win.reset()
+            STATS["hits"] += 1
+            return win
+    STATS["builds"] += 1
+
+    kept = _STILL.setdefault(orc, _Kept())
+    base = kept.get(still)
+    if base is None:
+        base = _still_map(ctx, conn, tiles_mask, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late)
+        kept[still] = base
+        kept.cells += base.grid.N
+        while len(kept) > 1 and kept.cells > KEEP_CELLS:    # the oldest go
+            kept.cells -= kept.popitem(last=False)[1].grid.N
+    else:
+        kept.move_to_end(still)
+    g, S, SV = base.grid, base.S, base.SV
+    G, W, nl = g.G, g.W, len(lays)
+
+    # ── routed copper: hard in occ / vocc, remembered by piece id ─────────
+    cm = ClassMap.__new__(ClassMap)
+    cm.key = (round(hw, 4), round(cl, 4), round(vr, 4), round(vdrill, 4))
+    cm.h, cm.c, cm.vr, cm.vd = cm.key
+    cm.S, cm.SV = S, SV
+    occ = array("i", S)
+    vocc = array("i", SV)
+    cm.occ, cm.vocc = occ, vocc
+    owner = array("i", [0]) * (nl * G)
+    vowner = array("i", [0]) * G
+    dyn_t, dyn_v, asked, n_dyn = [], [], None, 0
+    if drawn:
+        nid_, clr, raised = orc._args(net, cl)
+        partner, gap = orc._dp.get(nid_, (0, 0.0))
+        asked = dict(nid=nid_, ally=orc._ally.get(nid_, 0), partner=partner, raised=raised, clr=clr, partner_gap=gap, hole_clr=orc.hole_clr,
+                     hole_to_hole=orc.h2h, all_layers=board.L, hw=hw, tol=TOL_MM, guard=GUARD_MM, vr=vr, vdrill=vdrill, vias=use_vias, soft=bool(soft))
+        job, _keep = orc.table.asked(g, lays, **asked)
+        n_dyn = native.draw(job, occ, owner, vocc, vowner)
+    else:
+        spc, neg_row, need, seen = {}, _NEG * W, orc.need, set()
+        for li, l in enumerate(lays):
+            for s in near[l]:
+                n = need(net, hw, s, l, "seg", 0.0, cl)
+                if n != NO_NEED:
+                    dyn_t.append((li * G, _spans(g, s, n + hw - TOL_MM + _margin(s, p, hw + n), spc), s.tag))
+        for l in looked if use_vias else ():
+            for s in near[l]:
+                n = need(net, vr, s, l, "via", vdrill, cl)
+                if n != NO_NEED and id(s) not in seen:
+                    seen.add(id(s))
+                    dyn_v.append((_spans(g, s, n + vr - TOL_MM + GUARD_MM, spc), s.tag))
+        for b0, spans, pid in dyn_t:
+            _stamp_owner(occ, owner, soft, b0, W, spans, pid, neg_row)
+        for spans, pid in dyn_v:
+            _stamp_owner(vocc, vowner, soft, 0, W, spans, pid, neg_row)
+        n_dyn = len(dyn_t) + len(dyn_v)
+    cmul = base.cmul
+    if late and orc.prices.id:
+        cmul = array("f", cmul or array("f", [1.0]) * (nl * G))
+        native.prices(orc.prices, g, lays, nid, hw, cmul)
+    hist = _heat(g, lays, box, hist_pts, p, drawn)
+    if aim:
+        hist = hist or array("f", [0.0]) * (nl * G)
+        _room(ctx, conn, g, lays, aim, hw, cl, near, asked, hist)
 
     win = Window()
     win.grid, win.pitch, win.layers, win.box, win.cm = g, p, lays, box, cm
     win.lidx = {l: i for i, l in enumerate(lays)}
     win.owner, win.vowner, win.stamps, win.vstamps = owner, vowner, dyn_t if soft else (), [(0, *v) for v in dyn_v] if soft else ()
+    win.asked = (weakref.proxy(orc), asked) if drawn else None      # (weak: the caches of windows live as long as the oracle, their key)
     win.cmul, win.hist = cmul, hist
     win.net, win.net_id, win.width, win.clearance, win.via = net, nid, width, cl, (vsize, vdrill)
     win.soft = bool(soft)
-    win.col_tile, win.row_tile, win.tile_t = col_tile, row_tile, tile_t
-    win.key = key
-    win.shapes = sum(len(v) for v in near.values())
+    win.col_tile, win.row_tile, win.tile_t = base.col_tile, base.row_tile, base.tile_t
+    win.key, win.points = key, hist_pts     # (held, so that no later list of points can have the id in the key)
+    win.shapes = base.shapes + n_dyn
     win.last_reject = None
     win.ends = None             # (source anchors, target anchors) by state: set by detail before emit
     win._undo, win._vundo = [], []

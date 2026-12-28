@@ -10,6 +10,7 @@ import json
 
 import pcbnew
 
+from conftest import unconnected
 from kicad_mcp.app import forget, load
 from kicad_mcp.pcb.guided_route import _with_current_widths
 from kicad_mcp.design.netlist_design import design_from_netlist
@@ -189,7 +190,8 @@ def test_power_is_routed_first_at_full_width(work, monkeypatch):
     monkeypatch.setattr(session, "route", route)
     out = G.route_board(pcb)
     names = {n.lstrip("/") for n in calls[0]["nets"]}
-    assert names == {"VMOT", "MA1", "MA2", "MB1", "MB2", "SENSE"} and calls[1]["nets"] is None
+    assert names == {"VMOT", "MA1", "MA2", "MB1", "MB2", "SENSE"}
+    assert calls[1]["ripup"] == "move" and set(calls[0]["nets"]) <= set(calls[1]["nets"])       # then it is copper among other copper
     assert all(calls[0]["plan"]["nets"][n]["neck"] is False for n in calls[0]["nets"])
     assert not any("neck" in f for f in calls[1]["plan"]["nets"].values())
     assert out["routed"] == out["total"] and out["written"], out.get("failed")
@@ -242,7 +244,7 @@ def test_signals_make_room_for_a_supply_that_stands_too_thin(board):
     before = thin()
     assert before > 15 and G._room_for_power(board, old, plan, None, {}, wide) == 0 and thin() == before
     assert G._room_for_power(board, set(), plan, None, {}, wide) >= 1
-    assert thin() < 2 and G._open(board) == 0
+    assert thin() < 2 and unconnected(board) == 0
     assert not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error" and v["type"] == "clearance"]
 
 
@@ -264,5 +266,5 @@ def test_a_pours_via_makes_room_for_a_supply_too(board):
     thin = lambda: sum(t.GetLength() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetWidth() < 900000) / 1e6  # noqa: E731
     G._widened(board, set(), wide)
     assert thin() > 0.5 and G._room_for_power(board, set(), plan, None, {}, wide) == 1
-    assert thin() == 0 and G._open(board) == 0
+    assert thin() == 0 and unconnected(board) == 0
     assert not [v for v in G._drc_json(board)["violations"] if v["type"] in ("clearance", "track_dangling", "via_dangling")]

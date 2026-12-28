@@ -99,16 +99,20 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3. The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
 - finish_board uses the top side only unless given sides='both'. It adds copper layers only when asked: with 4, ground on In1 and the supply with the most pads on In2; from 6 on, ground on In1 and the last inner layer, the supply between them; the other supplies as tracks
 - auto_place(sides='both') keeps a part of 60 mm2 or more on top unless it finds no room there; a coil's height on the other side of a sensor is not looked at, only the distance in the plane
-- a crowded two-sided board (parts over 75 % of both sides, 158 parts on 36 x 36 mm) takes 2 to 4 minutes to place and 10 to 25 to route, as the router takes copper up and lays it again for as long as that gains; time_budget_s bounds each search, not the whole. Most of its silkscreen labels find no room: the assembly drawing (Fab layer) has them all
+- a crowded two-sided board (parts over 75 % of both sides, 158 parts on 36 x 36 mm) takes 2 to 4 minutes to place and 2 to 10 to route, as the router takes copper up and lays it again for as long as that gains; time_budget_s bounds each search, not the whole. Most of its silkscreen labels find no room: the assembly drawing (Fab layer) has them all
 - a differential pair laid first keeps its layers and lane, but the router's own figure for its coupling can be low where it leaves a connector with two rows of pins (USB-C); full speed doesn't mind, high speed does: look at diff_pairs in the answer
+- which of a crowded board's last few connections the router finds hangs on small things: up to three tries, and the best stands. The same plan and board always give
+  the same copper, but a small change of either can leave one open that was closed, or the other way round
+- the room between tracks comes from the height over the plane alone (5 % of a signal seen by the neighbour): not from how long two run side by side, how fast their
+  edges are, or what the plan says a net carries
 - on a board where nothing else is a way a few signals cross the supply's plane (crosses_planes): a signal on the layer next to it then loses its return for that stretch
 - finish_board pours ground only on the outsides of a crowded board. A pour for each supply with a stated current, above ground's, widens what tracks can't: examples/flight-controller/make does it by hand
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so
 
 ## A ball grid array and its crowd (examples/fpga-computer)
-- a full board (121 balls, 184 parts, 72 x 50 mm, eight layers) needs an hour or more: route_board stops with a few connections open, and going on from there with
-  its copper movable (ripup='move', also by itself after each run) closes them. What it can't say is that a layer more is the only way: six layers stayed 22 short
+- a full board (121 balls, 184 parts, 72 x 50 mm, eight layers) takes route_board 10 to 15 minutes. When it stops with a few connections open, going on from there
+  with its copper movable (ripup='move', also by itself after each run) may close them. What it can't say is that a layer more is the only way
 - differential pairs the board's rules name are not laid first by themselves: lay them alone on the empty board (nets=), then the rest
 - check(voltages) and check(signals) can't judge nets that an FPGA, a memory or a card drives: no such model
 - design_from_netlist still draws a big chip's sheet with labels over labels: 14 remarks on seven sheets of the FPGA computer

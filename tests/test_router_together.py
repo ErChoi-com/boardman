@@ -1,0 +1,228 @@
+"""All connections planned at once (v2/together.py), and room made between tracks once they are down (v2/room.py).
+
+Why: the router laid one connection after the other, each only where nothing stood yet. A flight controller ended with 4 of 374 connections open
+after 39 minutes, though the board had room for all of them: whoever had come first stood in the way. With tracks that may lie across each other at
+a price that rises from round to round it closes in 4 minutes. These tests fail if that stops finding a way that asks for several tracks to move
+at once, leaves anything illegal behind, moves what is fixed, or gives another board with a compiler than without one."""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pcbnew
+from pytest import fixture
+
+from kicad_mcp.app import forget, load
+from kicad_mcp.pcb import board as B, pcb_extra, routing as R
+from kicad_mcp._copper.pcb.guided import native, session
+from kicad_mcp._copper.pcb.v2 import engine, pieces, power, room, together, window
+from kicad_mcp._copper.pcb.v2.constraints import Stackup
+from kicad_mcp._copper.pcb.v2.types import Budget, Score
+from kicad_mcp.pcb.guided_route import route_board
+from kicad_mcp._copper.project import Project
+
+PLAN = {"global": {"time_budget_s": 20}}
+
+
+@fixture
+def crowded(board):
+    """Two rows of eight parts, 3 mm apart, whose connections all cross: part i of one row to part 5 i mod 8 of the other, on two layers,
+    with a wall between the rows that leaves a gap of 7 mm."""
+    for i in range(8):
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", f"R{i}", "1k", 114 + 3 * i, 108, rotation_deg=90)
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", f"C{i}", "1k", 114 + 3 * i, 132, rotation_deg=90)
+    for i in range(8):
+        R.assign_net(board, f"N{i}", [f"R{i}.1", f"C{5 * i % 8}.2"])
+        R.assign_net(board, f"M{i}", [f"R{i}.2", f"C{3 * i % 8}.1"])
+    pcb_extra.add_keepout(board, [[101, 119], [121, 119], [121, 121], [101, 121]], layers=["F.Cu", "B.Cu"])
+    pcb_extra.add_keepout(board, [[125, 119], [149, 119], [149, 121], [125, 121]], layers=["F.Cu", "B.Cu"])
+    return board
+
+
+def _at(board, monkeypatch, stage, do):
+    """What do(ctx) gives when the engine comes to this stage on the board."""
+    class Stop(BaseException):
+        pass
+    got, real = [], engine._Run.stage
+
+    def stage_(self, name, fn, budget, gate):
+        if name == stage:
+            got.append(do(self.ctx))
+            raise Stop
+        return real(self, name, fn, budget, gate)
+    with monkeypatch.context() as m:
+        m.setattr(engine._Run, "stage", stage_)
+        m.setenv("COPPER_V2_STRICT", "1")
+        try:
+            session.route(Project.from_board(Path(board)), plan=PLAN)
+        except Stop:
+            pass
+    forget(board)
+    return got[0]
+
+
+def _open(ctx) -> int:
+    return sum(ctx.state.status(c.idx) != "routed" for c in ctx.conns if not pieces.is_open(c.b))
+
+
+
+def test_tracks_that_cross_sort_themselves_out(crowded, monkeypatch):
+    """From nothing: all sixteen planned at once. What is left at the end is legal, copper that is fixed has not moved, and twice is the same twice."""
+    def do(ctx):
+        fixed = ctx.state.add(net="N0", conn=-1, kind="seg", layer=0, x1=105, y1=105, x2=106, y2=105, w=0.2, stage="escape", protected=True)
+        rep = together.run(ctx, Budget(4_000_000))
+        assert not [p for p in ctx.state.pieces() if ctx.oracle.piece_ok(p)] and ctx.state.piece(fixed.id) == fixed
+        assert rep.data["before"] == 16 and rep.data["after"] == _open(ctx) == 16 - rep.routed and not ctx.history.get("points")
+        return rep.data, [(p.net, p.layer, p.x1, p.y1, p.x2, p.y2) for p in ctx.state.pieces()]
+    first = _at(crowded, monkeypatch, "detail", do)
+    assert first[0]["after"] <= 3 and first == _at(crowded, monkeypatch, "detail", do), first[0]
+
+
+def test_tracks_pack_as_close_as_the_rule_allows(board, monkeypatch):
+    """Tracks 0.2 mm wide and 0.2 mm apart on a grid of 0.1 mm: beside one, the next free cell is 0.4 mm from its middle, not 0.5."""
+    B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R1", "1k", 110, 110)
+    B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R2", "1k", 140, 110)
+    R.assign_net(board, "A", ["R1.2", "R2.1"])
+
+    def do(ctx):
+        c = ctx.conns[0]
+        x, y = 115.0, round(c.a.y + 5, 6)
+        ctx.state.add(net="", conn=-1, kind="seg", layer=0, x1=x, y1=y, x2=x + 20, y2=y, w=0.2, stage="detail")
+        out = []
+        for lib in (native.lib, lambda: None):
+            with monkeypatch.context() as m:
+                m.setattr(native, "lib", lib)
+                window.clear_cache()
+                w = window.build(ctx, c, None, (x - 1, y - 2, x + 20, y + 2), width=0.2, pitch=0.1)
+                col = round((x + 10 - w.grid.x0) / 0.1)
+                free = [w.grid.y0 + iy * 0.1 for iy in range(w.grid.H) if not w.cm.occ[iy * w.grid.W + col]]
+                out.append(min(abs(v - y) for v in free))
+        return out
+    assert all(math.isclose(v, 0.4, abs_tol=1e-3) for v in _at(board, monkeypatch, "detail", do))
+
+
+def test_a_window_is_the_same_with_and_without_a_compiler(crowded, monkeypatch):
+    """Routed copper of every kind, a spot fought over, a price on being near: each cell's owner and price."""
+    def do(ctx):
+        together.run(ctx, Budget(1_000_000))
+        ctx.history["points"] = [(125.0, 110.0, 1.0, 0.5, 0), (130.0, 125.0, 2.0, 0.25, None)]
+        seen = []
+        for near in (False, True):
+            if near:
+                ctx.history["aim"] = room.aim(ctx, 0.2)
+            for c in ctx.conns[:4]:
+                for soft in (False, True):
+                    both = []
+                    for lib in (native.lib, lambda: None):
+                        with monkeypatch.context() as m:
+                            m.setattr(native, "lib", lib)
+                            window.clear_cache()
+                            w = window.build(ctx, c, None, (110, 105, 140, 135), width=c.width, soft=soft)
+                            both.append([list(a) for a in (w.cm.occ, w.owner, w.cm.vocc, w.vowner, w.hist, w.cmul or [])])
+                    assert both[0] == both[1]
+                    seen.append(sum(map(bool, both[0][1])))
+        return seen
+    assert min(_at(crowded, monkeypatch, "detail", do)) > 100
+
+
+def test_the_gap_to_aim_for_follows_from_the_height_over_the_plane(crowded, monkeypatch):
+    """Where the field shared with a neighbour is down to COUPLED: 1 / (1 + (D/H)^2); a thin board packs closer. And the pass makes room without a
+    via more, with every connection still whole."""
+    def do(ctx):
+        ctx.board.nets["N0"].has_pour, ctx.board.nets["N0"].pour_layers = True, [1]
+        gaps = []
+        for h in (0.1, 0.2):
+            ctx.x.cons_env = {"stack": Stackup([("cu", 0.035, None), ("di", h, 4.5), ("cu", 0.035, None)])}
+            gaps.append(room.aim(ctx, 0.2)[0])
+        ctx.board.nets["N0"].has_pour, ctx.board.nets["N0"].pour_layers = False, []
+        ctx.x.cons_env = None
+        together.run(ctx, Budget(4_000_000))
+        was, whole = ctx.state.score(), [c.idx for c in ctx.conns if ctx.state.status(c.idx) == "routed"]
+        out = room.run(ctx, Budget(4_000_000))
+        assert out.data["laid_again"] and ctx.state.score().vias <= was.vias and all(ctx.state.connected(i) for i in whole)
+        assert not [p for p in ctx.state.pieces() if ctx.oracle.piece_ok(p)] and "aim" not in ctx.history
+        return gaps
+    thin, thick = _at(crowded, monkeypatch, "detail", do)
+    for h, steps in ((0.1, thin), (0.2, thick)):
+        gap = steps[0][0]
+        assert math.isclose(1 / (1 + ((gap + 0.2) / h) ** 2), room.COUPLED, rel_tol=0.02), steps
+        assert [g for g, _ in steps] == sorted((g for g, _ in steps), reverse=True)
+
+
+def test_a_nanometre_does_not_throw_a_clean_up_away():
+    """A sum of narrow stretches came out 1 nm longer, and a pass that had taken out 261 bends and 9 mm was undone as worse."""
+    was = Score(0, 1, 33.261358, 362, 1986.896, 1240)
+    assert Score(0, 1, 33.261359, 362, 1977.719, 979).longer_only(was, 0.0)
+    assert not Score(0, 1, 33.27, 362, 1977.719, 979).longer_only(was, 0.0)
+    assert not Score(0, 1, 33.261358, 362, 1988.0, 979).longer_only(was, 1.0) and Score(0, 0, 40.0, 400, 2500.0, 0).longer_only(was, 0.0)
+
+
+def test_a_ground_pads_way_to_its_via_is_as_broad_as_the_two(board):
+    """0.8 mm of pad joined its via through a track as thin as a signal's: more resistance and inductance than the via itself."""
+    R.set_copper_layers(board, 4)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 110)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R2", "1k", 135, 125)
+    R.assign_net(board, "GND", ["R1.1", "R2.1"])
+    R.assign_net(board, "A", ["R1.2", "R2.2"])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=True)
+    assert route_board(board, plan=PLAN)["failed"] == []
+    ground = [t for t in load(board).GetTracks() if t.GetNetname() == "GND"]
+    vias = [t for t in ground if t.Type() == pcbnew.PCB_VIA_T]
+    stubs = [t.GetWidth() for t in ground if t.Type() != pcbnew.PCB_VIA_T]
+    assert len(vias) == 2 and stubs and min(stubs) >= vias[0].GetWidth(pcbnew.F_Cu), stubs
+
+
+def test_a_search_leaves_nothing_of_itself_in_memory(crowded):
+    """Each search kept its whole board alive in the cache of its own windows: a large board's 14 searches took 12 GB, and the computer stopped it."""
+    import gc
+    for _ in range(2):
+        session.route(Project.from_board(Path(crowded)), plan={"global": {"time_budget_s": 5}}, dry_run=True)
+    gc.collect()
+    assert not [o for o in gc.get_objects() if type(o).__name__ == "Oracle"] and not window._CACHES and not window._STILL
+
+
+def test_a_supply_vias_ways_are_kept_free_once(board, monkeypatch):
+    """Back to a board as it was: the ways round its vias stand as before, and none of those of the vias that were tried in between."""
+    R.set_copper_layers(board, 4)
+    for i in range(4):
+        B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", f"R{i}", "1k", 110 + 8 * i, 115)
+    R.assign_net(board, "GND", [f"R{i}.1" for i in range(4)])
+    R.assign_net(board, "A", [f"R{i}.2" for i in range(4)])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=True)
+
+    def do(ctx):
+        book, was = ctx.history["power"], ctx.state.snapshot()
+        kept, softs = together._kept(ctx), len(book["spokes"])
+        a, b = (book["dogbones"][n] for n in sorted(kept)[-2:])
+        b["shares"] = sorted(kept)[-2]              # (as if one hung on the other's via)
+        kept = together._kept(ctx)
+        for pad in [p for p in ctx.board.pads if p.name in sorted(kept)[:3]]:
+            rec = book["dogbones"][pad.name]
+            assert together.rp._lift_dogbones(ctx, [rec["pieces"][-1]])
+            assert power.place_dogbone(ctx, pad, exclude=frozenset({tuple(rec["site"])}))
+        ctx.state.restore(was)
+        together._again(ctx, kept)
+        now = book["dogbones"]
+        assert {k: r["site"] for k, r in now.items()} == {k: r["site"] for k, (r, _) in kept.items()}
+        held = [i for r in now.values() for i in r["spokes"]]
+        assert sorted(held) == sorted(i for i in book["spokes"] if i in held) and len(held) == len(book["spokes"]) == softs     # each via has its own
+        assert b["shares"] == sorted(kept)[-2]
+        return softs
+    assert _at(board, monkeypatch, "detail", do) > 0
+
+
+def test_a_gap_wider_than_every_rule_is_seen_wherever_it_lies(board, monkeypatch):
+    """Two tracks 0.9 mm apart, moved over the board in steps that no search square fits: always nearer than the 0.95 mm asked about, never than 0.85."""
+    B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R1", "1k", 110, 110)
+    B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R2", "1k", 140, 110)
+    R.assign_net(board, "A", ["R1.2", "R2.1"])
+
+    def do(ctx):
+        out = []
+        for k in range(10):
+            y = 115 + 0.13 * k
+            p = ctx.state.add(net="", conn=-1, kind="seg", layer=0, x1=115, y1=y, x2=125, y2=y, w=0.2, stage="detail")
+            out.append([ctx.oracle.seg_ok(0, 115, y + 1.1, 125, y + 1.1, 0.2, "A", clearance=g) is None for g in (0.85, 0.95)])
+            ctx.state.remove(p.id)
+        return out
+    assert _at(board, monkeypatch, "detail", do) == [[True, False]] * 10
