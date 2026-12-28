@@ -287,8 +287,8 @@ def _standing(b, board_path: str, rules: dict) -> tuple[dict, dict]:
 
 @mcp.tool()
 def placement_guide(board_path: str | None = None) -> dict:
-    """Read this before you steer auto_place: the placement rules in short words. How the placer works, which few big choices are worth
-    making for it (which chip goes where, on which side, what belongs together or apart), how to go round by round, and every limit it
+    """Read this once, with the board, before you lay it out: the placement rules in short words. What finish_board and auto_place do by themselves, which few big choices are worth
+    making (which chip goes where, which plug to which edge, what stays apart), how to go round by round, and every limit it
     keeps (heat, volts, loop inductance, supply capacitors, crystals, bending, the assembler's gaps, vias under ball-grid chips ...) with what
     it asks, why, and what to do when it is missed. With a board: also what each limit comes to there, its size and layers, and its
     chips, plugs and groups, with the nets between them."""
@@ -354,7 +354,9 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
       together [[refs],...]         keep each group close (soft).
       apart [{"refs":[a,b],"min_mm":d}]  keep a and b at least d apart (soft).
       side {ref: "top" | "bottom"}  the board side of that part (hard; needs sides="both").
-      hot [refs], hot_spacing_mm (5)  spread heat sources at least that far apart (soft).
+      hot [refs], hot_spacing_mm (5)  warm parts: at least that far from each other (soft), and off what heat harms.
+      edge {ref: "left"|"right"|"top"|"bottom"}  the board edge that a plug or header goes to (hard).
+      at_pin {ref: "U2.5"}          the pin a capacitor or resistor is there for, where the drawing doesn't say it.
     Bad or infeasible constraints raise an error and leave the board unchanged. The result's
     constraints_report gives hard_ok, violations and the soft-constraint distances.
     rules not given come from the project's kicad_mcp_layout.json (see layout_rules), then defaults.

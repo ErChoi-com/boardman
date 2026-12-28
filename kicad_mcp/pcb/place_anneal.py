@@ -34,6 +34,7 @@ import random
 import re
 
 from . import bounds as B
+from . import choices as CH
 from . import decaps as D
 from . import kept as G
 from . import place_limits as L
@@ -44,7 +45,7 @@ from . import spacing as SP
 from . import track_room as TR
 from . import via_room as V
 
-KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room")
+KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room", "edge", "at_pin")
 # every weight / share / count is a rule: place_rules.RULES (auto_place rules=..., kicad_mcp_layout.json)
 TOL = 1e-6
 NEAR_MM = 5.0           # what stands this near a part that misses a limit may be in its way
@@ -100,7 +101,7 @@ def named_region(name: str, bbox) -> list[float]:
 
 def validate(constraints, refs, outline_bbox) -> dict:
     """Normalised constraints, or ValueError / KeyError naming what is wrong."""
-    out = {"keepouts": [], "regions": {}, "side": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0, "room": {}}
+    out = {"keepouts": [], "regions": {}, "side": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0, "room": {}, "edge": {}}
     if constraints is None:
         return out
     if not isinstance(constraints, dict):
@@ -160,7 +161,11 @@ def validate(constraints, refs, outline_bbox) -> dict:
             raise ValueError(f"room must be 0 mm or more, got {room!r}")
     hot = constraints.get("hot")
     if hot is not None:
-        out["hot"] = _ref_list(hot, refs, "hot")
+        out["hot"] = _ref_list(hot, refs, "hot", 1)
+    if constraints.get("edge") is not None:
+        out["edge"] = CH.edges(constraints["edge"], refs, _ref)
+        if both := sorted(set(out["edge"]) & set(out["regions"])):
+            raise ValueError(f"{both} have a region and an edge: give one of them")
     if constraints.get("hot_spacing_mm") is not None:
         s = _num(constraints["hot_spacing_mm"], "hot_spacing_mm")
         if s <= 0:
@@ -1245,6 +1250,10 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     fps = snapshot["footprints"]
     board_refs = {d["ref"] for d in fps}
     cons = validate(constraints, board_refs, ol["bbox"])
+    if at := (constraints or {}).get("at_pin"):
+        at = CH.pins(at, fps)
+        fps = [{**d, "near": at[d["ref"]]} if d["ref"] in at else d for d in fps]
+        snapshot = {**snapshot, "footprints": fps}
     rules = P.validate_rules(rules)
     snapshot = {**snapshot, "facts": {**(snapshot.get("facts") or {}), "room": cons["room"]}} if cons["room"] else snapshot
     two = sides == "both"
@@ -1287,6 +1296,11 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     parts = _parts(snapshot, refs, keep, keepouts, two)
     by = {p.ref: p for p in parts}
     poly2 = [(bb, poly, on) for bb, poly, _, on in polys]
+    if cons["edge"]:
+        bare = P.Placer(_parts(snapshot, refs, keep, keepouts, two), ol, rules=rules)
+        cons["regions"].update({ref: [round(v, 4) for v in CH.strip(by[ref], e, ol["bbox"], bare._edge_rot(by[ref], e), edge_clearance + grid)] for ref, e in cons["edge"].items()})
+        hard = True
+    cons["regions"] = {ref: CH.over_the_edge(by[ref], reg, ol["bbox"]) for ref, reg in cons["regions"].items()}
     for ref, s in cons["side"].items():
         if by[ref].fixed and by[ref].side != s:
             raise ValueError(f"{ref} is fixed (locked / keep / a hole / not in refs) on the {by[ref].side} side, "
@@ -1297,7 +1311,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
             if not _inside(p.rect(), reg):
                 raise ValueError(f"{ref} is fixed (locked / keep / bottom side / not in refs) and its courtyard "
                                  f"{[round(v, 2) for v in p.rect()]} is outside its region {reg}")
-        elif not _region_feasible(p, reg, box, [k["bbox"] for k in keepouts if k.get("side") is None],
+        elif not p.edge_hint and not _region_feasible(p, reg, box, [k["bbox"] for k in keepouts if k.get("side") is None],
                                   [q for q in poly2 if q[2] is None], grid):
             raise ValueError(f"region {reg} cannot hold {ref}: its courtyard does not fit inside the region and the "
                              "board clear of the keep-outs in any rotation")

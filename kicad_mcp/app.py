@@ -1,6 +1,7 @@
 """Shared MCP instance, paths and pcbnew helpers."""
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import os
@@ -8,6 +9,8 @@ import re
 import shutil
 import sys
 import subprocess
+import threading
+import time
 import weakref
 from collections import OrderedDict
 from pathlib import Path
@@ -78,7 +81,9 @@ mcp = FastMCP(
         "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest of every list it names. "
         "The live tool acts on the board open in a running PCB editor. A new board in three calls: "
         "design_from_netlist (parts and nets as text; tool_help shows the format, check_only=True tries it) -> "
-        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package; check(board=...) says "
+        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package. To lay out a board that is there: "
+        "placement_guide(board_path) once, then finish_board with your big choices as `constraints`, and again with one of them changed until "
+        "it says ok; that takes minutes a call. check(board=...) says "
         "what is wrong with the design itself, render(3d={..., 'show': true}) shows it. By hand, the same flow is "
         "create(project=...) -> add(symbol=...) and connect(label=...) -> sync_pcb_from_schematic -> "
         "set(board_outline=...) -> auto_place -> add(zone=...) -> route(board=...) -> fill_zones -> "
@@ -369,6 +374,12 @@ def family_signatures(name: str, kinds=None) -> dict:
     return {"type": "object", "properties": out}
 
 
+def _member_of(name: str, kw: dict) -> str:
+    """The tool behind family `name` that a call with these keywords runs; '' when it is no such call."""
+    kinds = FAMILIES.get(name, {}) | RETIRED[name]
+    return next((kinds[k] for k in kw if k in kinds and kw[k] is not None), "")
+
+
 def call_family(name: str, /, **kw):       # a kind may be called name, too
     """Run family `name` with one kind=arguments keyword, as the MCP tool does."""
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
@@ -435,6 +446,64 @@ def _family_tool(name: str):
     mcp._tool_manager.get_tool(name).parameters = listed(name, _KINDS.get(name))
 
 
+# ----------------------------------------------------------------------------- long runs
+# Tools that may take minutes. They run in a thread, so that the server still answers a ping or a list meanwhile, and tell a client that
+# asked for progress how far they are. pcbnew isn't made for two threads: one tool at a time all the same (_ONE).
+LONG = {"finish_board", "auto_place", "route_board", "place_and_route", "explore_layouts", "repair_routing", "check_board"}
+TELL_S = 5.0                 # seconds between two reports: often enough for a client that gives up on a silent server
+_ONE = threading.Lock()
+_SAID: dict = {"text": ""}
+
+
+def progress(text: str) -> None:
+    """What a long tool is at, in a few words, for the next report to the client. Costs nothing where nobody listens."""
+    _SAID["text"] = text
+
+
+async def _tell(ctx, seconds: float) -> None:
+    try:
+        await ctx.report_progress(round(seconds, 1), None, _SAID["text"] or "working")
+    except Exception:  # noqa: BLE001 - no client that listens (a direct call, one that is gone): the work goes on
+        pass
+
+
+async def _aside(tool: str, run):
+    """run() in a thread, with a report every TELL_S. A client that gives up leaves the thread to its end, and the next tool waits for it."""
+    def work():
+        try:
+            return run()
+        finally:
+            _ONE.release()
+    if not _ONE.acquire(blocking=False):
+        await asyncio.to_thread(_ONE.acquire)
+    progress(now_names(tool).partition("(")[0])
+    t0, ctx, task = time.time(), mcp.get_context(), asyncio.ensure_future(asyncio.to_thread(work))
+    while not (await asyncio.wait({task}, timeout=TELL_S))[0]:
+        await _tell(ctx, time.time() - t0)
+    return task.result()
+
+
+async def _here(run):
+    """run() in place, once no long tool is at work."""
+    if not _ONE.acquire(blocking=False):
+        await asyncio.to_thread(_ONE.acquire)
+    try:
+        return run()
+    finally:
+        _ONE.release()
+
+
+BRIEF: dict = {}             # tool -> f(result): what a client is sent of it; the whole is kept for read_answer
+
+
+def _briefly(tool: str, result):
+    if tool not in BRIEF or not isinstance(result, dict):
+        return result
+    out = BRIEF[tool](result)
+    left = ", ".join(k for k in result if k not in out)
+    return {**out, "more": f"read_answer(id='{answer.STORE.keep(answer._json(answer._whole(result)))}', path=...) has {left}"} if left else out
+
+
 class _Meta:
     """FastMCP's own metadata for a tool, plus: a family's call goes to call_family, and an answer is one text block of
     compact JSON, no longer than answer.py's limit. FastMCP sends one block per item of a list, which a client that joins
@@ -451,9 +520,14 @@ class _Meta:
     async def call_fn_with_arg_validation(self, fn, is_async, arguments, direct):
         try:
             if self._name:
-                return call_family(self._name, **arguments)
+                run, tool = functools.partial(call_family, self._name, **arguments), _member_of(self._name, arguments)
+                return _briefly(tool, await (_aside(tool, run) if tool in LONG else _here(run)))
             arguments = _known(self._tool, self._base.arg_model, arguments)
-            return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
+            if is_async or direct:
+                return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
+            args = self._base.arg_model.model_validate(self._base.pre_parse_json(arguments)).model_dump_one_level()
+            run = functools.partial(fn, **args)
+            return _briefly(self._tool, await (_aside(self._tool, run) if self._tool in LONG else _here(run)))
         except Exception as e:
             said = str(e)
             if (now := answer.fit_error(now_names(said))) != said:

@@ -77,3 +77,76 @@ def test_the_undo_that_the_router_offers_can_be_done(board):
     restore_checkpoint(board, got["undo_id"])           # and the undo itself undone
     assert len(query_tracks(board)) == 1
     assert list_checkpoints(board)
+
+
+@pytest.fixture(scope="module")
+def netlist_board(tmp_path_factory) -> str:
+    from kicad_mcp.design.netlist_design import design_from_netlist
+    d = tmp_path_factory.mktemp("buck")
+    design_from_netlist(str(d), "buck", (Path(__file__).resolve().parents[1] / "benchmarks" / "boards" / "buck.net").read_text(encoding="utf-8"))
+    pcb = str(next(d.rglob("buck.kicad_pcb")))
+    set_board_outline(pcb, 100, 100, 60, 40)
+    return pcb
+
+
+def _where(pcb) -> dict:
+    app.forget(pcb)
+    return {f.GetReference(): app.fp_info(f) for f in app.load(pcb).GetFootprints()}
+
+
+def test_a_plug_goes_to_the_edge_it_was_given_and_a_capacitor_to_its_pin(netlist_board, tmp_path):
+    """A region used to be a wall: a socket held in one kept its mouth inside the board, and no plug could reach it."""
+    import shutil
+    from kicad_mcp.pcb.layout import auto_place
+    pcb = str(shutil.copytree(Path(netlist_board).parent, tmp_path / "b") / "buck.kicad_pcb")
+    plugs = sorted(r for r in _where(pcb) if r.startswith("J"))
+    r = auto_place(pcb, effort=0, constraints={"edge": {plugs[0]: "right"}, "hot": ["U1"]})
+    assert r["constraints_report"]["hard_ok"] and _where(pcb)[plugs[0]]["x_mm"] > 130
+
+
+@pytest.mark.parametrize("cons, said", [({"edge": {"J1": "west"}}, "left, right, top, bottom"), ({"at_pin": {"C1": "U1.99"}}, "no pin"),
+                                        ({"edge": {"J1": "left"}, "regions": {"J1": "right"}}, "one of them")])
+def test_a_choice_that_cant_be_is_said_before_the_work(netlist_board, cons, said):
+    from kicad_mcp.explore.finish import finish_board
+    was = Path(netlist_board).read_bytes()
+    with pytest.raises(Exception, match=said):
+        finish_board(netlist_board, constraints=cons)
+    assert Path(netlist_board).read_bytes() == was
+
+
+def test_what_went_wrong_leads_to_a_next_choice():
+    from kicad_mcp.explore import told as T
+    now = {"unplaced": 0, "open": 2, "errors": 0, "limits_missed": 0}
+    trouble = {"trouble": {"open": [{"net": "A", "from": "U1.3", "to": "R1.1", "tightest_at": "U1.3", "in_the_way": ["C4"]}] * 2,
+                           "open_by_part": {"U1": 2}, "room": {"U1": 2.5}}}
+    said = T.next_step(now, trouble, {}, "top", False)
+    assert said["verdict"] == "2 connections open" and "'U1': 2.5" in said["next"][0] and "C4" in said["next"][0]
+    assert "next" not in T.next_step({**now, "open": 0}, {}, {}, "top", False)
+    assert T.rank({**now, "open": 1}) < T.rank(now)
+
+
+def test_a_long_tool_leaves_the_server_answering_and_says_how_far_it_is(monkeypatch):
+    """A client gives up on a server that is silent for a minute; the layout of a board takes several."""
+    import time
+    told = []
+
+    class Ctx:
+        async def report_progress(self, done, total=None, message=None):
+            told.append((done, message))
+    monkeypatch.setattr(app, "TELL_S", 0.02)
+    monkeypatch.setattr(app.mcp, "get_context", lambda: Ctx())
+
+    def slow():
+        app.progress("routing")
+        time.sleep(0.3)
+        return 7
+
+    async def both():
+        long = asyncio.ensure_future(app._aside("auto_place", slow))
+        await asyncio.sleep(0.1)
+        t = time.time()
+        assert len(await app.mcp.list_tools()) > 10 and time.time() - t < 0.15
+        quick = asyncio.ensure_future(app._here(lambda: long.done()))
+        return await long, await quick
+    assert asyncio.run(both()) == (7, True)         # and two tools never touch KiCad's boards at once
+    assert told and told[-1][1] == "routing" and [d for d, _ in told] == sorted(d for d, _ in told)

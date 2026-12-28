@@ -202,6 +202,25 @@ for _name, _now in {
         **{f"add_schematic_{k}": "add(schematic_graphic=...)" for k in ("arc", "circle", "rectangle", "polyline")}}.items():
     replaced(_name, _now)
 
+
+
+def _placed(r: dict) -> dict:
+    """auto_place's answer for a client: whether it is done, what is missed and what would help, where the chips and plugs stand. The
+    other moves, every limit's inputs and the rules used are 9,000 characters that nobody acts on."""
+    rep = r["principles_report"]
+    heads = {m["ref"] for m in r["moves"]} & {x.partition("\u2192")[0] for k in ("mcu", "ic", "regulator", "connector", "switch", "crystal") for x in r["roles"].get(k, ())}
+    soft = {k: v for k, v in r["constraints_report"].items() if v and k not in ("hard_ok", "hot_spacing_mm")}
+    out = {k: r[k] for k in ("ok", "applied", "unplaced", "loosened", "sides", "fit") if r.get(k) not in (None, [], {})}
+    out |= {"placed": len(r["moves"]), "stands": {m["ref"]: [m["x"], m["y"], m["rot"], m["side"]] for m in r["moves"] if m["ref"] in heads},
+            "wires_mm": {"before": r["ratsnest_before_mm"], "after": r["ratsnest_after_mm"]}}
+    out |= {k: v for k, v in (("limits_missed", rep["limits_missed"]), ("would_help", rep.get("would_help")), ("constraints", soft),
+                              ("over_full", [a for a in rep["track_room"].get("over_full") or () if a["full"] > 1]), ("overlaps_after", r["overlaps_after"]),
+                              ("skipped", [x for x in r["skipped"] if x["ref"] not in r["unplaced"] and not x["skipped"].startswith(("locked", "board-only", "in keep"))])) if v}
+    return out
+
+
+_app.BRIEF["auto_place"] = _placed
+
 # what a tool says of other tools uses the names it is listed under
 for _name, (_fn, *_rest) in _ALL.items():
     if _fn.__doc__ and _name not in FAMILIES:

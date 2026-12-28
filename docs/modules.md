@@ -102,6 +102,7 @@ kicad_mcp/
     via_room.py          the via places under ball-grid chips, and which pads are left without one
     trouble.py           what is wrong with a board as it stands: what is open or missed, what is in the way, how much room is missing
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
+    choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps
     placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where
     track_room.py        whether the tracks a placement asks for find room, tile by tile, before any is drawn
@@ -282,6 +283,7 @@ kicad_mcp/
     layout_checks.py     check_impedance (routed tracks and the planes along them against impedance targets),
                          check_part_heat (each part's dissipation and junction temperature, hot parts passed to the
                          search)
+    told.py              what finish_board says of a board that isn't done: what failed, what stood in the way, what to change next
     finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
                          side, the best kept)
 tests/
