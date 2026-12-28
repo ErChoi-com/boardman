@@ -665,7 +665,8 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
                   ground_symbol: str | None = None) -> dict:
     """Connect a pin to a power net (power:GND, power:+3V3, power:VCC, ...). When a wire, pin or symbol
     already on that rail is a few grid steps away the pin is wired to it; otherwise a power symbol
-    goes at the end of a short stub, upright (ground points down, supplies up).
+    goes at the end of a short stub, upright (ground points down, supplies up). A note in the answer says so when there
+    was no clear room for it.
     ground_symbol: how a GND rail is drawn: 'earth' (stem and three bars), 'gnd', 'gndref',
     'chassis' or a power lib_id; default: the project's style (set_schematic_style). The net stays
     the rail's name whichever is drawn."""
@@ -724,7 +725,8 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
         rot = _rot_for(lib_id, nat)
     sch.save()
     sym = add_symbol(schematic_path, lib_id, end[0], end[1], value=rail_value, rotation_deg=rot)
-    return {"pin": pin, "power": lib_id, "net": rail_value, "symbol": sym["ref"], "at": list(end)}
+    return {"pin": pin, "power": lib_id, "net": rail_value, "symbol": sym["ref"], "at": list(end),
+            **({} if spot else {"note": f"no clear room round {pin}: the symbol may lie on the part or on its neighbours"})}
 
 
 @mcp.tool()

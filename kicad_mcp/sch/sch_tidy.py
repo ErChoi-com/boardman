@@ -1311,6 +1311,7 @@ def tidy_schematic(schematic_path: str, dry_run: bool = False, grow_paper: bool 
     PWR_FLAGs, no-connects, global and hierarchical labels are kept. Bodies, fields and labels
     don't overlap; everything is on the 1.27 mm grid inside the page (grow_paper picks a bigger
     sheet when needed). A sheet that is already tidy is left untouched (changed: false).
+    nearer_another_ic names the small parts for which there was no room nearer their own IC than another one.
     verify compares kicad-cli netlists before and after and restores the file on any difference.
     Not for sheets holding hierarchical sheet symbols or buses: tidy each sub-sheet instead.
     Ideas from copper-kicad-mcp's sch_tidy (MIT)."""
@@ -1361,6 +1362,15 @@ def tidy_schematic(schematic_path: str, dry_run: bool = False, grow_paper: bool 
         lays[lay.key] = lay
         clusters.append(("O", [(lay, (0.0, 0.0))]))
     pos, paper = _pack(clusters, original, grow_paper)
+
+    def middle(i):
+        lay = lays[("part", i)]
+        (x, y), b = pos[lay.key], _body_box(lay.part.lib, lay.part.unit, lay.rot, lay.mirror, False) or (0, 0, 0, 0)
+        return x + (b[0] + b[2]) / 2, y + (b[1] + b[3]) / 2
+    strayed = sorted({pl.scan.parts[m[0].part.i].ref for a in ics for m in members[a.i]
+                      if math.dist(middle(m[0].part.i), middle(a.i)) >= min(
+                          (math.dist(middle(m[0].part.i), middle(o.i)) for o in ics if o.ref != a.ref), default=math.inf)},
+                     key=_natural)
     inline = _inline_pairs(pl, lays, pos, chains)
     drop_ncs = {(s, e) for s, e, _ in scan.ncs}
     new, stats = _emit(sch, scan, pl, lays, pos, orient, rebuild, inline, paper, drop_ncs)
@@ -1373,6 +1383,7 @@ def tidy_schematic(schematic_path: str, dry_run: bool = False, grow_paper: bool 
                    if not any(_k(p.x + pin["lx"], p.y + pin["ly"]) == _k(*q) for p in scan.parts for pin in p.pins))
     return {"changed": changed, "dry_run": dry_run, "symbols": len(pl.comps), "clusters": len(clusters),
             "paper": paper or _paper_of(original)[0], **stats,
+            **({"nearer_another_ic": strayed} if strayed else {}),
             **({"dropped_floating_no_connects": floating} if floating else {})}
 
 

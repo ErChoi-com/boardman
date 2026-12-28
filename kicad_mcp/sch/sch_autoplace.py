@@ -26,12 +26,12 @@ import math
 import re
 from pathlib import Path
 
+from . import nets_kept
 from . import schematic as SC
+from ..kicad.files import held_back, read_text
 from ..kicad import sexpr as S
 from . import sch_router as R
 from ..app import mcp
-from ..kicad.files import held_back, read_text
-from . import nets_kept
 from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, _label_boxes, _wires_and_labels, ref_prefix
 
 G = SC.GRID
@@ -1172,11 +1172,33 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     label_length: wires longer than this become net-label pairs (63.5; 0 = always draw the wire).
     The new sheet's nets are read back (KiCad's netlist) before it is written: if one differs from what was asked,
     nothing is written and the error names the pin and both nets. The same when a port label lies where pins of
-    different nets meet, as with parts still piled on one point."""
+    different nets meet, as with parts still piled on one point.
+    The looks can't always be held on a crowded sheet: not_ideal lists what the drawing check still finds (a capacitor far
+    from its pin, a text on a wire); another spacing, explore_schematic or a move by hand mends it."""
     _args = locals()
     with held_back():
-        out, sch, rails, ports = _lay_out(**_args)
+        out, sch, rails, ports, sp = _lay_out(**_args)
         nets_kept.check(sch.path, read_text(sch.path), nets, rails, ports)
+        from .sch_drawing_check import check_drawing
+        left = [f"{i['kind']}: {i['what']}" for i in check_drawing(str(sch.path))["issues"] if i["sheet"] == sch.path.name]
+        left += _strayed(SC.Sch(str(sch.path)), nets, sp)
+    return {**out, **({"not_ideal": left[:20], **({"not_ideal_more": len(left) - 20} if len(left) > 20 else {})} if left else {})}
+
+
+def _strayed(sch, nets, sp) -> list[str]:
+    """The two-pin parts that stand further from every chip pin they serve than the lane in front of it and their own
+    length: something was in the way there."""
+    parts = [_Part(sch, t) for _, _, t in sch.placed() if not (SC._prop(t, "Reference") or "").startswith("#")]
+    at = {p["pin"]: (p["x_mm"], p["y_mm"]) for _, _, t in sch.placed() for p in SC._pin_positions(sch, t)}
+    chips = {q for p in parts if p.anchor and not _is_conn(p) for q in p.pins()}
+    out = []
+    for p in parts:
+        own = p.pins()
+        if p.anchor or len(own) != 2:
+            continue
+        served = [(math.dist(at[a], at[b]), b) for pins in nets.values() for a in pins if a in own for b in pins if b in chips]
+        if served and min(served)[0] > sp.pin_lane + math.dist(at[own[0]], at[own[1]]) + 0.01:
+            out.append(f"part_far_from_pin: {p.ref} is {min(served)[0]:.1f} mm from {min(served)[1]}")
     return out
 
 
@@ -1246,4 +1268,4 @@ def _lay_out(schematic_path, nets, power, no_connect, anchors, seed, clearance, 
             "why_labelled": routed.get("why_labelled", {}),
             **({"label_compromises": routed["label_compromises"]} if routed.get("label_compromises") else {}),
             "power_symbols": symbols, "port_labels": len(ports), "fields_moved": moved}
-    return out, sch, {_rail_value(r if ":" in r else f"power:{r}", sch.path.parent): ps for r, ps in power.items()}, ports
+    return out, sch, {_rail_value(r if ":" in r else f"power:{r}", sch.path.parent): ps for r, ps in power.items()}, ports, sp
