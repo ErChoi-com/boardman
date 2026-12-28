@@ -232,6 +232,22 @@ def test_a_supply_vias_ways_are_kept_free_once(board, monkeypatch):
     assert _at(board, monkeypatch, "detail", do) > 0
 
 
+def test_the_vias_of_other_supply_pads_move_over_for_one_that_has_no_place(board, monkeypatch):
+    """Three pads for three places: the first takes the second's, the second the third's, and the third found none, though each could have its
+    own. An FPGA's supply pins stayed cut off that way from the very first step on, 14 of them."""
+    R.set_copper_layers(board, 4)
+    for i in range(3):
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", f"R{i}", "1k", 115 + 3 * i, 115, rotation_deg=90)
+    R.assign_net(board, "GND", [f"R{i}.1" for i in range(3)])
+    R.assign_net(board, "A", [f"R{i}.2" for i in range(3)])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=True)
+    places = [(115.0 + 3 * i, 117.0) for i in range(3)]
+    may = {"R0.1": (1, 0), "R1.1": (2, 1), "R2.1": (2,)}
+    monkeypatch.setattr(power, "dogbone_candidates", lambda pad, via, clearance: [(places[i], places[i]) for i in may[pad.name]])
+    assert _at(board, monkeypatch, "detail", lambda ctx: {k: r["site"] for k, r in ctx.history["power"]["dogbones"].items()}) == {
+        f"R{i}.1": places[i] for i in range(3)}
+
+
 def test_a_gap_wider_than_every_rule_is_seen_wherever_it_lies(board, monkeypatch):
     """Two tracks 0.9 mm apart, moved over the board in steps that no search square fits: always nearer than the 0.95 mm asked about, never than 0.85."""
     B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R1", "1k", 110, 110)
