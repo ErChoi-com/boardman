@@ -28,22 +28,17 @@ _family("calc", """Engineering calculators; nothing is read or written. trace_wi
     differential forms. e_series, color_code, attenuator, regulator: component values. electrical_spacing,
     board_class: IPC-2221 clearances and classes. fusing_current, cable, wavelength, galvanic: the rest.
     Example: calc(trace_width={'current_a': 2, 'temp_rise_c': 10}).""", _kinds("calc_"))
-_family("list", """List what something holds, without changing it, filtered by the arguments. Board kinds (nets, tracks,
-    zones, layers, footprints, items_in_region, graphics, teardrops, diff_pairs, net_classes,
-    drc_exclusions, 3d_models) take board_path; tracks (vias too: kind "via") and footprints filter by net, layer, value, side or rectangle.
-    Schematic kinds (schematic_symbols, schematic_items, schematic_graphics, sheets, buses, symbol_units,
-    unconnected_pins, variants) take schematic_path; library kinds (symbol_libraries, footprint_libraries,
-    library_symbols, library_footprints, library_table) a library or project. renode_models: the MCUs and
-    I2C / SPI parts a Renode simulation of a board can hold; renode_platforms: the chips Renode knows. Example: list(nets={'board_path': 'b.kicad_pcb'}).""",
+_family("list", """List what something holds, without changing it, filtered by the arguments. Board kinds take board_path; tracks (vias too:
+    kind "via") and footprints filter by net, layer, value, side or rectangle. Schematic kinds take schematic_path, library kinds a library
+    or project. renode_models: the MCUs and I2C / SPI parts a Renode simulation of a board can hold; renode_platforms: the chips Renode
+    knows. Example: list(nets={'board_path': 'b.kicad_pcb'}).""",
         _kinds("list_", but=("tracks", "footprints", "vias_by_type"), extra={
             "tracks": "query_tracks", "footprints": "find_footprints", "items_in_region": "items_in_region"}),
         retired={"vias_by_type": "list_vias_by_type"})
-_family("get", """Read one thing in detail, or measure it. A board: board_info (summary, with its extents), design_rules, stackup, board_origins, net_colors, layout_constraints. Nets: net_info,
-    net_lengths (skew of pairs), ratsnest, net_at_point, via_report. Parts: pads, footprint_properties. clearance:
-    distance between two items. A schematic: schematic_symbol, symbol_pins, netlist, schematic_connections_at,
-    schematic_style. A library: symbol_info, library_symbol, library_footprint ('Library:Name').
-    gerber_info, datasheet_tables (register maps of a PDF), kicad_version.
-    Example: get(pads={'board_path': ..., 'ref': 'U1'}).""",
+_family("get", """Read one thing in detail, or measure it. A board: board_info (summary, with its extents), board_origins, ratsnest (what is
+    open), net_lengths (skew of pairs), via_report, layout_constraints, clearance (between two items). A schematic: schematic_symbol,
+    symbol_pins, netlist, schematic_connections_at. A library: symbol_info, library_symbol, library_footprint ('Library:Name').
+    datasheet_tables: register maps of a PDF. Example: get(pads={'board_path': ..., 'ref': 'U1'}).""",
         _kinds("get_", but=("stackup_layers", "unit_pins"), extra={
             **{n: n for n in ("board_info", "net_info", "footprint_properties", "via_report", "schematic_connections_at",
                               "gerber_info", "kicad_version", "net_lengths")},
@@ -61,24 +56,18 @@ _family("add", """Add an item. Schematic kinds (symbol, symbol_units, wire, labe
         retired={"via_advanced": "add_via_advanced",
                  **{f"schematic_{k}": f"add_schematic_{k}" for k in ("arc", "circle", "rectangle", "polyline")}})
 ARGUMENTS_NOW["add_via_advanced"] = {"size_mm": "diameter_mm"}
-_family("set", """Change a setting or property. Footprint kinds (footprint_field also for Value and Reference,
-    footprint_attributes, 3d_model) take board_path and ref; board setup
-    kinds (board_shape, fit_board_outline, board_thickness, board_origin, copper_layers, layers, stackup,
-    design_rules, layout_rules, custom_rules, net_class, diff_pair, net (put pads on one), net_color, teardrops,
-    voltage_clearance_rules, items_locked (parts by refs too), drc_violations (exclude them)) take board_path;
-    symbol and sheet kinds (symbol_field, fields_bulk, field_position, symbol_flags, symbol_pin_type,
-    sheet_property, schematic_style, title_block, paper, drawing_sheet, variant_symbol) take schematic_path.
+_family("set", """Change a setting or property. Of a part on a board: footprint_field (Value and Reference too), footprint_attributes,
+    3d_model. Of a board: board_shape, fit_board_outline, net (put pads on one), design_rules, layout_rules, custom_rules, items_locked (parts
+    by refs too), drc_violations (exclude them), and the others that take board_path. Symbol and sheet kinds take schematic_path.
     Example: set(footprint_field={'board_path': ..., 'ref': 'R1', 'field': 'Value', 'value': '10k'}).""",
         _kinds("set_", but=("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline"), extra={
             "fit_board_outline": "fit_board_outline", "layers": "configure_layers", "layout_rules": "layout_rules",
             "diff_pair": "define_diff_pair", "net": "assign_net", "drc_violations": "exclude_drc_violations",
             "drawing_sheet": "assign_drawing_sheet"}),
         retired={k: f"set_{k}" for k in ("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline")})
-_family("delete", """Delete or remove items; the file is saved, so take a checkpoint first if unsure. Board kinds
-    (footprint, items (anything, by uuid), tracks, track_at, zones, graphics, net_class, drc_exclusions, 3d_model)
-    take board_path; schematic kinds (symbol, wire, junction, no_connect, label, sheet, schematic_graphics, symbol_field,
-    variant) take schematic_path; library kinds (library_symbol, library_footprint, library_table_entry) a library.
-    Example: delete(footprint={'board_path': ..., 'ref': 'R7'}).""",
+_family("delete", """Delete or remove items; the file is saved, so take a checkpoint first if unsure. items: anything on a board, by uuid;
+    tracks: all of them, or those of a net or layer; track_at: the one nearest a point. Schematic kinds take schematic_path, library kinds
+    a library. Example: delete(footprint={'board_path': ..., 'ref': 'R7'}).""",
         _kinds("delete_", "remove_", but=("graphic",)), retired={"graphic": "delete_graphic"})
 _family("edit", """Change existing items in place, keeping their identity: pad, tracks (by uuid, or every one of a net or layer),
     round_track_corners, zone, text and graphic on a board (board_path; graphics and text by uuid),

@@ -254,3 +254,19 @@ def test_parts_that_find_no_place_name_the_regions_that_overlap():
     from kicad_mcp.pcb import choices
     assert "J3 and J4 overlap" in choices.crowded({"J3": [0, 0, 8, 12], "J4": [0, 10, 8, 25], "U1": [20, 0, 40, 30]}, ["J3"])
     assert choices.crowded({"J3": [0, 0, 8, 10], "J4": [0, 10, 8, 25]}, ["J3"]) == ""
+
+
+def test_the_same_choices_go_to_the_placer_that_takes_conditions(tmp_path):
+    """Catches: a big choice that the new placer never hears of, or an entry that its list refuses."""
+    from kicad_mcp.pcb import board_conditions, choices, conditions
+    from kicad_mcp.pcb.arrange import arrange
+    from kicad_mcp.pcb.layout import snapshot
+    pcb = _chip_board(tmp_path)
+    snap = snapshot(app.load(pcb), pcb)
+    want = {"regions": {"U1": "right"}, "rotation": {"U1": 180}, "apart": [{"refs": ["U1", "R1"], "min_mm": 12}], "hot": ["U1", "R1"]}
+    said = choices.as_conditions(want, snap["footprints"], snap["outline"]["bbox"])
+    assert [(c.quantity, c.by) for c in conditions.read(said)] == [("area", "agent"), ("gap", "agent"), ("gap", "agent")]
+    pb = board_conditions.problem(snap, conditions.read(said))
+    choices.narrow(pb, want)
+    x, _, turn, _ = arrange(pb)["at"]["U1"]
+    assert x > 120 and turn == 2
