@@ -324,21 +324,26 @@ def _remove(board_path: str, uuids: set) -> None:
     save(b, board_path)
 
 
-def _leaves_pad(b, t) -> list:
-    """The far end of a track that starts in a pad of its net and ends outside every one, as [end]; [] for any other."""
+def _out_of(b, t):
+    """(pad, far end) of a track that starts in a pad of its net and ends outside every one; None for any other."""
     if t.Type() == pcbnew.PCB_VIA_T:
-        return []
+        return None
     pads = [p for f in b.GetFootprints() for p in f.Pads() if p.GetNetCode() == t.GetNetCode() and p.IsOnLayer(t.GetLayer())]
-    out = [q for q in (t.GetStart(), t.GetEnd()) if not any(p.HitTest(q) for p in pads)]
-    return out if len(out) == 1 else []
+    ends = [(next((p for p in pads if p.HitTest(q)), None), q) for q in (t.GetStart(), t.GetEnd())]
+    (inside, _), (outside, far) = sorted(ends, key=lambda e: e[0] is None)
+    return (inside, far) if inside and not outside else None
 
 
-def _followed(b, t) -> bool:
-    """Another track goes on where t, taken off the board, came out of a pad. That one's round end may still graze the pad,
-    which KiCad counts as joined: a sliver of copper for a supply pin."""
-    return any((q - end).EuclideanNorm() <= 1000 for end in _leaves_pad(b, t) for u in b.GetTracks()
-               if u.Type() != pcbnew.PCB_VIA_T and u.GetNetCode() == t.GetNetCode() and u.GetLayer() == t.GetLayer()
-               for q in (u.GetStart(), u.GetEnd()))
+def _holds_the_next(b, t) -> bool:
+    """t, taken off the board, came out of a pad, and the track that goes on from it still grazes that pad with its round
+    end: KiCad counts that as joined, but it would leave a supply pin on a sliver of copper."""
+    if not (out := _out_of(b, t)):
+        return False
+    pad, far = out
+    shape, layer = pad.GetEffectiveShape(t.GetLayer()), t.GetLayer()
+    return any(u.Type() != pcbnew.PCB_VIA_T and u.GetNetCode() == t.GetNetCode() and u.GetLayer() == layer
+               and min((q - far).EuclideanNorm() for q in (u.GetStart(), u.GetEnd())) <= 1000
+               and shape.Collide(u.GetEffectiveShape(layer), 0) for u in b.GetTracks())
 
 
 def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
@@ -349,9 +354,9 @@ def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
     gone = 0
     todo = [t for t in b.GetTracks() if t.m_Uuid.AsString() in mine - keep and t.GetNetname() in nets]
     # a track out of a pad last: whether the one that follows it stays is known by then
-    for t in sorted(todo, key=lambda t: (bool(_leaves_pad(b, t)), -t.GetLength() if t.Type() != pcbnew.PCB_VIA_T else 1)):
+    for t in sorted(todo, key=lambda t: (bool(_out_of(b, t)), -t.GetLength() if t.Type() != pcbnew.PCB_VIA_T else 1)):
         b.Remove(t)         # try without it, then put it back at once: the board must stay its owner
-        needed = _opens(b) > base or _followed(b, t)
+        needed = _opens(b) > base or _holds_the_next(b, t)
         b.Add(t)
         if not needed:
             b.Delete(t)

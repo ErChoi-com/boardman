@@ -110,6 +110,29 @@ def test_the_track_out_of_a_pad_stays_when_the_next_one_only_grazes_it(board):
     assert sorted(left) == [(250000, True), (400000, False)], (left, neck)
 
 
+def test_a_track_between_two_pads_with_their_own_vias_goes_whatever_its_corners(board):
+    """Mistake caught: of a spare track in two pieces each one kept because the other goes on from it."""
+    from kicad_mcp.pcb.pour_vias import drop_needless
+    ways = {}
+    for i, corners in enumerate(([], [2], [1, 2], [0.45])):     # the last one's corner lies just outside the pad
+        y, (a, z) = 105 + 8 * i, (f"R{2 * i + 1}", f"R{2 * i + 2}")
+        for ref, x in ((a, 115), (z, 125)):
+            B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", ref, "0", x, y)
+            R.assign_net(board, "GND", [f"{ref}.2"])
+            R.add_track(board, [[x + 0.825, y], [x + 0.825, y + 1.5]], net="GND", layer="F.Cu", width_mm=0.25)
+            R.add_via(board, x + 0.825, y + 1.5, net="GND")
+        had = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+        way = [[115.825, y], *([115.825 + 3 * c, y - (c >= 1)] for c in corners), [125.825, y]]
+        R.add_track(board, way, net="GND", layer="F.Cu", width_mm=0.25)
+        ways[i] = {t.m_Uuid.AsString() for t in load(board).GetTracks()} - had
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    forget(board)
+    drop_needless(board, {"GND"}, set().union(*ways.values()), set())
+    forget(board)
+    left = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    assert [len(w & left) for w in ways.values()] == [0, 0, 0, 0]
+
+
 def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
     """The vias go in before the router starts; when the router then fails, they are gone again."""
     from kicad_mcp._copper.pcb.guided import session
