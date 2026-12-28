@@ -301,7 +301,7 @@ def _measure(pcb: str) -> dict:
             "vias": len(vias)}
 
 
-def _too_thin(pcb: str) -> tuple[list[str], list[str]]:
+def _power(pcb: str) -> tuple[list[str], list[str]]:
     """(the power tracks and vias that check_copper finds too thin for the currents in the intent, the supplies whose current nobody
     has said, so that no width was judged): the first [] when the intent gives no loads or the check can't be made: check_board says why."""
     from ..checks.copper_check import check_copper
@@ -327,6 +327,10 @@ def _too_thin(pcb: str) -> tuple[list[str], list[str]]:
                "copper.temp_rise_c in the intent settles it" if pin else ""
     return [f"{f['net']}: {f['item']} at {f['at']} carries {f['value']:g} A, {f['limit']:g} A allowed{why(f)}" for f in found
             if f["check"] in ("track_current", "via_current") and not f["ok"]], unsaid
+
+
+def _too_thin(pcb: str) -> list[str]:
+    return _power(pcb)[0]
 
 
 def _rank(r: dict) -> tuple:
@@ -642,7 +646,7 @@ def _finishing(pcb: str, unplaced: list[str]) -> dict:
     out |= T.look_at(pcb)
     if silk["hidden"]:
         out["labels_with_no_room"] = silk["hidden"]
-    thin, unsaid = _too_thin(pcb)
+    thin, unsaid = _power(pcb)
     if thin:
         out["power_too_thin"] = thin
     if unsaid:
