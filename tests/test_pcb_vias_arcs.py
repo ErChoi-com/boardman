@@ -209,6 +209,54 @@ def test_round_corners_keeps_tracks_connected(project):
     P.postcondition(f, _gen_polyline, holds, seeds=range(30), min_cases=15)
 
 
+def test_a_rounded_corner_is_tangent_and_stays_on_its_tracks(board):
+    """One corner of two tracks of any length, often one very short, against plane geometry: each track keeps its far end
+    and lies on the old one, losing at most half; the arc runs from cut to cut, square to the radius at both, and its
+    middle lies inside the corner, r (1 / sin(phi / 2) - 1) from the old point. The radius is the one asked for where
+    both tracks have the room (r / tan(phi / 2) well under half of each).
+    Catches: an arc longer than the shorter track, one that bulges outwards or across the corner, the angle outside taken
+    for the one inside, a radius shrunk without need."""
+    def gen(rng):
+        a, phi = rng.uniform(0, 2 * math.pi), math.radians(rng.uniform(25, 160))
+        return {"a": a, "phi": phi * rng.choice([1, -1]), "len": rng.sample([rng.uniform(0.5, 2.5), rng.uniform(4, 15)], 2),
+                "r": rng.choice([0.3, 1.0, 4.0])}
+
+    def check(c):
+        delete_tracks(board)
+        C, half = (125.0, 120.0), abs(c["phi"]) / 2
+        far = [(C[0] + ln * math.cos(t), C[1] + ln * math.sin(t)) for ln, t in zip(c["len"], (c["a"], c["a"] + c["phi"]))]
+        add_track(board, [far[0], C, far[1]], width_mm=0.2, layer="F.Cu", net="N")
+        assert M.round_track_corners(board, c["r"])["rounded"] == 1
+        forget(board)
+        xy = lambda p: (p.x / 1e6, p.y / 1e6)      # noqa: E731
+        tracks = list(load(board).GetTracks())
+        arc, = (t for t in tracks if isinstance(t, pcbnew.PCB_ARC))
+        lines = [(xy(t.GetStart()), xy(t.GetEnd())) for t in tracks if t is not arc and not isinstance(t, pcbnew.PCB_ARC)]
+        assert len(lines) == 2
+        cuts = []
+        for f, ln in zip(far, c["len"]):
+            line, = (ab for ab in lines if min(math.dist(p, f) for p in ab) < 1e-5)
+            cut = max(line, key=lambda p: math.dist(p, f))
+            left = math.dist(cut, f)
+            assert abs(left + math.dist(cut, C) - ln) < 1e-5, f"the track no longer lies on the old one: {line}"
+            assert math.dist(cut, C) <= ln / 2 + 1e-5, f"the corner takes {math.dist(cut, C)} of {ln} mm"
+            cuts.append(cut)
+        ends = [xy(arc.GetStart()), xy(arc.GetEnd())]
+        assert min(sum(map(math.dist, cuts, e)) for e in (ends, ends[::-1])) < 1e-5
+        t = math.dist(cuts[0], C)
+        r = t * math.tan(half)
+        assert abs(math.dist(cuts[1], C) - t) < 1e-5
+        assert abs(arc.GetRadius() / 1e6 - r) < 1e-3 * r + 1e-4, (arc.GetRadius() / 1e6, r)
+        m = xy(arc.GetMid())
+        to = [math.cos(c["a"] + c["phi"] / 2), math.sin(c["a"] + c["phi"] / 2)]        # from the corner inwards
+        want = r * (1 / math.sin(half) - 1)
+        assert math.dist(m, (C[0] + to[0] * want, C[1] + to[1] * want)) < 1e-4, f"the arc's middle is at {m}"
+        need = c["r"] / math.tan(half)
+        assert r <= c["r"] + 1e-5 and (need > 0.4 * min(c["len"]) or abs(r - c["r"]) < 1e-5), f"radius {r}, asked {c['r']}"
+
+    P.for_all(gen, check, seeds=range(60))
+
+
 def test_rounded_corners_pass_drc(board):
     add_track(board, [[110, 110], [130, 110], [130, 130], [140, 120]], width_mm=0.25, net="S")
     r = M.round_track_corners(board, 3)

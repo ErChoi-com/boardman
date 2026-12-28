@@ -56,7 +56,7 @@ def _eff(size=1.27, hide=False, justify=None):
 
 def _auto_side(p: dict) -> str:
     n, t = p.get("name", "").upper(), p.get("type", "passive")
-    if t == "power_in" and re.match(r"^(GND|VSS|AGND|DGND|PGND|GNDA|GNDD|EP|PAD)", n):
+    if t in ("power_in", "power_out") and re.match(r"^(GND|VSS|AGND|DGND|PGND|GNDA|GNDD|EP|PAD)", n):
         return "bottom"
     if t in ("power_in", "power_out") or re.match(r"^(VCC|VDD|V\+|VIN|VBAT|AVDD|DVDD|VDDA|VDDIO)", n):
         return "top"

@@ -647,6 +647,24 @@ def test_a_capacitors_type_is_read_from_what_states_it():
         assert got == "tantalum", got
 
 
+def test_a_fuses_hold_current_is_read_from_its_value():
+    """A fuse's value as schematics write it, in A or mA, with what stands round it: the first current is the one it holds.
+    Without a unit nothing is made up. Catches: mA taken for A (a fuse a thousand times too strong), 24 V read as amps."""
+    from types import SimpleNamespace as NS
+
+    def gen(rng):
+        ma = rng.choice([50, 200, 500, 750, 1100, 2000, 5000])
+        amps = [f"{ma}mA", f"{ma} mA", f"{ma / 1000:g}A", f"{ma / 1000:g} A"]
+        return rng.choice(["{}", "{} 24V", "24V {}", "polyfuse {}", "{}/3A trip", "fast {} 1206"]).format(rng.choice(amps)), ma / 1000
+
+    def check(c):
+        d, src = _S()._data(NS(parts={"F1": {"value": c[0], "lib": "Device:Fuse"}}, it={"parts": {}}), "F1")
+        assert abs(d["ihold"] - c[1]) < 1e-9 and "value" in src["ihold"], (c, d)
+    P.for_all(gen, check, seeds=range(60))
+    for value in ("Fuse", "0.5", "24V", "MF-MSMF050"):
+        assert "ihold" not in _S()._data(NS(parts={"F1": {"value": value, "lib": "Device:Fuse"}}, it={"parts": {}}), "F1")[0], value
+
+
 def test_the_tables_ratings_are_the_datasheets_limits():
     """Each regulator's figures as its datasheet guarantees them over temperature: TI SNVS124 and SNVS107 (switch saturation at 3 A, lowest
     oscillator frequency), SLVS561 and SNOS412 (800 mA; dropout at 800 mA for the commercial and the I grade), ST LD1117 and AMS1117 (800 mA).

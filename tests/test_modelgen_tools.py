@@ -248,11 +248,11 @@ gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x50000800, +0x400>
 
 def _monitor(model, repl, steps):
     """Load a platform with one of our models in the real Renode, run the monitor commands, and return the
-    words the (name, address) steps read."""
+    words the (name, address) steps read; (name, address, "Word" or "Byte") reads 16 or 8 bits."""
     import subprocess
     cmds = [f"include @{(G.MODELS / model).as_posix()}", "mach create",
             f"machine LoadPlatformDescription @{repl.as_posix()}", "logLevel 3"]   # an INFO line can split an echo
-    cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus ReadDoubleWord {s[1]}' for s in steps] + ["quit"]
+    cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus Read{(*s, "DoubleWord")[2]} {s[1]}' for s in steps] + ["quit"]
     R = CM.renode_root()
     p = subprocess.run(CM.renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e", "; ".join(cmds)],
                        capture_output=True, text=True, timeout=120, cwd=R)
@@ -263,6 +263,52 @@ def _monitor(model, repl, steps):
             got[ln.strip()] = int(next(x for x in lines[i + 1:] if x.strip().startswith("0x")).strip(), 16)
     assert len(got) == sum(not isinstance(s, str) for s in steps), p.stdout[-3000:]
     return got
+
+
+def test_the_exti_does_what_the_manual_says_over_any_history(work):
+    """Random writes and pin edges, bit by bit against RM0490 written out here: an edge of the port EXTICR picks sets its line in
+    RPR1 or FPR1 where RTSR1 or FTSR1 has it, SWIER1 sets RPR1, a 1 written to RPR1 or FPR1 clears that bit and only that, a
+    0 or a 1 on a bit not pending does nothing.
+    Catches: a write that sets a bit not pending, a write to one register clearing the other, an edge filed in both."""
+    import random
+    f = work / "exti.repl"
+    f.write_text(EXTI_REPL.format(faults=""), encoding="utf-8")
+    base, steps, want = 0x40021800, [], {}
+    lines = 0xFFFF
+    for seed in range(8):
+        rng = random.Random(seed)
+        reg = {0x00: 0, 0x04: 0, 0x0C: 0, 0x10: 0}
+        port = [rng.randrange(2) for _ in range(16)]
+        steps += [f"sysbus WriteDoubleWord {base + 0x60 + i:#x} {sum(port[i + k] << 8 * k for k in range(4)):#x}" for i in range(0, 16, 4)]
+        level = [[0] * 16, [0] * 16]
+        for n in range(40):
+            what = rng.choice(["edge", "edge", "edge", 0x00, 0x04, 0x08, 0x0C, 0x10, 0x10])
+            if what == "edge":
+                p, x = rng.randrange(2), rng.randrange(16)
+                level[p][x] ^= 1
+                steps.append(f"sysbus.gpioPort{'AB'[p]} OnGPIO {x} {'true' if level[p][x] else 'false'}")
+                if port[x] == p:
+                    trigger, pending = (0x00, 0x0C) if level[p][x] else (0x04, 0x10)
+                    reg[pending] |= reg[trigger] & 1 << x
+            else:
+                v = rng.randrange(1 << 16)
+                steps.append(f"sysbus WriteDoubleWord {base + what:#x} {v:#x}")
+                if what in (0x0C, 0x10):
+                    reg[what] &= ~v
+                elif what == 0x08:
+                    reg[0x0C] |= v & lines
+                else:
+                    reg[what] = v & lines
+            for at in (0x0C, 0x10):
+                name = f"R{seed}_{n}_{at:X}"
+                steps.append((name, hex(base + at)))
+                want[name] = reg[at]
+        for p in range(2):
+            steps += [f"sysbus.gpioPort{'AB'[p]} OnGPIO {x} false" for x in range(16) if level[p][x]]
+        steps.append("machine Reset")
+    got = _monitor("BoardmanExtiG0.cs", f, steps)
+    wrong = {k: (hex(got[k]), hex(v)) for k, v in want.items() if got[k] != v}
+    assert not wrong, f"(read, by the manual): {dict(list(wrong.items())[:4])}"
 
 
 def _exti_steps(work, fault=None):

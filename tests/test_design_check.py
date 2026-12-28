@@ -539,6 +539,53 @@ def test_adc_headroom_against_the_worst_case_max(work):
     P.postcondition(f, gen, holds, seeds=range(5), min_cases=3)
 
 
+def test_adc_input_below_ground_fails(work):
+    """A sensor that swings from vmin to 3 V, divided into an ADC: a converter reads 0 V to its full scale, and a pin more than
+    a little below ground draws current through its clamp. ok only when the lowest the pin gets, vmin times the largest share
+    of the divider, is not under 0. Catches: only the top of the range judged, the lowest not given."""
+    def gen(rng):
+        return {"vmin": rng.choice([-5.0, -0.5, -0.1, 0.0, 0.4]), "r1": rng.choice(["10k", "47k"]), "r2": rng.choice(["10k", "22k"])}
+
+    def check(c):
+        sch = _new(work)
+        _divider(sch, "VBUS", c["r1"], c["r2"], net="SENSE")
+        out = _D().worst_case(sch, {"rails": {"VBUS": {"nom": 1.0, "min": c["vmin"], "max": 3.0}}, "adc": {"SENSE": {"full_scale": 3.3}}})
+        r1, r2, a = 1e3 * float(c["r1"][:-1]), 1e3 * float(c["r2"][:-1]), out["adc"]["SENSE"]
+        shares = [r2 * (1 + t) / (r1 * (1 - t) + r2 * (1 + t)) for t in (0.01, -0.01)]
+        low = min(c["vmin"] * s for s in shares)
+        assert abs(a["min"] - low) < 0.003 * abs(low) + 1e-4, (a, low)
+        assert a["ok"] is out["passed"] is (c["vmin"] >= 0), (c, a)
+    P.for_all(gen, check, seeds=range(8))
+
+
+def test_a_part_between_two_rails_is_judged_at_its_true_corners(work):
+    """VBUS -> R1 -> MID -> R2 -> +5V: whichever rail is the higher decides which way a resistor's tolerance hurts, and with rails
+    that overlap that changes between the lowest and the highest corner. Against every combination of the four edges.
+    Catches: the bad edge of each part taken at the nominal voltages only (up to a few per cent short of the worst)."""
+    import itertools
+
+    def gen(rng):
+        return {"v": sorted(rng.uniform(1, 9) for _ in range(3)), "w": sorted(rng.uniform(3, 7) for _ in range(3)),
+                "r1": rng.choice([10e3, 47e3]), "r2": rng.choice([10e3, 22e3]), "t": rng.choice([0.01, 0.05, 0.1])}
+
+    def check(c):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=f"{c['r1'] / 1e3:g}k", footprint=_RFP)
+        SC.add_symbol(sch, "Device:R", 60, 100, ref="R2", value=f"{c['r2'] / 1e3:g}k", footprint=_RFP)
+        SC.connect_power(sch, "R1.1", "VBUS")
+        SC.connect_power(sch, "R2.2", "+5V")
+        SC.label_pin(sch, "R1.2", "MID")
+        SC.label_pin(sch, "R2.1", "MID")
+        rail = lambda v: {"min": v[0], "nom": v[1], "max": v[2]}       # noqa: E731
+        got = _D().worst_case(sch, {"rails": {"VBUS": rail(c["v"]), "+5V": rail(c["w"])}, "tolerance": {"R": c["t"]},
+                                    "nets": {"MID": [0, 10]}})["nets"]["MID"]
+        t = c["t"]
+        all_ = [(a * r2 + b * r1) / (r1 + r2) for a, b, r1, r2 in itertools.product(
+            (c["v"][0], c["v"][2]), (c["w"][0], c["w"][2]), (c["r1"] * (1 - t), c["r1"] * (1 + t)), (c["r2"] * (1 - t), c["r2"] * (1 + t)))]
+        assert _rel(got["min"], min(all_), 1e-4) and _rel(got["max"], max(all_), 1e-4), (got, min(all_), max(all_))
+    P.for_all(gen, check, seeds=range(12))
+
+
 # ----------------------------------------------------------------------------- hostile intents
 
 def _hostile(work):

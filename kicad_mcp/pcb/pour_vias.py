@@ -96,6 +96,8 @@ class _Space:
                         return False        # touching any pad of the net would draw its solder off
             if it.HasHole() and it.GetEffectiveHoleShape().Collide(hole, self.hole_hole):
                 return False
+            if foreign and it.HasHole() and it.GetEffectiveHoleShape().Collide(ring, self.hole_clear):
+                return False
         return True
 
     def track_ok(self, a, c, width: int, lid: int, near) -> bool:

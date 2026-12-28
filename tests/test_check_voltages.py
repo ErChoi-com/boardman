@@ -63,6 +63,24 @@ def test_divider_on_power_symbols_matches_theory(work):
     P.matches_reference(f, ref, _gen_divider, eq=close, seeds=range(4))
 
 
+def test_an_expected_voltage_is_read_as_it_is_written():
+    """The range each way of writing stands for, worked out here: a tolerance in per cent is a share of the voltage's size, one
+    without a sign is in volts, none is 1 %. Catches: volts read as per cent, the ends swapped below 0 V, half the tolerance."""
+    def gen(rng):
+        v, t = rng.choice([3.3, 5, 0.8, -12, 48, 0]), rng.choice([0.1, 0.25, 1, 5])
+        way = rng.choice(["percent", "volts", "none", "number", "pair"])
+        pm, sp, unit = rng.choice(["±", "+-", "+/-"]), rng.choice(["", " "]), rng.choice(["", "V", " V"])
+        size = abs(v)
+        return {"percent": (f"{v}{sp}{pm}{sp}{t}%", size * t / 100), "volts": (f"{v}{sp}{pm}{sp}{t}{unit}", t),
+                "none": (f"{v}{unit}", size / 100), "number": (v, size / 100), "pair": ([v - t, v + t], t)}[way], v
+
+    def check(c):
+        (spec, half), v = c
+        lo, hi = M._range(spec, "N")
+        assert abs(lo - (v - half)) < 1e-9 and abs(hi - (v + half)) < 1e-9, (spec, lo, hi)
+    P.for_all(gen, check, seeds=range(150))
+
+
 def test_expectations_pass_when_met_and_fail_when_not(work):
     def gen(rng):
         c = _gen_divider(rng)

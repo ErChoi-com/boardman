@@ -60,11 +60,14 @@ def _has(res, check, net=None, part=None, where="findings"):
 
 
 def test_a_higher_supply_driving_a_lower_input_fails_unless_it_tolerates_it(work):
+    """The driver's supply at its highest against the receiver's at its highest plus the margin, or against vin_max.
+    Catches: the driver judged at its supply's nominal or lowest voltage, vin_max left out."""
     sch = _gates(work)
 
     def gen(rng):
-        hi = {"nom": 5.0, "min": 4.75, "max": rng.choice([3.5, 3.7, 3.71, 3.75, 5.25])}
-        hi["min"] = min(hi["min"], hi["max"]); hi["nom"] = min(hi["nom"], hi["max"])
+        top = rng.choice([3.5, 3.7, 3.71, 3.75, 5.25])
+        low = top * rng.choice([1.0, 0.95, 0.8, 0.65])          # judged at its highest, however low it may fall
+        hi = {"nom": (top + low) / 2, "min": low, "max": top}
         vin = rng.choice([None, 3.6, 5.5])
         return {"hi": hi, "vin_max": vin}
 
@@ -82,7 +85,7 @@ def test_a_higher_supply_driving_a_lower_input_fails_unless_it_tolerates_it(work
             assert f["driver"] == "U1.4" and f["receiver"] == "U2.2"
             assert abs(f["value"] - c["hi"]["max"]) < 1e-9 and abs(f["limit"] - limit) < 1e-9, f
         assert res["passed"] == (not bad)
-    P.for_all(gen, check, seeds=range(10))
+    P.for_all(gen, check, seeds=range(20))
 
 
 def test_a_low_high_level_into_a_higher_threshold_warns(work):
