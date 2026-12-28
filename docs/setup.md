@@ -107,7 +107,7 @@ folder that KiCad's program is in. A folder with several places means any of the
 | `kicad-demos` | KiCad's demo boards | one test and `benchmarks/route_bench.py` |  | apt: kicad-demos (Ubuntu only) | - |
 | `arduino-core` | Arduino's AVR core as source | the AVR tests (skipped without) | 1.8.6 | apt: arduino-core-avr | git |
 | `display` | `xvfb`, a screen that isn't there | the tests of `live` (skipped without; Linux only) | 21.1 | apt: xvfb | - |
-| `pico-examples` | the Pico SDK's examples | the RP2040 tests (skipped without; so far run on Linux only) | 2.1.1 | git | - |
+| `pico-examples` | the Pico SDK's examples | one of the RP2040 tests (skipped without) | 2.1.1 | git | git |
 | `tinyusb` | TinyUSB | the RP2040's USB tests | 7b6a802 | git | - |
 | `libopencm3` | libopencm3, built | two USB tests with a driver boardman didn't write | a3977e1 | git | - |
 | `usb-host` | QEMU, busybox, zstd and cpio | a stock Linux as the simulated board's USB host |  | apt: qemu-system-x86 busybox-static zstd cpio | - |

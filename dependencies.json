@@ -247,9 +247,9 @@
    "only": ["linux"], "title": "`xvfb`, a screen that isn't there", "group": "tests", "for": "the tests of `live` (skipped without; Linux only)", "tested": "21.1",
    "on": {"debian": {"mb": 20, "program": "Xvfb", "get": [{"apt": ["xvfb"]}]}}},
   "pico-examples": {
-   "only": ["linux"], "title": "the Pico SDK's examples", "group": "tests", "for": "the RP2040 tests (skipped without; so far run on Linux only)", "tested": "2.1.1", "needs": ["git", "pico-sdk", "arm-libstdc++"], "env": "PICO_EXAMPLES_PATH",
+   "title": "the Pico SDK's examples", "group": "tests", "for": "one of the RP2040 tests (skipped without)", "tested": "2.1.1", "needs": ["git", "pico-sdk", "arm-libstdc++"], "mb": 15, "env": "PICO_EXAMPLES_PATH",
    "folder": ["{tools}/pico-examples-2.1.1"], "has": "pico_sdk_import.cmake",
-   "on": {"linux": {"mb": 15, "get": [{"git": "https://github.com/raspberrypi/pico-examples", "at": "sdk-2.1.1", "to": "{tools}/pico-examples-2.1.1"}]}}},
+   "get": [{"git": "https://github.com/raspberrypi/pico-examples", "at": "sdk-2.1.1", "to": "{tools}/pico-examples-2.1.1"}]},
   "tinyusb": {
    "only": ["linux"], "title": "TinyUSB", "group": "tests", "for": "the RP2040's USB tests", "tested": "7b6a802", "needs": ["git", "pico-sdk"], "env": "TINYUSB_PATH",
    "folder": ["{tools}/tinyusb-7b6a802"], "has": "src/tusb.h",
