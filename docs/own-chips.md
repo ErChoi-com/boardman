@@ -167,7 +167,7 @@ tests and the firmware stay as they are.
 |---|---|---|---|---|
 | `btn8` | 1 MHz | 89 cells, 66 MHz | not tried | 141 cells, 196 MHz |
 | `qdec16` | 12 MHz | 297 cells, 47 MHz | 297 cells, 134 MHz | 486 cells, 162 MHz |
-| `padio1` | 12 MHz | 983 cells, 33 MHz | not tried | not tried |
+| `padio1` | 12 MHz | 1004 cells, 33 MHz | not tried | not tried |
 
 (Yosys 0.33 and nextpnr 0.6; other versions give somewhat other numbers.)
 
