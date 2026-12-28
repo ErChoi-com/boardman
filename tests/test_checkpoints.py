@@ -20,7 +20,10 @@ ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError, 
 
 
 def _state(pd: Path) -> dict:
-    return {r.as_posix(): hashlib.sha256((pd / r).read_bytes()).hexdigest() for r in CK._tracked(pd)}
+    """Every design file by KiCad's own endings, looked for here and not by the tool's list of what it keeps."""
+    kinds = {".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_dru", ".kicad_sym", ".kicad_mod", ".kicad_wks"}
+    files = [p for p in pd.rglob("*") if p.is_file() and (p.suffix in kinds or p.name in ("sym-lib-table", "fp-lib-table")) and not {".checkpoints", "backups"} & set(p.relative_to(pd).parts)]
+    return {p.relative_to(pd).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
 def _edits(project):
@@ -220,6 +223,21 @@ def test_edit_check_reports_exactly_what_an_edit_broke(board, project):
     assert r["total_after"] > r["total_before"]
     assert set(r["worse"]) <= {"shorting_items", "clearance", "tracks_crossing", "unconnected_items",
                                "solder_mask_bridge", "copper_edge_clearance"}, r["worse"]
+
+
+def test_edit_check_sees_a_net_that_was_cut(project):
+    """The one track between R1 and R2 taken away. Catches: the unconnected pads left out of the count, so that an edit which cuts a net is ok."""
+    from kicad_mcp.pcb import board as B, routing as R
+    brd = project["board"]
+    _routed_pair(brd)
+    at = {p["pad"]: [p["x_mm"], p["y_mm"]] for r in ("R1", "R2") for p in B.get_pads(brd, r)}
+    (x0, y0), (x1, y1) = at["R1.1"], at["R2.1"]
+    R.add_track(brd, [[x0, y0], [x0, y0 - 5], [x1, y0 - 5], [x1, y1]], width_mm=0.25, layer="F.Cu", net="A")
+    cid = CK.checkpoint(brd)["id"]
+    assert CK.edit_check(brd, since=cid)["ok"]
+    R.delete_tracks(brd, net="A")
+    r = CK.edit_check(brd, since=cid)
+    assert not r["ok"] and set(r["worse"]) == {"unconnected_items"}, r
 
 
 def test_edit_check_schematic_delta(project):

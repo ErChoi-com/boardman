@@ -325,6 +325,17 @@ def test_a_speed_is_not_rounded_up_nor_beyond_the_clock_line():
     assert len(F._speed(two, built, {"clk": 40}, dev, ({"clk"}, 1))[0]) == 2 and F._speed(two, built, {"clk": 40}, dev, ({"clk"}, 1))[1], "one hid the other"
 
 
+def test_every_clock_that_was_not_measured_is_told():
+    """Clocks made inside the chip, of which nextpnr reports some. Catches: one that it didn't measure not told, so a speed seems to cover the whole chip."""
+    built, dev = build(load(QDEC16)), F.DEVICES[UP5K]
+
+    def told(c):
+        fmax = {"p0$SB_IO_IN_$glb_clk": {"achieved": 100}, **{f"chip.made{i}_$glb_clk": {"achieved": 90} for i in range(c["measured"])}}
+        why = F._speed({"fmax": fmax}, built, {"clk": 12}, dev, ({"clk"}, c["inside"]))[2]
+        return why and int(re.search(r"(\d+) of the clocks made inside", why)[1])
+    P.matches_reference(told, lambda c: c["inside"] - c["measured"] or None, lambda rng: {"inside": (n := rng.randint(0, 3)), "measured": rng.randint(0, n)}, seeds=range(30))
+
+
 def test_a_device_is_as_large_as_it_is_sold():
     line = "Info: ICESTORM_LC: {}/ 7680 65%\nInfo: ICESTORM_RAM: {}/ 32 6%\n"
     assert F._use(line.format(3520, 20), HX4K) == {"logic cells": "3520 of 3520", "RAM blocks": "20 of 20"}

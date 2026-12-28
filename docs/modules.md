@@ -281,6 +281,7 @@ tests/
                        current versions of the other two. test_quality_failures.py, test_quality_threads.py check them
   test_bom_lines.py    one part is one line of the order, and a thermistor of value 10k is no resistor
   test_move_symbol.py  a schematic part goes where it is told and its connections with it; no unit is placed twice
+  test_planted_small.py  a sign, a limit or a net wrong in made footprints, copied parts, vias, tracks, pairs and figures: one test each
   test_sync_again.py   a changed schematic brought to a board whose parts are placed: flags, nets, footprints, places
   test_survives.py     every design file and the price record survive a kill, a full disk and two servers
   test_planted_circuit_faults.py  one mistake put into a sound circuit (a diode the wrong way round) fails the check it belongs to

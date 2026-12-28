@@ -327,6 +327,10 @@ def create_footprint(project: str, name: str, pads: list[dict] | str | None = No
     if p1 is not None:  # pin-1 dot outside the silk outline, nearest pad 1's corner
         mx = sx0 - 0.5 if float(p1.get("x_mm", 0)) <= (x0 + x1) / 2 else sx1 + 0.5
         my = sy0 - 0.5 if float(p1.get("y_mm", 0)) <= (y0 + y1) / 2 else sy1 + 0.5
+        px, py = float(p1.get("x_mm", 0)), float(p1.get("y_mm", 0))
+        if any(math.dist((mx, my), (float(p.get("x_mm", 0)), float(p.get("y_mm", 0)))) < math.dist((mx, my), (px, py)) - 0.001 for p in pads):
+            # pad 1 in the middle of a side (a PLCC): at the corner the dot would mark the pad there, so it goes straight out from pad 1
+            mx, my = (mx, py) if min(px - sx0, sx1 - px) <= min(py - sy0, sy1 - py) else (px, my)
         marker = (f'\t(fp_circle (center {S.fmt(mx)} {S.fmt(my)}) (end {S.fmt(mx + 0.15)} {S.fmt(my)}) '
                   f'(stroke (width 0.12) (type solid)) (fill yes) (layer "F.SilkS") (uuid "{uuid.uuid4()}"))')
         cx0, cy0 = min(cx0, round(mx - 0.4, 2)), min(cy0, round(my - 0.4, 2))

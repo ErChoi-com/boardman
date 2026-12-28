@@ -107,6 +107,20 @@ def test_a_low_high_level_into_a_higher_threshold_warns(work):
     assert not _has(res, "logic_level", where="warnings") and not _has(res, "cross_domain"), res
 
 
+def test_a_high_level_is_judged_at_the_drivers_lowest_supply(work):
+    """Supplies and thresholds drawn at random. Catches: the level taken at the nominal supply, so a 3.0 to 3.6 V part passes into a 3.15 V threshold."""
+    sch = _gates(work)
+
+    def gen(rng):
+        nom = rng.choice([3.0, 3.3])
+        return {"low": {"nom": nom, "min": round(nom * rng.choice([0.9, 0.95, 1]), 3), "max": round(nom * 1.05, 3)}, "vih": rng.choice([2.0, 2.8, 2.9, 3.0, 3.05, 3.2, 3.5])}
+
+    def warned(c):
+        w = _has(_S().check_signals(sch, {"rails": {"+5V": R5, "+3V3": c["low"]}, "parts": {"U1": {"vih": c["vih"]}}}), "logic_level", "BACK", where="warnings")
+        return [x["value"] for x in w]
+    P.matches_reference(warned, lambda c: [c["low"]["min"]] if c["low"]["min"] < c["vih"] else [], gen, seeds=range(30))
+
+
 def _drv(work, tie=("9", "10"), extra=None, grounded=()):
     sch = _new(work)
     SC.add_symbol(sch, "Driver_Motor:DRV8833PWP", 60, 60, ref="U1", value="DRV8833",

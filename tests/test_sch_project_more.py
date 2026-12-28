@@ -20,6 +20,7 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
+from kicad_mcp.sch import hierarchy as H
 from kicad_mcp.sch import sch_project_more as M
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.kicad import sexpr as S
@@ -650,6 +651,27 @@ def test_rename_net_renames_exactly_that_net(project):
         assert after == {ren(k): v for k, v in before.items()}, (old, case[1], before.keys(), after.keys())
 
     P.postcondition(f, gen, holds, seeds=range(5))
+
+
+def test_a_global_net_is_renamed_on_every_sheet(project):
+    """One net over three sheets by its global labels, renamed from any of them. Catches: the label on another sheet left with the old name, so that the
+    net falls in two."""
+    sch = project["schematic"]
+    children = [H.add_sheet(sch, f"Sub{i}", 152.4, 50.8 + 40 * i, 30.48, 20.32)["file"] for i in range(2)]
+    for i, f in enumerate([sch, *children]):
+        SC.add_symbol(f, "Device:R", 60.96, 76.2, ref=f"R{50 + i}", value="1k", footprint="Resistor_SMD:R_0805_2012Metric")
+        SC.label_pin(f, f"R{50 + i}.1", "SHARED", kind="global")
+        SC.label_pin(f, f"R{50 + i}.2", "OWN")
+    now = ["SHARED"]
+
+    def run(c):
+        M.rename_net([sch, *children][c["from"]], now[0], c["new"])
+        now[0] = c["new"]
+        return _netlist(sch)
+
+    def holds(c, nets):
+        assert nets[c["new"]] == ["R50.1", "R51.1", "R52.1"] and len(nets) == 4, nets       # the others: each sheet's own
+    P.postcondition(run, lambda rng: {"from": rng.randrange(3), "new": "G" + _name(rng)}, holds, seeds=range(6))
 
 
 def test_unconnected_pins_match_erc(project):
