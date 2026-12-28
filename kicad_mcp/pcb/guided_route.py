@@ -91,6 +91,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     plan = whole or plan        # the planes stay whole for as long as anything else is a way
     try:
         clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
+        cool = _heat_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
         old = {t.GetNetname() for t in load(board_path).GetTracks()} & set(wide.get("widths_for_current") or {})
         n_old = len(_look(board_path, sorted(old), {})[0]) if old and ripup == "none" and not dry_run else 0
         first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
@@ -111,7 +112,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
                 Path(board_path).write_bytes(was)
                 out.update(written=False, routed=0, unrouted_after=len(begun[0]), note="nothing gained: the board is as it was")
         out.update(wide)
-        for before in filter(None, (first, clock)):
+        for before in filter(None, (first, cool, clock)):
             out["checkpoint"], out["written"] = before["checkpoint"], True
             out["routed"] += before["closed"]
             out["total"] += before["closed"]
@@ -249,6 +250,32 @@ def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) 
     out = session.route(_pr(board_path), plan=plan, ripup="none", nets=mine)
     forget(board_path)
     return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
+
+
+def _heat_first(board_path: str, nets: list[str] | None) -> dict:
+    """The vias under the chips' exposed pads, before a track on another layer takes their places: they carry the chip's heat down to its plane, and
+    a track can go round. They stay for the whole run. {} when there is none to add."""
+    from .._copper import project as projmod
+    from .pour_vias import add_pad_vias
+    from .routing import _fill
+    want = {n for n in _poured(load(board_path)) if nets is None or any(_names(p, n) for p in nets)}
+    was = Path(board_path).read_bytes()
+
+    def opens() -> int:             # with the pours filled: what they reach by themselves isn't counted as closed here
+        _fill(board_path)
+        forget(board_path)
+        b = load(board_path)
+        b.BuildConnectivity()
+        return b.GetConnectivity().GetUnconnectedCount(False)
+    if not want or not add_pad_vias(board_path, want, exposed=True)["uuids"]:
+        return {}
+    done = Path(board_path).read_bytes()
+    Path(board_path).write_bytes(was)
+    forget(board_path)
+    cp, before = projmod.checkpoint(_pr(board_path), "before-guided-route"), opens()
+    Path(board_path).write_bytes(done)
+    forget(board_path)
+    return {"checkpoint": cp, "closed": max(before - opens(), 0)}
 
 
 def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str] | None) -> dict:

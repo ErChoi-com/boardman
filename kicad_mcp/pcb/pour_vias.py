@@ -277,12 +277,13 @@ def _via_size(b, net: str) -> tuple[int, int]:
     return max(w["via"], ds.m_ViasMinSize, drill + 2 * ds.m_ViasMinAnnularWidth), drill
 
 
-def add_pad_vias(board_path: str, nets: set) -> dict:
-    """The vias (and their stubs) for every pad of nets that lacks one. {"uuids", "pads", "no_room": [pads]}."""
+def add_pad_vias(board_path: str, nets: set, exposed: bool = False) -> dict:
+    """The vias (and their stubs) for every pad of nets that lacks one; exposed: only those under a chip's exposed pad.
+    {"uuids", "pads", "no_room": [pads]}."""
     from .rules import net_class_widths
     b = load(board_path)
     out = {"uuids": set(), "pads": 0, "no_room": []}
-    todo = [(p, lid) for p, lid in _pads(b, nets) if _own(b, p, lid)[0] < _want(p, lid)]
+    todo = [(p, lid) for p, lid in _pads(b, nets) if (not exposed or _centre_pad(p, lid)) and _own(b, p, lid)[0] < _want(p, lid)]
     spaces: dict = {}
     for pad, lid in todo:
         code = pad.GetNetCode()

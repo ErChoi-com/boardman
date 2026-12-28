@@ -51,7 +51,7 @@ def test_every_ground_pad_gets_a_via_beside_it(board):
     """All joined, DRC clean, a via within NEAR of each pad, and hardly any ground track left."""
     _parts(board)
     r = route_board(board, plan=PLAN)
-    assert r["failed"] == [] and r["pour_vias"]["pads_joined"] >= 9, r.get("pour_vias")
+    assert r["failed"] == [] and r["pour_vias"]["pads_joined"], r.get("pour_vias")      # (the chip's exposed pad had its vias before)
     pads, vias = _ground(board)
     far = [(p.GetParentFootprint().GetReference(), p.GetNumber()) for p in pads if min(_gap(p, v) for v in vias) > NEAR]
     assert not far, far
@@ -198,6 +198,22 @@ def test_an_exposed_pad_whose_grid_is_taken_gets_its_vias_beside_it(board):
     n = len(vias)
     add_pad_vias(board, {"GND"})
     assert len(_ground(board)[1]) == n
+
+
+def test_the_vias_under_an_exposed_pad_come_before_any_track(board, monkeypatch):
+    """A track on another layer can go round the places where a chip's heat goes down; after the tracks, the drone's regulators had four of nine."""
+    from kicad_mcp._copper.pcb.guided import session
+    _parts(board)
+    real, seen = session.route, []
+
+    def cooling() -> int:
+        pads, vias = _ground(board)
+        ep = next(p for p in pads if p.GetParentFootprint().GetReference() == "U1" and p.GetNumber() == "17")
+        return sum(ep.HitTest(v.GetPosition()) for v in vias)
+    monkeypatch.setattr(session, "route", lambda *a, **k: (forget(board), seen.append(cooling()), forget(board), real(*a, **k))[-1])
+    r = route_board(board, plan=PLAN)
+    forget(board)
+    assert seen[0] == cooling() >= 9 and r["failed"] == [] and r["routed"] == r["total"], (seen, r["routed"], r["total"])
 
 
 def test_no_via_in_the_shell_pad_of_a_plug(board, monkeypatch):
