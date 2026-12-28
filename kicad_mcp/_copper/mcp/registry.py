@@ -12,12 +12,13 @@ _OURS = (  # (copper's words, this server's), most specific first
     (r"\bpcb_place\(auto=true\)", "auto_place()"),
     (r"\bpcb_place\(moves=\[\.\.\.\]\)", "move.footprints(moves=[...])"),
     (r"\bpcb_pour\(net=", "add.zone(net="),
+    (r"\bcheckpoint\(action='restore', id=", "restore_checkpoint(checkpoint_id="),
 )
 
 
 def ours(text):
     """copper's tool names in a message -> this server's."""
-    if not isinstance(text, str) or "pcb_" not in text:
+    if not isinstance(text, str) or "pcb_" not in text and "checkpoint(" not in text:
         return text
     for a, b in _OURS:
         text = re.sub(a, b, text)

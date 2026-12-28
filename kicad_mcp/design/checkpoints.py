@@ -24,6 +24,7 @@ _FILE_GLOBS = ("*.kicad_sch", "*.kicad_pcb", "*.kicad_pro", "*.kicad_dru", "*.ki
                "sym-lib-table", "fp-lib-table")
 _SKIP_PARTS = {DIR, "backups", "__pycache__", ".history"}
 _ID = re.compile(r"^\d{8}-\d{6}-\d{6}(-[A-Za-z0-9_.-]{1,40})?$")
+ROUTER = Path(".kicad-mcp") / "snapshots"      # where the router puts the board and its project before it writes (_copper/project.py)
 
 
 def project_dir(path: str) -> Path:
@@ -64,6 +65,14 @@ def _manifest(cp: Path) -> dict:
     if not m.exists():
         raise FileNotFoundError(f"{cp.name} is not a checkpoint (no manifest.json)")
     return json.loads(m.read_text(encoding="utf-8"))
+
+
+def _router_files(pd: Path, cid: str) -> dict[Path, Path]:
+    """{file in the project: its copy} of a snapshot that the router took; {} when there is none of that name."""
+    at = pd / ROUTER / cid
+    if not cid or Path(cid).name != cid or not at.is_dir():
+        return {}
+    return {pd / f.name: f for f in sorted(at.iterdir()) if f.is_file() and any(f.match(g) for g in _FILE_GLOBS)}
 
 
 def _find(pd: Path, cid: str) -> Path:
@@ -159,11 +168,20 @@ def list_checkpoints(project: str, compare: bool = False) -> list[dict]:
 
 @mcp.tool()
 def restore_checkpoint(project: str, checkpoint_id: str) -> dict:
-    """Put the project's design files back as they were at checkpoint_id ('last' = newest).
+    """Put the project's design files back as they were at checkpoint_id ('last' = newest; the id that route(board=...) gives works too).
     First takes a checkpoint of the current state (returned as undo_id), so restoring that one
     undoes this restore. Design files created after the checkpoint are removed (they are kept in
     undo_id). Files open in KiCad are refused: close them first."""
     pd = project_dir(project)
+    if of_router := _router_files(pd, checkpoint_id):       # the board and its settings alone: nothing else had changed
+        for f in of_router:
+            check_not_open(f)
+        undo = checkpoint(str(pd), label="before-restore")
+        changed = [f.name for f, was in of_router.items() if not f.exists() or _sha(f) != _sha(was)]
+        for f, was in of_router.items():
+            shutil.copyfile(was, f)
+        forget()
+        return {"restored": checkpoint_id, "undo_id": undo["id"], "changed": changed, "recreated": [], "removed": []}
     cp = _find(pd, checkpoint_id)
     man = _manifest(cp)
     for rel in man["files"]:  # verify the checkpoint before touching anything

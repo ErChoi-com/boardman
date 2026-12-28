@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import subprocess
+import weakref
 from collections import OrderedDict
 from pathlib import Path
 
@@ -18,6 +19,11 @@ import wx  # noqa: E402  (before pcbnew: its first wx log must not become a dial
 wx.Log.SetActiveTarget(wx.LogStderr())
 
 import pcbnew  # noqa: E402
+
+# The same for KiCad's assertions (a via asked for its width without a layer): on Windows each opened a dialog, and the
+# server stood still until somebody closed it. KiCad goes on after one either way.
+wx.DisableAsserts()
+
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -394,12 +400,33 @@ def _known(tool: str, model, args: dict) -> dict:
     now = ARGUMENTS_NOW.get(tool, {})
     args = {now.get(k, k): v for k, v in args.items()}
     has = [f.alias or n for n, f in model.model_fields.items()]
+    if other := _file_by_another_name(args, has, [f.alias or n for n, f in model.model_fields.items() if f.is_required()]):
+        args[other[1]] = args.pop(other[0])
     if wrong := sorted(set(args) - set(has)):
         import difflib
         near = {w: difflib.get_close_matches(w, has, 1) for w in wrong}
         raise ValueError(f"{kind_name(tool) or tool} takes no " + ", ".join(
             repr(w) + (f" (did you mean {n[0]!r}?)" if n else "") for w, n in near.items()) + f"; it takes {', '.join(has) or 'nothing'}")
     return args
+
+
+# What tools call the design they work on. Which of the names a tool has is no choice of its caller's, so one stands for another as
+# long as the kind of file is the one the tool wants (None: any).
+THE_FILE = {"board_path": ".kicad_pcb", "schematic_path": ".kicad_sch", "path": None, "project": None}
+
+
+def _file_by_another_name(args: dict, has: list, required: list) -> tuple | None:
+    """(name given, name the tool has) when the caller gave the design's file under the name that another tool has for it, or an id as
+    plain `id`, and there is one place only where it can go."""
+    open_ = [n for n in required if n not in args]
+    for k in set(args) - set(has):
+        if k in THE_FILE:
+            to = [n for n in open_ if n in THE_FILE and (THE_FILE[n] is None or str(args[k]).lower().endswith(THE_FILE[n]))]
+        else:
+            to = [n for n in open_ if k == "id" and n.endswith("_id")]
+        if len(to) == 1:
+            return k, to[0]
+    return None
 
 
 def _family_tool(name: str):
@@ -546,6 +573,8 @@ def movable(fp):
 # worker force a reload.
 _CACHE: "OrderedDict[str, tuple[tuple, object]]" = OrderedDict()
 _CACHE_MAX = 4
+# board as spelled -> [its .kicad_pro's stamp when pcbnew last read or wrote it, weak boards...]
+_PROJECTS: dict[str, list] = {}
 _BATCH: dict = {"key": None, "board": None, "dirty": False}
 
 
@@ -558,6 +587,42 @@ def _stamp(p: Path) -> tuple:
     pro = p.with_suffix(".kicad_pro")
     ps = pro.stat() if pro.exists() else None
     return (st.st_mtime_ns, st.st_size, ps.st_mtime_ns if ps else 0, ps.st_size if ps else 0)
+
+
+def _spelled(p: Path) -> str:
+    """The path pcbnew is given: it keeps a project for each way of writing it (a link, another case, a short name)."""
+    return os.path.abspath(p)
+
+
+def _reread_project(p: Path) -> None:
+    """pcbnew keeps a project's settings for as long as it runs: reloading the board gives the old ones again, and the
+    next save writes them over what is on disk. Where the .kicad_pro has changed since, drop them."""
+    name = _spelled(p)
+    known = _PROJECTS.get(name)     # None: only a tool that reads boards by itself has met it, some time ago
+    if known and known[0] == _stamp(p)[2:]:
+        return
+    sm = pcbnew.GetSettingsManager()
+    project = sm.GetProject(_spelled(p.with_suffix(".kicad_pro")))
+    if project is not None:
+        for board in filter(None, (b() for b in _PROJECTS.pop(name, [None])[1:])):
+            board.lost_project = True       # saving a board whose project is gone ends the program
+        sm.UnloadProject(project, False)
+
+
+def _remember(name: str, p: Path, board) -> None:
+    """board and its project, under the path it was loaded by, are now as they are on disk."""
+    held = [b for b in _PROJECTS.get(name, [None])[1:] if b() is not None and b() is not board]
+    _PROJECTS[name] = [_stamp(p)[2:], *held, weakref.ref(board)]
+
+
+def read_board(board_path: str):
+    """A copy of the board as it is on disk, for a tool's own use: not the cached one."""
+    p = Path(board_path)
+    _reread_project(p)
+    b = pcbnew.LoadBoard(_spelled(p))
+    b.spelled = _spelled(p)
+    _remember(b.spelled, p, b)
+    return b
 
 
 def forget(board_path: str | None = None):
@@ -579,7 +644,7 @@ def load(board_path: str):
     if hit and hit[0] == _stamp(p):
         _CACHE.move_to_end(k)
         return hit[1]
-    b = pcbnew.LoadBoard(str(p))
+    b = read_board(p)
     _CACHE[k] = (_stamp(p), b)
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)
@@ -609,8 +674,14 @@ def save(board, board_path: str):
         _BATCH["dirty"] = True
         return
     check_not_open(board_path)
-    pcbnew.SaveBoard(str(board_path), board)
+    if getattr(board, "lost_project", False):
+        raise RuntimeError(f"{p.name}'s project file changed on disk while this edit was made: nothing was saved, run it again")
+    name = getattr(board, "spelled", "")        # where its project is: another spelling would get a project of its own
+    if not name or _ckey(Path(name)) != k:
+        name = _spelled(p)
+    pcbnew.SaveBoard(name, board)
     _CACHE[k] = (_stamp(p), board)
+    _remember(name, p, board)
 
 
 def find_fp(board, ref: str):
