@@ -48,10 +48,7 @@ jobs:
         run: python install.py --yes boards simulation firmware projects chips fpga
       - name: How large each is
         if: always()
-        run: |
-          Select-String " took " "$HOME\.boardman\tools\install.log" | ForEach-Object Line
-          Get-ChildItem "$HOME\.boardman\tools\arm-gcc-13.2.rel1", "$HOME\.boardman\tools\arm-gcc-13.2.rel1\arm-none-eabi" | ForEach-Object FullName
-          Get-ChildItem "$HOME\.boardman\tools\arm-gcc-13.2.rel1" -Recurse -Include "libstdc++.a", "cstdint" | Select-Object -First 8 | ForEach-Object FullName
+        run: Select-String " took " "$HOME\.boardman\tools\install.log" | ForEach-Object Line
       - name: A second time changes nothing
         run: python install.py --yes boards simulation firmware projects chips fpga | Select-String -CaseSensitive "Nothing to install" | ForEach-Object { $found = $true }; if (-not $found) { exit 1 }
       - name: The server and a job for each group

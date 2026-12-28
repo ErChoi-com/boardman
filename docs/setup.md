@@ -23,7 +23,7 @@ to change its list.
 | System | State |
 |---|---|
 | Ubuntu 24.04 and 26.04 | starting empty: every group but `layout` and `tests`, then the server and a small job for each (`setup.yml`). All groups on GitHub's Ubuntu 24.04, with the full tests (`tests.yml`) |
-| Windows | being tried |
+| Windows | without KiCad and the compilers: the same groups and jobs, through winget on GitHub's Windows Server 2025. All groups but `layout` through Chocolatey on Windows Server 2022, with the full tests |
 | Other Linux | Not tried. Debian gets all but KiCad from its own packages. What the list has no way to install is said to be "not here", and is used if it is there |
 | macOS | Not possible yet: KiCad for the Mac brings Python 3.9 (seen with 10.0.8), and the `mcp` package needs 3.10 or newer |
 

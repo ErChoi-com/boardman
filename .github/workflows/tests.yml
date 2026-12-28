@@ -64,7 +64,7 @@ jobs:
       - name: What was installed, as the tests will find it
         run: |
           "$PY" install.py --check all --without layout freerouting browser
-          "$PY" -c "import shutil, sys; gone = [t for t in ('kicad-cli', 'arm-none-eabi-gcc', 'avr-gcc', 'node', 'make', 'cmake', 'ninja', 'arduino-cli') if not shutil.which(t)]; sys.exit(f'not on PATH for Python: {gone}' if gone else 0)"
+          "$PY" -c "import shutil, sys; gone = [t for t in ('arm-none-eabi-gcc', 'avr-gcc', 'node', 'make', 'cmake', 'ninja', 'arduino-cli') if not shutil.which(t)]; sys.exit(f'not on PATH for Python: {gone}' if gone else 0)"
 
       # a stock Linux to be a simulated device's USB host. On Windows the tests that need it say they are skipped
       - name: A Linux for the USB tests (Linux)
