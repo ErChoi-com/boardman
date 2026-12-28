@@ -368,8 +368,12 @@ def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
     gone = 0
     keep = keep | {t.m_Uuid.AsString() for p, lid in _pads(b, nets) for n, parts in [_own(b, p, lid)]
                    if n <= _want(p, lid) for t in parts}       # a big pad's second via carries its current: not needless
-    todo = [t for t in b.GetTracks() if t.m_Uuid.AsString() in mine - keep and t.GetNetname() in nets]
     at = lambda p: (p.x, p.y)  # noqa: E731
+    for p, lid in _pads(b, nets):
+        if _centre_pad(p, lid):         # with one more than it is to have, those over are needless, not all
+            vias = sorted(_own(b, p, lid)[1], key=lambda t: (t.m_Uuid.AsString() in mine - keep, at(t.GetPosition())))
+            keep = keep | {t.m_Uuid.AsString() for t in vias[:_want(p, lid)]}
+    todo = [t for t in b.GetTracks() if t.m_Uuid.AsString() in mine - keep and t.GetNetname() in nets]
     # (down to the place: which of two equal vias goes would otherwise hang on the order KiCad happens to list them in)
     for t in sorted(todo, key=lambda t: (-t.GetLength() if t.Type() != pcbnew.PCB_VIA_T else 1, t.GetNetname(), t.GetLayer(), at(t.GetStart()), at(t.GetEnd()))):
         b.Remove(t)         # try without it, then put it back at once: the board must stay its owner

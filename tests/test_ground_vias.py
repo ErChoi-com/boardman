@@ -16,7 +16,7 @@ from kicad_mcp.pcb import board as B, routing as R
 from kicad_mcp.app import forget, load, save
 from kicad_mcp.checks.cli_tools import run_drc
 from kicad_mcp.pcb.guided_route import route_board
-from kicad_mcp.pcb.pour_vias import cooling
+from kicad_mcp.pcb.pour_vias import add_pad_vias, cooling, drop_needless
 
 PLAN = {"global": {"time_budget_s": 20}}
 NEAR = 1.5      # mm from a pad's edge to its via, at most
@@ -200,6 +200,26 @@ def test_an_exposed_pad_whose_grid_is_taken_gets_its_vias_beside_it(board):
     n = len(vias)
     add_pad_vias(board, {"GND"})
     assert len(_ground(board)[1]) == n
+
+
+def test_a_via_too_many_does_not_cost_an_exposed_pad_the_others(board):
+    """The clean-up kept the vias of a pad only up to the number it is to have: with a tenth in it, all but one went."""
+    _parts(board)
+    add_pad_vias(board, {"GND"}, exposed=True)
+    b = load(board)
+    ep = next(p for p in b.FindFootprintByReference("U1").Pads() if p.GetNumber() == "17")
+    v = pcbnew.PCB_VIA(b)
+    v.SetPosition(ep.GetPosition() + pcbnew.VECTOR2I(600000, 600000))
+    v.SetWidth(450000)
+    v.SetDrill(200000)
+    v.SetNet(ep.GetNet())
+    b.Add(v)
+    save(b, board)
+    forget(board)
+    n = len(cooling(load(board), {"GND"}))
+    drop_needless(board, {"GND"}, {t.m_Uuid.AsString() for t in load(board).GetTracks()}, set())
+    forget(board)
+    assert len(cooling(load(board), {"GND"})) == n - 1 >= 9
 
 
 def test_the_vias_under_an_exposed_pad_come_before_any_track(board, monkeypatch):
