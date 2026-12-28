@@ -52,7 +52,7 @@ import math
 
 from . import tiles as tiles_mod
 from .tiles import Tiles
-from .types import Budget, ConnV2, Corridor, Ctx, Cut, Score, StageReport
+from ..core.types import Budget, ConnV2, Corridor, Ctx, Cut, Score, StageReport
 
 INF = float("inf")
 WALL = 8.0                 # extra cost factor of a border without capacity (soft: the model may be wrong)

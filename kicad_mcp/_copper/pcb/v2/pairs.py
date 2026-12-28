@@ -35,8 +35,8 @@ import dataclasses
 import math
 from dataclasses import dataclass, field
 
-from ..guided import geom
-from .types import Blocker, Budget, ConnV2, Ctx, Terminal, q
+from ..core import geom
+from ..core.types import Blocker, Budget, Ctx, Terminal, q
 
 SQ = 0.7071067811865476
 DIRS8 = ((1.0, 0.0), (SQ, SQ), (0.0, 1.0), (-SQ, SQ), (-1.0, 0.0), (-SQ, -SQ), (0.0, -1.0), (SQ, -SQ))
@@ -489,7 +489,7 @@ def _dirs(M, toward, tp, tn) -> list:
 
 
 def _layers_of(ctx: Ctx, job: PairJob, tp, tn) -> list:
-    from . import window as wnd
+    from ..core import window as wnd
     cp, cn = ctx.state.conn(job.p), ctx.state.conn(job.n)
     ok = set(wnd.allowed_layers(ctx, cp, corridor=False)) & set(wnd.allowed_layers(ctx, cn, corridor=False))
     return sorted(l for l in tp.layers if l in tn.layers and l in ok)
@@ -866,7 +866,7 @@ def _lay(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
         if dx < 1e-6 and dy < 1e-6:
             why = "the two ends are too close together for a coupled stretch"
             continue
-        from . import window as wnd
+        from ..core import window as wnd
         wnd.clear_cache(ctx.oracle)                  # windows of the allied search are no one else's, and vice versa
         try:
             with _Allied(ctx, job):

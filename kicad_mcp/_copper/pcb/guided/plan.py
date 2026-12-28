@@ -12,6 +12,7 @@ import fnmatch
 import re
 
 from ...mcp.registry import ToolError
+from ..core.limits import Limits, NetCfg, Region
 from ..v2 import planx as _planx          # v2 plan fields (imports nothing from this package at load time)
 from ..v2.planx import TIME_BUDGET_MAX_S
 
@@ -238,44 +239,19 @@ def default_plan(board, facts=None) -> dict:
 
 
 # ── resolved configuration ────────────────────────────────────────────────
-class NetCfg:
-    __slots__ = ("name", "rank", "priority", "skip", "skip_reason", "width", "clearance", "via", "drill",
-                 "neck_widths", "pin_neck", "layers_ok", "layer_cost", "layer_dir", "via_cost", "max_vias", "max_length",
-                 "keep_short", "avoid", "corridor", "dp_partner", "dp_role", "dp_gap", "moves_key", "explicit")
-
-
-class Region:
-    __slots__ = ("idx", "rect", "cost", "forbid", "layers", "nets", "exc", "name")
-
-    def applies(self, net):
-        if self.exc and net in self.exc:
-            return False
-        return self.nets is None or net in self.nets
-
-
-class Config:
+class Config(Limits):
     def __init__(self):
+        super().__init__()
         self.step = 0.1
-        self.via_cost = 5.0
-        self.bend_cost = 0.3
-        self.style = "45"
-        self.direction_bias = 0.5
         self.ripup_rounds = 3
         self.ripup_cost = 4.0       # mm: price of crossing an already routed net when planning a rip-up
         self.history_cost = 0.3     # mm added to a cell each time a fight happens there
         self.time_budget = 90.0
-        self.effort = 1.0
-        self.hweight = 1.15
-        self.regions = []
-        self.nets = {}
         self.warnings = []
         self.used = {}              # the plan actually applied (defaults merged with the caller's plan)
         self.engine = "v2"          # 'v2' | 'guided' (plan.global.engine; resolve() sets it from planx)
         self.stages = None          # v2 stage subset (plan.global.stages), canonical order
-        self.x = None               # v2.planx.V2Cfg: the resolved v2 fields
 
-    def net(self, name) -> NetCfg:
-        return self.nets[name]
 
 
 def _bad(msg, fix=None, **data):

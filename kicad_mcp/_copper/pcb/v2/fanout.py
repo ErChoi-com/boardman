@@ -38,7 +38,7 @@ from __future__ import annotations
 import math
 
 from . import flow
-from .types import (CHARGE_PATTERN, ORACLE_CHECKS_PER_UNIT, TOL_MM, Blocker, Budget, ConnV2, Ctx, Cut, Piece, StageReport,
+from ..core.types import (CHARGE_PATTERN, ORACLE_CHECKS_PER_UNIT, TOL_MM, Blocker, Budget, ConnV2, Ctx, Cut, Piece, StageReport,
                     Terminal, q)
 
 LADDER = (0.25, 0.2, 0.15, 0.125, 0.1, 0.075, 0.05)     # window pitches (design §4.7)

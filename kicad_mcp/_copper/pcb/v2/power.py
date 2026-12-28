@@ -28,10 +28,11 @@ from __future__ import annotations
 
 import math
 
-from ..guided import geom
-from ..guided.geom import Shape
+from ..core import geom
+from ..core.geom import Shape
 from . import classify
-from .types import CHARGE_PATTERN, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, Piece, StageReport, q
+from ..core.oracle import neck_split
+from ..core.types import CHARGE_PATTERN, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, Piece, StageReport, q
 
 INF = float("inf")
 _S2 = math.sqrt(2.0)
@@ -57,8 +58,7 @@ SPOKE_WIDTH = 0.5                     # mm, KiCad's default thermal spoke width 
 SPOKE_GAP = 0.5                       # mm, KiCad's default thermal relief gap
 SPOKE_REACH = 0.3                     # mm the corridor continues into the pour beyond the gap
 
-NECK_STEP = 0.01                      # mm: resolution of the widest-legal-width search
-NECK_MIN_SPAN = 0.4                   # mm: spans are not bisected below this (leaf spans are 0.2 .. 0.4 mm)
+
 
 
 # ── per-board caches ──────────────────────────────────────────────────────
@@ -585,80 +585,6 @@ def pour_penalty(board, net_name: str, x: float, y: float, radius: float) -> flo
             if best == 0.0:
                 return 0.0
     return best
-
-
-# ── local-only necking ────────────────────────────────────────────────────
-def _mid(x1, y1, x2, y2):
-    dx, dy = x2 - x1, y2 - y1
-    if dx == 0:
-        return x1, q(y1 + dy / 2)
-    if dy == 0:
-        return q(x1 + dx / 2), y1
-    if abs(abs(dx) - abs(dy)) < 5e-7:
-        m = q(abs(dx) / 2)
-        return q(x1 + math.copysign(m, dx)), q(y1 + math.copysign(m, dy))
-    return q(x1 + dx / 2), q(y1 + dy / 2)
-
-
-def neck_split(oracle, layer: int, x1, y1, x2, y2, width: float, neck: float, net: str,
-               clearance: float | None = None, ignore: frozenset = frozenset(),
-               min_span: float | None = None) -> list[tuple] | None:
-    """Local-only necking of one segment. -> [(x1, y1, x2, y2, w), ...] from start to end, or None when the
-    segment is illegal even at ``neck`` width.
-
-    The whole segment at ``width`` if that is legal. Otherwise it is bisected: every span that is legal at full
-    width keeps it; a span of at most ``min_span`` (default max(0.4 mm, 2 x width)) that is not gets the widest
-    legal width in [neck, width) on a 0.01 mm ladder. Neighbouring spans of equal width are merged, neighbouring
-    narrow spans share their smallest width. Every returned span is oracle-legal as returned."""
-    x1, y1, x2, y2 = q(x1), q(y1), q(x2), q(y2)
-    if oracle.seg_legal(layer, x1, y1, x2, y2, width, net, clearance, ignore):
-        return [(x1, y1, x2, y2, width)]
-    if neck >= width - 1e-9 or not oracle.seg_legal(layer, x1, y1, x2, y2, neck, net, clearance, ignore):
-        return None
-    lim = max(NECK_MIN_SPAN, 2.0 * width) if min_span is None else min_span
-    spans = []
-
-    def widest(a, b, c, d):
-        n = int(math.floor((width - neck) / NECK_STEP - 1e-9))
-        lo, hi = 0, n + 1                      # neck + lo*step is legal, neck + hi*step (>= width) is not
-        while hi - lo > 1:
-            m = (lo + hi) // 2
-            if oracle.seg_legal(layer, a, b, c, d, q(neck + m * NECK_STEP), net, clearance, ignore):
-                lo = m
-            else:
-                hi = m
-        return q(neck + lo * NECK_STEP)
-
-    def rec(a, b, c, d, known_bad):
-        if not known_bad and oracle.seg_legal(layer, a, b, c, d, width, net, clearance, ignore):
-            spans.append([a, b, c, d, width])
-            return
-        mx, my = _mid(a, b, c, d)
-        if math.hypot(c - a, d - b) <= lim or (mx, my) == (a, b) or (mx, my) == (c, d):
-            spans.append([a, b, c, d, widest(a, b, c, d)])
-            return
-        rec(a, b, mx, my, False)
-        rec(mx, my, c, d, False)
-
-    rec(x1, y1, x2, y2, True)
-    # neighbouring narrow spans share the smallest of their widths; equal neighbours merge
-    i = 0
-    while i < len(spans):
-        if spans[i][4] < width - 1e-9:
-            j = i
-            w = spans[i][4]
-            while j + 1 < len(spans) and spans[j + 1][4] < width - 1e-9:
-                j += 1
-                w = min(w, spans[j][4])
-            spans[i:j + 1] = [[spans[i][0], spans[i][1], spans[j][2], spans[j][3], w]]
-        i += 1
-    out = []
-    for s in spans:
-        if out and abs(out[-1][4] - s[4]) < 1e-9:
-            out[-1] = (out[-1][0], out[-1][1], s[2], s[3], s[4])
-        else:
-            out.append(tuple(s))
-    return out
 
 
 def necked_length(spans: list[tuple], width: float) -> float:

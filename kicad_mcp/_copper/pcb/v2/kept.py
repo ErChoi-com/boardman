@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import deque
 
-from .types import Budget, Ctx, StageReport
+from ..core.types import Budget, Ctx, StageReport
 
 
 def _path(graph, starts: list[int], ends: set[int]) -> list[int]:

@@ -385,7 +385,7 @@ def dp_base(name: str):
 
 def select(sels, classes: dict) -> set:
     """Nets (keys of ``classes``: net name -> class string) a parsed condition matches."""
-    from .oracle import dp_complement
+    from ..guided.model import dp_complement
     out = set()
     for kind, pat in sels:
         for n, cls in classes.items():
@@ -767,7 +767,7 @@ def resolve(board, cfg, x, proj: ProjectRules | None = None) -> Constraints:
     """The constraints of this board + plan. Precedence per net: plan > KiCad rule > net class > name; a weaker
     source never overrides a number of a stronger one, it may fill a field the stronger one left empty."""
     from ..guided import plan as P
-    from .oracle import dp_complement
+    from ..guided.model import dp_complement
     cp = getattr(x, "cons_plan", None) or {}
     mode = cp.get("mode", "auto")
     if mode == "off":

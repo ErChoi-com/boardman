@@ -37,9 +37,9 @@ from __future__ import annotations
 
 import math
 
-from ..guided import geom
-from .oracle import NO_NEED, Oracle
-from .types import Cut
+from ..core import geom
+from ..core.oracle import NO_NEED, Oracle
+from ..core.types import Cut
 
 INF = float("inf")
 _EPS = 1e-9

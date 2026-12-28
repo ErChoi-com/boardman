@@ -55,7 +55,7 @@ import math
 from dataclasses import dataclass
 
 from . import constraints
-from .types import Budget, Ctx, StageReport, q
+from ..core.types import Budget, Ctx, StageReport, q
 
 STAGE = "tune"
 SPACING = 0.6             # mm: KiCad's default tuning-pattern spacing (leg centre to leg centre)

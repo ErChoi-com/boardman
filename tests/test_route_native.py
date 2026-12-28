@@ -1,4 +1,4 @@
-"""The router's compiled search (guided/astar.c) is the Python search, only faster: the same path, the same count of visited
+"""The router's compiled search (core/astar.c) is the Python search, only faster: the same path, the same count of visited
 cells, the same answer where there is no way. A difference would make a board depend on whether its computer has a C compiler."""
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from types import SimpleNamespace
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp._copper.pcb.guided import astar, native
-from kicad_mcp._copper.pcb.guided.grid import Grid
-from kicad_mcp._copper.pcb.v2 import search as S2, window
-from kicad_mcp._copper.pcb.v2.types import Budget
-from kicad_mcp._copper.pcb.v2.window import MASKED
+from kicad_mcp._copper.pcb.core import astar, native
+from kicad_mcp._copper.pcb.core.grid import Grid
+from kicad_mcp._copper.pcb.core import search as S2, window
+from kicad_mcp._copper.pcb.core.types import Budget
+from kicad_mcp._copper.pcb.core.window import MASKED
 
 pytestmark = pytest.mark.skipif(native.lib() is None, reason="no C compiler here")
 TURN = astar.turn_table(0.7)

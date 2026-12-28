@@ -26,7 +26,8 @@ import math
 import re
 
 from ..guided import plan as P
-from .types import ROLE_ORDER, ROLES, Budget, ConnV2, Ctx, StageReport, Terminal, q
+from .planx import ROLE_ORDER, ROLES
+from ..core.types import Budget, ConnV2, Ctx, StageReport, Terminal, q
 
 POWER_WIDTH_FACTOR = 2.0      # power width = class width x this ...
 POWER_WIDTH_MAX = 1.0         # ... but never above 1.0 mm ...

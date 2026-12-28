@@ -1,4 +1,4 @@
-"""Window grid: a short-lived ``guided.grid.Grid`` rasterised fresh from the oracle (design §4.7).
+"""Window grid: a short-lived ``grid.Grid`` rasterised fresh from the oracle (design §4.7).
 
 A window covers one box of the board for ONE connection's probe (net, track width, clearance, via). Its pitch
 comes from the local pad pitch (``choose_pitch``) and its origin is shifted so that the dominant pad-centre
@@ -28,8 +28,8 @@ import weakref
 from array import array
 from collections import OrderedDict
 
-from ..guided import native
-from ..guided.grid import ClassMap, Grid
+from . import native
+from .grid import ClassMap, Grid
 from .oracle import NO_NEED, PLAN_FIRST_AUTO, SOFT_PRICE, raster_guard
 from .types import GUARD_MM, HOLE_TO_PAD, TOL_MM, ConnV2, Ctx
 
@@ -254,7 +254,7 @@ def tiles_box(tiles, mask) -> tuple[float, float, float, float]:
 
 
 def net_cfg(ctx: Ctx, net: str):
-    """The plan's per-net record (guided.plan.NetCfg) or None."""
+    """The plan's per-net record (limits.NetCfg) or None."""
     nets = getattr(ctx.cfg, "nets", None)
     return nets.get(net) if nets else None
 

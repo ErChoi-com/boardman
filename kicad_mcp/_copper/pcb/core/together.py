@@ -9,15 +9,15 @@ Between the rounds the board is not legal; what comes out is. Of every round bet
 the fewest tracks off, and the best of those stands at the end. Pairs, locked copper and everything else that is fixed stay hard walls."""
 from __future__ import annotations
 
-from . import repair as rp
+from . import ripup as rp
 from .pieces import is_open
 from .types import Budget, Ctx, StageReport
 
-FIRST = 0.2             # what a crossing is worth in the first round, in vias (repair.via_worth): next to nothing
+FIRST = 0.2             # what a crossing is worth in the first round, in vias (ripup.via_worth): next to nothing
 GROW = (1.3, 1.2, 1.4)  # ... this much more in each round after it. Who ends up where hangs on small things, so a board that isn't finished is tried
                         # again from the start with the next one, and the best stands. (At 1.5 the ways set before they had spread out)
                         # and never more than the way round the board: no track goes further to spare one crossing
-HEAT_GROWS = 0.01       # a spot gets repair.HEAT dearer for good each time two lay across there, and by this share of a crossing's price
+HEAT_GROWS = 0.01       # a spot gets ripup.HEAT dearer for good each time two lay across there, and by this share of a crossing's price
 STALL = 5               # rounds without a better board until what still lies across something looks twice as far to the side
 EFFORT = 12.0           # these searches may look at this many times as much as the first ones did
 ROUNDS = 60
@@ -65,37 +65,10 @@ def _too_many(clashes: dict) -> list[int]:
     return gone
 
 
-def _book(ctx: Ctx) -> dict:
-    """{supply pad: its via and stub}, as the power stage keeps it."""
-    power = ctx.history.get("power")
-    return power["dogbones"] if power else {}
-
-
-def _kept(ctx: Ctx) -> dict:
-    """The book as it is, to go back to: {supply pad: (its record, whose via it hangs on)}."""
-    return {key: (rec, rec.get("shares")) for key, rec in _book(ctx).items()}
-
-
-def _again(ctx: Ctx, book: dict) -> None:
-    """The book as it was, once the copper is: the ways kept free round a via that isn't there any more go, those round the ones that are back return."""
-    power, now = rp._dep("power"), _book(ctx)
-    for key, rec in now.items():
-        if key not in book or book[key][0] is not rec:
-            power._drop_spokes(ctx, rec)
-    now.clear()
-    for key, (rec, shares) in book.items():
-        now[key] = rec
-        if shares:
-            rec["shares"] = shares
-    if now:
-        power._gc(ctx)
-
-
 def _place(ctx: Ctx, pad, price: float, warm: dict) -> list:
     """A via for this supply pad where it lies across the fewest tracks and spots fought over, and on no other supply's: its pieces, or []."""
-    state, power, orc = ctx.state, rp._dep("power"), ctx.oracle
-    net, spot = ctx.board.net_by_id[pad.net].name, rp.SPOT * rp.lane(ctx)
-    (size, drill), layer = power._net_info(ctx, net)["via"], power._layer_of(pad)
+    state, orc, spot = ctx.state, ctx.oracle, rp.SPOT * rp.lane(ctx)
+    net, size, drill, layer = ctx.others.via(ctx, pad)
 
     def across(shapes) -> set:
         blind, orc.blind = orc.blind, False
@@ -110,12 +83,12 @@ def _place(ctx: Ctx, pad, price: float, warm: dict) -> list:
 
     mark, orc.blind = state.begin(), True
     try:
-        got = power.place_dogbone(ctx, pad, lanes=False, price=cost) or []
+        got = ctx.others.put(ctx, pad, lanes=False, price=cost) or []
     finally:
         orc.blind = False
     if -1 in across((p.layer, p.x1, p.y1, p.x2, p.y2, p.w, p.drill if p.kind == "via" else 0.0) for p in got):
         state.rollback(mark)            # two supplies' vias: neither would ever give way
-        power._gc(ctx)
+        ctx.others.tidy(ctx)
         return []
     state.commit(mark)
     return got
@@ -135,12 +108,11 @@ def _warm(heat: dict) -> dict:
 
 def _new_vias(ctx: Ctx, price: float, heat: dict) -> None:
     """A supply pad that found no place for a via while everything stood still, one now: tracks give way to it as they do to each other."""
-    state, power, warm = ctx.state, rp._dep("power"), _warm(heat)
+    state, warm = ctx.state, _warm(heat)
     for c in ctx.conns:
         if is_open(c.b) and state.status(c.idx) != "routed":
-            pad = next((p for p in ctx.board.pads if p.name == c.a.pad and abs(p.x - c.a.x) + abs(p.y - c.a.y) < 1e-3), None)
-            if pad is not None and power.needs_dogbone(ctx.board, pad) and power.pad_key(ctx.board, pad) not in _book(ctx) \
-                    and _place(ctx, pad, price, warm) and state.connected(c.idx):
+            pad = ctx.others.without(ctx, c)
+            if pad is not None and _place(ctx, pad, price, warm) and state.connected(c.idx):
                 state.set_status(c.idx, "routed")
 
 
@@ -150,32 +122,32 @@ def _move_vias(ctx: Ctx, pids, price: float, heat: dict) -> None:
     for pid in sorted(pids):
         if state.piece(pid) is None or pid in done:
             continue
-        was, mark = _kept(ctx), state.begin()
-        pads, ok = rp._lift_dogbones(ctx, [pid]) or [], True
+        was, mark = ctx.others.save(ctx), state.begin()
+        pads, ok = ctx.others.lift(ctx, [pid]) or [], True
         for pad, _sites in pads:
             got = _place(ctx, pad, price, warm)
             ok = ok and bool(got)
             done.update(p.id for p in got)
         nets = {ctx.board.net_by_id[pad.net].name for pad, _ in pads}
-        if pads and ok and all(rp._still_connected(ctx, c.idx) for c in ctx.conns if c.net in nets and state.status(c.idx) == "routed"):
+        if pads and ok and all(rp.still_connected(ctx, c.idx) for c in ctx.conns if c.net in nets and state.status(c.idx) == "routed"):
             state.commit(mark)
         else:
             state.rollback(mark)
-            _again(ctx, was)
+            ctx.others.back(ctx, was)
 
 
 def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
     """``data``: {'before', 'after', 'tries': [open after the rounds, how many rounds it took, open after finish]}: pad-to-pad connections open.
-    finish: work units ``repair.contest`` may use on the few that are left after each try. Never ends with more open than before."""
+    finish: work units ``ripup.contest`` may use on the few that are left after each try. Never ends with more open than before."""
     state, rep, used0 = ctx.state, StageReport(name="together"), budget.used
-    rp._dep("fanout").dissolve(ctx)             # a fine-pitch part's ways out are tracks like any other here
+    ctx.others.free(ctx)            # a fine-pitch part's ways out are tracks like any other here
     conns = [c for c in ctx.conns if not is_open(c.b)]
-    signals = [c.idx for c in sorted(conns, key=rp._rank) if not rp._net_protected(ctx, c.net)]
+    signals = [c.idx for c in sorted(conns, key=rp.rank) if not rp.held(ctx, c.net)]
 
     def left() -> tuple[int, int]:
         return sum(state.status(c.idx) != "routed" for c in conns), _cut_off(ctx)
 
-    start = best = state.snapshot(), _kept(ctx)
+    start = best = state.snapshot(), ctx.others.save(ctx)
     before = low = left()
     rep.data = {"before": before[0], "tries": []}
     for grow in GROW:
@@ -187,11 +159,11 @@ def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
             rp.contest(ctx, budget.sub(0.0, floor=int(finish)))
             rep.data["tries"][-1].append(left()[0])
         if left() < low:
-            low, best = left(), (state.snapshot(), _kept(ctx))
+            low, best = left(), (state.snapshot(), ctx.others.save(ctx))
         state.restore(start[0])
-        _again(ctx, start[1])
+        ctx.others.back(ctx, start[1])
     state.restore(best[0])
-    _again(ctx, best[1])
+    ctx.others.back(ctx, best[1])
     rep.data["after"] = low[0]
     rep.routed, rep.failed, rep.score, rep.work = before[0] - low[0], low[0], state.score(), budget.used - used0
     return rep
@@ -209,11 +181,11 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
         return [i for i in signals if state.status(i) != "routed"]
 
     def cost(p) -> float | None:                # of crossing this piece; None = it stands
-        return price if (p.conn in may and not p.protected) or (p.conn < 0 and p.stage == "power") else None
+        return price if (p.conn in may and not p.protected) or (p.conn < 0 and ctx.others.may_move(p)) else None
 
     todo = missing()
     low = len(todo), _cut_off(ctx)
-    best, price, effort, since, wider, at = (state.snapshot(), _kept(ctx)), FIRST * near, getattr(ctx.cfg, "effort", 1.0), 0, 0, 0
+    best, price, effort, since, wider, at = (state.snapshot(), ctx.others.save(ctx)), FIRST * near, getattr(ctx.cfg, "effort", 1.0), 0, 0, 0
     ctx.cfg.effort = effort * EFFORT
     try:
         while todo and at < ROUNDS and not budget.spent_out():
@@ -226,9 +198,9 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
                 if state.status(i) == "routed":
                     if not _clashes(ctx, [i]):
                         continue                # what lay across it has gone somewhere else
-                    rp._rip(ctx, i)
-                    queue += [j for j in rp._cascade(ctx, [i], {}) if j not in queue]
-                while not rp._route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, near), record=False, over=True)["ok"] \
+                    rp.rip(ctx, i)
+                    queue += [j for j in rp.cascade(ctx, [i], {}) if j not in queue]
+                while not rp.route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, near), record=False, over=True)["ok"] \
                         and reach[i] < far and not budget.spent_out():
                     reach[i] *= 2               # the way round something fixed is further out
             clashes = _clashes(ctx, signals)
@@ -238,9 +210,9 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
             if still < low:
                 now = state.snapshot()
                 for i in off:
-                    rp._rip(ctx, i)
-                rp._cascade(ctx, off, {})
-                low, since, best = (len(missing()), _cut_off(ctx)), at, (state.snapshot(), _kept(ctx))
+                    rp.rip(ctx, i)
+                rp.cascade(ctx, off, {})
+                low, since, best = (len(missing()), _cut_off(ctx)), at, (state.snapshot(), ctx.others.save(ctx))
                 state.restore(now)
             if not still[0] or (price >= top and at - max(since, wider) > PATIENCE):
                 break
@@ -258,5 +230,5 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
     finally:
         ctx.cfg.effort, ctx.history["points"] = effort, cold
         state.restore(best[0])
-        _again(ctx, best[1])
+        ctx.others.back(ctx, best[1])
     return at

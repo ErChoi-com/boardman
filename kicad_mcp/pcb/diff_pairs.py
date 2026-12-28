@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..kicad import sexpr as S
 from .._copper.pcb.v2.constraints import coupled_stats
-from .._copper.pcb.v2.oracle import dp_complement
+from .._copper.pcb.guided.model import dp_complement
 from ..app import load, mcp
 from .highspeed import _copper_of
 from .rules import set_custom_rules, set_net_class

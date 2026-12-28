@@ -1,6 +1,6 @@
 """The oracle: router v2's single exact legality test (design §4.1).
 
-Wraps a ``guided.model.Board`` (exact pad / track / via / hole / keep-out shapes in
+Wraps a ``board.Board`` (exact pad / track / via / hole / keep-out shapes in
 its ``ShapeIndex``) and adds
 
 * a *dynamic* layer: the copper v2 has placed so far (``add_piece`` / ``remove_piece``),
@@ -20,7 +20,7 @@ kicad-cli 10.0 DRC, see docs/internal/ROUTER_V2_DESIGN.md Appendix A2 and bench/
     clearance   max(net-class clearance of both nets, board minimum). A pad with a clearance
                 override (its own, else its footprint's) uses max(override, board minimum)
                 INSTEAD of the classes. The two nets of a coupled differential pair (KiCad's
-                name rule, ``dp_complement``) use the class's pair gap when that is smaller.
+                name rule, ``board.partner``) use the class's pair gap when that is smaller.
     short       foreign copper overlapping (dist < 0) is reported as rule 'short'
     hole        copper to a foreign / NPTH hole: board hole clearance; a via's own drill to
                 foreign copper likewise; via drill to any round hole, same net or not: hole-to-hole
@@ -49,10 +49,9 @@ as chords of up to 10 degrees (up to 0.4 % of the radius inside the true arc: no
 from __future__ import annotations
 
 import math
-import re
 
-from ..guided import geom, native
-from ..guided.geom import Shape, ShapeIndex
+from . import geom, native
+from .geom import Shape, ShapeIndex
 from .types import HOLE_TO_PAD, TOL_MM, Blocker, Piece, q
 
 INF = float("inf")
@@ -74,102 +73,6 @@ def raster_guard(pitch: float, reach: float) -> float:
     root cause of the one_air_max self-check failures (design Appendix A1). Grids stay accelerators: every
     emitted segment still goes through seg_ok."""
     return math.sqrt(reach * reach + pitch * pitch / 2.0) - reach
-
-
-_TOK = re.compile(r'"(?:\\.|[^"\\])*"|[()]')
-_NUM = re.compile(r"\s+(-?[\d.]+)")
-_STR = re.compile(r'\s+"((?:\\.|[^"\\])*)"')
-
-
-def local_overrides_from_file(pcb_path) -> dict:
-    """What the worker's extract does not carry, read from the .kicad_pcb text (stdlib only):
-
-        {'mask_margin': mm, 'mask_web': mm,                      board setup (0.0 when absent)
-         'fp_clearance': {ref: mm}, 'pad_clearance': {(ref, pad number): mm},
-         'fp_mask_margin': {ref: mm}, 'pad_mask_margin': {(ref, pad number): mm}}
-
-    KiCad resolves a pad's clearance override as pad value, else footprint value (the extract only has the
-    pad's own); the solder-mask margin as pad, else footprint, else board. Hand the dict to ``Oracle(overrides=)``."""
-    out = {"mask_margin": 0.0, "mask_web": 0.0, "fp_clearance": {}, "pad_clearance": {}, "fp_mask_margin": {},
-           "pad_mask_margin": {}}
-    try:
-        with open(pcb_path, encoding="utf-8", errors="replace") as f:
-            txt = f.read()
-    except OSError:
-        return out
-
-    def num(pos):
-        m = _NUM.match(txt, pos)
-        return float(m.group(1)) if m else None
-
-    depth = 0
-    fp = pad = None           # open footprint: [ref, clearance, mask, [[pad number, clearance, mask], ...]]
-    for m in _TOK.finditer(txt):
-        t = m.group()
-        if t == "(":
-            depth += 1
-            e = m.end()
-            if depth == 2:
-                if txt.startswith("footprint", e):
-                    fp = [None, None, None, []]
-            elif depth == 3:
-                if fp is not None:
-                    if txt.startswith("pad ", e):
-                        sm = _STR.match(txt, e + 3)
-                        pad = [sm.group(1) if sm else "", None, None]
-                    elif txt.startswith("clearance", e):
-                        fp[1] = num(e + 9)
-                    elif txt.startswith("solder_mask_margin", e):
-                        fp[2] = num(e + 18)
-                    elif txt.startswith('property "Reference"', e):
-                        sm = _STR.match(txt, e + 20)
-                        fp[0] = sm.group(1) if sm else fp[0]
-                    elif txt.startswith("fp_text reference", e):
-                        sm = _STR.match(txt, e + 17)
-                        fp[0] = sm.group(1) if sm else fp[0]
-                elif txt.startswith("pad_to_mask_clearance", e):
-                    out["mask_margin"] = num(e + 21) or 0.0
-                elif txt.startswith("solder_mask_min_width", e):
-                    out["mask_web"] = num(e + 21) or 0.0
-            elif depth == 4 and pad is not None:
-                if txt.startswith("clearance", e):
-                    pad[1] = num(e + 9)
-                elif txt.startswith("solder_mask_margin", e):
-                    pad[2] = num(e + 18)
-        elif t == ")":
-            if depth == 3 and pad is not None:
-                fp[3].append(pad)
-                pad = None
-            elif depth == 2 and fp is not None:
-                ref = fp[0] or ""
-                if fp[1]:
-                    out["fp_clearance"][ref] = fp[1]
-                if fp[2] is not None:
-                    out["fp_mask_margin"][ref] = fp[2]
-                for pn, c, mg in fp[3]:
-                    if c:
-                        out["pad_clearance"][(ref, pn)] = c
-                    if mg is not None:
-                        out["pad_mask_margin"][(ref, pn)] = mg
-                fp = None
-            depth -= 1
-    return out
-
-
-def dp_complement(name: str) -> str | None:
-    """KiCad's DRC_ENGINE::MatchDpSuffix: the name of the other half of a differential pair, or None.
-    Trailing digits and underscores are skipped; the first other character from the end must be + - P or N."""
-    i = len(name) - 1
-    while i >= 0:
-        ch = name[i]
-        if ch in "0123456789_":
-            i -= 1
-            continue
-        swap = {"+": "-", "-": "+", "P": "N", "N": "P"}.get(ch)
-        if swap is None:
-            return None
-        return name[:i] + swap + name[i + 1:]
-    return None
 
 
 def _rect_edges(b):
@@ -275,7 +178,7 @@ class Oracle:
         # coupled differential pairs: KiCad's implicit rule lets P and N approach to the class's pair gap
         self._dp = {}                       # net id -> (partner net id, clearance between the two)
         for name, net in board.nets.items():
-            other = board.nets.get(dp_complement(name) or "")
+            other = board.nets.get(board.partner(name) or "")
             if other is None or other is net:
                 continue
             ga = net.dp_gap if net.dp_gap < net.clearance else net.clearance
@@ -304,7 +207,7 @@ class Oracle:
                     self._edge.add(s)
         self._inside = {}
         # the plan's forbidden areas (set_plan): nothing until the engine hands the plan over
-        self._plan_regs = ()                # user forbid regions (guided.plan.Region)
+        self._plan_regs = ()                # user forbid regions (limits.Region)
         self._plan_avoid = {}               # net -> [(x0, y0, x1, y1)]
         self._plan_cor = {}                 # net -> (points, half width, [(pad x, pad y)], pad radius): strict corridor
         self._plan_cache = {}               # net -> ((cx, cy, hw, hh, layers | None, tag), ...)
@@ -923,3 +826,81 @@ class Oracle:
                         if d < best:
                             best = d
         return best
+
+
+NECK_STEP = 0.01                      # mm: resolution of the widest-legal-width search
+NECK_MIN_SPAN = 0.4                   # mm: spans are not bisected below this (leaf spans are 0.2 .. 0.4 mm)
+
+
+# ── local-only necking ────────────────────────────────────────────────────
+def _mid(x1, y1, x2, y2):
+    dx, dy = x2 - x1, y2 - y1
+    if dx == 0:
+        return x1, q(y1 + dy / 2)
+    if dy == 0:
+        return q(x1 + dx / 2), y1
+    if abs(abs(dx) - abs(dy)) < 5e-7:
+        m = q(abs(dx) / 2)
+        return q(x1 + math.copysign(m, dx)), q(y1 + math.copysign(m, dy))
+    return q(x1 + dx / 2), q(y1 + dy / 2)
+
+
+def neck_split(oracle, layer: int, x1, y1, x2, y2, width: float, neck: float, net: str,
+               clearance: float | None = None, ignore: frozenset = frozenset(),
+               min_span: float | None = None) -> list[tuple] | None:
+    """Local-only necking of one segment. -> [(x1, y1, x2, y2, w), ...] from start to end, or None when the
+    segment is illegal even at ``neck`` width.
+
+    The whole segment at ``width`` if that is legal. Otherwise it is bisected: every span that is legal at full
+    width keeps it; a span of at most ``min_span`` (default max(0.4 mm, 2 x width)) that is not gets the widest
+    legal width in [neck, width) on a 0.01 mm ladder. Neighbouring spans of equal width are merged, neighbouring
+    narrow spans share their smallest width. Every returned span is oracle-legal as returned."""
+    x1, y1, x2, y2 = q(x1), q(y1), q(x2), q(y2)
+    if oracle.seg_legal(layer, x1, y1, x2, y2, width, net, clearance, ignore):
+        return [(x1, y1, x2, y2, width)]
+    if neck >= width - 1e-9 or not oracle.seg_legal(layer, x1, y1, x2, y2, neck, net, clearance, ignore):
+        return None
+    lim = max(NECK_MIN_SPAN, 2.0 * width) if min_span is None else min_span
+    spans = []
+
+    def widest(a, b, c, d):
+        n = int(math.floor((width - neck) / NECK_STEP - 1e-9))
+        lo, hi = 0, n + 1                      # neck + lo*step is legal, neck + hi*step (>= width) is not
+        while hi - lo > 1:
+            m = (lo + hi) // 2
+            if oracle.seg_legal(layer, a, b, c, d, q(neck + m * NECK_STEP), net, clearance, ignore):
+                lo = m
+            else:
+                hi = m
+        return q(neck + lo * NECK_STEP)
+
+    def rec(a, b, c, d, known_bad):
+        if not known_bad and oracle.seg_legal(layer, a, b, c, d, width, net, clearance, ignore):
+            spans.append([a, b, c, d, width])
+            return
+        mx, my = _mid(a, b, c, d)
+        if math.hypot(c - a, d - b) <= lim or (mx, my) == (a, b) or (mx, my) == (c, d):
+            spans.append([a, b, c, d, widest(a, b, c, d)])
+            return
+        rec(a, b, mx, my, False)
+        rec(mx, my, c, d, False)
+
+    rec(x1, y1, x2, y2, True)
+    # neighbouring narrow spans share the smallest of their widths; equal neighbours merge
+    i = 0
+    while i < len(spans):
+        if spans[i][4] < width - 1e-9:
+            j = i
+            w = spans[i][4]
+            while j + 1 < len(spans) and spans[j + 1][4] < width - 1e-9:
+                j += 1
+                w = min(w, spans[j][4])
+            spans[i:j + 1] = [[spans[i][0], spans[i][1], spans[j][2], spans[j][3], w]]
+        i += 1
+    out = []
+    for s in spans:
+        if out and abs(out[-1][4] - s[4]) < 1e-9:
+            out[-1] = (out[-1][0], out[-1][1], s[2], s[3], s[4])
+        else:
+            out.append(tuple(s))
+    return out

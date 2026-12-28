@@ -22,9 +22,9 @@ import time
 from array import array
 from heapq import heappop, heappush
 
-from . import astar, geom
-from .geom import Shape, ShapeIndex
-from .grid import BLOCK, EPS
+from ..core import astar, geom
+from ..core.geom import Shape, ShapeIndex
+from ..core.grid import BLOCK, EPS
 
 # The time budget is spent in *work units*, not seconds: one A* expansion = 1 unit, one search = SEARCH_WORK
 # units of fixed overhead. plan.global.time_budget_s is converted with WORK_PER_SECOND (roughly what a desktop

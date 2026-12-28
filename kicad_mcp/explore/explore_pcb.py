@@ -609,7 +609,7 @@ def m_keepouts(B: Board, P: dict) -> dict:
 
 
 def _pairs(B: Board) -> list:
-    from .._copper.pcb.v2.oracle import dp_complement
+    from .._copper.pcb.guided.model import dp_complement
     names = sorted({n for n, *_ in B.segs})
     seen, out = set(), []
     for n in names:

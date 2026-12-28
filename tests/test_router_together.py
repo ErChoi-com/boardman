@@ -1,4 +1,4 @@
-"""All connections planned at once (v2/together.py), and room made between tracks once they are down (v2/room.py).
+"""All connections planned at once (core/together.py), and room made between tracks once they are down (v2/room.py).
 
 Why: the router laid one connection after the other, each only where nothing stood yet. A flight controller ended with 4 of 374 connections open
 after 39 minutes, though the board had room for all of them: whoever had come first stood in the way. With tracks that may lie across each other at
@@ -14,10 +14,12 @@ from pytest import fixture
 
 from kicad_mcp.app import forget, load
 from kicad_mcp.pcb import board as B, pcb_extra, routing as R
-from kicad_mcp._copper.pcb.guided import native, session
-from kicad_mcp._copper.pcb.v2 import engine, pieces, power, room, together, window
+from kicad_mcp._copper.pcb.core import native
+from kicad_mcp._copper.pcb.guided import session
+from kicad_mcp._copper.pcb.core import pieces, together, window
+from kicad_mcp._copper.pcb.v2 import engine, power, room
 from kicad_mcp._copper.pcb.v2.constraints import Stackup
-from kicad_mcp._copper.pcb.v2.types import Budget, Score
+from kicad_mcp._copper.pcb.core.types import Budget, Score
 from kicad_mcp.pcb.guided_route import route_board
 from kicad_mcp._copper.project import Project
 
@@ -213,16 +215,16 @@ def test_a_supply_vias_ways_are_kept_free_once(board, monkeypatch):
 
     def do(ctx):
         book, was = ctx.history["power"], ctx.state.snapshot()
-        kept, softs = together._kept(ctx), len(book["spokes"])
+        kept, softs = ctx.others.save(ctx), len(book["spokes"])
         a, b = (book["dogbones"][n] for n in sorted(kept)[-2:])
         b["shares"] = sorted(kept)[-2]              # (as if one hung on the other's via)
-        kept = together._kept(ctx)
+        kept = ctx.others.save(ctx)
         for pad in [p for p in ctx.board.pads if p.name in sorted(kept)[:3]]:
             rec = book["dogbones"][pad.name]
-            assert together.rp._lift_dogbones(ctx, [rec["pieces"][-1]])
+            assert ctx.others.lift(ctx, [rec["pieces"][-1]])
             assert power.place_dogbone(ctx, pad, exclude=frozenset({tuple(rec["site"])}))
         ctx.state.restore(was)
-        together._again(ctx, kept)
+        ctx.others.back(ctx, kept)
         now = book["dogbones"]
         assert {k: r["site"] for k, r in now.items()} == {k: r["site"] for k, (r, _) in kept.items()}
         held = [i for r in now.values() for i in r["spokes"]]

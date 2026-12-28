@@ -23,7 +23,7 @@ import math
 import shutil
 from pathlib import Path
 
-from ..guided import geom
+from ..core import geom
 from ..guided import session as _s
 
 BLAME_RADIUS = 0.3        # mm: "pieces within 0.3 mm of the marker" (design §4.11)

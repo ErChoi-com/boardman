@@ -17,7 +17,9 @@ import difflib
 import fnmatch
 import re
 
-from .types import ROLES
+
+ROLES = ("plane", "power", "pair", "bus", "critical", "signal")
+ROLE_ORDER = {"critical": 0, "pair": 1, "bus": 2, "signal": 3, "power": 4, "plane": 5}
 
 ENGINES = ("guided", "v2")
 DEFAULT_ENGINE = "v2"              # owner decision 2026-11-11; "guided" (v1) stays selectable via global.engine

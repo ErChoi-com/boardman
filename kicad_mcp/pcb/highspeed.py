@@ -10,7 +10,7 @@ import math
 import pcbnew
 
 from .._copper.pcb.v2.constraints import coupled_stats
-from .._copper.pcb.v2.oracle import dp_complement
+from .._copper.pcb.guided.model import dp_complement
 from ..answer import near
 from ..app import load, mcp, mm
 from .rules import nets_not_on_board, set_custom_rules

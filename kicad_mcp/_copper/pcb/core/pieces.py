@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 
-from ..guided import geom
+from . import geom
 from .oracle import Oracle
 from .types import ConnV2, Piece, Score, Terminal, q
 

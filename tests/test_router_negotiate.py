@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from kicad_mcp._copper.pcb.v2 import repair as R
-from kicad_mcp._copper.pcb.v2.types import Budget
+from kicad_mcp._copper.pcb.core import ripup, way
+from kicad_mcp._copper.pcb.core.types import Budget, Others
 
 
 class _State:
@@ -85,7 +86,7 @@ def _world(allowed: dict, placed: dict, *, lifted: dict | None = None, cost: int
         for slot in (w if isinstance(w, tuple) else (w,)):
             state.add(c, f"N{c}", slot)
     corridors = {c: _Corridor(layers=("F.Cu",)) for c in more}
-    ctx = SimpleNamespace(conns=conns, history={}, state=state, corridors=corridors, x=None,
+    ctx = SimpleNamespace(conns=conns, history={}, state=state, corridors=corridors, x=None, others=Others(),
                           board=SimpleNamespace())
 
     def route_conn(ctx, conn, budget, soft_cost=None, **kw):
@@ -110,22 +111,21 @@ def _world(allowed: dict, placed: dict, *, lifted: dict | None = None, cost: int
 
 @contextmanager
 def _patched(detail, **consts):
-    """The repair module, with the detail stage replaced by the model and every routed piece rippable."""
-    saved = {k: getattr(R, k) for k in ("_dep", "_soft_table", "_bump", *consts)}
-
+    """The core's search replaced by the model, and every routed piece rippable."""
     def soft_table(ctx, conn, protected_ok, hard=frozenset()):
         return {p.id: 1.0 for p in ctx.state.pieces() if p.net != conn.net and p.conn not in hard}
 
-    R._dep = lambda name: detail if name == "detail" else None
-    R._soft_table = soft_table
-    R._bump = lambda *a, **k: None
-    for k, v in consts.items():
-        setattr(R, k, v)
+    new = [(way, "route_conn", lambda *a, **k: detail.route_conn(*a, **k)), (ripup, "soft_table", soft_table), (R, "_soft_table", soft_table),
+           (R, "_dep", lambda name: detail if name == "detail" else None), (R, "_bump", lambda *a, **k: None),
+           *((R if hasattr(R, k) else ripup, k, v) for k, v in consts.items())]
+    saved = [(where, k, getattr(where, k)) for where, k, _ in new]
+    for where, k, v in new:
+        setattr(where, k, v)
     try:
         yield
     finally:
-        for k, v in saved.items():
-            setattr(R, k, v)
+        for where, k, v in saved:
+            setattr(where, k, v)
 
 
 def test_a_fix_two_moves_deep_is_found():
@@ -235,7 +235,7 @@ def test_the_min_cut_rung_keeps_a_rip_whose_victim_moves_one_more():
 
 
 def test_without_chained_victims_the_min_cut_rung_gives_that_rip_up():
-    """The same channel with victims kept to their own search (COPPER_V2_REPAIR=CHAIN_VICTIMS=0, the rung as it
+    """The same channel with victims kept to their own search (``CHAIN_VICTIMS`` off, the rung as it
     was): the rip is undone and the board is as it was."""
     ctx, detail = _world({0: [1], 1: [1, 2], 2: [2, 3]}, {1: 1, 2: 2})
     before = ctx.state.layout()

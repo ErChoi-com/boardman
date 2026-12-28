@@ -1,11 +1,11 @@
-"""Shared data structures of router v2 (design §3). Frozen: change the design doc first.
+"""What the core works on: ends of connections, laid pieces, what blocks one, the budget of work, the context.
 
-Units are millimetres as Python floats, exactly as v1. Every coordinate v2 emits goes
+Units are millimetres as Python floats. Every coordinate that is laid goes
 through ``q()`` (1 nm, KiCad's internal unit) *before* the oracle checks it, so the
 checked geometry is the geometry KiCad stores.
 
 No clocks and no randomness anywhere in this module: ``Budget`` counts deterministic
-work units on the same scale as v1 (``time_budget_s`` x 200 000).
+work units (``time_budget_s`` x 200 000).
 """
 from __future__ import annotations
 
@@ -19,22 +19,14 @@ TOL_MM = 0.0003       # legal iff dist >= need - TOL_MM. Measured (KiCad 10.0): 
 GUARD_MM = 0.002      # extra inflation used only when rasterising a window grid
 HOLE_TO_PAD = 0.05    # an open via's hole keeps this far from a surface-mount pad of its own net: the solder mask opens that much round it
 PROTECT_FACTOR = 8.0  # rip price multiplier of protected pieces (escape stubs, dog-bones)
-WORK_PER_SECOND = 200_000   # same scale as guided.router.WORK_PER_SECOND
+WORK_PER_SECOND = 200_000   # of a search on one core, about
 
-# stage shares of the search budget (unused share rolls forward)
-STAGE_SHARE = {"power": 0.03, "fanout": 0.05, "global": 0.10, "detail": 0.45, "repair": 0.22, "polish": 0.10,
-               "judge": 0.05}
 # work-unit charges
 CHARGE_EXPANSION = 1          # per A* expansion (tile or cell)
 CHARGE_SEARCH = 4000          # per window search started
 CHARGE_WINDOW = 2000          # per window build
 CHARGE_PATTERN = 200          # per pattern attempt
 ORACLE_CHECKS_PER_UNIT = 8    # 1 unit per 8 oracle checks (Oracle.checks counts them)
-
-ROLES = ("plane", "power", "pair", "bus", "critical", "signal")
-ROLE_ORDER = {"critical": 0, "pair": 1, "bus": 2, "signal": 3, "power": 4, "plane": 5}
-STAGES_OF_PIECE = ("power", "fanout", "detail", "repair", "polish", "legacy", "tune")
-BLOCKER_RULES = ("clearance", "hole", "edge", "keepout", "mask", "short", "thermal", "reserve")
 
 
 def q(v: float) -> float:
@@ -80,7 +72,7 @@ class Terminal:
     y: float
     layers: tuple[int, ...]
     pad: str | None = None        # 'U3.4' when the terminal is a pad
-    cluster: int = 0              # connectivity cluster id (guided.model)
+    cluster: int = 0              # connectivity cluster id (board.py)
     escape: bool = False          # True once fan-out moved the endpoint to the end of an escape stub
 
 
@@ -210,17 +202,61 @@ class Budget:
         return f"Budget({self.used}/{self.total})"
 
 
+class Others:
+    """What lies on the board besides the tracks of its connections, as far as it may move. The core asks here before it crosses, moves or places
+    any of it; as it stands, there is none. (On a KiCad board: v2/supply_vias.py.)"""
+
+    def holds(self, ctx, net: str) -> bool:
+        """Is this net's copper one object that is not to be moved?"""
+        return False
+
+    def may_move(self, piece) -> bool:
+        """May a track be laid across this protected piece, because it can go elsewhere?"""
+        return False
+
+    def free(self, ctx) -> None:
+        """Turn ways out that were drawn beforehand into ordinary tracks of the connections that use them."""
+
+    def book(self, ctx) -> dict:
+        """{pad: the via and stub it has}: the live record, changed by lift and put."""
+        return {}
+
+    def save(self, ctx):
+        """The book as it is, for back()."""
+
+    def back(self, ctx, saved) -> None:
+        """The book as it was at save(), once the copper is."""
+
+    def lift(self, ctx, pids) -> list | None:
+        """Take the vias these pieces belong to away: [(pad, where they stood)]; None when one can't be given another place."""
+        return []
+
+    def via(self, ctx, pad) -> tuple:
+        """(net, via size, drill, layer) of the via this pad gets."""
+        raise NotImplementedError
+
+    def put(self, ctx, pad, **how):
+        """A via for this pad where it fits best: its pieces, or None."""
+
+    def tidy(self, ctx) -> None:
+        """Forget what was put since undone."""
+
+    def without(self, ctx, conn):
+        """The pad of this pad-to-plane connection when it should have a via and has none, else None."""
+
+
 @dataclass
 class Ctx:
     """The one context every stage works on: ``run(ctx, budget) -> StageReport``."""
-    board: Any                              # guided.model.Board
-    cfg: Any                                # guided.plan.Config
+    board: Any                              # board.Board
+    cfg: Any                                # limits.Limits
     x: Any = None                           # planx.V2Cfg
     oracle: Any = None                      # oracle.Oracle
     state: Any = None                       # pieces.RouteState
     conns: list = field(default_factory=list)          # list[ConnV2]
     corridors: dict = field(default_factory=dict)      # conn idx -> Corridor
     tiles: Any = None                       # tiles.Tiles | None
+    others: Others = field(default_factory=Others)     # what else may move
     history: dict = field(default_factory=dict)
     reports: list = field(default_factory=list)        # list[StageReport]
     progress: Callable | None = None

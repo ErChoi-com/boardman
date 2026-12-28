@@ -27,13 +27,14 @@ from __future__ import annotations
 import math
 from array import array
 
-from ..guided import geom, model
+from ..core import geom
+from ..guided import model
 from ..guided import router as v1
-from ..guided.geom import Shape
-from ..guided.grid import EPS, ClassMap
-from .oracle import NO_NEED, raster_guard
-from .pieces import is_open
-from .types import GUARD_MM, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, StageReport, Terminal, q
+from ..core.geom import Shape
+from ..core.grid import EPS, ClassMap
+from ..core.oracle import NO_NEED, raster_guard
+from ..core.pieces import is_open
+from ..core.types import GUARD_MM, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, StageReport, Terminal, q
 
 RIP_LEVEL = "conn"        # 'conn' (v2) | 'net' (v1's negotiation: rip every connection of a crossed net)
 FAIR_FACTOR = 1.0         # fallback mode: first attempt of a connection <= this x (work left / connections not tried)

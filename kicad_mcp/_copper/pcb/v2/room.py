@@ -13,18 +13,18 @@ is much longer than the way between its ends is laid again for its length alone 
 than a via costs: this pass may not add one."""
 from __future__ import annotations
 
-from . import repair as rp
+from ..core import ripup as rp
 from .constraints import env_of
-from .pieces import is_open
-from .types import SUM_NOISE, Budget, Ctx, StageReport
+from ..core.pieces import is_open
+from ..core.types import SUM_NOISE, Budget, Ctx, StageReport
 
 COUPLED = 0.05          # share of a signal its neighbour may see: with one on each side 3.3 V logic gets 0.33 V, inside its 0.4 V of noise margin
 STEPS = 4               # the price rises in this many steps towards the neighbour, each at twice the share of the one before
 WORTH = 3.0             # mm of detour that are worth one mm of track sharing all of its field: at 1 the tightest tenth stayed tight, 6 gained nothing more
-FARTHEST = 4.0          # times repair.lane: no gap beyond this is asked for (a board without a plane would ask for centimetres)
+FARTHEST = 4.0          # times ripup.lane: no gap beyond this is asked for (a board without a plane would ask for centimetres)
 LONGER = 1.1            # a connection may get this many times as long
 SWEEPS = 2
-SAVES = 0.2             # what laying a connection again for its length has to save (shorter), in vias (repair.via_worth)
+SAVES = 0.2             # what laying a connection again for its length has to save (shorter), in vias (ripup.via_worth)
 FINER = 0.5             # ... on a grid this much finer: a track between two others fits where the usual one has no line
 EFFORT = 12.0           # these searches may look at this many times as much as the first ones did: the way is long
 
@@ -61,8 +61,8 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     coupled = _coupled(ctx)
     if getattr(ctx.x, "spread", None) is False:
         return rep
-    todo = [c.idx for c in sorted(ctx.conns, key=rp._rank) if not is_open(c.b) and c.role != "pair" and c.idx not in coupled
-            and not rp._net_protected(ctx, c.net) and not ctx.board.nets[c.net].has_pour]
+    todo = [c.idx for c in sorted(ctx.conns, key=rp.rank) if not is_open(c.b) and c.role != "pair" and c.idx not in coupled
+            and not rp.held(ctx, c.net) and not ctx.board.nets[c.net].has_pour]
     before, tried, again = state.score().length_mm, 0, 0
     try:
         for _ in range(SWEEPS):
@@ -71,15 +71,15 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                 if state.status(i) != "routed" or not mine or any(p.stage == "tune" for p in mine) or budget.spent_out():
                     continue
                 c = mem.conn(ctx, i)
-                mates = [m.idx for m in ctx.conns if m.net == c.net and m.idx != i and rp._still_connected(ctx, m.idx)]
+                mates = [m.idx for m in ctx.conns if m.net == c.net and m.idx != i and rp.still_connected(ctx, m.idx)]
                 vias, length = sum(p.kind == "via" for p in mine), sum(p.length for p in mine)
                 was, mark = state.score(), state.begin()
                 ctx.history["aim"] = aim(ctx, c.width)
                 tried += 1
                 state.rip_conn(i)
-                r = rp._route(ctx, c, budget, record=False, lateral=max(FARTHEST * rp.lane(ctx), 0.5 * (LONGER ** 2 - 1) ** 0.5 * length), via_limit=vias)
+                r = rp.route(ctx, c, budget, record=False, lateral=max(FARTHEST * rp.lane(ctx), 0.5 * (LONGER ** 2 - 1) ** 0.5 * length), via_limit=vias)
                 now = state.score()
-                if r["ok"] and now.longer_only(was, max(SUM_NOISE, (LONGER - 1) * length)) and all(rp._still_connected(ctx, m) for m in (i, *mates)):
+                if r["ok"] and now.longer_only(was, max(SUM_NOISE, (LONGER - 1) * length)) and all(rp.still_connected(ctx, m) for m in (i, *mates)):
                     state.commit(mark)
                     again += 1
                 else:
@@ -107,7 +107,7 @@ def shorter(ctx: Ctx, budget: Budget) -> StageReport:
         return cost(c.idx) - max(dx, dy) - 0.41421356 * min(dx, dy)
 
     may = [c.idx for c in ctx.conns if not is_open(c.b) and c.role != "pair" and c.idx not in coupled and state.status(c.idx) == "routed"
-           and not rp._net_protected(ctx, c.net) and not ctx.board.nets[c.net].has_pour
+           and not rp.held(ctx, c.net) and not ctx.board.nets[c.net].has_pour
            and not any(p.stage == "tune" for p in state.pieces(conn=c.idx))]
     before, tried, again, effort = state.score(), 0, 0, getattr(ctx.cfg, "effort", 1.0)
     ctx.cfg.effort = effort * EFFORT
@@ -117,19 +117,19 @@ def shorter(ctx: Ctx, budget: Budget) -> StageReport:
             away = detour(c)
             if away < saves or budget.spent_out() or state.status(i) != "routed":
                 continue
-            mates = [m.idx for m in ctx.conns if m.net == c.net and m.idx != i and rp._still_connected(ctx, m.idx)]
+            mates = [m.idx for m in ctx.conns if m.net == c.net and m.idx != i and rp.still_connected(ctx, m.idx)]
             was, old, long, mark = state.score(), cost(i, *mates), cost(i), state.begin()
             state.rip_conn(i)
             tried += 1
             lateral = max(FARTHEST * rp.lane(ctx), 0.5 * (long ** 2 - (long - away) ** 2) ** 0.5)       # (the ellipse of that length)
-            ok = rp._route(ctx, c, budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
+            ok = rp.route(ctx, c, budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
             for m in mates if ok else ():           # what hung on the old way goes to the new one, or where it likes
-                if not rp._still_connected(ctx, m):
+                if not rp.still_connected(ctx, m):
                     state.rip_conn(m)
-                    ok = ok and m in may and rp._route(ctx, mem.conn(ctx, m), budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
+                    ok = ok and m in may and rp.route(ctx, mem.conn(ctx, m), budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
             now = state.score()
             if ok and cost(i, *mates) < old - saves and now.opens <= was.opens and now.necked_mm < was.necked_mm + SUM_NOISE \
-                    and all(rp._still_connected(ctx, m) for m in (i, *mates)):
+                    and all(rp.still_connected(ctx, m) for m in (i, *mates)):
                 state.commit(mark)
                 again += 1
             else:

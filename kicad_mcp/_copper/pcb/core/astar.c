@@ -1,4 +1,4 @@
-/* The two path searches of the router (guided/astar.py: search, v2/search.py: _run) in C. The Python functions are the
+/* The two path searches of the router (astar.py: search, search.py: _run) in C. The Python functions are the
    reference: same order of visits, same sums in double precision, so the same path and the same count of cells. native.py
    compiles this with the C compiler it finds; -ffp-contract=off, or a fused multiply-add would round otherwise. */
 #include <stdint.h>
@@ -419,7 +419,7 @@ void route_share(int32_t *map, int32_t *owner, int32_t base, int32_t W, const in
         }
 }
 
-/* ---- all routed copper near a search's window, drawn into its maps in one go: what v2/window.py's loops over Oracle.near do piece by
+/* ---- all routed copper near a search's window, drawn into its maps in one go: what window.py's loops over Oracle.near do piece by
    piece, with the gaps of Oracle._need for routed copper. */
 typedef struct {
     int32_t n; const int32_t *id, *net, *layer;                         /* one per piece; layer -1 = a via, on all of them */

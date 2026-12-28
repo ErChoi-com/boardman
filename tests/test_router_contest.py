@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from kicad_mcp._copper.pcb.v2 import repair as R
-from kicad_mcp._copper.pcb.v2.types import Budget
+from kicad_mcp._copper.pcb.core import ripup
+from kicad_mcp._copper.pcb.core.types import Budget, Others
 from test_router_negotiate import _patched, _State, _world
 
 END = SimpleNamespace(pad="U1.1", cluster=1, layers=(0,))
@@ -23,14 +24,14 @@ def _contest(allowed, placed, units=10_000_000, **consts):
         c.a = c.b = END
     ctx.cfg = SimpleNamespace(effort=1.0)
     with _patched(detail, **consts):
-        rep = R.contest(ctx, Budget(units))
+        rep = ripup.contest(ctx, Budget(units))
     return ctx, rep.data
 
 
 @pytest.fixture(autouse=True)
 def _rules(monkeypatch):
     """These boards have no copper rules to take the size of a spot from."""
-    monkeypatch.setattr(R, "lane", lambda ctx: 0.5)
+    monkeypatch.setattr(ripup, "lane", lambda ctx: 0.5)
 
 
 def test_a_shift_of_a_whole_channel_is_found():
@@ -73,8 +74,8 @@ def test_a_spot_gets_dearer_for_everybody_while_it_is_fought_over():
 
     detail.route_conn = route_conn
     with _patched(detail):
-        R.contest(ctx, Budget(1_000))
-    assert seen[0] == 0 and seen == sorted(seen) and seen[-1] > 3 * R.HEAT
+        ripup.contest(ctx, Budget(1_000))
+    assert seen[0] == 0 and seen == sorted(seen) and seen[-1] > 3 * ripup.HEAT
     assert ctx.history["points"] == [(9.0, 9.0, 0.5, 0.3)]
 
 
@@ -99,8 +100,21 @@ def test_a_supply_via_stays_where_another_pad_hangs_on_it():
         return {**r, "crossed_pieces": {p.id: 1 for p in state.pieces() if p.conn in r["crossed"]}}
 
     detail.route_conn = route_conn
-    power = SimpleNamespace(place_dogbone=lambda ctx, pad, exclude=(): True)
-    with _patched(detail, _dogbone_of=lambda ctx, pmap, p: (pad, [p]), _piece_map=lambda ctx: dict(state._pieces)):
-        R._dep = lambda name: {"detail": detail, "power": power}.get(name)
-        R.contest(ctx, Budget(1_000))
+
+    class Vias(Others):
+        def may_move(self, piece):
+            return True
+
+        def lift(self, ctx, pids):
+            here = [p for p in state.pieces() if p.id in pids and p.stage == "power"]
+            for p in here:
+                state.remove(p.id)
+            return [(pad, frozenset()) for _ in here]
+
+        def put(self, ctx, pad, **how):
+            return True
+
+    ctx.others = Vias()
+    with _patched(detail):
+        ripup.contest(ctx, Budget(1_000))
     assert state.connected(1) and state.status(0) != "routed" and via in state.pieces()

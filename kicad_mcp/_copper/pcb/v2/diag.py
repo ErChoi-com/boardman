@@ -33,7 +33,7 @@ import math
 from typing import Callable
 
 from .planx import TIME_BUDGET_MAX_S
-from .types import Blocker, ConnV2, Ctx, Cut  # noqa: F401
+from ..core.types import Blocker, ConnV2, Ctx, Cut  # noqa: F401
 
 MAX_GRID = 40                 # congestion is reported on at most 40 x 40 cells per layer
 DETOUR_LIMIT = 2.0            # routed length / estimate above this is a 'detour'

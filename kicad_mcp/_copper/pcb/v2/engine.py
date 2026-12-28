@@ -33,13 +33,18 @@ import time
 from pathlib import Path
 
 from ...mcp.registry import ToolError
-from ..guided import geom, model, plan as planmod
-from .types import STAGE_SHARE, WORK_PER_SECOND, Budget, ConnV2, Ctx, StageReport, Terminal
+from ..core import geom
+from ..guided import model, plan as planmod
+from .supply_vias import SupplyVias
+from ..core.types import WORK_PER_SECOND, Budget, ConnV2, Ctx, StageReport, Terminal
 
+# stage shares of the search budget (unused share rolls forward)
+STAGE_SHARE = {"power": 0.03, "fanout": 0.05, "global": 0.10, "detail": 0.45, "repair": 0.22, "polish": 0.10,
+               "judge": 0.05}
 STAGES = ("classify", "power", "fanout", "global", "detail", "repair", "polish", "judge")
 RESERVING = ("power", "fanout", "global")          # gated on legality, exempt from the score gate (design §2)
 SEARCHING = ("detail", "repair", "polish")         # gated on the score
-_MODULE = {"global": "globalroute"}
+_MODULE = {"global": "globalroute", "together": ".core.together", "pieces": ".core.pieces"}
 # where each stage sits on the 0..1 progress bar the session shows (session uses 0..0.06 and the tail itself)
 _SPAN = {"classify": (0.06, 0.08), "power": (0.08, 0.10), "fanout": (0.10, 0.13), "global": (0.13, 0.18),
          "detail": (0.18, 0.60), "repair": (0.60, 0.70), "polish": (0.70, 0.76), "judge": (0.76, 0.92),
@@ -91,7 +96,7 @@ STRICT = False               # a stage that raises stops the run instead of bein
 def _module(name: str):
     """The built module of a stage / helper, or None when it is missing or still a stub."""
     try:
-        m = importlib.import_module(f"{__package__}.{_MODULE.get(name, name)}")
+        m = importlib.import_module("." + _MODULE.get(name, name), __package__)
     except Exception:  # noqa: BLE001
         return None
     return None if getattr(m, "STUB", False) else m
@@ -257,7 +262,8 @@ class _Run:
 
     # ── build the context ─────────────────────────────────────────────────
     def setup(self):
-        from .oracle import Oracle, local_overrides_from_file
+        from ..core.oracle import Oracle
+        from ..guided.model import local_overrides_from_file
         pieces = _module("pieces")
         if pieces is None:
             raise ToolError("router v2 is not available in this build (its route state module is missing)",
@@ -284,7 +290,7 @@ class _Run:
         if x is None:
             px = _module("planx")
             x = self.x = px.V2Cfg() if px else _NoX()
-        self.ctx = ctx = Ctx(board=board, cfg=cfg, x=x, oracle=oracle, state=None, conns=[], corridors={}, tiles=None,
+        self.ctx = ctx = Ctx(board=board, cfg=cfg, x=x, others=SupplyVias(), oracle=oracle, state=None, conns=[], corridors={}, tiles=None,
                              history={}, reports=[], progress=None)
         self.constraints(board, x)          # before S0: classify orders the members of tuned groups early
         # S0: connections (the state needs them before anything else can run)
@@ -1064,7 +1070,7 @@ class _Run:
         """The pours search of build stage 1: v1's pours mode (through ``legacy``, so with connection-level,
         oracle-exact verify) on the refilled board ``b2``, whose static copper already holds this run's tracks.
         The stubs it finds are added to the run's state as ``conn == -1`` pieces. -> (piece ids, failed dicts)"""
-        from .oracle import Oracle
+        from ..core.oracle import Oracle
         legacy, pieces = _module("legacy"), _module("pieces")
         if legacy is None or not hasattr(legacy, "plan_connections"):
             return [], []
@@ -1076,7 +1082,7 @@ class _Run:
         if not conns2:
             return [], []
         o2 = self._pour_oracle(b2)
-        ctx2 = Ctx(board=b2, cfg=cfg, x=ctx.x, oracle=o2, state=None, conns=conns2, corridors={}, tiles=None,
+        ctx2 = Ctx(board=b2, cfg=cfg, x=ctx.x, others=SupplyVias(), oracle=o2, state=None, conns=conns2, corridors={}, tiles=None,
                    history={}, reports=[], progress=None)
         ctx2.state = pieces.RouteState(o2, conns2)
         rep = legacy.route_all(ctx2, budget)
@@ -1210,7 +1216,7 @@ class _Run:
     def _pour_oracle(self, b2):
         """The exact checker for a refilled board ``b2``, with the plan's clearances and what the judge closed for
         good (hardened spoke corridors)."""
-        from .oracle import Oracle
+        from ..core.oracle import Oracle
         ctx, cfg = self.ctx, self.cfg
         o2 = Oracle(b2, overrides=self.overrides)
         for name in sorted(cfg.nets):
@@ -1305,7 +1311,7 @@ class _Run:
         if not conns3:
             return
         o3 = self._pour_oracle(b3)
-        ctx3 = Ctx(board=b3, cfg=cfg, x=ctx.x, oracle=o3, state=None, conns=conns3, corridors={}, tiles=None,
+        ctx3 = Ctx(board=b3, cfg=cfg, x=ctx.x, others=SupplyVias(), oracle=o3, state=None, conns=conns3, corridors={}, tiles=None,
                    history={}, reports=[], progress=None)
         st3 = ctx3.state = pieces.RouteState(o3, conns3)
         owner = {}                      # piece id in the second model -> connection idx in the run's state

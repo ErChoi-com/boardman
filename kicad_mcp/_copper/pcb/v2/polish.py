@@ -61,10 +61,10 @@ from __future__ import annotations
 import inspect
 import math
 
-from ..guided import geom
+from ..core import geom
 from . import room
-from .oracle import NO_NEED
-from .types import ORACLE_CHECKS_PER_UNIT, SUM_NOISE, Budget, Ctx, Piece, StageReport, q
+from ..core.oracle import NO_NEED
+from ..core.types import ORACLE_CHECKS_PER_UNIT, SUM_NOISE, Budget, Ctx, Piece, StageReport, q
 
 PASSES = ("entry", "tight", "stairs", "vias", "widen", "spread")
 

@@ -22,7 +22,7 @@ from kicad_mcp.pcb import pcb_more as PM
 from kicad_mcp.sch import sch_project_more as SPM
 from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.sch import schematic as SC
-from kicad_mcp._copper.pcb.guided.geom import Shape, ShapeIndex
+from kicad_mcp._copper.pcb.core.geom import Shape, ShapeIndex
 
 R0805 = "Resistor_SMD:R_0805_2012Metric"
 # one name inside another, a space, and a letter-case twin: each is its own field

@@ -27,9 +27,10 @@ import shutil
 from pathlib import Path
 from typing import Callable
 
-from ..guided import geom, model, plan as planmod
+from ..core import geom
+from ..guided import model, plan as planmod
 from . import constraints, kio
-from .types import Budget, Ctx, Piece, Score, StageReport, q
+from ..core.types import Budget, Ctx, Piece, Score, StageReport, q
 
 ROUNDS = 4                # local re-route rounds after the first check (design: for round in 0..4)
 REMOVE_ROUNDS = 3         # removal passes when the best round still has blamed errors
@@ -979,7 +980,7 @@ def _pour_clusters(ctx: Ctx, b2) -> list[tuple]:
         cl = b2.clusters[name]
         if not net.has_pour or not is_target(ctx, name) or name not in cfg.nets or len(cl) < 2:
             continue
-        from ..guided import geom
+        from ..core import geom
 
         def weight(c):
             return (sum(geom.poly_area(p) for _l, p in cl[c]["islands"]), len(cl[c]["pads"]), -c)

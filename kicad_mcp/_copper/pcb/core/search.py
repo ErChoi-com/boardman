@@ -1,4 +1,4 @@
-"""v2-owned A* on a window grid (design §4.7); forked from ``guided/astar.py``, which stays untouched.
+"""v2-owned A* on a window grid (design §4.7); forked from ``astar.py``.
 
 State = ``layer_index * G + cell`` (layer_index = position in ``win.layers``). Costs are in grid steps (1.0 = one
 orthogonal step on an unbiased layer): callers divide millimetre prices (via cost, rip prices, history) by
@@ -13,8 +13,8 @@ from __future__ import annotations
 from collections import deque
 from heapq import heapify, heappop, heappush
 
-from ..guided import native
-from ..guided.astar import DIRS, SQ2, layer_moves
+from . import native
+from .astar import DIRS, SQ2, layer_moves
 from .types import CHARGE_EXPANSION, CHARGE_SEARCH, Budget
 from .window import MASKED, Window, on_cells
 
@@ -124,7 +124,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     sources    {state: initial cost in steps}
     targets    set / dict of states
     h          ``heuristic(...)`` result, or None for Dijkstra
-    turn       ``guided.astar.turn_table(bend)``
+    turn       ``astar.turn_table(bend)``
     via_cost   steps per through via; None = no layer changes
     layers_ok  board layers the path may use
     cmul       per-state cost multiplier (array, < 0 = forbidden) or None
@@ -132,7 +132,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     soft_cost  None = routed copper of other nets is hard. A number, or {piece id: cost} (key None = default,
                a piece without a price stays hard): cost in steps per cell entered inside that piece's halo;
                the pieces crossed by the returned path are reported in ``info['crossed']``.
-    moves      per-window-layer move tables (``guided.astar.layer_moves``) for direction-biased layers.
+    moves      per-window-layer move tables (``astar.layer_moves``) for direction-biased layers.
     wall       > 0 (steps): the estimate is what the rest of the way really costs, to this precision, with the copper to be crossed in it
                (``walls``). For a search that may cross: without it, it looks at all that is cheaper than the first crossing.
 
