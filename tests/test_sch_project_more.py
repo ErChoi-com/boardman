@@ -131,6 +131,7 @@ def test_copied_symbol_has_the_source_pins_and_places(project):
     pins = lambda info: sorted((p["number"], p["name"], p["type"], p["unit"], p["x_mm"], p["y_mm"]) for p in info["pins"])
     P.matches_reference(f, ref, gen, eq=lambda a, b: pins(a) == pins(b) and a["units"] == b["units"]
                         and a["extends"] is None, seeds=range(10))
+    M.copy_library_symbol("Amplifier_Operational:LM358", project["project"], "copies", overwrite=True)
     info = M.get_symbol_info("copies:LM358", project["project"])
     assert info["units"] == 3
     M.copy_library_symbol("Device:R", project["project"], "copies", overwrite=True)
@@ -229,7 +230,7 @@ def test_stock_libraries_validate_and_planted_faults_are_found(project):
         return rng.choice(libs)
 
     P.postcondition(lambda lib: M.validate_symbol_library(lib),
-                    gen, lambda lib, out: out["errors"] == 0 or out["issues"][:3], seeds=range(6))
+                    gen, lambda lib, out: out["errors"] == 0, seeds=range(6))
     pd = Path(project["project"]).parent
     M.copy_library_symbol("Device:R", project["project"], "bad")
     M.copy_library_symbol("Device:C", project["project"], "bad")
@@ -250,7 +251,7 @@ def test_duplicates_are_grouped(project):
 
     def f(case):
         lib_id, names = case
-        lib = "dup" + _name(__import__("random").Random(hash(tuple(names))), 4)
+        lib = "dup" + _name(__import__("random").Random("+".join(names)), 4)
         for n in names:
             M.copy_library_symbol(lib_id, project["project"], lib, new_name=n)
             M.set_library_symbol_field(project["project"], lib, n, "MPN", "PART-1")

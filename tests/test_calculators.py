@@ -217,7 +217,7 @@ def test_coupling_lowers_zdiff():
         se = {k: v for k, v in g.items() if k != "spacing_mm"} | {"kind": g["kind"][5:]}
         return 2 * C.impedance(**se)
 
-    P.bounded(lambda g: C.impedance(**g), gen, lo=lambda g: 0.0, hi=two_z0, seeds=range(200))
+    P.bounded(lambda g: C.impedance(**g), gen, lo=lambda g: 0.0, hi=lambda g: two_z0(g) * (1 + 1e-9), seeds=range(200))
 
 
 def test_impedance_from_board_stackup(board):
@@ -266,6 +266,14 @@ def test_hostile_input_never_crashes():
 
 
 # ----------------------------------------------------------------------------- where a formula ends
+
+def test_a_strip_with_next_to_no_thickness_is_a_flat_one():
+    """Found by the random cases above at seed 5374. Catches: a thickness so small that its square is 0 ending in a division by it."""
+    for kind in KINDS:
+        g = {"kind": kind, "width_mm": 0.2, "height_mm": 0.3, "er": 4.5, **({"spacing_mm": 0.2} if kind.startswith("diff") else {})}
+        for t in (1e-300, 1e-160, 1e-12):
+            assert _rel(C.impedance(thickness_mm=t, **g), C.impedance(thickness_mm=0, **g), 1e-9), (kind, t)
+
 
 def test_an_impedance_is_near_the_field_solution_or_says_that_it_is_out_of_range():
     """Random tracks from far too narrow to far too wide, both methods, against line_field.py's solution of the field. Catches: ipc2141

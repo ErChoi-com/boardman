@@ -131,10 +131,12 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
                 return (n * c["duty"] + min(part, c["duty"])) / c["freq"]
             assert s.kept == 3, s.kept          # the time, the clock and what was asked for
             for k in range(c["start"] + 1, c["start"] + 5):
+                began = s.t
                 r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], edge)} if k == c["start"] + 1 else None)
-                # an edge of the wave less than tmax * 5e-5 before the slice's end takes the end's place in ngspice 47
-                assert abs(s.t - k * g) <= g / 10 * 5e-5, f"slice ended at {s.t}, not on the grid at {k * g}"
-                mean, want = r["v(a)"]["mean"], 3.3 * (high(k * g) - high((k - 1) * g)) / g
+                # ngspice drops a breakpoint that lies close behind one of the wave's: now and then a slice ends with the
+                # next time point, a few us late (part of the wave's period), and says so; the slice after it is on the grid
+                assert -1e-9 <= s.t - k * g <= min(0.5 / c["freq"], g / 50), f"slice ended at {s.t}, not on the grid at {k * g}"
+                mean, want = r["v(a)"]["mean"], 3.3 * (high(s.t) - high(began)) / (s.t - began)
                 assert abs(mean - want) <= off or k < c["start"] + settled, f"slice {k}: mean {mean:.5f} V, the wave's is {want:.5f} V"
             r = s.step((c["start"] + 5) * g, pulses={"vp": (1.2, 1.2, 1e3, 1.0, 1e-9)})
             r = s.step((c["start"] + 6) * g)

@@ -134,7 +134,7 @@ def _check_geom(w, h, er, t):
     h = _pos(h, "height_mm", hi=1000)
     er = _pos(er, "er", lo=1, hi=200, inclusive=True)
     t = _pos(t, "thickness_mm", lo=0, hi=10, inclusive=True)
-    return w, h, er, t
+    return w, h, er, t if t >= 1e-9 else 0.0     # thinner than an atom: flat, and 1e-300 is no number for the formulas
 
 
 def _hj_z01(u: float) -> float:
