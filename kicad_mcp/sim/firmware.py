@@ -1134,10 +1134,12 @@ for _name, _path in %(leds)r:
 # By watchpoints, as a peripheral takes one hook and an F0's RCC has boardman's own on it. Those and the monitor meet in `sys`
 _RCC_TAP = '''python """
 import sys
-_rcc = {}
+_rcc = []
 def _rcc_tap(address, value):
     at = int(address) - %(rcc)d
-    _rcc[at & ~3] = _rcc.get(at & ~3, 0) | int(value) << 8 * (at & 3)
+    said = [at & ~3, int(value) << 8 * (at & 3)]
+    if said != (_rcc or [None])[-1]:
+        _rcc.append(said)
 sys.tw_rcc = _rcc_tap
 for _at in %(registers)r:
     for _width in (4, 2, 1):
@@ -1291,7 +1293,9 @@ def _after_run(look: dict, end: dict, elf: str) -> tuple[list, list, list, set]:
         errors.append(f"the firmware ended in Default_Handler, an endless loop: interrupt {n - 16} is on and has no handler of its own")
     if chip is None:
         return errors, other, [f"whether the firmware sets up clocks, pins and baud rates as the chip needs is not checked: no data for {look['part']} here"], counting
-    switched_on = {int(at): v for at, v in end["rcc"].items()}
+    wrote, switched_on = end["rcc"], {}         # [offset, value] of the program's writes to the RCC, in order; and every bit it ever wrote 1
+    for at, v in wrote:
+        switched_on[at] = switched_on.get(at, 0) | v
     apb = stm32_clocks.apb_clocks(look["fw"], look["part"])
     of = {n: apb[1 if d["addr"] < stm32_clocks.APB2_FROM else 2] for n, d in periph.items()} if apb else None
     e, other = stm32_setup.judge(look["fw"]["pins"], chip, regs, switched_on, {n for n, d in periph.items() if d["type"] == "UART.STM32_UART"}, of)
@@ -1300,7 +1304,7 @@ def _after_run(look: dict, end: dict, elf: str) -> tuple[list, list, list, set]:
                       f"timer's channel give the pin's function in the pin file ({d['pin']}: TIM3_CH1, say)"
                       for ref, d in sorted(look["leds"].items()) if "timer" not in d and stm32_setup.mode("stm32f1", regs, d["pin"])[0] == "af"]
     series = chip.facts["series"]
-    clock = stm32_clocks.core_clock(series, {r: regs[f"RCC.{r}"] for r in stm32_clocks.SETTINGS[series][0]}, switched_on, look["hse"]) if series in stm32_clocks.SETTINGS else None
+    clock = stm32_clocks.core_clocks(series, {r: regs[f"RCC.{r}"] for r in stm32_clocks.SETTINGS[series][0]}, wrote, look["hse"]) if series in stm32_clocks.SETTINGS else None
     wrong, unknown = stm32_clocks.disagrees(look["fw"], look["part"], clock)
     return errors + e + [wrong] * bool(wrong), other, unchecked + [unknown] * bool(unknown), counting
 

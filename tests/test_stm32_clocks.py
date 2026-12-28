@@ -300,12 +300,12 @@ def test_the_clock_a_program_sets_is_read_from_its_registers():
     def gen(rng):
         series, hse, ahb = rng.choice(["stm32f0", "stm32f4", "stm32f7", "stm32l0"]), rng.choice([None, 8e6, 12e6, 25e6]), rng.choice(dividers)
         hpre = dividers.index(ahb) + 7 if ahb > 1 else rng.randrange(8)
-        wrote = {}
+        wrote = []
         if series == "stm32f0":
             mul, div, sw, src = rng.randint(2, 16), rng.randint(1, 16), rng.randrange(4), rng.randrange(4)
             pll = (8e6 / 2, 8e6 / div, hse and hse / div, 48e6 / div)[src]
             hz = (8e6, hse, pll and pll * mul, 48e6)[sw]
-            regs, wrote = {"CFGR": sw | sw << 2}, {0x04: hpre << 4 | src << 15 | mul - 2 << 18 | sw, 0x2C: div - 1}
+            regs, wrote = {"CFGR": sw | sw << 2}, [(0x04, hpre << 4 | src << 15 | mul - 2 << 18 | sw), (0x2C, div - 1)]
         elif series == "stm32l0":
             (code, mul), div, sw, high, by4, msi = rng.choice(list(enumerate((3, 4, 6, 8, 12, 16, 24, 32, 48)))), rng.randint(2, 4), rng.randrange(4), rng.random() < 0.5, rng.random() < 0.3, rng.randrange(7)
             hsi = 4e6 if by4 else 16e6
@@ -317,8 +317,27 @@ def test_the_clock_a_program_sets_is_read_from_its_registers():
             hz = (16e6, hse, vco and vco / p, vco and vco / r)[sw]
             regs = {"PLLCFGR": m | n << 6 | p // 2 - 1 << 16 | high << 22 | 7 << 24 | r << 28, "CFGR": sw | sw << 2 | hpre << 4 | 5 << 10}
         return series, regs, wrote, hse, hz and hz / ahb
-    P.matches_reference(lambda c: K.core_clock(*c[:4])[0], lambda c: c[4], gen, eq=lambda a, b: a == b or None not in (a, b) and a == pytest.approx(b, rel=1e-9), seeds=range(400))
-    assert K.core_clock("stm32h7", {}, {}, None) is None
+    P.matches_reference(lambda c: K.core_clocks(*c[:4])[0][0], lambda c: c[4], gen, eq=lambda a, b: a == b or None not in (a, b) and a == pytest.approx(b, rel=1e-9), seeds=range(400))
+    assert K.core_clocks("stm32h7", {}, [], None) is None
+
+
+def test_an_f0_whose_clock_is_set_more_than_once_is_judged_by_where_it_ends():
+    """An F0's program that goes over one to three settings to its last one, each field written by itself onto what Renode gives back of the register (SW
+    alone), or the whole register at once. Catches: the bits of all the writes taken together (x6, then x12 read as x16: right firmware failed), and
+    a pin file with a clock that no value written makes let through."""
+    def gen(rng):
+        wrote = []
+        for _ in range(rng.randint(1, 3)):
+            mul, ahb, src = rng.randint(2, 12), rng.choice([1, 2, 4]), rng.choice([0, 2])      # PLL times, AHB divider, PLLSRC (HSI/2, HSE)
+            fields = [src << 15, mul - 2 << 18, {1: 0, 2: 8, 4: 9}[ahb] << 4]
+            wrote += [(0, 1)] + ([(4, sum(fields))] if rng.random() < 0.5 else [(4, f) for f in rng.sample(fields, 3)]) + [(0, 1 | 1 << 24), (4, rng.choice([2, sum(fields) | 2]))]
+        return wrote, (8e6 if src else 4e6) * mul / ahb
+
+    def told(wrote, hz):
+        return K.disagrees({"sysclk_hz": hz}, "STM32F072CBT6", K.core_clocks("stm32f0", {"CFGR": 10}, wrote, 8e6))
+    P.postcondition(lambda c: (told(c[0], c[1]), told(c[0], 47e6)), gen, lambda c, said: said[0] == (None, None) and "sysclk_hz 47 MHz" in (said[1][0] or ""), seeds=range(300))
+    for pin_file in (8e6, 16e6, 48e6):              # one setting has one answer, whichever clock another reading of the bits would give
+        assert "core at 96 MHz (PLL from HSE)" in told([(0, 1), (4, 2 << 15 | 10 << 18), (0, 1 | 1 << 24), (4, 2)], pin_file)[0]
 
 
 @pytest.mark.parametrize("chip, flag, mhz", [("STM32F072CBT6", "-DPLL_F0", 48), ("STM32F405RGT6", "-DPLL_F4", 84)])

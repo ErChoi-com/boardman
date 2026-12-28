@@ -361,13 +361,13 @@ def _held_by(b, ref: str, net: str):
 def i2c_addresses(b, findings, needs, corners, finding):
     """Two parts of the same Value on the same two I2C lines, held alike in every pin that could tell them apart, answer to one address. Only what is
     certain fails: not chips one can be kept asleep of (a pin like XSHUT or EN on a net of its own), nor two processors, nor parts of different Values,
-    whose addresses their datasheets say. Where some other pin differs (ASEL, ADCIN, CONFIG: makers' names for address pins have no end) it is not checked."""
+    whose addresses their datasheets say. Where a chip has no address pin by name and some other pin differs (ASEL, ADCIN, CONFIG: makers' names for address pins have no end) it is not checked."""
     at: dict = {}
     for r, info in sorted(b.parts.items()):
         lib = str(info.get("lib", ""))
         if not re.match(r"(U|IC)\d", r) or not _fitted(b, r) or re.match(r"(MCU|CPU|DSP|FPGA|RF_Module|Interface_Expansion:TCA9548|Isolator|Logic_)", lib):
             continue
-        line, held, wake, rest = {}, [], [], {}
+        line, held, wake, rest, tied = {}, [], [], {}, {}
         for p, d in sorted(info.get("pins", {}).items()):
             name, net = str(d.get("name", "")).replace("~{", "").replace("}", ""), str(d.get("net", ""))
             role, sure = _i2c_role(name)
@@ -381,12 +381,14 @@ def i2c_addresses(b, findings, needs, corners, finding):
                 wake.append((p, "open" if loose else net))
             elif d.get("type") not in ("output", "open_collector", "open_emitter", "power_out", "no_connect"):
                 rest[p] = "open" if loose else _held_by(b, r, net.lstrip("/"))
+                if not loose and (b.ground(net) or b.rail(net) is not None):
+                    tied[p] = net
         if line.keys() == {"SCL", "SDA"} and all(len(v) == 1 for v in line.values()):
-            at.setdefault((lib, str(info.get("value", "")).upper(), line["SCL"].pop(), line["SDA"].pop(), str(held), str(wake)), []).append((r, held, rest))
+            at.setdefault((lib, str(info.get("value", "")).upper(), line["SCL"].pop(), line["SDA"].pop(), str(held), str(wake)), []).append((r, held, rest, tied))
     for (_, value, _, sda, *_), chips in sorted(at.items()):
         alike: dict = {}
-        for r, held, rest in chips:
-            alike.setdefault(str(rest), []).append(r)
+        for r, held, rest, tied in chips:       # a chip with address pins by name has its address from these: its inputs differ as they may, only a strap counts
+            alike.setdefault(str(tied if held else rest), []).append(r)
         for refs in alike.values():
             if len(refs) > 1:
                 held = chips[0][1]

@@ -464,7 +464,8 @@ def _two_chips(c):
 
 def test_two_like_chips_fail_only_when_every_pin_is_held_alike():
     """Random pins under makers' names, each chip's held at random. Catches: two LTC3886 whose ASEL0 resistors differ (24k9, 16k2) failed as one address;
-    a difference that is dropped without a word; an address set by equal resistors not seen; a chip's INT output or its bypass capacitor taken for a strap."""
+    a difference that is dropped without a word; an address set by equal resistors not seen; two ADS1115 with ADDR on ground let
+    through because their signals differ; a chip's INT output or its bypass capacitor taken for a strap."""
     from kicad_mcp.checks import bus_checks as BC
 
     def gen(rng):
@@ -482,6 +483,8 @@ def test_two_like_chips_fail_only_when_every_pin_is_held_alike():
     def holds(c, out):
         findings, needs = out
         differ = {n for n, kind, (a, b) in c["pins"] if kind == "input" and (a != b or a == "MCU")}     # a pin of the processor each: held as it likes
+        if any(n in ("A0", "ADDR") for n, *_ in c["pins"]) and not differ & {"A0", "ADDR"}:     # they say the address: signals differ as they may, only a strap to a rail counts
+            differ = {n for n, kind, (a, b) in c["pins"] if kind == "input" and a != b and {a, b} & {"GND", "+3V3"}}
         if differ & {"A0", "ADDR"}:
             assert not findings and not needs, out
         elif differ:
