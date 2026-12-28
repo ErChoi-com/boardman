@@ -755,8 +755,11 @@ class _Run:
                 vb = total.sub(REVIA_SHARE)
                 if vb.total >= 200_000 and not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
                     self.stage("vias", lambda b: mod.revia(ctx, b), vb, "score")
+            if self.avail.get("detail", False):       # (also with something open: what a shorter way frees may be what that needs)
+                rep = self.stage("shorter", lambda b: _module("room").shorter(ctx, b), total.sub(ROOM_SHARE, floor=int(ROOM_SHARE * total.total)), "legal")
+                if (rep.data or {}).get("laid_again") and searched and any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
+                    ladder()
             if self.avail.get("detail", False) and not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
-                self.stage("shorter", lambda b: _module("room").shorter(ctx, b), total.sub(ROOM_SHARE, floor=int(ROOM_SHARE * total.total)), "legal")
                 self.stage("room", lambda b: _module("room").run(ctx, b), total.sub(ROOM_SHARE, floor=int(ROOM_SHARE * total.total)), "tidy")
             # (a floor: the rescue rungs before it may have used the budget up, and an unpolished board is not
             # what "out of budget" should mean)

@@ -742,7 +742,7 @@ def _recount(board_path: str, had: set, out: dict) -> None:
     kept = {k: old[k] for k in ("new_errors", "constraint_errors") if k in old}        # its lists were of the board then
     out["drc"] = {**kept, **drc}
     if drc["unconnected"] < (out.get("unrouted_after") or 0):
-        out["routed"] = out["routed"] + out["unrouted_after"] - drc["unconnected"]
+        out["routed"] = min(out["total"], out["routed"] + out["unrouted_after"] - drc["unconnected"])      # (the rest of the board is counted in both)
         out["unrouted_after"] = drc["unconnected"]
     out["percent"] = round(100 * out["routed"] / out["total"], 1) if out["total"] else 100.0
 
