@@ -54,7 +54,8 @@ def lay(ctx: Ctx, kept: dict, budget: Budget) -> StageReport:
         graph = state._graph(net)
         for c in sorted(nets[net], key=lambda c: (c.rank, c.idx)):
             for pid in _path(graph, state._nodes(graph, net, c.a, False), set(state._nodes(graph, net, c.b, False))):
-                mine.setdefault(pid, c.idx)
+                if pid in pieces:           # and not copper this run has laid before
+                    mine.setdefault(pid, c.idx)
         for pid in sorted(pieces):
             state.remove(pid)
         for pid in sorted(mine):

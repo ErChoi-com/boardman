@@ -645,7 +645,11 @@ class _Run:
             built["repair"] = False
         searched = False
         kept = getattr(self.x, "kept", None)
-        if kept:                             # on from a routed board: its copper stands, and only the stages that move copper follow
+        if kept:            # on from a routed board: a supply pad still without its via chooses first, then the copper there was stands as far
+            #                 as it may, and only the stages that move copper follow
+            if built["power"]:
+                self.stage("power", lambda b: _module("power").run(ctx, b), total.sub(STAGE_SHARE["power"]), "legal")
+                built["power"] = False
             self.stage("kept", lambda b: _module("kept").lay(ctx, kept, b), total.sub(STAGE_SHARE["power"]), "legal")
             built.update(fanout=False, detail=False, **{"global": False})
             sel, searched = [s for s in sel if s != "detail"], True

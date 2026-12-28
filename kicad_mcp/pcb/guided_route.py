@@ -302,7 +302,11 @@ def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict
     _fill(board_path)
     forget(board_path)
     d = _drc_json(board_path)
-    return _still_open(d, nets, skipped), sum(v.get("severity") == "error" for v in d.get("violations", []))
+    # a line that isn't whole yet is too short beside the rest of its bus: that is the open connection again, not an error of its own
+    loose = {n for u in _still_open(d, None, set()) for n in u["nets"]}
+    short = lambda v: v.get("type") in ("skew_out_of_range", "length_out_of_range") and loose & {  # noqa: E731
+        n for i in v.get("items", []) for n in re.findall(r"\[([^\]]+)\]", i.get("description", ""))}
+    return _still_open(d, nets, skipped), sum(v.get("severity") == "error" and not short(v) for v in d.get("violations", []))
 
 
 def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None) -> dict:

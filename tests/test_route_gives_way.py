@@ -390,3 +390,21 @@ def test_no_track_goes_under_a_screws_head(board):
     forget(board)
     out = G.route_board(board)
     assert out["routed"] == 1 and nearest() > 3.2, (nearest(), out["failed"])
+
+
+def test_a_bus_line_not_whole_yet_is_open_and_no_error_besides(board):
+    """The line that is still open is shorter than the rest of its bus, which KiCad's rule for the bus calls an error: a round that left one
+    connection open in place of three was taken back for it."""
+    from kicad_mcp.pcb import highspeed
+    for ref, x in (("R1", 110), ("R2", 140)):
+        for k in range(2):
+            B.place_footprint(board, R0603, f"{ref}{k}", "1k", x, 115 + 6 * k)
+    for k in range(2):
+        R.assign_net(board, f"D{k}", [f"R1{k}.2", f"R2{k}.1"])
+    highspeed.add_length_rule(board, "bus", ["D0", "D1"], max_mm=60, max_skew_mm=5)
+    at = lambda r, n: [c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition()]  # noqa: E731
+    R.add_track(board, [at("R10", "2"), at("R20", "1")], width_mm=0.2, net="D0")
+    said = [v["type"] for v in G._drc_json(board)["violations"] if v["severity"] == "error"]
+    assert "skew_out_of_range" in said, said
+    opens, errors = G._look(board, None, {})
+    assert len(opens) == 1 and errors == len(said) - said.count("skew_out_of_range"), (opens, errors, said)
