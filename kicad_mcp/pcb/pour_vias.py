@@ -324,26 +324,35 @@ def _remove(board_path: str, uuids: set) -> None:
     save(b, board_path)
 
 
-def _out_of(b, t):
-    """(pad, far end) of a track that starts in a pad of its net and ends outside every one; None for any other."""
-    if t.Type() == pcbnew.PCB_VIA_T:
-        return None
-    pads = [p for f in b.GetFootprints() for p in f.Pads() if p.GetNetCode() == t.GetNetCode() and p.IsOnLayer(t.GetLayer())]
-    ends = [(next((p for p in pads if p.HitTest(q)), None), q) for q in (t.GetStart(), t.GetEnd())]
-    (inside, _), (outside, far) = sorted(ends, key=lambda e: e[0] is None)
-    return (inside, far) if inside and not outside else None
+def _ways(b, todo: list) -> list[list]:
+    """todo in whole ways, the longest first and vias last: tracks that meet end to end where nothing else does (no pad,
+    no via, no third track) are one. To take one of them alone would leave its neighbour's round end grazing a pad or a
+    via, which KiCad counts as joined: a supply pin on a sliver of copper. A way that goes on in a track that todo
+    doesn't hold is left out."""
+    def meets(t, q):
+        same = [u for u in b.GetTracks() if u.GetNetCode() == t.GetNetCode() and u.IsOnLayer(t.GetLayer())
+                and u.m_Uuid.AsString() != t.m_Uuid.AsString()]
+        if any(u.Type() == pcbnew.PCB_VIA_T and u.HitTest(q) for u in same) or any(
+                p.HitTest(q) for f in b.GetFootprints() for p in f.Pads()
+                if p.GetNetCode() == t.GetNetCode() and p.IsOnLayer(t.GetLayer())):
+            return None
+        on = [u for u in same if u.Type() != pcbnew.PCB_VIA_T and pcbnew.SEG(u.GetStart(), u.GetEnd()).Distance(q) <= 1000]
+        ends = [u for u in on if min((e - q).EuclideanNorm() for e in (u.GetStart(), u.GetEnd())) <= 1000]
+        return ends[0].m_Uuid.AsString() if len(on) == len(ends) == 1 else None
 
-
-def _holds_the_next(b, t) -> bool:
-    """t, taken off the board, came out of a pad, and the track that goes on from it still grazes that pad with its round
-    end: KiCad counts that as joined, but it would leave a supply pin on a sliver of copper."""
-    if not (out := _out_of(b, t)):
-        return False
-    pad, far = out
-    shape, layer = pad.GetEffectiveShape(t.GetLayer()), t.GetLayer()
-    return any(u.Type() != pcbnew.PCB_VIA_T and u.GetNetCode() == t.GetNetCode() and u.GetLayer() == layer
-               and min((q - far).EuclideanNorm() for q in (u.GetStart(), u.GetEnd())) <= 1000
-               and shape.Collide(u.GetEffectiveShape(layer), 0) for u in b.GetTracks())
+    way = {t.m_Uuid.AsString(): [t] for t in todo}
+    stays = set()
+    for t in todo:
+        for q in (t.GetStart(), t.GetEnd()) if t.Type() != pcbnew.PCB_VIA_T else ():
+            mine, other = way[t.m_Uuid.AsString()], meets(t, q)
+            if other and other not in way:
+                stays.add(t.m_Uuid.AsString())
+            elif other and way[other] is not mine:
+                mine += way[other]
+                way.update({u.m_Uuid.AsString(): mine for u in way[other]})
+    whole = {id(w): w for w in way.values()}.values()
+    return sorted((w for w in whole if not stays & {t.m_Uuid.AsString() for t in w}),
+                  key=lambda w: (w[0].Type() == pcbnew.PCB_VIA_T, -sum(t.GetLength() for t in w)))
 
 
 def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
@@ -353,14 +362,16 @@ def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
     base = _opens(b)
     gone = 0
     todo = [t for t in b.GetTracks() if t.m_Uuid.AsString() in mine - keep and t.GetNetname() in nets]
-    # a track out of a pad last: whether the one that follows it stays is known by then
-    for t in sorted(todo, key=lambda t: (bool(_out_of(b, t)), -t.GetLength() if t.Type() != pcbnew.PCB_VIA_T else 1)):
-        b.Remove(t)         # try without it, then put it back at once: the board must stay its owner
-        needed = _opens(b) > base or _holds_the_next(b, t)
-        b.Add(t)
+    for way in _ways(b, todo):
+        for t in way:       # try without it, then put it back at once: the board must stay its owner
+            b.Remove(t)
+        needed = _opens(b) > base
+        for t in way:
+            b.Add(t)
         if not needed:
-            b.Delete(t)
-            gone += 1
+            for t in way:
+                b.Delete(t)
+            gone += len(way)
     if gone:
         save(b, board_path)
     return gone

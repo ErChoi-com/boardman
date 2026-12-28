@@ -110,6 +110,24 @@ def test_the_track_out_of_a_pad_stays_when_the_next_one_only_grazes_it(board):
     assert sorted(left) == [(250000, True), (400000, False)], (left, neck)
 
 
+def test_the_last_piece_to_a_via_stays_when_the_one_before_only_grazes_it(board):
+    """The same at the other end: a thin track whose round end laps the via by 50 um, and a wider piece to its middle.
+    Mistake caught: that piece dropped, and check_copper alone said that the pin hangs on nothing (NodeX, U1.28)."""
+    from kicad_mcp.pcb.pour_vias import drop_needless
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "0", 120, 110)
+    B.place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical", "J1", "pin", 135, 120)
+    R.assign_net(board, "GND", ["R1.2", "J1.1"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    R.add_track(board, [[120.825, 110], [122.0, 110]], net="GND", layer="F.Cu", width_mm=0.3)
+    R.add_track(board, [[122.0, 110], [122.4, 110]], net="GND", layer="F.Cu", width_mm=0.4)
+    R.add_via(board, 122.4, 110, net="GND", size_mm=0.6, drill_mm=0.3)
+    R.fill_zones(board)
+    forget(board)
+    drop_needless(board, {"GND"}, {t.m_Uuid.AsString() for t in load(board).GetTracks()}, set())
+    forget(board)
+    assert len(list(load(board).GetTracks())) == 3
+
+
 def test_a_track_between_two_pads_with_their_own_vias_goes_whatever_its_corners(board):
     """Mistake caught: of a spare track in two pieces each one kept because the other goes on from it."""
     from kicad_mcp.pcb.pour_vias import drop_needless
