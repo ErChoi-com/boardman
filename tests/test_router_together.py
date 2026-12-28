@@ -83,7 +83,7 @@ def test_a_connection_that_stays_stuck_looks_further_to_the_side(board, monkeypa
         assert not [p for p in ctx.state.pieces() if ctx.oracle.piece_ok(p)]
         return rep.data["after"]
     assert _at(board, monkeypatch, "detail", do) == 0
-    monkeypatch.setattr(together, "LONGER", 999)
+    monkeypatch.setattr(together, "STALL", 999)
     assert _at(board, monkeypatch, "detail", do) >= 2
 
 
