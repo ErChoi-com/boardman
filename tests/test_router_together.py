@@ -52,7 +52,7 @@ def _at(board, monkeypatch, stage, do):
         return real(self, name, fn, budget, gate)
     with monkeypatch.context() as m:
         m.setattr(engine._Run, "stage", stage_)
-        m.setenv("COPPER_V2_STRICT", "1")
+        m.setattr(engine, "STRICT", True)
         try:
             session.route(Project.from_board(Path(board)), plan=PLAN)
         except Stop:

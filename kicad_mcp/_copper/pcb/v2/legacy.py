@@ -39,9 +39,7 @@ RIP_LEVEL = "conn"        # 'conn' (v2) | 'net' (v1's negotiation: rip every con
 FAIR_FACTOR = 1.0         # fallback mode: first attempt of a connection <= this x (work left / connections not tried)
 FAIR_MIN = 12000.0        # ... but never less than this many work units
 FAIR_FLOOR = 0.05         # ... and never below this share of v1's own expansion limit per search
-OCTI = True               # short odd-angle segments are emitted as two 45-degree-direction segments when legal
 OCTI_MAX = 0.6            # mm: ... up to this length
-EMIT_CHECK = True         # oracle check of every path when it is found (False: only the final self-check)
 EMIT_RETRIES = 3          # re-searches after the oracle rejected a path (design §4.8)
 SELF_CHECK = "internal clearance self-check failed — connection dropped rather than written"
 TINY = 1e-5               # mm: v1 drops segments shorter than this when it writes
@@ -292,11 +290,11 @@ class LegacyRouter(v1.Router):
         """A short odd-angle segment (v1's snap from a grid point onto an off-grid pad centre / tee point) as two
         segments on the 45-degree directions, when the oracle accepts one of the two postures; else as it is.
         The copper moves by less than OCTI_MAX / 2; later searches of this run see v1's own shape of it and every
-        path they find is checked against the real pieces when it is found (EMIT_CHECK), like all others."""
+        path they find is checked against the real pieces when it is found, like all others."""
         dx, dy = x2 - x1, y2 - y1
         adx, ady = abs(dx), abs(dy)
         ln = math.hypot(dx, dy)
-        if not OCTI or ln > OCTI_MAX or min(adx, ady) < 1e-6:
+        if ln > OCTI_MAX or min(adx, ady) < 1e-6:
             return [(x1, y1, x2, y2)]
         ang = math.degrees(math.atan2(ady, adx)) % 45.0
         if min(ang, 45.0 - ang) <= 0.5:
@@ -512,7 +510,7 @@ class LegacyRouter(v1.Router):
             cfg.effort = saved
 
     def _search1(self, c, nc, width, soft, via_mult=1.0):
-        if soft or not EMIT_CHECK:
+        if soft:
             return super()._search(c, nc, width, soft, via_mult)
         bad = info = None
         for attempt in range(EMIT_RETRIES + 1):
@@ -533,7 +531,7 @@ class LegacyRouter(v1.Router):
         return None, {"reason": "blocked", "where": where, "cm": info["cm"]}
 
     def _finish(self, c, nc, path, info, width, recheck=False):
-        if EMIT_CHECK and self._ok_path is not path:
+        if self._ok_path is not path:
             g = self.g
             if recheck:
                 occ = info["cm"].occ

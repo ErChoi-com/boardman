@@ -47,7 +47,6 @@ MIN_ROW = 3                 # pads on a line before it counts as a row
 LINE_TOL = 0.01             # mm: pads this close to a common line are on it
 VIA_DEPTHS = 3              # via rows in front of / behind a pad row
 THERMAL_PRICE = 6.0         # x (w + cl) per thermal spoke a stub crosses (design §4.4: priced x6)
-LEAN_TO_PARTNER = True      # pass 2b of the ring fan: lean a slot towards the partner where a lane is free
 LANE_TOL = TOL_MM           # lanes are compared with the oracle's tolerance (pad positions are only exact to 1 nm)
 SMD_KINDS = ("smd", "conn")
 SIDE_VEC = {"n": (0.0, -1.0), "s": (0.0, 1.0), "e": (1.0, 0.0), "w": (-1.0, 0.0)}   # board y grows downwards
@@ -397,16 +396,15 @@ def sync(ctx: Ctx) -> int:
     return len(todo)
 
 
-HOOK_STATE = True            # run() wraps ctx.state.restore so the book follows snapshot restores (hook_state)
 
 
 def hook_state(ctx: Ctx) -> bool:
     """Wrap ``ctx.state.restore`` (on this instance only) so that ``sync(ctx)`` runs after every snapshot
     restore: the engine's keep-best gate and the judge restore snapshots without knowing about escape
-    terminals. Idempotent; off with ``fanout.HOOK_STATE = False`` (then the caller calls ``sync`` itself).
+    terminals. Idempotent.
     Rollbacks are not hooked: whoever rolls back across ``re_escape`` calls ``sync`` (repair does)."""
     st = ctx.state
-    if not HOOK_STATE or st is None or getattr(st, "_fanout_hooked", False):
+    if st is None or getattr(st, "_fanout_hooked", False):
         return False
     try:
         inner = st.restore
@@ -944,7 +942,7 @@ def _fan_row(ctx, row, pads, jobs, opt) -> dict:
             placed[j.key] = o
     # pass 2b: pads whose partner is off to one side lean their slot that way when a lane is free; the pad
     # nearest the row end the fan heads to goes first
-    lean = [(j, _lean(j, geo, opt)) for j in active if j.key in placed and placed[j.key]["desc"]["ring"] == 1]         if LEAN_TO_PARTNER or SIDE_VEC.get(opt.get("side") or "") is not None else []
+    lean = [(j, _lean(j, geo, opt)) for j in active if j.key in placed and placed[j.key]["desc"]["ring"] == 1]
     order = sorted((jd for jd in lean if jd[1] < 0), key=lambda jd: (_tco(geo, jd[0].pad), jd[0].key)) + \
         sorted((jd for jd in lean if jd[1] > 0), key=lambda jd: (-_tco(geo, jd[0].pad), jd[0].key))
     reg = registry(ctx)

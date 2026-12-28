@@ -48,7 +48,6 @@ _EPS = 1e-9
 #    rerun: bench/route/tiles_cal.py) ─────────────────────────────────────────────────
 CAL = 1.0                     # the single calibration constant: cap_mm × CAL (measured: 1.0 passes the gate)
 CAL_GATE = 0.995              # share of borders on which cap × CAL >= observed human demand
-CORRIDORS_ADVISORY = False    # the gate is met at CAL = 1.0 (A3), so corridors may be used as masks; True = cost only
 
 
 # ── intervals ─────────────────────────────────────────────────────────────
@@ -258,7 +257,6 @@ class Tiles:
         self.ref_w, self.ref_cl = float(ref_w), float(ref_cl)
         self.pitch = self.ref_w + self.ref_cl
         self.cal = float(cal)
-        self.advisory = CORRIDORS_ADVISORY
         self.x0, self.y0 = board.bbox[0], board.bbox[1]
         T = self.t
         self.nx = max(1, int(math.ceil((board.bbox[2] - self.x0) / T - 1e-9)))

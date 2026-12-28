@@ -32,11 +32,10 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import math
-import os
 
 from .pieces import is_open
-from .types import (PROTECT_FACTOR, CHARGE_SEARCH, ORACLE_CHECKS_PER_UNIT, Blocker, Budget, ConnV2, Ctx, Cut,  # noqa: F401
-                    Piece, Score, StageReport, q)
+from .types import (PROTECT_FACTOR, CHARGE_SEARCH, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, Cut,
+                    Piece, StageReport, q)
 
 BASE_RIP_MM = 4.0          # price of ripping one connection of minimum width that runs straight
 HISTORY_MM = 0.3           # added to a victim (and its contested spot) each time a rip of it did not pay
@@ -46,28 +45,15 @@ MAX_RIP_ATTEMPTS = 3       # soft searches per connection and ladder
 CLUSTER_BOX_MM = 12.0
 CLUSTER_MAX = 5
 PERM_MAX = 120             # orders tried per cluster
-BRIDGE_RUNG = True         # a re-route that fails pad to pad is tried as a bridge between the two parts of its tree
-LAZY_CASCADE = True        # connections that hang on ripped copper are re-routed after the rip's re-routes, and only
-                           # when they are still apart then (v1-made trees join through each other's copper: ripping
-                           # every connection whose terminals a victim joined would take half a power net along)
-VICTIM_FINE = False        # a ripped victim that finds no other way: also the lattice at half / quarter pitch. Off:
-                           # measured, it buys nothing on the corpus and its work costs a budget-bound board 2 connections
-PERM_FINE = False          # ... the same for a member of a permuted cluster (off for the same reason)
-TAIL_MAX = 0               # eager cascade only: tee-dependents a cluster has no room for, re-routed as a tail after
-                           # each order (0 = the cluster is given up, as designed; 8 measured: one connection lost on a
-                           # 2-layer board)
 FEEDBACK_LOOPS = 2         # per board
 FEEDBACK_MAX_CONNS = 12    # connections re-globalled per loop
 FEEDBACK_SHARE = 0.2       # of the stage budget, kept back for the feedback loops
 CUT_REACH_MM = CLUSTER_BOX_MM / 2
 HARD_RULES = frozenset(("clearance", "hole", "edge", "keepout", "mask", "short"))
-RESCUE_FIRST = True        # ladder order: rescue (disturbs nobody) before min-cut rip and permutation
 LOG_MAX = 400
 LADDER = ("route", "probe", "mincut", "permute", "rescue", "feedback")
-CHAIN_VICTIMS = True       # a min-cut victim with no free way may move others in turn (COPPER_V2_REPAIR=CHAIN_VICTIMS=0)
+CHAIN_VICTIMS = True       # a min-cut victim with no free way may move others in turn
 CHAIN_SHARE = 0.5          # ... with at most this share of what the cut has left (the rest stays for the next cut)
-NEGOTIATE = True           # chained rip-up after the per-connection rungs (COPPER_V2_REPAIR=NEGOTIATE=0: off)
-NEGOTIATE_SHARE = 0.0      # of the ladder budget kept back for it (0: it gets what the per-connection rungs leave)
 NEG_PASSES = 4             # passes over the stuck connections at most (each one only while the last repaired some)
 NEG_DEPTH = 3              # a chain of displacements at most this deep (the stuck connection is depth 0)
 NEG_DEPTH_PRICE = 0.5      # rip price x (1 + this x depth): the deeper a victim, the more it detours rather than rips
@@ -82,18 +68,6 @@ CONTEST_EFFORT = 12.0      # ... and how much more a search may look at: at thes
 NEG_TRY_MIN = 400_000      # work units one connection's turn gets at least (a starved soft search finds nothing)
 
 DEPS: dict = {}            # {'detail'|'fanout'|'power'|'globalroute': module-like}: overrides the sibling module
-
-
-def _env_switches() -> None:
-    """COPPER_V2_REPAIR='NAME=0,NAME=1,...' sets this module's boolean switches (A/B measurements on the bench)."""
-    for item in (os.environ.get("COPPER_V2_REPAIR") or "").split(","):
-        k, _, v = item.strip().partition("=")
-        if k in ("VICTIM_FINE", "PERM_FINE", "BRIDGE_RUNG", "LAZY_CASCADE", "RESCUE_FIRST",
-                 "NEGOTIATE", "CHAIN_VICTIMS") and v in ("0", "1"):
-            globals()[k] = v == "1"
-
-
-_env_switches()
 
 
 def _dep(name: str):
@@ -161,9 +135,6 @@ class Memory:
             e = {"step": kind, "conn": conn}
             e.update(kw)
             self.log.append(e)
-            if os.environ.get("COPPER_V2_DEBUG"):
-                import sys
-                print("[v2 repair]", e, file=sys.stderr, flush=True)
 
     def note(self, idx: int, step: str) -> None:
         t = self.tried.setdefault(idx, [])
@@ -301,11 +272,11 @@ def _reroute(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
 
 
 def _replace(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
-    """Put a ripped connection back without ripping anything: ``_reroute``, then the last resort (bridge, fine
-    lattice). Every rip-up rung uses this for its victims."""
+    """Put a ripped connection back without ripping anything: ``_reroute``, then a bridge between the two
+    parts of its tree. Every rip-up rung uses this for its victims."""
     r = _reroute(ctx, conn, budget)
     if not r["ok"] and not budget.spent_out():
-        r = _last_resort(ctx, conn, budget, VICTIM_FINE) or r
+        r = _bridge(ctx, conn, budget) or r
     return r
 
 
@@ -336,23 +307,6 @@ def pieces_open(t) -> bool:
     return not getattr(t, "pad", None) and not getattr(t, "cluster", None) and not getattr(t, "layers", None)
 
 
-def _last_resort(ctx: Ctx, conn: ConnV2, budget: Budget, fine: bool) -> dict | None:
-    """What a ripped connection (a victim, a member of a permuted cluster) gets when its plain re-route fails:
-    the bridge between the two parts of its tree, then — ``fine`` — the lattice at half and at a quarter of the
-    window pitch (a gap that holds exactly one track, between the two pads of a chip part, say, whose centre line
-    the lattice misses). None = nothing applied."""
-    r = _bridge(ctx, conn, budget)
-    if r is not None and (r["ok"] or budget.spent_out()):
-        return r
-    if not fine or budget.spent_out():
-        return r
-    memory(ctx).stats["fine_reroutes"] = memory(ctx).stats.get("fine_reroutes", 0) + 1
-    r = _route(ctx, conn, budget, record=False, widen=2, pitch_scale=0.5, extra_vias=1)
-    if r["ok"] or budget.spent_out():
-        return r
-    return _route(ctx, conn, budget, record=False, widen=2, pitch_scale=0.25, extra_vias=1)
-
-
 def _rip(ctx: Ctx, idx: int, also=frozenset()) -> list:
     """Remove the unprotected pieces of a connection (escape stubs stay unless named in ``also``)."""
     out = []
@@ -367,7 +321,7 @@ def _rip(ctx: Ctx, idx: int, also=frozenset()) -> list:
 
 def _net_protected(ctx: Ctx, net: str) -> bool:
     x = ctx.x
-    if PAIR_PROTECT and net in _coupled_nets(ctx):
+    if net in _coupled_nets(ctx):
         return True                    # the lanes of a coupled pair are one object: never ripped for another net
     if x is None:
         return False
@@ -380,7 +334,6 @@ def _net_protected(ctx: Ctx, net: str) -> bool:
     return net in (getattr(x, "protect", None) or ())
 
 
-PAIR_PROTECT = os.environ.get("COPPER_V2_PAIR_PROTECT", "1") != "0"     # measurement switch
 
 
 def _coupled_nets(ctx: Ctx) -> set:
@@ -417,15 +370,15 @@ def _v1_trees(ctx: Ctx) -> bool:
     """Does this run work on trees the v1 search laid (``x.v1_trees``: the engine's second opinion)? There a
     connection's copper joins clusters, not the two pads it names, and the two rules below apply. On trees the
     window search laid they do not pay (measured: 2 connections lost on one 6-layer board, 1 on two others)."""
-    return bool(getattr(ctx.x, "v1_trees", False)) or os.environ.get("COPPER_V2_V1_TREES") == "1"
+    return bool(getattr(ctx.x, "v1_trees", False))
 
 
 def _lazy(ctx: Ctx) -> bool:
-    return LAZY_CASCADE and _v1_trees(ctx)
+    return _v1_trees(ctx)
 
 
 def _bridging(ctx: Ctx) -> bool:
-    return BRIDGE_RUNG and _v1_trees(ctx)
+    return _v1_trees(ctx)
 
 
 def _still_connected(ctx: Ctx, idx: int) -> bool:
@@ -995,11 +948,11 @@ def _cluster(ctx: Ctx, conn: ConnV2) -> list[ConnV2]:
 
 
 def _route_perm(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
-    """A member of a permuted cluster: the plain route, then the last resort (bridge, fine lattice)."""
+    """A member of a permuted cluster: the plain route, then a bridge between the two parts of its tree."""
     r = _route(ctx, conn, budget, record=False)
     if r["ok"] or budget.spent_out():
         return r
-    r2 = _last_resort(ctx, conn, budget, PERM_FINE)
+    r2 = _bridge(ctx, conn, budget)
     return r2 if r2 is not None and r2["ok"] else r
 
 
@@ -1025,23 +978,16 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
     extra = [] if _lazy(ctx) else _cascade(ctx, idxs, saved)
     core = list(idxs)
     late_all: list = []
-    tail: list = []
     if extra:
-        # tee-dependents come along: as members of the cluster while there is room; else as its tail — routed in
-        # rank order after every order of the cluster (they hang on a member's copper, their order among the
-        # members is not what the channel is contested for)
+        # tee-dependents come along as members of the cluster while there is room
         if len(conns) + len(extra) > CLUSTER_MAX:
-            if len(extra) > TAIL_MAX:
-                state.rollback(outer)
-                _restore(ctx, saved)
-                mem.event("permute", conns[0].idx, cluster=list(idxs), orders=0, ok=False,
-                          why=f"{len(extra)} connections hang on the cluster's copper")
-                return False
-            tail = sorted((mem.conn(ctx, i) for i in extra), key=_rank)
-            idxs = idxs + [c.idx for c in tail]
-        else:
-            conns = sorted(conns + [mem.conn(ctx, i) for i in extra], key=_rank)
-            idxs = [c.idx for c in conns]
+            state.rollback(outer)
+            _restore(ctx, saved)
+            mem.event("permute", conns[0].idx, cluster=list(idxs), orders=0, ok=False,
+                      why=f"{len(extra)} connections hang on the cluster's copper")
+            return False
+        conns = sorted(conns + [mem.conn(ctx, i) for i in extra], key=_rank)
+        idxs = [c.idx for c in conns]
     best = {"fails": base_fails, "order": None}
     box = {"orders": 0, "found": False}
     # a failed member that cannot be routed with the whole cluster out of the way fails in every order
@@ -1068,9 +1014,9 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
         if not remaining:
             box["orders"] += 1
             mem.stats["perm_orders"] += 1
-            t2 = state.begin() if (tail or _lazy(ctx)) else None
+            t2 = state.begin() if _lazy(ctx) else None
             late = _cascade(ctx, core, saved) if _lazy(ctx) else []
-            for c in sorted((mem.conn(ctx, i) for i in late), key=_rank) + tail:
+            for c in sorted((mem.conn(ctx, i) for i in late), key=_rank):
                 if fails >= best["fails"]:
                     break
                 if not _route_perm(ctx, c, budget)["ok"]:
@@ -1085,9 +1031,6 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
                 return
             if t2 is not None:
                 state.rollback(t2)
-                for c in tail:
-                    if state.status(c.idx) != "todo":
-                        state.set_status(c.idx, "todo")
                 for i in late:
                     if state.status(i) != "routed":
                         state.set_status(i, "routed")
@@ -1117,7 +1060,7 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
                 _set_failed(ctx, c.idx, r.get("fail") or saved[c.idx][1])
         late = _cascade(ctx, core, saved) if _lazy(ctx) else []
         late_all.extend(late)
-        for c in sorted((mem.conn(ctx, i) for i in late), key=_rank) + tail:
+        for c in sorted((mem.conn(ctx, i) for i in late), key=_rank):
             r = _route_perm(ctx, c, budget)
             if not r["ok"]:
                 _set_failed(ctx, c.idx, r.get("fail") or saved[c.idx][1])
@@ -2006,13 +1949,10 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
     return rep
 
 
+# (rung, share of the ladder budget). One rung is tried on every failed connection, in rank order, before the next rung starts: a connection
+# that needs the expensive rungs cannot starve one a cheap rung would repair. The rescue disturbs nobody: before the rips
 def _passes() -> list:
-    """(rung, share of the ladder budget). One rung is tried on every failed connection, in rank order, before the
-    next rung starts: a connection that needs the expensive rungs cannot starve one a cheap rung would repair."""
-    rip = [(_rung_mincut, 0.35), (_rung_permute, 0.25)]
-    if RESCUE_FIRST:
-        return [(_rung_first, 0.1), (rescue, 0.3)] + rip
-    return [(_rung_first, 0.1)] + rip + [(rescue, 0.3)]
+    return [(_rung_first, 0.1), (rescue, 0.3), (_rung_mincut, 0.35), (_rung_permute, 0.25)]
 
 
 def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
@@ -2036,8 +1976,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     fb = (ctx.tiles is not None and bool(ctx.corridors) and _dep("globalroute") is not None
           and have_detail and mem.feedback_loops < FEEDBACK_LOOPS)
     ladder = budget.sub(1.0 - FEEDBACK_SHARE) if fb else budget
-    neg_on = NEGOTIATE and have_detail
-    rungs = ladder.sub(1.0 - NEGOTIATE_SHARE) if neg_on and NEGOTIATE_SHARE > 0 else ladder
+    neg_on, rungs = have_detail, ladder
     for c in todo:
         mem.starved.discard(c.idx)
     mem.chain = {"rips": set(), "ripped": {}}      # no-ping-pong pairs and move counts hold for one run

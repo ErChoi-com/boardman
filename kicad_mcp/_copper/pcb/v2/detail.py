@@ -45,14 +45,7 @@ STUB_REACH = 1.6              # mm beyond the pad a start / end stub may reach f
 THIN_COST = 4.0               # what a mm of the thinner stub out of a tight pad counts for (_thin_starts)
 TEE_RADIUS = 0.75             # x pitch: cells this close to same-net copper are tee targets
 TOUCH = 2e-6                  # mm: two points this close are the same point
-BEND_STATE_CELLS = 0          # windows with at most this many states search with bend_state (0 = never)
 SQ = 0.7071067811865476
-import os as _os
-# price of running against the global stage's automatic layer direction when the plan gives none (as
-# plan.global.direction_bias; 0 = off, the default: measured at 0.3 / 0.5 / 1.0 on the corpus it moves every hard
-# board by +-5 connections with no trend and costs one_air_max its last 1 - 2 connections; COPPER_V2_AUTODIR sets it)
-AUTO_DIR_BIAS = float(_os.environ.get("COPPER_V2_AUTODIR", "0") or 0)
-PAIR_BUDGET = _os.environ.get("COPPER_V2_PAIR_BUDGET") or "own"     # 'own' | 'shared' (measurement switch)
 PAIR_CAP = 300_000            # work units one coupled-pair attempt may use (its own allowance, 1.5 s of budget)
 BRIDGE_MARGIN = 0.1           # mm: a bridge end / stitch via keeps this far inside a pour island's outline
 BRIDGE_GROW = (2.0, 5.0)      # mm round the nearest pair of the two sides: the bridge windows (then: the whole side)
@@ -880,12 +873,6 @@ def _moves(ctx: Ctx, conn: ConnV2, win: Window, lays) -> tuple:
     bias = 0.0 if getattr(nc, "keep_short", False) else _cfg(ctx, "direction_bias", 0.5)
     lc = getattr(nc, "layer_cost", None) or {}
     ld = getattr(nc, "layer_dir", None) or {}
-    if not ld and AUTO_DIR_BIAS > 0 and not getattr(nc, "keep_short", False):
-        # no plan directions: the global stage's automatic ones (design §4.6), as a soft price
-        st = ctx.history.get("global_state") if isinstance(getattr(ctx, "history", None), dict) else None
-        ld = getattr(st, "dirs", None) or {}
-        if ld:
-            bias = AUTO_DIR_BIAS
     out = []
     for li, l in enumerate(win.layers):
         if l not in lays:
@@ -1012,7 +999,6 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
     moves = _moves(ctx, conn, win, lays)
     sc = _soft_table(ctx, conn, win, soft_cost) if soft else None
     win.ends = (sanc, tgt)
-    bend = 0 < win.grid.N <= BEND_STATE_CELLS
     via_mult = 1.0
     last = None
     for _attempt in range(RESEARCH + 1):
@@ -1024,7 +1010,7 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
         t0 = time.perf_counter()
         path, info = srch.search(win, nid, sources, tgt, h=h, turn=turn,
                                  via_cost=None if via_cost is None else via_cost * via_mult, layers_ok=lays,
-                                 cmul=win.cmul, hist=win.hist, soft_cost=sc, bend_state=bend, limit=limit,
+                                 cmul=win.cmul, hist=win.hist, soft_cost=sc, limit=limit,
                                  budget=budget, moves=moves, wall=0.125 if over else 0.0)
         st["search_s"] += time.perf_counter() - t0
         st["searches"] += 1
@@ -1568,13 +1554,11 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
                 pairs_tried.add((job.p, job.n))
                 # a coupled differential pair: both nets as one object (design §14.8). When that is refused
                 # nothing was added, and this connection and its partner are routed one by one as before
-                pb = budget
-                if PAIR_BUDGET == "own":
-                    # the attempt has its own allowance: a pair that cannot be coupled must not cost the other
-                    # connections their search budget (measured on cm5_minima: interface notes, step C)
-                    pb = Budget(PAIR_CAP)
+                # the attempt has its own allowance: a pair that cannot be coupled must not cost the other
+                # connections their search budget (measured on cm5_minima: interface notes, step C)
+                pb = Budget(PAIR_CAP)
                 pr = _pairs.route_pair(ctx, job, pb)
-                pairs_work += pb.used if pb is not budget else 0
+                pairs_work += pb.used
                 pairs_n[0 if pr["ok"] else 1] += 1
             r = route_conn(ctx, conn, budget)
         if r["ok"]:

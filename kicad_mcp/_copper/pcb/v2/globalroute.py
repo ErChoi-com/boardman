@@ -63,7 +63,6 @@ VIA_BUDGET_FACTOR = 3.0    # layer DP: a via above the net's via_budget costs th
 MAX_DP_VIAS = 6
 SHARE = 0.5                # 1 / (1 + share) with share = 1
 TURN_AT_TRAFFIC = 1.0      # × via cost: a turn in a tile that carries straight-through traffic (jog-crossing proxy)
-TEE_ONLY_EARLIER = True    # a connection may end only on paths of connections that precede it in rank order
 PARTIAL_ITERS = 20         # a partial re-route (run(..., only=[...])) negotiates at most this long ...
 PARTIAL_STALL = 4          # ... and stops after this many iterations without improvement
 BOX_MARGIN = 8             # tiles: a search stays inside the box of its terminals grown by this (+2 per iteration);
@@ -604,7 +603,7 @@ class GlobalState:
             o = self.conns[i]
             if find(o.a.cluster) != fb:
                 continue
-            if TEE_ONLY_EARLIER and not (o.rank, o.idx) < me:      # only on copper detail will already have laid
+            if not (o.rank, o.idx) < me:      # only on copper detail will already have laid
                 continue
             j, dep = i, False                        # never end on a connection that (transitively) ends on c
             seen = 0
@@ -1755,7 +1754,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
             hist["tee"].pop(c.idx, None)
     cuts = _cuts(st, edges, cols)
     hist.update(cuts=cuts, crossings=crossings, overflow_mm=round(tot, 6), tile_mm=tiles.t,
-                layer_dirs=dict(st.dirs), advisory=bool(tiles.advisory))
+                layer_dirs=dict(st.dirs))
     if info["out_of_budget"]:
         notes.append(f"global routing ran out of budget after {info['iterations']} iteration(s): "
                      f"{failed} connection(s) have no corridor (detail falls back to a box)")
@@ -1768,8 +1767,6 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     if tot > 1e-6:
         notes.append(f"residual overflow {tot:.2f} mm on {len(edges)} border(s), {len(cols)} via column(s) and "
                      f"{len(st.xruns)} same-layer crossing(s) after {info['iterations']} iteration(s): see cuts")
-    if tiles.advisory:
-        notes.append("tile capacities did not pass the calibration gate: corridors are advisory (cost, not mask)")
     if n_open:
         notes.append(f"{n_open} pad-to-pour connection(s) have no corridor (reserved in S1, closed by the pours pass)")
     score = Score()
@@ -1787,6 +1784,6 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
                             "cuts": [vars(c) for c in cuts], "vias": sum(len(ctx.corridors[i].layer_seq)
                                                                          for i in ctx.corridors if i in idset),
                             "layer_dirs": {board.layers[l]: d for l, d in sorted(st.dirs.items())},
-                            "booked": booked, "regions_scaled": scaled, "advisory": bool(tiles.advisory),
+                            "booked": booked, "regions_scaled": scaled,
                             "out_of_budget": info["out_of_budget"]})
     return rep

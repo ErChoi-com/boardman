@@ -48,10 +48,8 @@ COST_PAD = 8.0            # ... when a forbid is impossible because the net has 
 FORBID_RADIUS = 0.4       # mm: half size of the forbid square the second time
 WIDEN_STARVED = 1.5       # mm: second look around a starved pad (a track can cut the pour off further out)
 EPS_JOIN = 2e-6           # two piece ends are the same point
-SPOKE_BLAME = True        # a starved pad that lacks N spokes: first free only the N cheapest spoke corridors
 SPOKE_MARGIN = 0.05       # mm added to "this copper keeps the pour out of the spoke corridor"
 SPOKE_GROW = 0.3          # mm the forbid rectangle of a protected spoke corridor is grown by (track half width + gap)
-THERMAL_COPPER = True     # a starved thermal relief is first repaired with copper (a spoke track / a pour stub)
 SPOKE_TRACK_W = 0.5       # mm: widest spoke track (the net's own width when that is smaller)
 SPOKE_TRACK_REACH = 4.0   # mm past the pad edge a spoke track may run to find the pour
 ISLAND_MIN_AREA = 10.0    # mm2: a piece of pour at least this large counts as "the rest of the pour"
@@ -198,7 +196,6 @@ def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
     # score. They are read from the raw list (a `length (min ..)` rule already fails on the unrouted board with
     # "actual 0" and changes its text once routed) and reported per group (design §14.6)
     new = [m for m in every if m.get("type") not in constraints.KICAD_TYPES]
-    _dump(j, scratch, new)
     chk = {"new": new, "raw": res.get("raw") or [], "unconnected": res.get("unconnected"), "stats": res.get("stats") or {},
            "uuids": list(res.get("uuids") or []), "pids": list(pids), "ex": res.get("ex"),
            "cons": constraints.kicad_markers(res.get("raw") or []), "cons_new": len(every) - len(new)}
@@ -217,24 +214,6 @@ def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
                          vias=s.vias, length_mm=s.length_mm, bends=s.bends)
     ctx.state.new_errors = len(new)
     return chk
-
-
-def _dump(j: dict, scratch, new: list) -> None:
-    """Diagnostics only (off unless COPPER_V2_DUMP names a directory): keep every committed board and its new
-    markers, so a judge round can be looked at in KiCad afterwards. Never read back."""
-    import os
-    d = os.environ.get("COPPER_V2_DUMP")
-    pcb = _pcb(scratch)
-    if not d or pcb is None:
-        return
-    try:
-        import json
-        Path(d).mkdir(parents=True, exist_ok=True)
-        n = j["commits"]
-        shutil.copy2(pcb, Path(d) / f"commit{n:02d}.kicad_pcb")
-        (Path(d) / f"commit{n:02d}.json").write_text(json.dumps(new, default=str, indent=1), encoding="utf-8")
-    except OSError:
-        pass
 
 
 class _BaseRef:
@@ -565,7 +544,7 @@ def _blame(ctx: Ctx, chk: dict, fine: bool = False) -> tuple[dict, list]:
                 unblamed.append(m)
                 continue
             net = _net_name(ctx.board, pad.net)
-            if fine and SPOKE_BLAME and not j["protected"].get(pad.name):
+            if fine and not j["protected"].get(pad.name):
                 # first time this pad is starved: free only the spokes it lacks (the rectangle comes next time)
                 sp = _spoke_crowd(ctx, pad, net, m, by_id)
                 if sp:
@@ -897,7 +876,7 @@ def run(ctx: Ctx, budget: Budget, pr, scratch, baseline_raw: list,
         j["rounds"].append(row)
         if best is None or chk["score"] < best.score:
             best = _Best(ctx, scratch, chk, rnd)
-        if chk["new"] and THERMAL_COPPER:
+        if chk["new"]:
             chk2 = _thermal_copper(ctx, pr, scratch, baseline_raw, chk, connect, budget)
             if chk2 is not chk:
                 chk = chk2
@@ -1304,7 +1283,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
             row = {"round": f"pours{rnd}", "new_errors": len(chk["new"]), "opens": chk["score"].opens, "removed": 0,
                    "rerouted": 0}
             j["rounds"].append(row)
-            if len(chk["new"]) > acc.new and THERMAL_COPPER:
+            if len(chk["new"]) > acc.new:
                 # a new stub starved a thermal relief next to it: spoke tracks first, removal of the stub second
                 chk = _thermal_copper(ctx, pr, scratch, baseline_raw, chk, None, budget, force=True)
             tries = 0

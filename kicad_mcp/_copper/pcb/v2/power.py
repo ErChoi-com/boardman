@@ -44,15 +44,12 @@ SHARE_REACH = 5.0                     # mm of stub: a pad without a site of its 
 
 LANE_LENGTH = 2.0                     # mm: how far the exit lane of a pad reaches beyond the pad edge
 LANE_TEST = 0.45                      # mm beyond the pad edge the straight way out must stay legal (open_lanes)
-RISK_DOGBONES = True                  # S1: dog-bones also for pour pads in fine-pitch rows reached only on a signal layer
-DECAP_LANE_CHECK = False              # S1: refuse a decoupling track that shuts a neighbouring pad's way out (measured: no gain)
 LANE_SLACK = 0.2                      # mm of free track-centre positions an exit channel must keep to count as open
 LANE_PENALTY = 3.0                    # mm-equivalent: the via would sit in another pad's exit lane
 CUT_PENALTY = 3.0                     # ... or in the gap between two neighbouring pads
 SOFT_PENALTY = 2.0                    # ... or on a thermal spoke / reserved site of another net (per hit, max 2)
 ISLAND_PENALTY = 1.0                  # ... or on the boundary of the pour
 SHARED_LAYER_PENALTY = 2.0            # ... or reach the pour only on layers that signals route on as well
-SOFT_ON_SHARED_LAYERS = True          # S1 reserves such sites as soft discs instead of copper (False: copper at once)
 ISLAND_MARGIN = 0.2                   # mm of pour wanted around the via copper
 CONGESTION_MM = 0.1                   # mm per pad in the 1 mm cell of the site (half that for the 8 cells around)
 
@@ -728,45 +725,6 @@ def pattern_route(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> list[
     return best[1] if best else None
 
 
-def open_lanes(ctx: Ctx, segs: list[tuple], own_net: str) -> list[tuple]:
-    """Exit lanes of pads of OTHER nets near ``segs`` ([(layer, x1, y1, x2, y2, w)]) that are open right now:
-    [(pad name, layer, x1, y1, x2, y2, width, net name)] — the straight way out of each such pad (pad centre to
-    LANE_TEST beyond its edge, at the net's neck width) when the exact checker accepts it. Called before copper
-    is added; ``closed_lanes`` afterwards says which of them the new copper shut."""
-    board, orc = ctx.board, ctx.oracle
-    L = _lanes(board)
-    cell = L["cell"]
-    own = board.nets[own_net].id if own_net in board.nets else 0
-    seen, out = set(), []
-    for _lay, x1, y1, x2, y2, _w in segs:
-        for iy in range(int(math.floor((min(y1, y2) - 1.0) / cell)), int(math.floor((max(y1, y2) + 1.0) / cell)) + 1):
-            for ix in range(int(math.floor((min(x1, x2) - 1.0) / cell)), int(math.floor((max(x1, x2) + 1.0) / cell)) + 1):
-                for _g, nid, bb, (name, px, py, ux, uy, e, _chan) in L["lanes"].get((ix, iy), ()):
-                    key = (name, px, py, ux, uy)
-                    if nid == own or key in seen:
-                        continue
-                    if geom.seg_seg_dist(x1, y1, x2, y2, px, py, px + ux * (e + LANE_TEST), py + uy * (e + LANE_TEST)) > 1.0:
-                        continue
-                    seen.add(key)
-                    net = board.net_by_id.get(nid)
-                    pad = pad_by_key(board, name) if net is not None else None
-                    if pad is None:
-                        continue
-                    info = _net_info(ctx, net.name)
-                    w = min(info.get("neck") or net.width, net.width)
-                    lay = _layer_of(pad)
-                    lane = (name, lay, q(px), q(py), q(px + ux * (e + LANE_TEST)), q(py + uy * (e + LANE_TEST)), w, net.name)
-                    if orc.seg_legal(lay, lane[2], lane[3], lane[4], lane[5], w, net.name):
-                        out.append(lane)
-    return out
-
-
-def closed_lanes(ctx: Ctx, lanes: list[tuple]) -> list[str]:
-    """Pad names of ``open_lanes`` entries the exact checker rejects now."""
-    orc = ctx.oracle
-    return sorted({name for name, lay, x1, y1, x2, y2, w, net in lanes if not orc.seg_legal(lay, x1, y1, x2, y2, w, net)})
-
-
 # ── net facts ─────────────────────────────────────────────────────────────
 def _net_info(ctx: Ctx, name: str) -> dict:
     table = (ctx.history.get("classify") or {}).get("nets")
@@ -1267,7 +1225,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                                             geom.box_circle(at[0], at[1], info["via"][0] / 2 + info["clearance"]))
     # 3. decoupling: capacitor pad -> IC pin, first, at power width
     conns = {c.idx: c for c in ctx.conns}
-    done, failed, walled = [], [], []
+    done, failed = [], []
     for idx in (ctx.history.get("classify") or {}).get("decaps") or []:
         c = conns.get(idx)
         if c is None or st.status(idx) == "routed":
@@ -1280,22 +1238,11 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
         if not segs:
             failed.append(idx)
             continue
-        # DECAP_LANE_CHECK: a decoupling track that shuts the straight way out of a neighbouring pad of another
-        # net (0.4 mm pitch: a power track beside a pad leaves no legal exit for it) is left to the search
-        # stages. Off by default: on the one board where it fires (a 0.4 mm QFN with 8 supply pins) the supply
-        # pads then stay open instead of their neighbours — the same number of connections, traded.
-        lanes = open_lanes(ctx, segs, c.net) if DECAP_LANE_CHECK else []
         tok = st.begin()
         for layer, x1, y1, x2, y2, w in segs:
             st.add(net=c.net, conn=idx, kind="seg", layer=layer, x1=x1, y1=y1, x2=x2, y2=y2, w=w, stage="power",
                    protected=False, target_w=c.width)
-        shut = closed_lanes(ctx, lanes) if lanes else []
         pay()
-        if shut:
-            st.rollback(tok)
-            failed.append(idx)
-            walled.append((idx, shut))
-            continue
         if st.connected(idx):
             st.set_status(idx, "routed")
             st.commit(tok)
@@ -1319,7 +1266,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                 if pad_key(board, pad) in h["dogbones"] or pad_key(board, pad) in h["soft"]:
                     ok = True
                     break
-                pieces = place_dogbone(ctx, pad, soft=SOFT_ON_SHARED_LAYERS)
+                pieces = place_dogbone(ctx, pad, soft=True)
                 pay()
                 if pieces is not None and not pieces:       # softly reserved: no copper yet
                     ok = True
@@ -1353,29 +1300,28 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     # 4b. pads the pour reaches now but will lose to their neighbours' escapes (fine-pitch rows, a plane below):
     # their dog-bone too, while there is room for it. Optional: a pad without a site is not reported
     risk = 0
-    if RISK_DOGBONES:
-        for pad in sorted(board.pads, key=classify._pad_key):
-            if budget.spent_out():
-                break
-            k = pad_key(board, pad)
-            if k in h["dogbones"] or k in h["soft"] or not pour_at_risk(ctx, pad):
-                continue
-            why0 = h["why"].get(k)
-            pieces = place_dogbone(ctx, pad, soft=SOFT_ON_SHARED_LAYERS)
-            pay()
-            if pieces:
-                risk += 1
-                h.setdefault("risk_keys", []).append(k)
-                v = pieces[-1]
-                if v.kind == "via":
-                    h["book"]["vias"].append((v.x1, v.y1))
-            elif pieces is not None:
-                h.setdefault("risk_keys", []).append(k)             # softly reserved
-            elif pieces is None:
-                if why0 is None:
-                    h["why"].pop(k, None)
-                else:
-                    h["why"][k] = why0
+    for pad in sorted(board.pads, key=classify._pad_key):
+        if budget.spent_out():
+            break
+        k = pad_key(board, pad)
+        if k in h["dogbones"] or k in h["soft"] or not pour_at_risk(ctx, pad):
+            continue
+        why0 = h["why"].get(k)
+        pieces = place_dogbone(ctx, pad, soft=True)
+        pay()
+        if pieces:
+            risk += 1
+            h.setdefault("risk_keys", []).append(k)
+            v = pieces[-1]
+            if v.kind == "via":
+                h["book"]["vias"].append((v.x1, v.y1))
+        elif pieces is not None:
+            h.setdefault("risk_keys", []).append(k)             # softly reserved
+        elif pieces is None:
+            if why0 is None:
+                h["why"].pop(k, None)
+            else:
+                h["why"][k] = why0
     h["risk"] = risk
     h["unreserved"] = list(unreserved)
     if ctx.tiles is not None and not h["book"].get("booked"):
@@ -1421,12 +1367,4 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     if risk:
         rep.notes.append(f"{risk} dog-bone(s) for pads in fine-pitch rows that reach their pour only on a signal layer "
                          "(their neighbours' escapes would cut that contact)")
-    if walled:
-        rep.notes.append(f"{len(walled)} decoupling connection(s) left to the search: their direct track would close "
-                         f"the way out of a neighbouring pad ({', '.join(sorted({p for _i, s in walled for p in s})[:8])})")
-    if unreserved:
-        rep.notes.append("power_unreserved (retried in the pours pass): " + ", ".join(unreserved[:12])
-                         + (" ..." if len(unreserved) > 12 else ""))
-    if late:
-        rep.notes.append(f"{late} pour pad(s) not tried: the power stage budget ran out")
     return rep

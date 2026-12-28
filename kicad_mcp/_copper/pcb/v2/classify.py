@@ -641,16 +641,6 @@ def _tree_edges(cl: dict, mode: str, forced: list) -> list:
 TUNED_PRIORITY = 70.0     # below clock (85) and high-speed (80), above ordinary signals (50)
 
 
-GROUP_BIAS = "long+prio"  # how members of a tuned group are ordered: 'long' (one block, longest member first),
-#                           'prio' (priority TUNED_PRIORITY), 'long+prio', 'none'. Measured on the constraint bench
-#                           boards (docs/internal/v2-interface-notes.md, "Electrical constraints, step B")
-
-
-def _group_bias() -> str:
-    import os
-    return os.environ.get("COPPER_V2_GROUP_BIAS") or GROUP_BIAS
-
-
 def _tuner_built() -> bool:
     """Is the length tuner (v2/tune.py, design §14.7) there? Routing the members of a tuned group early only pays
     when something adds the missing length afterwards; until then the order stays exactly what it was (measured
@@ -709,12 +699,11 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
     cons = x.get("cons") if isinstance(x, dict) else getattr(x, "cons", None)
     tuned = {n for g in cons.tuned() for n in g.nets} if (
         cons is not None and hasattr(cons, "tuned") and _tuner_built()) else set()
-    bias = _group_bias()
     # keep-short nets the plan did not already make 'critical' (a KiCad `length (max ..)` rule, plan max_length, a
     # switch node, an antenna feed): routed with the critical ones, before anything can stand in their way
     short = set(getattr(cons, "short", None) or ()) if getattr(cons, "mode", None) in ("auto", "plan") else set()
     lead = {}                               # net -> (est of its group's shortest member, group name)
-    if tuned and "long" in bias:
+    if tuned:
         for g in cons.tuned():
             ests = [max(c.est for c in by_net[n]) for n in g.nets if n in by_net]
             for n in g.nets:
@@ -730,7 +719,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
             k = mine.index(c)
             if k < len(theirs):
                 est = theirs[k].est
-        if c.net in tuned and "prio" in bias:
+        if c.net in tuned:
             prio = max(prio, TUNED_PRIORITY)
         est_key = round(est, 3)
         if c.net in lead and not (nc is not None and nc.dp_partner):

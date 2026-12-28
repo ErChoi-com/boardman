@@ -117,7 +117,7 @@ def _soft_get(soft_cost):
 
 
 def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, turn, via_cost: float | None,
-           layers_ok, cmul=None, hist=None, soft_cost=None, bend_state: bool = False, limit: int, budget: Budget,
+           layers_ok, cmul=None, hist=None, soft_cost=None, limit: int, budget: Budget,
            moves=None, wall: float = 0.0) -> tuple[list | None, dict]:
     """Cheapest path from any source state to any target state.
 
@@ -132,7 +132,6 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     soft_cost  None = routed copper of other nets is hard. A number, or {piece id: cost} (key None = default,
                a piece without a price stays hard): cost in steps per cell entered inside that piece's halo;
                the pieces crossed by the returned path are reported in ``info['crossed']``.
-    bend_state True = the incoming direction is part of the state (exact bend costs; ~3x slower, dict based).
     moves      per-window-layer move tables (``guided.astar.layer_moves``) for direction-biased layers.
     wall       > 0 (steps): the estimate is what the rest of the way really costs, to this precision, with the copper to be crossed in it
                (``walls``). For a search that may cross: without it, it looks at all that is cheaper than the first crossing.
@@ -151,8 +150,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     if avail < cap:
         cap, by_budget = avail, True
     g = win.grid
-    cm = win.cm
-    G, W = g.G, g.W
+    G = g.G
     if moves is None:
         moves = default_moves(win, layers_ok)
     lis = tuple(li for li in range(len(win.layers)) if moves[li] is not None)
@@ -161,17 +159,17 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     if h is None:
         h = [0.0] * G
     fill = getattr(h, "fill", None)
-    done = None if bend_state else _compiled(win, net_id, sources, targets, h, turn, via_cost if vias else None, lis, cmul, hist,
+    done = _compiled(win, net_id, sources, targets, h, turn, via_cost if vias else None, lis, cmul, hist,
                                              soft_cost, cap, moves, wall)
     if done is not None:
         goal, n_exp, best_s, touched, par = done.goal if done.goal >= 0 else None, done.expanded, done.best, bool(done.touched), g.par
         nearest = done.front[:done.n_front]
     else:
         args = (win, net_id, sources, targets, h, fill, turn, via_cost if vias else None, lis, cmul, hist, scget, cap, moves)
-        ahead = walls(win, net_id, sources, targets, via_cost if vias else None, lis, cmul, hist, scget, moves, wall) if wall and not bend_state else None
-        goal, n_exp, best_s, touched, par, heap = _run_bend(*args) if bend_state else _run(*args, ahead, wall)
+        ahead = walls(win, net_id, sources, targets, via_cost if vias else None, lis, cmul, hist, scget, moves, wall) if wall else None
+        goal, n_exp, best_s, touched, par, heap = _run(*args, ahead, wall)
         nearest = [] if goal is not None else [
-            s // 9 if bend_state else s for _h, _q, s in sorted((e[0] - e[1], e[2], e[3]) for e in heap)[:H_SAMPLES - 1]]
+            s for _h, _q, s in sorted((e[0] - e[1], e[2], e[3]) for e in heap)[:H_SAMPLES - 1]]
     budget.charge(CHARGE_SEARCH + CHARGE_EXPANSION * min(n_exp, cap))
     info["expanded"] = min(n_exp, cap)
     info["best"] = best_s
@@ -183,18 +181,9 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
         return None, info
     path = [goal]
     s = goal
-    if bend_state:
-        k = par[1]
-        par = par[0]
-        while True:
-            k = par.get(k, -1)
-            if k < 0:
-                break
-            path.append(k // 9)
-    else:
-        while par[s] >= 0:
-            s = par[s]
-            path.append(s)
+    while par[s] >= 0:
+        s = par[s]
+        path.append(s)
     path.reverse()
     info["reason"] = "ok"
     if scget is not None:
@@ -411,132 +400,6 @@ def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, 
                 seq += 1
                 heappush(heap, (ng + hh, ng, seq, n))
     return goal, n_exp, best_s, touched, par, heap
-
-
-def _run_bend(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, scget, cap, moves):
-    """Same search with the incoming direction in the state: key = state * 9 + direction (8 = none)."""
-    g = win.grid
-    cm = win.cm
-    G = g.G
-    occ, vocc, S, SV = cm.occ, cm.vocc, cm.S, cm.SV
-    owner, vowner = win.owner, win.vowner
-    soft = scget is not None
-    gsd, par = {}, {}
-    heap = []
-    seq = 0
-    for s in sorted(sources):
-        g0 = sources[s]
-        k = s * 9 + 8
-        gsd[k] = g0
-        i = s % G
-        hv = hc[i]
-        if hv < 0.0:
-            hv = fill(i)
-        seq += 1
-        heap.append((g0 + hv, g0, seq, k))
-    heapify(heap)
-    n_exp = 0
-    best_s, best_h = -1, 1e18
-    goal = None
-    goal_k = -1
-    touched = False
-    get = gsd.get
-    while heap:
-        f, gc, _q, k = heappop(heap)
-        if gc > gsd[k]:
-            continue
-        s = k // 9
-        if s in targets:
-            goal, goal_k = s, k
-            break
-        n_exp += 1
-        if n_exp > cap:
-            break
-        l = s // G
-        i = s - l * G
-        hh = f - gc
-        if hh < best_h:
-            best_h, best_s = hh, s
-        tc = turn[k - s * 9]
-        for delta, _dx, _dy, d, c in moves[l]:
-            n = s + delta
-            o = occ[n]
-            extra = 0.0
-            if o and o != net:
-                if o == MASKED:
-                    touched = True
-                    continue
-                if not soft:
-                    continue
-                o = S[n]
-                if o and o != net:
-                    if o == MASKED:
-                        touched = True
-                    continue
-                extra = scget(owner[n])
-                if extra is None:
-                    continue
-            if cmul is not None:
-                m = cmul[n]
-                if m < 0:
-                    continue
-                c = c * m
-            ng = gc + c + tc[d] + extra
-            if hist is not None:
-                ng += hist[n]
-            nk = n * 9 + d
-            old = get(nk)
-            if old is not None and old <= ng:
-                continue
-            gsd[nk] = ng
-            par[nk] = k
-            ni = i + delta
-            hv = hc[ni]
-            if hv < 0.0:
-                hv = fill(ni)
-            seq += 1
-            heappush(heap, (ng + hv, ng, seq, nk))
-        if via_cost is not None:
-            o = vocc[i]
-            extra = 0.0
-            if o and o != net:
-                if not soft:
-                    continue
-                o = SV[i]
-                if o and o != net:
-                    continue
-                extra = scget(vowner[i])
-                if extra is None:
-                    continue
-            for l2 in lis:
-                if l2 == l:
-                    continue
-                n = l2 * G + i
-                o = occ[n]
-                e2 = extra
-                if o and o != net:
-                    if not soft:
-                        continue
-                    o = S[n]
-                    if o and o != net:
-                        continue
-                    x = scget(owner[n])
-                    if x is None:
-                        continue
-                    if x > e2:
-                        e2 = x
-                if cmul is not None and cmul[n] < 0:
-                    continue
-                ng = gc + via_cost + e2
-                nk = n * 9 + 8
-                old = get(nk)
-                if old is not None and old <= ng:
-                    continue
-                gsd[nk] = ng
-                par[nk] = k
-                seq += 1
-                heappush(heap, (ng + hh, ng, seq, nk))
-    return goal, n_exp, best_s, touched, (par, goal_k), heap
 
 
 def probe(win: Window, net_id: int, sources: dict, limit: int, budget: Budget, *, layers_ok=None,
