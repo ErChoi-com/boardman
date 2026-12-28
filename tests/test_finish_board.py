@@ -359,6 +359,7 @@ def test_board_and_settings_are_written_together_or_not_at_all(work, monkeypatch
         if str(to).endswith(".kicad_pro"):
             raise PermissionError("in use")
         return move(new, to)
+    monkeypatch.setattr(files, "_OPEN_REFUSES", True)      # as on Windows
     monkeypatch.setattr(files.os, "replace", held)
     try:
         F._write(work / "a" / "x.kicad_pcb", work / "b" / "x.kicad_pcb")
