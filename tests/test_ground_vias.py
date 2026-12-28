@@ -85,6 +85,31 @@ def test_vias_can_be_turned_off(board):
     assert "pour_vias" not in r and _ground(board)[1] == []
 
 
+def test_the_track_out_of_a_pad_stays_when_the_next_one_only_grazes_it(board):
+    """A fine-pitch pin with a thin track out of it, then a wide one to the via, whose round end laps the pad by 25 um.
+    Mistake caught: the thin track dropped as needless, and an STM32's supply pin left hanging on that sliver
+    (examples/NodeX-F407, U1.50). A second way to the pour, needless as a whole, still goes."""
+    from kicad_mcp.pcb.pour_vias import drop_needless
+    B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U2", "y", 133, 119)
+    R.assign_net(board, "GND", ["U2.8"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    pad = next(p for p in load(board).FindFootprintByReference("U2").Pads() if p.GetNumber() == "8")
+    x, y = pad.GetPosition().x / 1e6, pad.GetPosition().y / 1e6
+    mid, end = (x - 0.325, y + 0.325), (x - 1.2, y + 0.325)
+    neck = R.add_track(board, [[x, y], list(mid)], net="GND", layer="F.Cu", width_mm=0.25)
+    R.add_track(board, [list(mid), list(end)], net="GND", layer="F.Cu", width_mm=0.4)
+    R.add_via(board, *end, net="GND")
+    spare = [[x, y], [x + 1.2, y], [x + 2.4, y]]
+    R.add_track(board, spare, net="GND", layer="F.Cu", width_mm=0.25)
+    R.add_via(board, *spare[-1], net="GND")
+    R.fill_zones(board)
+    forget(board)
+    drop_needless(board, {"GND"}, {t.m_Uuid.AsString() for t in load(board).GetTracks()}, set())
+    forget(board)
+    left = [(t.GetWidth(), t.HitTest(pad.GetPosition())) for t in load(board).GetTracks() if t.Type() != pcbnew.PCB_VIA_T]
+    assert sorted(left) == [(250000, True), (400000, False)], (left, neck)
+
+
 def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
     """The vias go in before the router starts; when the router then fails, they are gone again."""
     from kicad_mcp._copper.pcb.guided import session
