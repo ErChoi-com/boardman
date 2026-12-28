@@ -56,7 +56,7 @@ K_CU, K_FR4 = 0.390, 0.0003     # W / (mm K); FR-4 through and along it, the low
 U0 = 4e-7 * math.pi
 RHO_CU = 1.72e-5         # ohm mm
 BEND_TEST = 6 / 90 ** 2  # strain per mm of board thickness: 1 mm of bend over a 90 mm span (IEC 60384-22), three points
-NAMES = ("factory", "copper", "voltage", "bending", "heat", "coils", "inductance", "stray", "drop", "sense", "related")     # rule `without`
+NAMES = ("factory", "copper", "voltage", "bending", "heat", "coils", "inductance", "stray", "drop", "sense", "related", "escape")     # rule `without`
 GRID, PART_GRID = 0.25, 0.5      # mm, what decaps.py sets capacitors on, and the placer all else
 SHORT = 10              # a track this many times shorter than the signal's edge is long takes no part in it
 ESD_A_NS = 30 / 0.8     # a contact discharge of 8 kV: 30 A within 0.8 ns (IEC 61000-4-2)
@@ -104,6 +104,14 @@ def per_mm(width: float, tech: dict) -> tuple[float, float]:
 # ----------------------------------------------------------------------------- gaps
 def copper_room(chip: bool, tech: dict) -> float:
     return (tech["via"] if chip else tech["track"]) + 2 * tech["clearance"]
+
+
+def fan_out(pins: int, length: float, tech: dict) -> float:
+    """How deep (mm) the strip in front of a chip's side has to be for its pins to get away: the share of them that finds no track on
+    their own side of the board, (layers - 1) / layers, takes a via each, in as many rows as the side's length asks for."""
+    cell, layers = tech["via"] + tech["clearance"], tech.get("layers", 2)
+    down = pins * (layers - 1) / layers
+    return tech["clearance"] + cell * math.ceil(down * cell / max(length + cell, cell) - 1e-6) if down else tech["track"] + 2 * tech["clearance"]
 
 
 def side_pins(p) -> int:

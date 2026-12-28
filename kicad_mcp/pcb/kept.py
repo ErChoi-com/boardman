@@ -18,6 +18,9 @@ from . import bounds as B
 from . import place_limits as L
 from . import spacing as SP
 
+# the rules that a limit's number comes from: changing one moves a limit
+LIMIT_RULES = {"decap_max_mm", "crystal_max_mm", "xtal_cap_max_mm", "noise_clearance_mm", "stage_ratio", "crowd_ratio", "sw_ratio", "loop_ratio", "sense_max_mm",
+               "related_max_mm", "reservoir_uf", "reservoir_max_mm", "heat_gap_mm", "part_gaps", "min_gap_mm", "bounds", "without", *B.INPUTS}
 SPARE = 1.25            # a board of the size named has this much more than the least the sums ask for
 
 

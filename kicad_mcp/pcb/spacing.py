@@ -150,14 +150,15 @@ class Even:
 class Room:
     """What the gaps round parts cost, for one board: pairs once, then sums for the parts that move."""
 
-    def __init__(self, parts, stages, rules, area: float, hot=(), tech=None, facts=None, outline=None):
+    def __init__(self, parts, stages, rules, area: float, hot=(), tech=None, facts=None, outline=None, two=True):
         self.rules, self.tech, self.facts = rules, tech or B.TECH, facts or {}
         tech, formula = self.tech, rules["bounds"] == "formula" and tech is not None
         off = set(rules["without"])
         real = [p for p in parts if p.pads and not p.ref.startswith("#")]
-        self.even = fair_gap(real, area, rules["room_fill_ratio"], rules["room_max_mm"])
+        shares = [p for p in real if two or p.side == "top" or p.through()]     # who the area is dealt out to: not what lies below a board filled from the top
+        self.even = fair_gap(shares, area, rules["room_fill_ratio"], rules["room_max_mm"])
         self.first = min(B.copper_room(True, tech), self.even) if formula and rules["first_weight"] > 0 else 0.0
-        self.fair, self.inside = share_out(real, area, rules, B.copper_room(True, tech)) if rules["room_weight"] > 0 else (0.0, 0.0)
+        self.fair, self.inside = share_out(shares, area, rules, B.copper_room(True, tech)) if rules["room_weight"] > 0 else (0.0, 0.0)
         self.groups = {p.ref: group(p).ref for p in real}
         self.kinds = {p.ref: kind(p.fpid) for p in real}
         self.off = off
@@ -173,6 +174,7 @@ class Room:
         self.near: dict[str, list] = {p.ref: [] for p in real}
         self.pairs, self.held = [], {p.ref: [] for p in real}
         self._bends(parts, real, outline, formula and "bending" not in off)
+        extra = self.facts.get("room") or {}
         firm, through = {n for n, u in L.LOWER.items() if u[2]}, {n for n, u in L.LOWER.items() if u[3]}
         for i, a in enumerate(real):
             for b in real[:i]:
@@ -187,10 +189,12 @@ class Room:
                 own = bool(a.anchor and a.anchor[0] is b or b.anchor and b.anchor[0] is a)      # it belongs at that part: close is right
                 if own or serves(a, b) or a.role == b.role == "decap" and a.anchor[0] is b.anchor[0]:
                     wish = 0.0 if own else self.first
+                at_pin = one_stage(a, b) or own and not {"attached", "esd"} & {a.role, b.role}
+                ask = 0.0 if at_pin else max(extra.get(a.ref, 0.0), extra.get(b.ref, 0.0))     # asked for round a part (constraints.room): it comes before the rest
                 self.pairs.append((a, b, hard, asks))
                 far = max((mm for name, mm in asks.items() if name in through), default=0.0)      # what holds on opposite sides too
-                if least or wish:
-                    row = (hard, least, wish, 0.0 if own else self.first, max(least, wish), far)
+                if least or wish or ask:
+                    row = (hard, least, max(wish, ask), max(0.0 if own else self.first, ask), max(least, wish, ask), far)
                     self.near[a.ref].append((b, *row))
                     self.near[b.ref].append((a, *row))
                 if least:

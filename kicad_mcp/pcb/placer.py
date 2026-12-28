@@ -34,6 +34,7 @@ from . import decaps as D
 from . import place_limits as L
 from .place_limits import hard_limits, limit_excess, limit_refs  # noqa: F401  (others look for them here)
 from . import spacing as SP
+from . import via_room as V
 from .part import (  # noqa: F401  (others look for them here)
     _holes, cap_farads, decap_limit, GROUND_RE, henries, is_crystal, is_ground, is_hole, is_power, MOUNT_PAD, mst_length, Part, POWER_RE, ratsnest, REG_RE, SIDES, SIGNAL_PINS, snap, tf)
 from .part import drawn_on as _sheet
@@ -373,6 +374,7 @@ def _root(p):
 
 
 EITHER_SIDE = {"R", "RN", "C", "L", "FB", "D", "Q", "U", "IC"}   # reference prefixes the search may put below
+CLUSTER_TRIES = 240     # the main chip is tried on several spots with all that hugs it: about so many parts set down in all
 STAYS = ("mcu", "connector", "switch", "crystal", "fixed")       # roles that keep the side they are on
 _SEEN = re.compile(r"LED", re.I)                                 # a part someone looks at
 
@@ -387,7 +389,7 @@ def assign_sides(parts, want: dict) -> None:
         may = not (p.fixed or p.pinned or p.role in STAYS or p.leads() or p.antenna or _SEEN.search(p.fpid + p.value)) \
             and p.prefix() in EITHER_SIDE
         free = may and p.area() < BIG_MM2
-        p.if_no_room = may and not free
+        p.if_no_room = may and not free or p.role == "mcu" and not (p.fixed or p.pinned or p.leads() or p.antenna)
         if free:
             p.side = "top"      # where it stood before must not matter
         p.sides = ("top", "bottom") if free else (p.side,)
@@ -445,14 +447,15 @@ class Placer:
         self.gw = self.rules["ground_weight"] if ground_weight is None else ground_weight
         free = (x1 - x0) * (y1 - y0) * (2 if two_sided else 1)
         # every part on the board counts (placing 6 new parts on a full board is still a full board)
-        used = sum(p.area() * (2 if two_sided and p.both else 1) for p in parts if not p.ref.startswith("#OBST") and
+        self.sided = two_sided or any(p.side == "bottom" for p in parts)     # what lies on the other side is only in the way where it goes through
+        used = sum(p.area() * (2 if two_sided and p.both else 1) for p in parts if not p.ref.startswith("#OBST") and (two_sided or p.both or p.side == "top") and
                    (not p.fixed or (x0 - 1 <= p.x <= x1 + 1 and y0 - 1 <= p.y <= y1 + 1))) or 1
         fill = used / max(free, 1)
         self.fill = fill
         # between courtyards: the set steps, or only that they don't overlap where the least gaps are worked out
         self.spacing = spacing if spacing is not None else 0.0 if self.formula else spacing_for(fill, self.rules)
         self.placed_rects = {}
-        self.room = SP.Room(parts, self.stages, self.rules, SP.free_area(outline, keepouts, two_sided), hot, tech, facts, outline)
+        self.room = SP.Room(parts, self.stages, self.rules, SP.free_area(outline, keepouts, two_sided), hot, tech, facts, outline, two_sided)
         # the widest gap _gap can ask for: parts further apart than that need no closer look
         self.gmax = max(self.spacing, *(self.rules[k] for k in ("anchor_gap_mm", "fine_gap_mm", "track_clearance_mm")))
         self._pts = {}          # net -> where its placed pads are (_net_pts)
@@ -460,9 +463,12 @@ class Placer:
         for p in parts:
             for n in p.nets:
                 self.net_parts.setdefault(n, []).append((p, [pd for pd in p.pads if pd.get("net") == n]))
+        self.vias = V.ViaRoom(parts, self.rules, tech)      # what the vias under a BGA have for room
         self.blocks = D.Blocks(self) if self.rules["decap_blocks"] == "on" else None
         self.big_first = False  # run(): what is big goes down before all small parts, as on a board placed on both sides
         self.goals: dict = {}   # ref -> (x, y) its courtyard's middle came to rest at (settle.py)
+        self.goal_sides: dict = {}
+        self.early: list = []   # what found no room in an earlier try: down before everything but the connectors
         self.unplaced_refs = []
         self.tracks = tracks or []   # existing copper [x1,y1,x2,y2,half_width,layer] new parts must not land on
         for p in parts:
@@ -524,7 +530,7 @@ class Placer:
                 return False
         elif not self._inside(r):
             return False
-        G, two, tg = self.gmax, self.two, self.rules["track_clearance_mm"]
+        G, two, tg = self.gmax, self.sided, self.rules["track_clearance_mm"]
         for ref, q in self.placed_rects.items():
             if r[0] >= q[2] + G or r[2] + G <= q[0] or r[1] >= q[3] + G or r[3] + G <= q[1] or ref == p.ref:
                 continue
@@ -575,7 +581,8 @@ class Placer:
         goal = None if self._held(p) else self.goals.get(p.ref)
         if goal:
             r = p.rect(x, y, rot, side)
-            c += self.rules["goal_weight"] * math.hypot((r[0] + r[2]) / 2 - goal[0], (r[1] + r[3]) / 2 - goal[1])
+            c += self.rules["goal_weight"] * (math.hypot((r[0] + r[2]) / 2 - goal[0], (r[1] + r[3]) / 2 - goal[1])
+                                              + (self.rules["side_change_mm"] if self.goal_sides.get(p.ref, side) != side else 0.0))
         if p.anchor and p.anchor[0].placed:
             q, qp = p.anchor
             qx, qy = q.pad_pos(qp)
@@ -586,7 +593,11 @@ class Placer:
             else:
                 px, py = x, y
             c += self.rules["anchor_weight"] * (math.hypot(qx - px, qy - py) + (via if via and q.side != side else 0.0))
-        return c
+        return c + self.vias.beside(p, x, y, rot, side) + self.below(p, side)
+
+    def below(self, p, side=None) -> float:
+        """What it costs that p stands on the bottom though it could stand on top."""
+        return self.rules["below_weight"] * p.area() if self.two and (side or p.side) == "bottom" and len(p.sides) > 1 else 0.0
 
     def _held(self, p) -> bool:
         """Whether a limit ties p to a part that is down: that, not where it came to rest, then says where it goes."""
@@ -829,7 +840,7 @@ class Placer:
                 b = self.box
                 if self.two and a.if_no_room:
                     a.sides = ("top", "bottom")
-                spots += self.sites(a, n=2 * self.rules["lookahead_sites"], sep=max(b[2] - b[0], b[3] - b[1]) / 6,
+                spots += self.sites(a, n=min(2 * self.rules["lookahead_sites"], max(4, CLUSTER_TRIES // max(len(orders[0]), 1))), sep=max(b[2] - b[0], b[3] - b[1]) / 6,
                                     everywhere=True)
         if best is None:
             return False
@@ -855,6 +866,10 @@ class Placer:
         self._pts.clear()
         p.placed = True
         self.placed_rects[p.ref] = p.rect()
+
+    def nearest_edge(self, p) -> str:
+        r, b = p.rect(), self.box
+        return min(zip((abs(r[0] - b[0]), abs(b[2] - r[2]), abs(r[1] - b[1]), abs(b[3] - r[3])), ("left", "right", "top", "bottom")))[1]
 
     # ── connectors on the edges ────────────────────────────────────────
     def place_connectors(self, conns, power_in):
@@ -1080,7 +1095,11 @@ class Placer:
         # RF modules: antenna on a board edge, pointing out (before anything else takes the edges)
         for p in sorted([q for q in parts if q.antenna and not q.placed], key=lambda q: -q.area()):
             self._place_antenna(p)
-        order = []
+        for ref in self.early:
+            p = self.by_ref[ref]
+            r = None if p.fixed or p.placed else self.search(p) or self.search_below(p)
+            if r:
+                self.commit(p, *r[:4])
         if mcu is not None and not mcu.fixed and not mcu.placed:
             b = self.box
             cx, cy = self.goals.get(mcu.ref, ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
@@ -1100,7 +1119,7 @@ class Placer:
             if best:
                 self.commit(mcu, best[1], best[2], best[3])
             else:
-                r = self.search(mcu, rots=(0, 90, 180, 270), max_legal=400)
+                r = self.search(mcu, rots=(0, 90, 180, 270), max_legal=400) or self.search_below(mcu)
                 if r:
                     self.commit(mcu, *r[:4])
         if mcu is not None and mcu.placed and not mcu.fixed:
@@ -1122,6 +1141,7 @@ class Placer:
                         if self.legal(mcu, x, y, rot):
                             spots.append((x, y, rot))
                 self.commit(mcu, *home)
+                spots = spots[:max(4, CLUSTER_TRIES // max(len(xt + xc + dc), 1))]
                 if spots:
                     self._unplace([mcu])
                     self.place_cluster(mcu, [xt + xc + dc] if self.goals else [xt + xc + dc, dc + xt + xc], spots, 0 if self.goals else None)

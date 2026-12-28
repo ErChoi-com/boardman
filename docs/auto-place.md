@@ -10,9 +10,9 @@ is never called done: `ok` is false, and the answer names the limit, the parts, 
 
 1. **Limits, worked out once.** Every pair of parts gets a least gap; every part that serves a pin gets a farthest distance. From
    the board's stackup and net class, the parts' sizes, and the volts, amps and watts in the intent (`bounds.py`, `place_limits.py`).
-2. **Let everything settle.** All parts move at once from 12 random starts: parts push each other apart by their size, nets
-   pull their pins together, what is locked stays (`settle.py`). The three that come to rest best are set down on the grid, each
-   part on the free place nearest where it came to rest, a power stage whole, and a part with a limit at its pin. A fourth start
+2. **Let everything settle.** All parts move at once from random starts, as many as still bring something better: parts push each other apart by their size, nets
+   pull their pins together, what is locked stays (`settle.py`). Weights, lengths and steps follow the board and how far it has got. The three that come to rest best are set
+   down on the grid, the largest part first, each on the free place nearest where it came to rest (`legalize.py`). A fourth start
    is the older way, one part after another round the main chip.
 3. **Shuffle.** Each start gets a short run of simulated annealing and the best one a long run (`place_anneal.py`): move, turn, swap,
    shift a whole group. A move that makes the layout better is kept. One that makes it worse is kept with chance
@@ -38,6 +38,7 @@ All in mm of wire, so the weights say what a thing is worth in wire.
 | tracks that find no room | mm asked for over 30% of what a tile has copper room for | 3 |
 | other wires across a crystal | mm inside the box round it and its capacitors | 5 |
 | a limit missed | mm | 1000 |
+| via places under a ball-grid chip that another part covers | each | 1 |
 | a change of side (boards placed on both) | 1.6 mm for each net that has one | 1 |
 
 **Room.** Spare room goes between the groups first (a chip or plug and what belongs to it), then inside them. The gap g between groups
@@ -62,6 +63,8 @@ a 1.6 mm two-layer board, 0.44 nH and 0.075 pF where a plane lies close under it
 | heat | where T(r) = P K0(r / l) / (2 pi G) has fallen to 10 C (wet capacitors, other warm parts) or 5 C (crystal, thermistor), on either side of the board; l = sqrt(G / 2h), G = sum of k t | a thin sheet that loses heat to air: general knowledge, checked here against a finite-difference sheet; watts from the intent |
 | coils | (V / (4 pi k))^(1/3) between middles, k = 1% | two dipoles: general knowledge |
 | bending | T ln(edge strain / (6 T 1 mm / (90 mm)^2)) from edges and screws, for ceramic capacitors | the bend test in Vishay 49088 (JIS C 5101-1 / IEC 60384-1); the fall-off along the board is our assumption |
+
+| escape | under a ball-grid chip every inner pad keeps a place for its via: the middle of four pads, where pitch / sqrt(2) >= half a pad + clearance + half a via. Which pads are left without one is a largest matching (Kuhn) | the chip's pitch and pads, the board's via |
 
 **At most** (the tighter of formula and makers' figure holds):
 
@@ -90,12 +93,32 @@ No limit is less than the two pads can stand from each other. Every number that 
 | `place_limits.py`, `part_gaps.py` | the limits, one small unit each |
 | `spacing.py`, `track_room.py` | room between parts, evenness, room for tracks |
 | `settle.py` | the start |
+| `legalize.py` | from where the parts came to rest to places on the grid |
+| `via_room.py` | via places under ball-grid chips |
 | `decaps.py` | the capacitor block |
 | `place_anneal.py`, `placer.py` | the search; what each part is and what it serves |
 | `kept.py` | which limits are missed and what would help |
+| `trouble.py` | the trouble report: what is open or missed, where, what stands in the way, how much room is missing |
+| `place_route.py` | place, route, make room, place again |
+| `placement_guide.py` | the rules in words, for whoever steers |
 
 Each can be left out: `start` "grown", `decap_blocks` "off", `spread` "even", `track_weight` 0, `even_weight` 0, `quiet_weight` 0,
 `bounds` "fixed", and any limit by its name in `without`.
+
+## When something doesn't fit: report, loop, steering
+
+`placement_trouble` reads a board as it stands. For each connection that KiCad's own check finds open it says which pads, what stands
+closest round the tighter end and how many mm are missing there; for each limit missed, what it means and what stands between. For a
+chip's pad the room that counts is the strip in front of its side: the share (layers - 1) / layers of that side's pins needs a via, in
+as many rows as the side is too short for. `room` in the answer goes back into `auto_place` as `constraints.room`; with
+`rules={"start": "here"}` the layout is mended where it stands.
+
+`place_and_route` does that by itself: place, route, read the trouble, make room, place again, and keep the better board, until nothing
+is open or two rounds in a row bring nothing.
+
+`placement_guide` gives the rules in words: what the placer does by itself, which few big choices are worth making for it, and every limit
+with what it asks, why, and what to do when it is missed. A rule that a limit's number comes from can be changed, but not quietly: the
+answer lists it under `loosened`, with the limits that the layout would miss without the change.
 
 ## Why these methods
 
@@ -123,8 +146,7 @@ one board differ by about 3% in wire.
 
 ## What it does not do
 
-- It doesn't know how the router will go. Track room is an estimate, and the search never routes. Placing, routing and placing again where it
-  jammed would be the next step; it would multiply the time by the number of rounds.
+- `auto_place` alone doesn't know how the router will go. Track room is an estimate. `place_and_route` does, for the time of a routing each round.
 - Heat leaves out the board's edges and air flow. Watts must be in the intent.
 - On most boards the makers' figure (3 mm for a supply capacitor) is tighter than the formula, which allows 5 to 6 mm at 3.3 V over
   a near plane. The formula takes over on boards without a near plane and for bigger current steps.

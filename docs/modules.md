@@ -98,6 +98,11 @@ kicad_mcp/
     place_limits.py      its limits, one small unit each: what stays together (upper) and what stays apart (lower)
     spacing.py           the room between parts: each pair's least gap, and how spare room is shared out, between groups first
     settle.py            its start: all parts at once, pushed apart and pulled by their nets until they come to rest
+    legalize.py          from where they came to rest to legal places: the largest first, the nearest free place
+    via_room.py          the via places under ball-grid chips, and which pads are left without one
+    trouble.py           what is wrong with a board as it stands: what is open or missed, what is in the way, how much room is missing
+    place_route.py       place_and_route: place, route, make room where the router got stuck, place again
+    placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where
     track_room.py        whether the tracks a placement asks for find room, tile by tile, before any is drawn
     kept.py              which limits a layout misses, what that means, and what would help

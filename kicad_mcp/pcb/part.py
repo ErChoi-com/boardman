@@ -90,7 +90,7 @@ class Part:
         self.solid = [f(b[i] for b in self.solids) for i, f in enumerate((min, min, max, max))]
         self.pads = [p for p in d.get("pad_list", []) if "lx" in p]
         self.x, self.y, self.rot = d["x"], d["y"], d.get("rot", 0)
-        self.side = d.get("side", "top")
+        self.side = self.stood = d.get("side", "top")       # stood: before anything was placed
         self.fixed = bool(d.get("locked")) or "board_only" in (d.get("flags") or [])
         self.role = "other"
         self.anchor = None          # (Part, pad dict) this part should hug

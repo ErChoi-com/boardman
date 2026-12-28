@@ -195,6 +195,10 @@ class Blocks:
                 kept += 1
                 if kept >= keep:
                     break
+        under = self.pl.vias.chips.get(q.ref) if side != q.side else None
+        if under:               # under a BGA: nearest first, a via's place it covers counted as so many mm more
+            mm = self.pl.rules["via_weight"] / max(self.pl.rules["anchor_weight"], 1e-6)
+            got = [(d + mm * n, i, dx, dy, rot, n) for d, i, dx, dy, rot in got for n in (len(under.shuts(c, q.x + dx, q.y + dy, rot, side)),)]
         got.sort()
         self._near[key] = got
         return got
@@ -204,7 +208,9 @@ class Blocks:
         pl, w, most = self.pl, self.w[c.ref], self._most(c)
         via = pl.rules["side_change_mm"] if side != q.side else 0.0
         out, per = [], {}
-        for d, i, dx, dy, rot in self._around(q, c, side):
+        for d, i, dx, dy, rot, *shut in self._around(q, c, side):
+            cover = shut[0] * pl.rules["via_weight"] if shut else 0.0
+            d -= cover / max(pl.rules["anchor_weight"], 1e-6)
             mine = per.setdefault(i, [])
             if len(mine) >= PLACES + FARTHER or len(mine) >= PLACES and any(abs(dx - a) < APART and abs(dy - b) < APART for a, b in mine):
                 continue
@@ -212,7 +218,7 @@ class Blocks:
             if not pl.legal(c, x, y, rot, side) or pl.room.short(c, x, y, rot, side) > 1e-6:
                 continue
             mine.append((dx, dy))
-            out.append((toll(d + via, w, most, pl.rules) + pl.room.beside(c, x, y, rot, side), i, x, y, rot, side, c.rect(x, y, rot, side), c.solid_rect(x, y, rot, side)))
+            out.append((toll(d + via, w, most, pl.rules) + cover + pl.room.beside(c, x, y, rot, side), i, x, y, rot, side, c.rect(x, y, rot, side), c.solid_rect(x, y, rot, side)))
         return out
 
     def solve(self, q, work=1) -> list | None:

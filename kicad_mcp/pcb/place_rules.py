@@ -40,10 +40,17 @@ RULES = {
     "decap_blocks": ("on", "choice", ["off", "on"], None, "a chip's decoupling capacitors as one block that is laid out exactly inside the search "
                      "(decaps.py), or each on its own"),
     "block_turns": (6, "count", 1, 10000, "how often each block is laid out again while the board is annealed"),
-    "start": ("best", "choice", ["best", "grown", "settled"], None, "what the search starts from: parts set down one by one round the "
+    "start": ("best", "choice", ["best", "grown", "settled", "here"], None, "what the search starts from: the layout as it stands (here: it is mended, not made anew), parts set down one by one round the "
               "main chip (grown), all pushed and pulled to rest at once (settled, settle.py), or both, and the better one is kept"),
     "settled_starts": (3, "count", 1, 12, "how many of the settled starts are laid out and annealed"),
     "trial_share": (0.25, "ratio", 0, 1, "how long each start is annealed to find the best one, as a share of the run that one then gets"),
+    "schedule": ("geometric", "choice", ["geometric", "adaptive"], None, "annealing: how the temperature falls"),
+    "settle": ("adaptive", "choice", ["fixed", "adaptive"], None, "how the push-and-pull step runs"),
+    "settle_cross": (0.0, "weight", 0, 1000, "settle: what undoing a crossing of two nets' wires is worth, in mm of wiring (0 = not looked at there)"),
+    "settle_room": (0.0, "ratio", 0, 20, "settle: a part takes this x a via and its clearance more room for each of its pins that is joined"),
+    "settle_sides": ("half", "choice", ["half", "chosen"], None, "sides='both', settle: what may stand on either side pushes half as hard, or gets a side of its own there"),
+    "below_weight": (0.0, "weight", 0, 1000, "sides='both': cost of a part on the bottom that could stand on top, in mm of wiring for each mm2 of its courtyard"),
+    "set_down": ("size", "choice", ["roles", "size"], None, "how what came to rest is put on the grid"),
     "goal_weight": (2.0, "weight", 0, 1000, "cost per mm a part is set down from where it came to rest"),
     # room between parts: pad to pad or body to body, whichever is less (spacing.py)
     "bounds": ("formula", "choice", ["formula", "fixed"], None, "how near and how far parts may stand: worked out from the board and its "
@@ -109,6 +116,7 @@ RULES = {
     "ground_wire_weight": (0.0, "weight", 0, 10, "annealing: wiring weight of a ground net; it is poured, and each pad has its own way into it"),
     "quiet_weight": (5.0, "weight", 0, 1000, "cost per mm of another net's wiring straight through a crystal and its capacitors"),
     "even_weight": (20.0, "weight", 0, 1000, "cost of parts crowded into one third of the board while others are bare (spacing.Even; 0 = off)"),
+    "via_weight": (1.0, "weight", 0, 1000, "cost of each via place under a grid chip (BGA) that a part on the other side covers (via_room.py)"),
     "leash_weight": (5.0, "weight", 0, 1000, "cost per mm a decap / load cap drifts past its greedy distance"),
     "group_move_share": (0.12, "ratio", 0, 1, "share of annealing moves that shift a whole cluster"),
     "group_turn_share": (0.25, "ratio", 0, 1, "... of those, the ones that turn the cluster by 90 degrees instead"),
