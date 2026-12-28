@@ -365,13 +365,15 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         drop_islands(board_path, had)
         remove_dangling(board_path, had)
         forget(board_path)
+        if whole:           # taken up or never laid: a crystal and a pair have one way, so it is theirs before the crowd's
+            _delicate_first(board_path, plan, sorted(whole))
         if power and not idle:
             _power_first(board_path, plan, {n: wide[n] for n in power}, nets)
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
         forget(board_path)
         now, bad = _look(board_path, nets, out)
         rounds.append({"within_mm": mm, "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
-        if new.get("written") and len(now) < len(opens) and bad <= errors:
+        if len(now) < len(opens) and bad <= errors:
             opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
             got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),
                    **({"diff_pairs": new["diff_pairs"]} if new.get("diff_pairs") and whole else {})}
@@ -422,7 +424,7 @@ def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str]
         new = _clean(session.route(_pr(board_path), plan={**(plan or {}), "global": way}, ripup="none", nets=nets))
         forget(board_path)
         now, bad = _look(board_path, nets, out)
-        if new.get("written") and len(now) < len(opens) and bad <= errors:
+        if len(now) < len(opens) and bad <= errors:
             opens, errors = now, bad
             got = {"failed": new.get("failed") or [], "unrouted_after": len(opens), "routed": out["total"] - len(opens),
                    "written": True, "checkpoint": out.get("checkpoint") or got.get("checkpoint") or new["checkpoint"]}

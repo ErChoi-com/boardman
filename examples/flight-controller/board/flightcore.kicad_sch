@@ -1,0 +1,390 @@
+(kicad_sch
+	(version 20250114)
+	(generator "kicad_mcp")
+	(uuid "56632e0e-f447-4707-9d5f-d69450106d12")
+	(paper "A4")
+	(lib_symbols)
+	(sheet
+		(at 30.48 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "6b9144f0-7a47-4be6-9150-bfd39cbf0a42")
+		(property "Sheetname" "battery"
+			(at 30.48 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "battery.kicad_sch"
+			(at 30.48 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 74.93 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "3681118e-e0cc-4dd2-8ed5-83b97bbc4153")
+		(property "Sheetname" "bec5"
+			(at 74.93 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "bec5.kicad_sch"
+			(at 74.93 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 119.38 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "b20bc5ad-3f30-4714-a4ef-ae11035195e4")
+		(property "Sheetname" "bec10"
+			(at 119.38 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "bec10.kicad_sch"
+			(at 119.38 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 165.1 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "c3ca3a93-4cb8-473c-9c5a-6eeb6da05dc5")
+		(property "Sheetname" "rails"
+			(at 165.1 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "rails.kicad_sch"
+			(at 165.1 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 30.48 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "aacbd010-350d-4f34-b82d-30f29fb50acc")
+		(property "Sheetname" "mcu"
+			(at 30.48 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "mcu.kicad_sch"
+			(at 30.48 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "6")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 74.93 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "7ced6e5a-e646-42e9-a6b4-d0eb131b7a78")
+		(property "Sheetname" "sensors"
+			(at 74.93 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "sensors.kicad_sch"
+			(at 74.93 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "7")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 119.38 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "8d6c8dfe-47ec-4eec-8828-0850796da094")
+		(property "Sheetname" "usb_can"
+			(at 119.38 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "usb_can.kicad_sch"
+			(at 119.38 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "8")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 165.1 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "58497b63-f049-4a86-bfa8-26edb4dec490")
+		(property "Sheetname" "ports"
+			(at 165.1 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "ports.kicad_sch"
+			(at 165.1 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "9")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 30.48 119.38)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "bb0187b7-9726-4837-b8b8-2afa0fb59839")
+		(property "Sheetname" "motors"
+			(at 30.48 118.668 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "motors.kicad_sch"
+			(at 30.48 145.365 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "flightcore"
+				(path "/56632e0e-f447-4707-9d5f-d69450106d12"
+					(page "10")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+)

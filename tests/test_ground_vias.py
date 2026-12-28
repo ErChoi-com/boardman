@@ -13,7 +13,7 @@ from pathlib import Path
 import pcbnew
 
 from kicad_mcp.pcb import board as B, routing as R
-from kicad_mcp.app import forget, load
+from kicad_mcp.app import forget, load, save
 from kicad_mcp.checks.cli_tools import run_drc
 from kicad_mcp.pcb.guided_route import route_board
 
@@ -160,3 +160,22 @@ def test_stitching_twice_puts_no_hole_on_a_hole(board):
         R.add_zone(board, "GND", layer=layer)
     assert add_stitching_vias(board, "GND", pitch_mm=4)["vias_added"] > 10
     assert add_stitching_vias(board, "GND", pitch_mm=4)["vias_added"] == 0
+
+
+def test_a_chips_thermal_vias_join_the_plane_solidly(board):
+    """Thermal vias stood on four thin spokes in the planes, which holds back the heat they are there for. A plug's pin of the same
+    net keeps its spokes: somebody has to solder it."""
+    B.place_footprint(board, "Package_SO:HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm_Mask2.46x2.31mm_ThermalVias", "U1", "x", 117, 119)
+    B.place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", "J1", "p", 135, 119)
+    R.assign_net(board, "GND", ["U1.17", "J1.1"])
+    b = load(board)
+    for p in b.FindFootprintByReference("U1").Pads():
+        if p.GetNumber() == "17":
+            p.SetNet(b.FindNet("GND"))
+    save(b, board)
+    forget(board)
+    R.add_zone(board, "GND", layer="B.Cu")
+    b = load(board)
+    kinds = lambda ref: {p.GetLocalZoneConnection() for p in b.FindFootprintByReference(ref).Pads()        # noqa: E731
+                         if p.GetNetname() == "GND" and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH}
+    assert kinds("U1") == {pcbnew.ZONE_CONNECTION_FULL} and kinds("J1") == {pcbnew.ZONE_CONNECTION_INHERITED}
