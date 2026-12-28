@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from kicad_mcp._copper.pcb.v2 import repair as R
 from kicad_mcp._copper.pcb.v2.types import Budget
 from test_router_negotiate import _patched, _State, _world
@@ -23,6 +25,12 @@ def _contest(allowed, placed, units=10_000_000, **consts):
     with _patched(detail, **consts):
         rep = R.contest(ctx, Budget(units))
     return ctx, rep.data
+
+
+@pytest.fixture(autouse=True)
+def _rules(monkeypatch):
+    """These boards have no copper rules to take the size of a spot from."""
+    monkeypatch.setattr(R, "lane", lambda ctx: 0.5)
 
 
 def test_a_shift_of_a_whole_channel_is_found():
@@ -66,7 +74,7 @@ def test_a_spot_gets_dearer_for_everybody_while_it_is_fought_over():
     detail.route_conn = route_conn
     with _patched(detail):
         R.contest(ctx, Budget(1_000))
-    assert seen[0] == 0 and seen == sorted(seen) and seen[-1] > 3 * R.CONTEST_HEAT_MM
+    assert seen[0] == 0 and seen == sorted(seen) and seen[-1] > 3 * R.HEAT
     assert ctx.history["points"] == [(9.0, 9.0, 0.5, 0.3)]
 
 

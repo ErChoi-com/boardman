@@ -76,9 +76,8 @@ NEG_RIP_LIMIT = 3          # a connection moved this often by kept chains (in on
 CONTEST_PRICE = 80.0       # rip-up over the whole board (``contest``): factor on a connection's rip price at first ...
 CONTEST_STEP = 1.3         # ... and what it is multiplied by each time the connection had to move
 CONTEST_PATIENCE = 6       # ... turns without a better board, per connection still open, before it goes back to the best one
-CONTEST_REACH_MM = 5.0     # ... how far beyond its two ends a connection may go round
-CONTEST_HEAT_MM = 0.1      # ... what a spot costs everybody more each time it was fought over,
-CONTEST_SPOT_MM = 0.25     # ... and the size of such a spot
+HEAT = 0.02                # ... what a spot costs everybody more each time it was fought over, in vias (``via_worth``): a tenth of a first crossing,
+SPOT = 0.5                 # ... and its size, in lanes: at a whole one the price also fell on the way beside it, the one to be taken
 CONTEST_EFFORT = 12.0      # ... and how much more a search may look at: at these prices it looks everywhere before it rips
 NEG_TRY_MIN = 400_000      # work units one connection's turn gets at least (a starved soft search finds nothing)
 
@@ -186,6 +185,18 @@ def memory(ctx: Ctx) -> Memory:
 
 
 # ── small helpers over the sibling interfaces ───────────────────────────────────────────────────────
+def lane(ctx: Ctx) -> float:
+    """mm from one track's centre to the next one's where they lie as close as the rules let them: the middle one of the board's nets. What the
+    search calls near, or one spot, is counted in these, so a board drawn at half the size is routed the same way."""
+    each = sorted(n.width + n.clearance for n in ctx.board.nets.values() if len(n.pads) > 1) or [ctx.board.rules["track_width"] * 2]
+    return round(each[len(each) // 2], 3)
+
+
+def via_worth(ctx: Ctx) -> float:
+    """mm of track a via is worth (the plan's ``via_cost``): the measure for how long a way round is worth its while."""
+    return max(float(getattr(ctx.cfg, "via_cost", 5.0) or 0.0), lane(ctx))
+
+
 def _rank(c: ConnV2):
     return (c.rank, c.idx)
 
@@ -1900,7 +1911,8 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
 
     queue = missing()
     out = rep.data = {"before": len(queue), "after": len(queue), "turns": 0, "moved": 0, "restarts": 0}
-    way = {"lateral": CONTEST_REACH_MM, "record": False}
+    way = {"lateral": via_worth(ctx), "record": False}
+    spot, dearer = SPOT * lane(ctx), HEAT * via_worth(ctx)
     price: dict = {}                    # connection -> factor on its rip price
     idle = last = 0
     if _dep("fanout") is not None:
@@ -1932,9 +1944,9 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                 continue
             idle = 0
             if rs["crossed"]:           # a plan, nothing was laid yet
-                for x, y, layer in sorted({(round(x / CONTEST_SPOT_MM), round(y / CONTEST_SPOT_MM), layer) for x, y, layer in rs.get("crossed_at") or ()}):
-                    heat[x, y, layer] = heat.get((x, y, layer), 0.0) + CONTEST_HEAT_MM
-                ctx.history["points"] = [*cold, *((x * CONTEST_SPOT_MM, y * CONTEST_SPOT_MM, CONTEST_SPOT_MM, mm, layer) for (x, y, layer), mm in heat.items())]
+                for x, y, layer in sorted({(round(x / spot), round(y / spot), layer) for x, y, layer in rs.get("crossed_at") or ()}):
+                    heat[x, y, layer] = heat.get((x, y, layer), 0.0) + dearer
+                ctx.history["points"] = [*cold, *((x * spot, y * spot, spot, mm, layer) for (x, y, layer), mm in heat.items())]
                 step, before, was = state.begin(), _save(ctx, [idx, *crossed]), dict(bones)
                 routed = [k for k in ctx.conns if state.status(k.idx) == "routed"]
                 pads = _lift_dogbones(ctx, rs.get("crossed_pieces") or ())

@@ -42,9 +42,7 @@ WIDE_GROW, WIDE_PAD = 0.25, 5.0
 BOX_MARGIN = 1.0              # mm added round the corridor tiles
 RING_MM = 1.0                 # one "ring" when there is no tile graph
 STUB_REACH = 1.6              # mm beyond the pad a start / end stub may reach for a free cell
-THIN_REACH = 2.0              # mm beyond the pad a thinner stub may reach for a place where the full width fits (_thin_starts)
-THIN_COST = 4.0               # what a mm of it counts for
-THIN_SPAN = 0.2               # mm: it is widened in pieces this short
+THIN_COST = 4.0               # what a mm of the thinner stub out of a tight pad counts for (_thin_starts)
 TEE_RADIUS = 0.75             # x pitch: cells this close to same-net copper are tee targets
 TOUCH = 2e-6                  # mm: two points this close are the same point
 BEND_STATE_CELLS = 0          # windows with at most this many states search with bend_state (0 = never)
@@ -418,8 +416,8 @@ def _term_cells(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, s
 
 
 def _thin_starts(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, soft: bool, victims=None) -> dict:
-    """``_term_cells`` for a pad the track can't leave at its width: the cells along 8 rays, up to ``THIN_REACH`` beyond the
-    pad, that are free at full width and reached by a thinner stub (``conn.pin_neck`` at least). The pads of a fine-pitch
+    """``_term_cells`` for a pad the track can't leave at its width: the cells along 8 rays that are free at full width and reached by a thinner stub (``conn.pin_neck`` at least). It ends
+    where the track is past the pads beside this one: as far beyond the pad as that is long, and the track wide. The pads of a fine-pitch
     part leave no more than that, and they stay where they are; a track in the way could go, so it is no reason.
     Each mm of thin stub counts ``THIN_COST`` times: the shortest that will do."""
     pad = _pad_extent(ctx, term.pad) / 2
@@ -435,7 +433,7 @@ def _thin_starts(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, 
         for dx, dy in astar.DIRS:
             k = p * (1.0 if (dx == 0 or dy == 0) else SQ)
             at, last, mine = (px, py), None, set()
-            for n in range(1, int((pad + THIN_REACH) / p) + 1):
+            for n in range(1, int((3 * pad + width) / p) + 1):
                 x, y = px + dx * k * n, py + dy * k * n
                 if not (win.box[0] <= x <= win.box[2] and win.box[1] <= y <= win.box[3]):
                     break
@@ -711,7 +709,7 @@ def emit(ctx: Ctx, conn: ConnV2, win: Window, path: list[int], width: float) -> 
         lay = runs[which][0]
         if anchor[0] == "thin":             # from the pad to where the width fits, as wide as goes; then on from there
             _k, px, py, x, y = anchor
-            spans = _power.neck_split(orc, lay, px, py, x, y, width, conn.pin_neck, net, cl, min_span=THIN_SPAN)
+            spans = _power.neck_split(orc, lay, px, py, x, y, width, conn.pin_neck, net, cl, min_span=conn.pin_neck)
             if spans is None:
                 win.last_reject = ("end", lay, path[which])
                 return orc.seg_ok(lay, px, py, x, y, conn.pin_neck, net, cl) or _generic_blocker(lay, (x, y))

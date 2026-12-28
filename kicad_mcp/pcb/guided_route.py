@@ -35,10 +35,10 @@ def _clean(d):
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
 ROOM_S = 60             # time_budget_s at most for laying again what made room at one of them: there are up to PLACES of these searches
 PLACES = 16             # thin power tracks beside which signals make room one by one, at most (_room_for_power)
-CLOSE_MM = 1.0          # how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
+CLOSE = 5               # lanes (_lane): how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
 ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
 MOVES = 4               # of going on with all of this run's copper movable, at most, before any is taken up (_give_way)
-GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
+GIVE_WAY = (5, 10, 7, 15)       # lanes: how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
 _ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
@@ -165,6 +165,14 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         for k in _ADVICE:
             out.pop(k, None)
     return out
+
+
+def _lane(b) -> float:
+    """mm from one track's centre to the next one's where they lie as close as the rules let them: the middle one of the board's
+    nets. How near counts as near is measured in these (as the router does: repair.lane)."""
+    ns = b.GetDesignSettings().m_NetSettings
+    each = sorted(c.GetTrackWidth() + c.GetClearance() for c in (ns.GetEffectiveNetClass(n) for n in {p.GetNetname() for p in b.GetPads()} if n))
+    return each[len(each) // 2] / 1e6 if each else 0.4
 
 
 def _names(pattern: str, net: str) -> bool:
@@ -439,14 +447,15 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             break
         opens, errors, failed = now, bad, new.get("failed") or []
         got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens)}
-    for mm in (GIVE_WAY_MM * ROUNDS)[:ROUNDS]:
+    lane = _lane(load(board_path))
+    for mm in (n * lane for n in (GIVE_WAY * ROUNDS)[:ROUNDS]):
         if not opens or idle == 2:
             break
         was, b = Path(board_path).read_bytes(), load(board_path)
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
         still = {n for u in opens for n in u["nets"]}
         delicate = _delicate(b, plan)
-        close = int(CLOSE_MM * 1e6)
+        close = int(CLOSE * lane * 1e6)
         if any("taken_up" in r for r in rounds):
             still |= {t.GetNetname() for t in b.GetTracks() if t.GetNetname() in delicate and any(t.HitTest(p, close) for p in spots)}
         whole = {n for n, mates in delicate.items() if mates & still}
@@ -473,7 +482,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
         forget(board_path)
         now, bad = _look(board_path, nets, out)
-        rounds.append({"within_mm": mm, "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
+        rounds.append({"within_mm": round(mm, 2), "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
         if len(now) < len(opens) and bad <= errors:
             opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
             got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),

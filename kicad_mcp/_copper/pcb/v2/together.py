@@ -13,17 +13,15 @@ from . import repair as rp
 from .pieces import is_open
 from .types import Budget, Ctx, StageReport
 
-FIRST = 1.0             # mm of detour a crossing is worth in the first round
+FIRST = 0.2             # what a crossing is worth in the first round, in vias (repair.via_worth): next to nothing
 GROW = (1.3, 1.2, 1.4)  # ... this much more in each round after it. Who ends up where hangs on small things, so a board that isn't finished is tried
                         # again from the start with the next one, and the best stands. (At 1.5 the ways set before they had spread out)
-TOP = 60.0              # ... and never more: beyond it a track goes round half the board to spare one crossing
-HEAT, HEAT_GROWS = 0.1, 0.01    # mm a spot gets dearer for good each time two lay across there, and how much more per mm a crossing costs by then
-SPOT = 0.25             # mm: crossings this close are one spot
-REACH, FARTHEST = 5.0, 40.0     # mm a search may look to the side of the direct way; doubled for a connection that finds none, up to this
+                        # and never more than the way round the board: no track goes further to spare one crossing
+HEAT_GROWS = 0.01       # a spot gets repair.HEAT dearer for good each time two lay across there, and by this share of a crossing's price
 STALL = 5               # rounds without a better board until what still lies across something looks twice as far to the side
 EFFORT = 12.0           # these searches may look at this many times as much as the first ones did
 ROUNDS = 60
-PATIENCE = 20           # rounds without a better board, once a crossing costs TOP, until it's over
+PATIENCE = 20           # rounds without a better board, once a crossing costs the most, until it's over
 
 
 def _foreign(ctx: Ctx, net: str | None, layer: int, x1, y1, x2, y2, w: float, drill: float, ignore=()) -> list:
@@ -104,7 +102,7 @@ def _move_vias(ctx: Ctx, pids, price: float, heat: dict) -> None:
         was, mark = _kept(ctx), state.begin()
         pads, ok = rp._lift_dogbones(ctx, [pid]) or [], True
         for pad, _sites in pads:
-            net = ctx.board.net_by_id[pad.net].name
+            net, spot = ctx.board.net_by_id[pad.net].name, rp.SPOT * rp.lane(ctx)
             (size, drill), layer = power._net_info(ctx, net)["via"], power._layer_of(pad)
 
             def cost(v, stub) -> float:
@@ -114,7 +112,7 @@ def _move_vias(ctx: Ctx, pids, price: float, heat: dict) -> None:
                     across = {state.piece(h[4].tag).conn for s in shapes for h in _foreign(ctx, net, *s)}
                 finally:
                     orc.blind = True
-                cx, cy = round(v[0] / SPOT), round(v[1] / SPOT)
+                cx, cy = round(v[0] / spot), round(v[1] / spot)
                 return price * len(across) + max(warm.get((cx + i, cy + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1))
 
             orc.blind = True
@@ -169,6 +167,9 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
     """The rounds of one try, how many; the state is then the best legal board they came by."""
     state, mem = ctx.state, rp.memory(ctx)
     may, reach, heat, cold = set(signals), {}, {}, list(ctx.history.get("points") or ())
+    x0, y0, x1, y1 = ctx.board.bbox
+    spot, near, far, top = rp.SPOT * rp.lane(ctx), rp.via_worth(ctx), max(x1 - x0, y1 - y0), x1 - x0 + y1 - y0
+    # how far a search looks to the side of the direct way: as far as a via is worth, and twice as far each time it finds none, up to the whole board
 
     def missing() -> list[int]:
         return [i for i in signals if state.status(i) != "routed"]
@@ -178,7 +179,7 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
 
     todo = missing()
     low = len(todo)
-    best, price, effort, since, wider, at = (state.snapshot(), _kept(ctx)), FIRST, getattr(ctx.cfg, "effort", 1.0), 0, 0, 0
+    best, price, effort, since, wider, at = (state.snapshot(), _kept(ctx)), FIRST * near, getattr(ctx.cfg, "effort", 1.0), 0, 0, 0
     ctx.cfg.effort = effort * EFFORT
     try:
         while todo and at < ROUNDS and not budget.spent_out():
@@ -192,8 +193,8 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
                         continue                # what lay across it has gone somewhere else
                     rp._rip(ctx, i)
                     queue += [j for j in rp._cascade(ctx, [i], {}) if j not in queue]
-                while not rp._route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, REACH), record=False, over=True)["ok"] \
-                        and reach[i] < FARTHEST and not budget.spent_out():
+                while not rp._route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, near), record=False, over=True)["ok"] \
+                        and reach[i] < far and not budget.spent_out():
                     reach[i] *= 2               # the way round something fixed is further out
             clashes = _clashes(ctx, signals)
             off = _too_many(clashes)
@@ -206,18 +207,18 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
                 rp._cascade(ctx, off, {})
                 low, since, best = len(missing()), at, (state.snapshot(), _kept(ctx))
                 state.restore(now)
-            if not still or (price >= TOP and at - max(since, wider) > PATIENCE):
+            if not still or (price >= top and at - max(since, wider) > PATIENCE):
                 break
             for others in clashes.values():
                 for x, y, layer in (s for spots in others.values() for s in spots):
-                    k = round(x / SPOT), round(y / SPOT), layer
-                    heat[k] = heat.get(k, 0) + HEAT + HEAT_GROWS * price
-            ctx.history["points"] = [*cold, *((x * SPOT, y * SPOT, SPOT, mm, layer) for (x, y, layer), mm in heat.items())]
+                    k = round(x / spot), round(y / spot), layer
+                    heat[k] = heat.get(k, 0) + rp.HEAT * near + HEAT_GROWS * price
+            ctx.history["points"] = [*cold, *((x * spot, y * spot, spot, mm, layer) for (x, y, layer), mm in heat.items())]
             if at - max(since, wider) >= STALL:        # no gain: what no way close by is free for looks further out, there may be room there
-                more = [i for i in clashes if reach.get(i, REACH) < FARTHEST]
-                reach.update({i: 2 * reach.get(i, REACH) for i in more})
+                more = [i for i in clashes if reach.get(i, near) < far]
+                reach.update({i: 2 * reach.get(i, near) for i in more})
                 wider = at if more else wider
-            price = min(TOP, price * grow)
+            price = min(top, price * grow)
             todo = [i for i in signals if i in clashes or state.status(i) != "routed"]
     finally:
         ctx.cfg.effort, ctx.history["points"] = effort, cold

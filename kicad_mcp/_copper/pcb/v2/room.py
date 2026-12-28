@@ -21,11 +21,10 @@ from .types import SUM_NOISE, Budget, Ctx, StageReport
 COUPLED = 0.05          # share of a signal its neighbour may see: with one on each side 3.3 V logic gets 0.33 V, inside its 0.4 V of noise margin
 STEPS = 4               # the price rises in this many steps towards the neighbour, each at twice the share of the one before
 WORTH = 3.0             # mm of detour that are worth one mm of track sharing all of its field: at 1 the tightest tenth stayed tight, 6 gained nothing more
-FARTHEST = 1.0          # mm: no gap beyond this is asked for (a board without a plane would ask for centimetres)
+FARTHEST = 4.0          # times repair.lane: no gap beyond this is asked for (a board without a plane would ask for centimetres)
 LONGER = 1.1            # a connection may get this many times as long
 SWEEPS = 2
-DETOUR = 3.0            # mm beyond the direct way, vias counted at their price, from which a connection is tried again for length (shorter) ...
-SAVES = 1.0             # ... and what that has to save, in mm
+SAVES = 0.2             # what laying a connection again for its length has to save (shorter), in vias (repair.via_worth)
 FINER = 0.5             # ... on a grid this much finer: a track between two others fits where the usual one has no line
 EFFORT = 12.0           # these searches may look at this many times as much as the first ones did: the way is long
 
@@ -42,7 +41,7 @@ def gap(ctx: Ctx, layer: int, width: float, share: float = COUPLED) -> float:
     if said is not None and not isinstance(said, bool):
         return round(float(said) * COUPLED / share, 3)
     planes = {l for n in board.nets.values() if n.has_pour for l in n.pour_layers}
-    far = (FARTHEST + width) / (1 / COUPLED - 1) ** 0.5       # the height that asks for FARTHEST; the steps nearer keep their proportion to it
+    far = (FARTHEST * rp.lane(ctx) + width) / (1 / COUPLED - 1) ** 0.5       # the height that asks for FARTHEST; the steps nearer keep their proportion to it
     height = min([far, *(_between(env_of(ctx)["stack"], layer, p) for p in planes if p != layer)])
     return round(max(height * (1 / share - 1) ** 0.5 - width, 0.0), 3)
 
@@ -78,7 +77,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                 ctx.history["aim"] = aim(ctx, c.width)
                 tried += 1
                 state.rip_conn(i)
-                r = rp._route(ctx, c, budget, record=False, lateral=max(FARTHEST, 0.5 * (LONGER ** 2 - 1) ** 0.5 * length), via_limit=vias)
+                r = rp._route(ctx, c, budget, record=False, lateral=max(FARTHEST * rp.lane(ctx), 0.5 * (LONGER ** 2 - 1) ** 0.5 * length), via_limit=vias)
                 now = state.score()
                 if r["ok"] and now.longer_only(was, max(SUM_NOISE, (LONGER - 1) * length)) and all(rp._still_connected(ctx, m) for m in (i, *mates)):
                     state.commit(mark)
@@ -98,7 +97,7 @@ def shorter(ctx: Ctx, budget: Budget) -> StageReport:
     whole, nowhere thinner, and what hung on it still is. ``data``: {'laid_again', 'tried', 'saved_mm', 'vias'}."""
     from .polish import _coupled
     state, mem, rep, used0 = ctx.state, rp.memory(ctx), StageReport(name="shorter"), budget.used
-    coupled, price = _coupled(ctx), float(getattr(ctx.cfg, "via_cost", 5.0) or 0.0)
+    coupled, price, saves = _coupled(ctx), float(getattr(ctx.cfg, "via_cost", 5.0) or 0.0), SAVES * rp.via_worth(ctx)
 
     def cost(*idxs) -> float:
         return sum(price if p.kind == "via" else p.length for i in idxs for p in state.pieces(conn=i) if not p.protected)
@@ -116,20 +115,20 @@ def shorter(ctx: Ctx, budget: Budget) -> StageReport:
         for i in sorted(may, key=lambda i: (-detour(mem.conn(ctx, i)), i)):
             c = mem.conn(ctx, i)
             away = detour(c)
-            if away < DETOUR or budget.spent_out() or state.status(i) != "routed":
+            if away < saves or budget.spent_out() or state.status(i) != "routed":
                 continue
             mates = [m.idx for m in ctx.conns if m.net == c.net and m.idx != i and rp._still_connected(ctx, m.idx)]
             was, old, long, mark = state.score(), cost(i, *mates), cost(i), state.begin()
             state.rip_conn(i)
             tried += 1
-            lateral = max(FARTHEST, 0.5 * (long ** 2 - (long - away) ** 2) ** 0.5)       # (the ellipse of that length)
+            lateral = max(FARTHEST * rp.lane(ctx), 0.5 * (long ** 2 - (long - away) ** 2) ** 0.5)       # (the ellipse of that length)
             ok = rp._route(ctx, c, budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
             for m in mates if ok else ():           # what hung on the old way goes to the new one, or where it likes
                 if not rp._still_connected(ctx, m):
                     state.rip_conn(m)
                     ok = ok and m in may and rp._route(ctx, mem.conn(ctx, m), budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
             now = state.score()
-            if ok and cost(i, *mates) < old - SAVES and now.opens <= was.opens and now.necked_mm < was.necked_mm + SUM_NOISE \
+            if ok and cost(i, *mates) < old - saves and now.opens <= was.opens and now.necked_mm < was.necked_mm + SUM_NOISE \
                     and all(rp._still_connected(ctx, m) for m in (i, *mates)):
                 state.commit(mark)
                 again += 1

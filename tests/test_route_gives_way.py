@@ -126,7 +126,7 @@ def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
     monkeypatch.setattr(session, "route", lambda *a, **kw: {"written": False, "routed": 0, "failed": [], "checkpoint": "x"})
     out = G._give_way(board, set(), None, None, {"failed": [{"from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 2})
     assert "failed" not in out and all(r["open_after"] >= r["open_before"] for r in out["gave_way"])
-    assert 1 <= len(out["gave_way"]) <= 2 and set(_tracks(board)) == mine       # two rounds with no gain are enough
+    assert 1 <= sum("moved" not in r for r in out["gave_way"]) <= 2 and set(_tracks(board)) == mine       # two rounds with no gain are enough
 
 
 def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
@@ -291,11 +291,11 @@ def test_a_supply_that_gives_way_keeps_its_width(board, monkeypatch):
         with open(board, "wb") as f:
             f.write(was)
         forget(board)
-        mm, G.GIVE_WAY_MM = G.GIVE_WAY_MM, (3.0,)
+        steps, G.GIVE_WAY = G.GIVE_WAY, (3.0 / G._lane(load(board)),)
         try:
             out = G._give_way(board, set(), plan, None, failed, wide)
         finally:
-            G.GIVE_WAY_MM = mm
+            G.GIVE_WAY = steps
         assert out["unrouted_after"] == 0, out
         thin = [t.GetWidth() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.Type() != pcbnew.PCB_VIA_T and t.GetWidth() < 1000000]
         assert wide is None or not thin, thin
