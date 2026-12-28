@@ -268,9 +268,9 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
     assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
-def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
+def test_a_supply_that_gives_way_keeps_its_width(board):
     """Up to three millimetres round an open end was taken up, wide supply tracks with it, and what came back was thin: a
-    battery's 1.5 A over 0.13 mm. A net with a stated current goes only where it stands right at the end."""
+    battery's 1.5 A over 0.13 mm. A net with a stated current may move, but comes back as wide as the plan holds it."""
     _walled_in(board, 1.7, 1.2)
     B.place_footprint(board, R0603, "R5", "1k", 112, 117)
     B.place_footprint(board, R0603, "R6", "1k", 130, 117)
@@ -286,9 +286,8 @@ def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
     with open(board, "rb") as f:
         was = f.read()
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 3}
-    plan = {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}
-    seen = {}
-    for name, wide in (("said", {"P": {"amps": 2, "width_mm": 1.0}}), ("not said", None)):
+    for wide in ({"P": {"amps": 2, "width_mm": 1.0}}, None):
+        plan = {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0, **({"neck": False, "neck_at_pins": True} if wide else {})}}}
         with open(board, "wb") as f:
             f.write(was)
         forget(board)
@@ -298,8 +297,9 @@ def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
         finally:
             G.GIVE_WAY_MM = mm
         assert out["unrouted_after"] == 0, out
-        seen[name] = uid in _tracks(board)
-    assert seen == {"said": True, "not said": False}
+        thin = [t.GetWidth() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.Type() != pcbnew.PCB_VIA_T and t.GetWidth() < 1000000]
+        assert wide is None or not thin, thin
+        assert wide or uid not in _tracks(board)
 
 
 def test_what_crosses_a_plane_without_need_is_brought_back(board):
