@@ -19,6 +19,13 @@ kicad_mcp/
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
+  bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
+    equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
+    bake.py              one block, then cuts and coarser times, each tried by running it and kept only if faster and close enough
+    logic.py             gates -> the smallest state machine that behaves the same, with its delays, glitches and power-up states;
+                         no board uses it yet
+    known.py             optional shortcuts for bake.py: which cuts to try on a board
+    to_js.py             BakedCircuit.cs as JavaScript, for avr8js and rp2040js
   calc/                engineering calculators
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
@@ -178,6 +185,7 @@ kicad_mcp/
     backend_renode.py    Renode as that backend, through its monitor
     cosim.py             the whole board in step: the circuit in ngspice, the firmware in its simulator
     cosim_spice.py       ngspice stepped a slice at a time, for cosim
+    cosim_live.py        the other engine of cosim: the circuit baked, run inside the firmware's simulator, compared with ngspice
     firmware.py          check_firmware_pins: firmware pin map (CubeMX .ioc, Zephyr .overlay / .dts pinctrl and gpios,
                          pins.json) against the schematic: wrong chip, missing / unwired pins, swapped labels, bus
                          roles (SCL on SDA, TX on TX), output contention, floating inputs, unused wired GPIOs;
@@ -341,6 +349,8 @@ tests/
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
                        flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
+  test_bake.py         baked circuits against ngspice and formulas, baked logic (a JK flip-flop and counters from gates) against its gates
+  test_cosim_live.py   a co-simulation with its circuit baked against the same one in ngspice
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its

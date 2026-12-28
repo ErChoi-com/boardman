@@ -665,6 +665,7 @@ class Cosim:
         self._levels: dict = {}         # pin -> last level handed to Renode
         self._ripple: dict = {}         # analog pin -> [last volts, direction, turns in each of the last slices]
         self._began = False
+        self._outside: list = []        # what the last run found beyond the live circuit's checked range
 
     def _stop_circuit(self):
         if self.spice:
@@ -701,6 +702,10 @@ class Cosim:
         """The same slices with the baked circuit inside the firmware's simulator: one call however long. Serial lines get the time at its end."""
         n = max(1, round(float(seconds) / self.slice))
         self.live.push(self._want, self.t)
+        now, was = self.live.outside(), self._outside
+        for o in set(now) & set(was):           # twice in a row: a PWM that is being set up has odd frequencies for a moment
+            self.bench.add_note(f"Co-simulation: outside what the live circuit was compared with ngspice for: {o}. engine 'exact' runs it as it is.")
+        self._outside = now
         self.bench.run(n * self.slice)
         rows = self.live.take()
         first = len(self.trace) == 0
@@ -724,8 +729,6 @@ class Cosim:
             k = at.get(f"v({b['node']})") if b else None
             if k is not None and len(rows):
                 self.bench.pressed[btn["id"]] = (rows[-1, k, 0] > self.plan["vref"] / 2) == (btn["pressed_level"] == "high")
-        for o in self.live.outside():
-            self.bench.add_note(f"Co-simulation: outside what the live circuit was compared with ngspice for: {o}. engine 'exact' runs it as it is.")
         self._read_uart()
         self._read_usb()
         return self
