@@ -17,6 +17,7 @@ TOL_MM = 0.0003       # legal iff dist >= need - TOL_MM. Measured (KiCad 10.0): 
 #                       0.4 um is the largest tolerance with zero false-legal on the seeded ladder, and the
 #                       worker's extract rounds static geometry to 0.1 um. Keep-outs and mask rules get none.
 GUARD_MM = 0.002      # extra inflation used only when rasterising a window grid
+HOLE_TO_PAD = 0.05    # an open via's hole keeps this far from a surface-mount pad of its own net: the solder mask opens that much round it
 PROTECT_FACTOR = 8.0  # rip price multiplier of protected pieces (escape stubs, dog-bones)
 WORK_PER_SECOND = 200_000   # same scale as guided.router.WORK_PER_SECOND
 

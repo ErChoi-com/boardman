@@ -31,7 +31,7 @@ from collections import OrderedDict
 from ..guided import native
 from ..guided.grid import ClassMap, Grid
 from .oracle import NO_NEED, PLAN_FIRST_AUTO, raster_guard
-from .types import GUARD_MM, TOL_MM, ConnV2, Ctx
+from .types import GUARD_MM, HOLE_TO_PAD, TOL_MM, ConnV2, Ctx
 
 PITCHES = (0.25, 0.2, 0.15, 0.125, 0.1, 0.075, 0.05)     # the ladder of design §4.7
 COARSE = (0.3, 0.4, 0.5)          # only when even 0.25 mm gives more than MAX_STATES states
@@ -40,7 +40,8 @@ FINE_PITCH = 1.3                  # mm: footprints whose pad pitch is at most th
 MASKED = -2
 SOFT_PRICE = {"thermal": 6.0, "reserve": 6.0}     # cost multiplier inside a soft shape of another net
 PAD_REPEL = 1.25                  # cost multiplier within one cell of a foreign pad's halo (0 = off)
-VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from an SMD pad of its own net (v1 policy)
+VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from an SMD pad of its own net (v1 policy),
+#                                   and its hole HOLE_TO_PAD
 TERMINAL_OPEN = 1.0               # mm round both terminals that the corridor mask never closes
 LRU_SIZE = 8
 
@@ -535,7 +536,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
                     if iy < H - 2:
                         cmul[a + W:a + W + n] = rep[:n]
     if use_vias:
-        seen = set()
+        seen, in_pad = set(), max(vr * VIA_IN_PAD, vdrill / 2 + HOLE_TO_PAD)
         for l in range(board.L):
             for s in near[l]:
                 n = need(net, vr, s, l, "via", vdrill, cl)
@@ -543,11 +544,11 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
                 if n == NO_NEED:
                     if not own_smd:
                         continue
-                    grow = vr * VIA_IN_PAD
+                    grow = in_pad
                 else:
                     grow = n + vr - TOL_MM + GUARD_MM
-                    if own_smd and vr * VIA_IN_PAD > grow:
-                        grow = vr * VIA_IN_PAD
+                    if own_smd and in_pad > grow:
+                        grow = in_pad
                 k = (id(s), round(grow, 7))
                 if k in seen:
                     continue

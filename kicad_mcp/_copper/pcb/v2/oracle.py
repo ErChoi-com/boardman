@@ -53,11 +53,12 @@ import re
 
 from ..guided import geom
 from ..guided.geom import Shape, ShapeIndex
-from .types import TOL_MM, Blocker, Piece, q
+from .types import HOLE_TO_PAD, TOL_MM, Blocker, Piece, q
 
 INF = float("inf")
 NO_NEED = -INF        # need() result meaning "these two never conflict"
 FUZZ = 5e-7           # mm (0.5 nm): float noise of the distance functions, far below KiCad's 1 nm unit
+EXPOSED_MM2 = 3.0   # a pad at least this big is an exposed one under a chip: its vias go inside it
 SOFT_RULES = ("thermal", "reserve")
 PLAN_FIRST_AUTO = 1000  # plan.regions idx from here on are the router's own feedback regions (judge, halos): not rules
 CORRIDOR_SLACK = 0.3    # mm a centre line may leave a strict corridor by (the searches judge it per grid cell)
@@ -246,6 +247,7 @@ class Oracle:
         self._override = {}                 # id(shape) -> local clearance, mm
         self._hole_override = {}            # id(pad) -> local clearance: KiCad applies it to the pad's hole as well
         #                                     ("hole_clearance (pad clearance 1.7 mm ...)" next to an NPTH pad)
+        self._own_smd = None                # {net: its small surface-mount pads}, once asked for
         self._padmask = {}                  # id(shape) -> required gap from the mask rule, mm
         self._pads_by_name = {}
         pad_dicts = (getattr(board, "ex", None) or {}).get("pads") or []
@@ -667,6 +669,19 @@ class Oracle:
             return False
         return self.inside(x1, y1) and self.inside(x2, y2)
 
+    def _in_own_pad(self, x, y, drill, nid):
+        """The surface-mount pad of the via's own net that its hole would come into, if there is one: open, it draws the pad's solder off.
+        Not an exposed pad, whose vias belong inside."""
+        if self._own_smd is None:
+            self._own_smd = {}
+            for s in self.b.smd_pad_shapes:
+                x0, y0, x1, y1 = s.bbox
+                if s.net and (x1 - x0) * (y1 - y0) < EXPOSED_MM2:
+                    self._own_smd.setdefault(s.net, []).append(s)
+        r = drill / 2 + HOLE_TO_PAD - 1e-4
+        return next((s for s in self._own_smd.get(nid, ()) if s.bbox[0] - r < x < s.bbox[2] + r and s.bbox[1] - r < y < s.bbox[3] + r
+                     and s.dist_pt(x, y) < r), None)
+
     def via_ok(self, x, y, size: float, drill: float, net: str, ignore: frozenset = frozenset(),
                clearance: float | None = None) -> Blocker | None:
         """None = a through via of ``net`` here is legal on every layer; else the worst hard Blocker."""
@@ -676,6 +691,8 @@ class Oracle:
         vs = self._scan_via(x, y, size / 2, drill, nid, clr, raised, ignore, False)
         if vs:
             return self._blocker(min(vs, key=self._order), 0, x, y, x, y)
+        if own := self._in_own_pad(x, y, drill, nid):
+            return self._blocker((0, own.dist_pt(x, y), drill / 2, "via in pad", own, False), own.layers[0], x, y, x, y)
         return self._outside(x, y, x, y, 0) or (self._plan_blocker(net, 0, x, y, x, y, via=True)
                                                 if self.plan_on else None)
 
@@ -684,7 +701,7 @@ class Oracle:
         self.checks += 1
         x, y = q(x), q(y)
         nid, clr, raised = self._args(net, clearance)
-        if self._scan_via(x, y, size / 2, drill, nid, clr, raised, ignore, True):
+        if self._scan_via(x, y, size / 2, drill, nid, clr, raised, ignore, True) or self._in_own_pad(x, y, drill, nid):
             return False
         if self.plan_on and self.plan_hit(net, None, x, y, x, y) is not None:
             return False

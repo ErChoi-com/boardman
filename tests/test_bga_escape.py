@@ -38,3 +38,24 @@ def test_the_outer_two_rows_leave_without_a_via(board, monkeypatch):
     route_board(board, plan={"global": {"time_budget_s": 5}})
     by_row = [{seen.get(f"U1.{p.GetNumber()}") for p in left if ring[p.GetNumber()] == row} for row in range(3)]
     assert by_row == [{"ring"}, {"ring"}, {"via"}], (by_row, seen)
+
+
+def test_no_ball_gets_a_via_inside_it(board, monkeypatch):
+    """The exact check every via is asked of let one stand in a ball of its own net, and a ground ball whose own places were taken got
+    its via in the next ground ball. Open, its hole draws the solder of that ball off. Beside a ball, and inside an exposed pad, is fine."""
+    seen, finish = {}, fanout._finish
+
+    def watch(ctx, rep, budget, used0):
+        seen.update({where: ctx.oracle.via_legal(*at, 0.45, 0.2, "GND") for where, at in spots.items()})
+        return finish(ctx, rep, budget, used0)
+    monkeypatch.setattr(fanout, "_finish", watch)
+    rules.set_design_rules(board, min_clearance_mm=0.09, min_track_width_mm=0.1, min_via_diameter_mm=0.45, min_through_hole_mm=0.2, min_via_annular_width_mm=0.1)
+    rules.set_net_class(board, "Default", track_width_mm=0.1, clearance_mm=0.1, via_diameter_mm=0.45, via_drill_mm=0.2)
+    B.place_footprint(board, BGA, "U1", "chip", 125, 120)
+    B.place_footprint(board, "Package_DFN_QFN:QFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm", "U2", "chip", 140, 120)
+    ball = next(p for p in load(board).FindFootprintByReference("U1").Pads() if abs(p.GetPosition().x / 1e6 - 125) < .1 and abs(p.GetPosition().y / 1e6 - 120) < .1)
+    R.assign_net(board, "GND", [f"U1.{ball.GetNumber()}", "U2.17", "U2.1"])
+    R.assign_net(board, "S", ["U1.A1", "U2.2"])
+    spots = {"in the ball": (125, 120), "at its rim": (125.3, 120), "beside it": (125.4, 120.4), "in the exposed pad": (140, 120)}
+    route_board(board, plan={"global": {"time_budget_s": 5}})
+    assert seen == {"in the ball": False, "at its rim": False, "beside it": True, "in the exposed pad": True}

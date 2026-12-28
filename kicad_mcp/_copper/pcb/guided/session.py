@@ -90,8 +90,9 @@ def _raw_drc(pr) -> list[dict]:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _select(cfg, board, nets):
-    """Restrict routing to the named nets (names / globs). Returns the selected set or None."""
+def _select(cfg, board, nets, own=True):
+    """Restrict routing to the named nets (names / globs). Returns the selected set or None. own: the caller chose them one by
+    one, so what is left out by itself (a ground net with no pour) is routed too."""
     if not nets:
         return None
     names = planmod._Names(board)
@@ -101,7 +102,7 @@ def _select(cfg, board, nets):
     for n, nc in cfg.nets.items():
         if n not in sel:
             nc.skip, nc.skip_reason = True, "not selected"
-        elif nc.skip and not nc.explicit:
+        elif own and nc.skip and not nc.explicit:
             nc.skip, nc.skip_reason = False, None      # naming a net explicitly beats the default "leave it for the pour"
     return sel
 
@@ -175,7 +176,8 @@ def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] 
     prog(0.02, "reading the board")
     b, ex, before, _ = load_board(pr, "none", with_before=True)
     cfg = planmod.resolve(b, plan)              # validates the plan before anything is touched
-    sel = _select(cfg, b, nets)
+    own = ripup != "move"                       # there the names say what may move
+    sel = _select(cfg, b, nets, own)
     rip_nets = sorted(sel) if (ripup == "nets" and sel) else []
     ripped, kept = 0, None
     if ripup == "move":                         # what these nets have leaves the board and comes back as copper the search may move
@@ -185,7 +187,7 @@ def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] 
     if ripup != "none":
         b, ex, _, ripped = load_board(pr, ripup, rip_nets)
         cfg = planmod.resolve(b, plan)
-        sel = _select(cfg, b, nets)
+        sel = _select(cfg, b, nets, own)
     cfg.x.kept = kept
     warnings = list(b.warnings) + list(cfg.warnings)
 
