@@ -102,6 +102,12 @@ kicad_mcp/
     legalize.py          from where they came to rest to legal places: the largest first, the nearest free place
     via_room.py          the via places under ball-grid chips, and which pads are left without one
     trouble.py           what is wrong with a board as it stands: what is open or missed, what is in the way, how much room is missing
+    arrange_board.py     arrange_board: a board placed by the small core to a list of conditions; layout_conditions: that list
+    conditions.py        the list itself: quantities, bounds, reading and checking, ranges that only narrow
+    board_conditions.py  a board as that list and as bodies: which capacitor serves which pin, what belongs where, by the formulas in bounds.py
+    arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), refit.py (lift some
+                         and set them down better), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
+    pairs.py             which nets are the two lines of a pair, and the parts that stand in both alike
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
     choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps
     picture.py           a flat picture of a layout to look at (render_board)

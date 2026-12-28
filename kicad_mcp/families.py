@@ -121,7 +121,8 @@ _family("place", """Put footprints on a board: board (all of its parts, or some,
     routes each and keeps the best), footprint (one from a library), footprint_array (a grid of copies),
     near (beside another part, e.g. a decoupling cap by its IC), duplicate (a copy of a placed one).
     Example: place(near={'board_path': ..., 'ref': 'C1', 'anchor': 'U1'}).""",
-        _kinds("place_", but=("and_route",), extra={"duplicate": "duplicate_footprint"}), retired={"and_route": "place_and_route"})
+        _kinds("place_", but=("and_route",), extra={"duplicate": "duplicate_footprint"}), retired={"and_route": "place_and_route", "arrange": "arrange_board",       # until the new placer takes over place(board=...)
+                                                                                              "conditions": "layout_conditions"})
 _family("import", """Bring outside data in: dxf_outline (board outline from DXF), svg_logo (silkscreen
     art), image_to_footprint and image_to_symbol (a bitmap as artwork), ses (an autorouter's session), board (another EDA
     tool's board), from_pcb (footprints changed on the board, back into the schematic). Example:

@@ -1,0 +1,130 @@
+"""The small placer: arrange/ (the core, on made-up boxes), conditions.py (the list it is given) and board_conditions.py (a board as that list)."""
+from __future__ import annotations
+
+import ast
+import math
+import random
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp.pcb import board_conditions as BC
+from kicad_mcp.pcb import bounds as B
+from kicad_mcp.pcb import conditions as C
+from kicad_mcp.pcb.arrange import Body, Problem, Rule, arrange
+from test_place_stages import _board, _two
+
+CORE = Path(kicad_mcp.__file__).parent / "pcb" / "arrange"
+
+
+def _boxes(n=8, seed=3, **kw):
+    """Boxes of different sizes on a chain of nets, and one net that joins three."""
+    rng = random.Random(seed)
+    size = [(rng.choice((2, 3, 5)), rng.choice((1, 2, 4))) for _ in range(n)]
+    pins = [[(f"n{k}", -w / 2, 0), (f"n{k + 1}", w / 2, 0)] + ([("many", 0, 0)] if k % 3 == 0 else []) for k, (w, _) in enumerate(size)]
+    bodies = [Body(f"b{k}", (-w / 2, -h / 2, w / 2, h / 2), p) for k, ((w, h), p) in enumerate(zip(size, pins))]
+    return Problem((0, 0, 24, 18), bodies, need=np.full((n, n), .5) - .5 * np.eye(n), crossing=2, **kw)
+
+
+def test_the_core_knows_nothing_of_boards():
+    """It imports numpy and the standard library, and names no part, net or unit of a circuit."""
+    for f in CORE.glob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                assert {a.name.split(".")[0] for a in node.names} <= {"math", "numpy", "dataclasses", "__future__"}, f.name
+            if isinstance(node, ast.ImportFrom):
+                assert node.level == 1 or node.module.split(".")[0] in ("math", "numpy", "dataclasses", "__future__"), f"{f.name}: {node.module}"
+                assert node.level < 2, f.name
+
+
+def test_boxes_find_places_inside_that_keep_their_gaps():
+    pb = _boxes()
+    got = arrange(pb)
+    assert got["left"] == [] and len(got["at"]) == 8
+    from kicad_mcp.pcb.arrange.data import box_at, gap, moved
+    at = {b.name: moved(box_at(b.box, got["at"][b.name][2]), *got["at"][b.name][:2]) for b in pb.bodies}
+    for n, r in at.items():
+        assert r[0] >= 0 and r[1] >= 0 and r[2] <= 24 and r[3] <= 18
+        assert all(gap(r, o) >= .5 - 1e-6 for m, o in at.items() if m != n)
+
+
+def test_a_rule_holds_two_pins_near_and_two_boxes_apart():
+    pb = _boxes(rules=[Rule(("b0", 0), ("b7", 0), upper=4), Rule(("b1", None), ("b2", None), lower=9)])
+    assert arrange(pb)["off"] == []
+
+
+def test_the_same_seed_gives_the_same_layout_and_names_and_order_do_not_matter():
+    pb = _boxes()
+    got = arrange(pb)["at"]
+    assert arrange(_boxes())["at"] == got
+    names, turn = {b.name: f"x{97 * k % 31}" for k, b in enumerate(pb.bodies)}, [5, 2, 7, 0, 3, 6, 1, 4]
+    other = _boxes()
+    other.bodies = [Body(**{**other.bodies[k].__dict__, "name": names[f"b{k}"]}) for k in turn]
+    assert {n: arrange(other)["at"][names[n]] for n in got} == got
+    assert arrange(pb, seed=1)["at"] == arrange(_boxes(), seed=1)["at"] != got
+
+
+def test_what_is_fixed_stays_and_what_has_a_line_stands_on_it():
+    pb = _boxes()
+    pb.bodies[0].at, pb.bodies[1].lines = (12, 9, 0, 0), ((0, 1.0, 0),)
+    at = arrange(pb)["at"]
+    assert at["b0"] == (12, 9, 0, 0) and at["b1"][0] == 1.0 and at["b1"][2] == 0
+
+
+# ---- the list of conditions
+def test_ranges_only_narrow_and_name_who_set_them():
+    got, = C.overlap(C.read([{"quantity": "gap", "of": ["A", "B"], "lower": 2, "from": "factory"}, {"quantity": "gap", "of": ["B", "A"], "lower": 5, "upper": 9}]))
+    assert (got.lower, got.upper, got.low.by) == (5, 9, "user")
+
+
+def test_conditions_that_cannot_hold_together_are_named():
+    with pytest.raises(ValueError, match="can't hold together: gap of A and B at least 5 .*heat.* and gap of B and A at most 3 .*narrow case"):
+        C.overlap(C.read([{"quantity": "gap", "of": ["A", "B"], "lower": 5, "why": "heat"}, {"quantity": "gap", "of": ["B", "A"], "upper": 3, "why": "narrow case"}]))
+
+
+@pytest.mark.parametrize("entry, says", [
+    ({"quantity": "gab", "of": ["A", "B"]}, "quantity must be one of distance, gap"),
+    ({"quantity": "gap", "of": ["A"], "lower": 1}, 'of must be a list of "REF" and "REF"'),
+    ({"quantity": "gap", "of": ["A", "B"]}, "needs a lower or an upper bound, in mm"),
+    ({"quantity": "gap", "of": ["A", "B"], "lower": "5"}, "lower must be a number of mm"),
+    ({"quantity": "gap", "of": ["A", "B"], "least": 5}, "has no field 'least'"),
+    ({"quantity": "area", "of": ["A"], "inside": [5, 0, 1, 4]}, "inside must be"),
+])
+def test_a_bad_entry_is_refused_with_its_field_and_what_it_wants(entry, says):
+    with pytest.raises(ValueError, match=r"conditions\[0\]") as e:
+        C.read([entry])
+    assert says in str(e.value)
+
+
+def _snap(fps, facts=None, size=40):
+    return {"footprints": fps, "outline": {"bbox": [0, 0, size, size]}, "tech": B.TECH, "facts": facts or {}}
+
+
+def test_a_new_quantity_is_one_function_and_no_change_in_the_core(monkeypatch):
+    """The delay between two pins, in ps: the search never hears of it."""
+    monkeypatch.setitem(C.QUANTITIES, "delay", C.Quantity("ps", C.PINS, "distance", **C._per(lambda bd, of: 6.0)))
+    snap = _snap(_board(2))
+    pb = BC.problem(snap, C.read([{"quantity": "delay", "of": ["C0.2", "C1.2"], "upper": 30}]))
+    got = arrange(pb)
+    row = next(r.tag.row(BC.Board(snap), v) for r, v in got["values"] if r.tag.first.quantity == "delay")
+    assert row["ok"] and row["value"] <= 30 and row["unit"] == "ps"
+
+
+def test_a_board_becomes_conditions_with_reasons():
+    snap = _snap([*_board(4), _two("R1", 5, 5, "S2", "S14", "10k", "Resistor_SMD:R_0603_1608Metric")])
+    own = BC.of_board(BC.Board(snap))
+    assert sum("supply pin" in c.why for c in own) == 4 and any(c.of[0].startswith("R1.") and "belongs to U1" in c.why for c in own)
+    assert all(c.by == "formula" and c.upper for c in own)
+    got = arrange(BC.problem(snap))
+    assert got["left"] == [] and got["off"] == []
+
+
+def test_heat_in_kelvin_becomes_a_gap_in_mm():
+    snap = _snap(_board(1), {"watts": {"U1": (1.0, "given")}})
+    pb = BC.problem(snap, C.read([{"quantity": "temperature rise", "of": ["U1", "C0"], "upper": 5}]))
+    rule = next(r for r in pb.rules if r.tag.first.quantity == "temperature rise")
+    row = rule.tag.row(BC.Board(snap), rule.lower)
+    assert rule.lower > 0 and math.isclose(row["value"], 5, rel_tol=.02) and row["ok"]
+    assert not rule.tag.row(BC.Board(snap), rule.lower / 2)["ok"]

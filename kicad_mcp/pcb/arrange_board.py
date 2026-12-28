@@ -1,0 +1,58 @@
+"""arrange_board: a board placed by the small core (arrange/) to a list of conditions (conditions.py), and that list's own tool."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pcbnew
+
+from ..app import iu, load, mcp, save
+from . import board_conditions, bounds, conditions as C
+from .arrange import arrange
+
+
+@mcp.tool()
+def arrange_board(board_path: str, conditions: list | None = None, sides: str = "top", keep: list | None = None, seed: int = 0, grid_mm: float = 0.5,
+                  edge_clearance_mm: float = 0.5, apply: bool = True) -> dict:
+    """Place every part that isn't locked, to a list of conditions: the board's own, worked out by formula from its circuit, those saved with
+    the project (layout_conditions), and `conditions`, in the same form: {"quantity": "gap", "of": ["Y1", "L1"], "lower": 10, "why": "..."}.
+    Each is a quantity with a lower or an upper bound or both; several on the same things hold together, and those that leave no range are
+    refused by name. sides "top" or "both". keep: parts that stay. The same board, conditions and seed give the same layout; another seed
+    starts from other places. Answers {ok, unplaced, missed: [...], conditions: each with its range, who set it, the value reached and the
+    margin, wire_mm, crossings}. ok: every part has a place and every hard condition holds."""
+    if sides not in ("top", "both"):
+        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
+    from .layout import _tech, flip, snapshot
+    b = load(board_path)
+    snap = snapshot(b, board_path)
+    if not snap["outline"]:
+        raise ValueError("No board outline. Call set_board_outline first.")
+    snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path)
+    pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both=sides == "both", edge=edge_clearance_mm, step=grid_mm, keep=keep or ())
+    got = arrange(pb, seed)
+    if apply:
+        by = {f.GetReference(): f for f in b.GetFootprints()}
+        still = {i.name for i in pb.bodies if i.at}
+        for ref, (x, y, turn, side) in got["at"].items():
+            if ref in still:
+                continue
+            f = by[ref]
+            if f.IsFlipped() != bool(side):
+                flip(f)
+            f.SetPosition(pcbnew.VECTOR2I(iu(x), iu(y)))
+            f.SetOrientationDegrees(90 * turn)
+        save(b, board_path)
+    bd = board_conditions.Board(snap)
+    rows = [r.tag.row(bd, v) for r, v in got["values"] if v is not None]
+    missed = [r for r in rows if not r["ok"] and r["hard"]]
+    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": seed}
+
+
+@mcp.tool()
+def layout_conditions(board_path: str, set_to: list | None = None) -> dict:
+    """The conditions saved with a project for arrange_board, beside those it works out itself. set_to replaces the list; each entry is
+    checked, and one that is wrong is refused with its field and what that wants. Answers the list and every quantity with its unit."""
+    f = Path(board_path).parent / C.FILE
+    if set_to is not None:
+        f.write_text(json.dumps(C.write(C.read(set_to)), indent=1), encoding="utf-8")
+    return {"file": str(f), **C.write(C.of_project(board_path)), "quantities": {k: {"unit": q.unit, "of": list(q.ends), "held_by": "layout" if q.on != "router" else "router"} for k, q in C.QUANTITIES.items()}}

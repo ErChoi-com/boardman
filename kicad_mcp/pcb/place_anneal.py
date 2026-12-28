@@ -40,6 +40,7 @@ from . import kept as G
 from . import place_limits as L
 from . import placer as P
 from . import legalize as Z
+from . import pairs as PR
 from . import settle as S
 from . import spacing as SP
 from . import track_room as TR
@@ -48,7 +49,6 @@ from . import via_room as V
 KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room", "edge", "at_pin", "rotation")
 # every weight / share / count is a rule: place_rules.RULES (auto_place rules=..., kicad_mcp_layout.json)
 TOL = 1e-6
-NEAR_MM = 5.0           # what stands this near a part that misses a limit may be in its way
 
 
 # ----------------------------------------------------------------------------- validation
@@ -427,17 +427,6 @@ def _noise_pairs(pl) -> list[tuple[str, str]]:
     return [(a, b) for a in noisy for b in quiet]
 
 
-MEMORY = 500            # the share of moves taken is looked at over about so many
-BEST_SHARE = 0.44       # the share at which a search by single steps gets on fastest (Lam and Delosme 1988)
-
-
-def share_taken(frac: float, warm: bool = False) -> float:
-    """The share of moves to be taken at that point of the run: from all of them down to BEST_SHARE, held there, then down to none."""
-    if frac < 0.15 and not warm:
-        return BEST_SHARE + (1 - BEST_SHARE) * 560 ** (-frac / 0.15)
-    return BEST_SHARE if frac < 0.65 else BEST_SHARE * 440 ** (-(frac - 0.65) / 0.35)
-
-
 class Annealer:
     def __init__(self, pl: ConstrainedPlacer, cons: dict, rng: random.Random):
         self.pl, self.cons, self.rng = pl, cons, rng
@@ -471,6 +460,7 @@ class Annealer:
         self.tiles = TR.Tiles(pl.ol, pl.tech or B.TECH, self.rules) if self.rules["track_weight"] > 0 else None
         self.jam, self.jammed, self.asks = 0.0, False, {}
         self.even = SP.Even(pl.ol, pl.parts, self.rules) if self.rules["even_weight"] > 0 else None
+        self.pairs = PR.Pairs([p for p in pl.parts if p.placed], nets, pl.facts.get("pairs") or ())
         self._measure_nets()
         for p in pl.parts:
             pl.placed_rects.setdefault(p.ref, p.rect())
@@ -559,7 +549,8 @@ class Annealer:
                       for p in self.mov}
         self.hop_rate = self.rules["edge_hop_share"] * len(self.hoppers) / max(len(self.mov), 1)
         bw, bh = self.box[2] - self.box[0], self.box[3] - self.box[1]
-        self.rmax, self.reach = self.rules["move_radius_ratio"] * max(bw, bh), 0.0
+        self.cell = math.sqrt(bw * bh / max(len(pl.parts), 1))       # the side of the square each part would have if the area were dealt out evenly
+        self.rmax = self.rules["move_radius_ratio"] * max(bw, bh)
 
     # ---- cost
     def _net(self, n) -> tuple[float, list]:
@@ -593,6 +584,7 @@ class Annealer:
         self.crossed = self._cross(sorted(self.nets), self.wires)
         self.rats = sum(self.nl.values()) + self.rules["cross_weight"] * self.crossed
         self.noisy = self._noisy(self.wires)
+        self.unequal = self.pairs.cost(self.pp, self.nl)
         self._measure_tiles()
 
     def _noisy(self, wires) -> float:
@@ -677,8 +669,7 @@ class Annealer:
         return pen
 
     def cost(self) -> float:
-        return self.rats + self.pen + self.crowd + self.rules["quiet_weight"] * self.noisy + (self.even.cost if self.even else 0.0) + self.rules["track_weight"] * self.jam + self.lw * (self.tight + V.LOST_MM * self.vias.lost) + self.vias.cost \
-            + (sum(self.pl.below(p) for p in self.mov) if self.pl.two else 0.0)
+        return self.rats + self.unequal + self.pen + self.crowd + self.rules["quiet_weight"] * self.noisy + (self.even.cost if self.even else 0.0) + self.rules["track_weight"] * self.jam + self.lw * (self.tight + V.LOST_MM * self.vias.lost) + self.vias.cost
 
     # ---- moves
     def _set(self, p, x, y, rot, side=None):
@@ -703,8 +694,8 @@ class Annealer:
             pl.placed_rects[p.ref] = r
         return ok
 
-    def attempt(self, changes, temp, serve=None) -> bool | None:
-        """Try a move: None if illegal, else whether it was accepted (temp=0: improvements only)."""
+    def attempt(self, changes, temp, serve=None, worth=0.0) -> bool | None:
+        """Try a move: None if illegal, else whether it was accepted (temp=0: improvements only). worth: what else it brings, in mm of wiring."""
         if not self._legal(changes):
             return None
         old = [(p, p.x, p.y, p.rot, p.side) for p, *_ in changes]
@@ -714,7 +705,6 @@ class Annealer:
         tight0, crowd0 = self.pl.room.around(moved)
         nets = sorted({n for p, *_ in changes for n in self.pnets[p.ref]})
         old_nl = {n: self.nl[n] for n in nets}
-        d_below = -sum(self.pl.below(p) for p in moved) if self.pl.two else 0.0
         old_pen = self.pen
         stirs = bool(self.calm) and any(p.ref in self.quiet_of for p in moved)
         noisy0 = self.noisy if stirs else self._noisy({n: self.wires[n] for n in nets}) if self.calm else 0.0
@@ -725,7 +715,6 @@ class Annealer:
             lims = list({id(l): l for p, *_ in changes for l in self.limits_of.get(p.ref, ())}.values())
         tight, crowd = self.pl.room.around(moved)
         shut = self.vias.by(moved)
-        d_below += sum(self.pl.below(p) for p in moved) if self.pl.two else 0.0
         d_lost, d_vias = self.vias.change(shut)
         d_lost *= V.LOST_MM
         if self.strict and tight - tight0 + d_lost + (self._excess(lims) - ex0 if lims else 0.0) > 1e-9:   # the limits are kept worse than before: not a legal move
@@ -745,14 +734,16 @@ class Annealer:
             d_rats += self.rules["cross_weight"] * d_cross
         d_jam, asks, now = self._jam_by(new_wires) if self.jammed else (0.0, {}, {})
         d_noisy = (self._noisy({**self.wires, **new_wires} if stirs else new_wires) - noisy0) if self.calm else 0.0
+        unequal = self.pairs.cost(self.pp, {**self.nl, **new_nl}) if self.pairs.touched(nets) else self.unequal
         d_even, filled = self.even.by(old, moved) if self.even else (0.0, None)
-        delta = self.rules["quiet_weight"] * d_noisy + d_even + d_rats + new_pen - old_pen + crowd - crowd0 + self.lw * (tight - tight0 + d_lost) + d_vias + d_below + self.rules["track_weight"] * d_jam
+        delta = self.rules["quiet_weight"] * d_noisy + d_even + d_rats + unequal - self.unequal + new_pen - old_pen + crowd - crowd0 + self.lw * (tight - tight0 + d_lost) + d_vias + self.rules["track_weight"] * d_jam - worth
         if delta <= -1e-9 or (temp > 0 and (delta <= 0 or self.rng.random() < math.exp(-delta / temp))):
             self.nl.update(new_nl)
             self.wires.update(new_wires)
             self.crossed += d_cross
             self.rats += d_rats
             self.noisy += d_noisy
+            self.unequal = unequal
             if filled:
                 self.even.keep(filled, d_even)
             if self.jammed:
@@ -810,7 +801,7 @@ class Annealer:
         rng, g, b = self.rng, self.g, self.box
         p = self.single[rng.randrange(len(self.single))]
         rot = int(round(p.rot)) % 360
-        radius = max(g, self.reach) if self.rules["schedule"] == "adaptive" and frac < 1 and self.reach else max(g, self.rmax * (1.0 - frac) ** 2)
+        radius = max(g, self.rmax * (1.0 - frac) ** 2)
         k = max(1, int(radius / g))
         e = self.edge[p.ref]
         if e and self.turns[p.ref] and rng.random() < self.rules["edge_turn_share"]:
@@ -950,7 +941,7 @@ class Annealer:
                 off = {r for lim in self.limits if self._excess([lim]) > 1e-6 for r in L.limit_refs(lim)} | self.pl.room.misses(self.pl.parts) | self.vias.misses()
                 torn = [p for p in whole if p.ref in off]
                 boxes = [self.by[r].rect() for r in off]
-                round_ = [p for p in whole if p.ref not in off and any(_rect_gap(p.rect(), b) < NEAR_MM for b in boxes)] or whole
+                round_ = [p for p in whole if p.ref not in off and any(_rect_gap(p.rect(), b) < self.cell for b in boxes)] or whole
             u = self.rng.random()
             self.single = torn if torn and u < 0.5 else round_ if u < 0.75 or local else whole
             if self.attempt(self.propose(0.6 + 0.4 * frac if local else frac), t0 * 0.01 ** frac):
@@ -961,6 +952,31 @@ class Annealer:
                         break
         self.single, self.strict, self.lw = whole, True, self.rules["limit_weight"]
         self._restore(best if least[0] < was[0] - 1e-6 else start)
+
+    def line_up(self, passes=3) -> int:
+        """Small parts into rows: a part whose middle is a little off the middle of a neighbour is moved level with it, where that costs
+        less wire than one step of the grid, which is as near as a place is chosen anyway, and keeps every limit as well. A little: less
+        than half its own width. Returns how many moved."""
+        moved = 0
+        small = [p for p in self.mov if len(p.pads) == 2 and not self.edge[p.ref]]
+        reach = self.cell
+        for _ in range(passes):
+            was = moved
+            for p in small:
+                r = p.rect()
+                x, y, off = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2, min(r[2] - r[0], r[3] - r[1]) / 2
+                near = sorted((math.hypot(a - x, b - y), a - x, b - y) for q in small if q is not p and q.side == p.side and (q.rot - p.rot) % 90 < 1
+                              for s in (q.rect(),) for a, b in (((s[0] + s[2]) / 2, (s[1] + s[3]) / 2),) if abs(a - x) < reach + off and abs(b - y) < reach + off)
+                if not near or any(min(abs(a), abs(b)) < 1e-3 for _, a, b in near):       # level with one already
+                    continue
+                for _, a, b in near:
+                    dx, dy = (a, 0.0) if abs(a) < abs(b) else (0.0, b)
+                    if abs(dx + dy) < off and self.attempt([(p, round(p.x + dx, 4), round(p.y + dy, 4), p.rot)], 0, worth=self.g):
+                        moved += 1
+                        break
+            if moved == was:
+                break
+        return moved
 
     def _draw_in(self, passes=8):
         """Small steps, finer than the grid, for the parts that miss a limit to another: the grid may keep them off it."""
@@ -988,31 +1004,21 @@ class Annealer:
         t_end = t0 * R["temp_end_ratio"]
         best, best_cost = start, self.cost()
         torn = []
-        lam = self.rules["schedule"] == "adaptive"
-        temp, took, self.reach = t0, 0.0 if self.warm else 1.0, self.g if self.warm else self.rmax
         every = max(1, iters // (R["block_turns"] * len(self.capped))) if self.capped else iters + 1
         for i in range(iters):
             frac = i / iters
             if i % 1000 == 999:
                 self._measure_tiles()
                 torn = [q for q, caps in self.capped if self.pl.blocks.missed(caps)]
-            now = temp if lam else t0 * (t_end / t0) ** frac
+            now = t0 * (t_end / t0) ** frac
             if torn and i % 100 == 99:      # a block that misses a limit gets its turn sooner: what stood in its way may have moved
                 self.relay(torn.pop(), now)
             if i % every == every - 1:
                 self.relay(self.capped[i // every % len(self.capped)][0], now)
-            took_it = self.step(frac, now)
-            if lam:         # Lam and Delosme: the temperature follows the share of moves taken, and so does how far a move goes
-                if took_it is not None:
-                    took += (float(took_it) - took) / MEMORY
-                    want = share_taken(frac, self.warm)
-                    temp *= 1 - 1 / MEMORY if took > want else 1 / (1 - 1 / MEMORY)
-                    self.reach = min(self.rmax, max(self.g, self.reach * (1 + (took - BEST_SHARE) / MEMORY)))
-            if took_it:
+            if self.step(frac, now):
                 c = self.cost()
                 if c < best_cost - 1e-9:
                     best, best_cost = self._state(), c
-        self.reach = 0.0
         self._restore(best)
         self.polish()
         off = [self.missed()]
@@ -1026,6 +1032,8 @@ class Annealer:
             self.blocks = {ref: exact for ref, _, exact in done}
         self.polish()
         self._draw_in()
+        if not self.trial:
+            self.line_up()
         return self._state()
 
     def metrics(self):
@@ -1243,6 +1251,10 @@ def grown(start, two: bool):
         pl = min(pl, start(head), key=rank)
     if pl.unplaced_refs and not two:        # no room for one: once more with the biggest first
         pl = min(pl, start((), True), key=rank)
+    early = []
+    while pl.unplaced_refs and not set(pl.unplaced_refs) <= set(early) and len(early) < EARLY:      # what found no room goes down first next time
+        early += [r for r in pl.unplaced_refs if r not in early]
+        pl = min(pl, start(head, early=early), key=rank)
     return pl
 
 
@@ -1344,7 +1356,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
             Z.stay_put(got)
             got.goals = {}
             return got
-        if goals and rules["set_down"] == "size":
+        if goals:
             left = Z.set_down(got, early, tied=big_first)
             if left and not set(left) <= set(early):
                 again = start(head, big_first, goals, sides, [*(x for x in left if x not in early), *early])
@@ -1352,10 +1364,6 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
             got.goals = {}
             return got
         got.run(head)
-        if got.unplaced_refs and not set(got.unplaced_refs) <= set(early) and len(early) < EARLY:   # what found no room goes down first next time
-            again = start(head, big_first, goals, sides, [*early, *(r for r in got.unplaced_refs if r not in early)])
-            if len(again.unplaced_refs) < len(got.unplaced_refs):
-                got = again
         got.goals = {}
         return got
     starts = []
@@ -1366,9 +1374,8 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     if rules["start"] not in ("grown", "here"):
         for rest in S.settle(start(None), cons, seed)[:rules["settled_starts"]]:
             q = start((), goals=rest["at"], sides=rest["side"])
-            if rules["set_down"] == "size":     # both orders, and the one that keeps the limits better
-                q = min(q, start((), True, rest["at"], rest["side"]), key=lambda q: (len(q.unplaced_refs), Annealer(q, cons, random.Random(seed)).rank()))
-            starts.append(("settled", min(q, start((), True, rest["at"], rest["side"]), key=lambda q: len(q.unplaced_refs)) if q.unplaced_refs and rules["set_down"] != "size" else q))
+            q = min(q, start((), True, rest["at"], rest["side"]), key=lambda q: (len(q.unplaced_refs), Annealer(q, cons, random.Random(seed)).rank()))      # both orders, and the one that keeps the limits better
+            starts.append(("settled", q))
     if rules["start"] == "settled" and all(q.unplaced_refs for _, q in starts):
         starts.append(("grown", grown(start, two)))
     fewest = min(len(q.unplaced_refs) for _, q in starts)

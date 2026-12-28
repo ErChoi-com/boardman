@@ -44,13 +44,7 @@ RULES = {
               "main chip (grown), all pushed and pulled to rest at once (settled, settle.py), or both, and the better one is kept"),
     "settled_starts": (3, "count", 1, 12, "how many of the settled starts are laid out and annealed"),
     "trial_share": (0.25, "ratio", 0, 1, "how long each start is annealed to find the best one, as a share of the run that one then gets"),
-    "schedule": ("geometric", "choice", ["geometric", "adaptive"], None, "annealing: how the temperature falls"),
-    "settle": ("adaptive", "choice", ["fixed", "adaptive"], None, "how the push-and-pull step runs"),
-    "settle_cross": (0.0, "weight", 0, 1000, "settle: what undoing a crossing of two nets' wires is worth, in mm of wiring (0 = not looked at there)"),
-    "settle_room": (0.0, "ratio", 0, 20, "settle: a part takes this x a via and its clearance more room for each of its pins that is joined"),
     "settle_sides": ("half", "choice", ["half", "chosen"], None, "sides='both', settle: what may stand on either side pushes half as hard, or gets a side of its own there"),
-    "below_weight": (0.0, "weight", 0, 1000, "sides='both': cost of a part on the bottom that could stand on top, in mm of wiring for each mm2 of its courtyard"),
-    "set_down": ("size", "choice", ["roles", "size"], None, "how what came to rest is put on the grid"),
     "goal_weight": (2.0, "weight", 0, 1000, "cost per mm a part is set down from where it came to rest"),
     # room between parts: pad to pad or body to body, whichever is less (spacing.py)
     "bounds": ("formula", "choice", ["formula", "fixed"], None, "how near and how far parts may stand: worked out from the board and its "
