@@ -112,7 +112,7 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so
 
 ## A ball grid array and its crowd (examples/fpga-computer)
-- a full board (121 balls, 184 parts, 72 x 50 mm, eight layers) takes route_board 10 to 15 minutes. When it stops with a few connections open, going on from there
+- a full board (121 balls, 184 parts, 72 x 50 mm, eight layers) takes route_board 15 to 25 minutes. When it stops with a few connections open, going on from there
   with its copper movable (ripup='move', also by itself after each run) may close them. What it can't say is that a layer more is the only way
 - differential pairs the board's rules name are not laid first by themselves: lay them alone on the empty board (nets=), then the rest
 - check(voltages) and check(signals) can't judge nets that an FPGA, a memory or a card drives: no such model
