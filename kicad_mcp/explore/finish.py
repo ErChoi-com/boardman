@@ -485,7 +485,8 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         did = _set_up(base, size_mm, fab, loose, layers, sides)
         if steer:
             T.try_out(base, steer, sides)
-        place = True if loose is None or len(loose) == len(list(load(base).GetFootprints())) else sorted(loose)
+        # every part that may move is still to place: the same as placing them all anew, plugs that are locked or not
+        place = True if loose is None or loose and loose >= {f.GetReference() for f in load(base).GetFootprints() if not f.IsLocked()} else sorted(loose)
         rows = _rounds(base, work, did, place, tries, seconds, sides, steer or None, until)
         good = sorted((r for r in rows if "error" not in r), key=_rank)
         if not good:
