@@ -79,3 +79,45 @@ a 1.6 mm two-layer board, 0.44 nH and 0.075 pF where a plane lies close under it
 No limit is less than the two pads can stand from each other. Every number that no file holds (the current step of 50 mA in
 1 ns, 5% ripple, ...) is a rule with a default, and the answer lists it under `assumed` until you set it.
 
+## The modules
+
+| File | What it does |
+| --- | --- |
+| `place_rules.py` | every weight and input: default, range, meaning |
+| `bounds.py`, `part_facts.py` | the formulas; the volts, amps and watts they need |
+| `place_limits.py`, `part_gaps.py` | the limits, one small unit each |
+| `spacing.py`, `track_room.py` | room between parts, evenness, room for tracks |
+| `settle.py` | the start |
+| `decaps.py` | the capacitor block |
+| `place_anneal.py`, `placer.py` | the search; what each part is and what it serves |
+| `kept.py` | which limits are missed and what would help |
+
+Each can be left out: `start` "grown", `decap_blocks` "off", `spread` "even", `track_weight` 0, `even_weight` 0, `quiet_weight` 0,
+`bounds` "fixed", and any limit by its name in `without`.
+
+## Why these methods
+
+- **Annealing with moves, swaps and turns** was here before. It is the usual way for boards of this size (general knowledge).
+- **Settling** is how analytic chip placers start. The wire formula is the weighted average of Hsu, Balabanov and Chang (US 8,689,164);
+  the growing push follows ePlace and Cypress (Cornell and NVIDIA, ISPD 2025, boards of 41 to 476 parts), of which only the Cypress
+  paper was read. No code of theirs is used. Cypress leaves out heat and noise, and works on a GPU.
+- **Crossings** in the cost: Cypress has such a term too, and says they are what makes a board hard to route.
+- **The capacitor block** is branch and bound; which capacitor serves which pin is an assignment problem (Hungarian method). Both general
+  knowledge.
+- **Formulas**: IPC-2221 and the microstrip ones are the calculators' that were here. K0, dipole coupling, V = L di/dt, R = rho l / A are general
+  knowledge. JLCPCB's and NextPCB's gap tables, TI SLVA680, Vishay 49088 were read.
+
+## The weights
+
+They were set by hand on small test boards, not fitted. On the sensor board, five seeds each, halving or doubling any one of them changes
+the wire by at most 4%, where two seeds differ by 3%. Crossings react more: half their weight gives 15 instead of 9. So none
+is delicate, and none is tied to one board.
+
+## What it does not do
+
+- It doesn't know how the router will go. Track room is an estimate, and the search never routes. Placing, routing and placing again where it
+  jammed would be the next step; it would multiply the time by the number of rounds.
+- Heat leaves out the board's edges and air flow. Watts must be in the intent.
+- On most boards the makers' figure (3 mm for a supply capacitor) is tighter than the formula, which allows 5 to 6 mm at 3.3 V over
+  a near plane. The formula takes over on boards without a near plane and for bigger current steps.
+

@@ -32,6 +32,7 @@ import re
 from ..kicad.sexpr import NEAR
 from . import decaps as D
 from . import place_limits as L
+from .place_limits import hard_limits, limit_excess, limit_refs  # noqa: F401  (others look for them here)
 from . import spacing as SP
 from .part import (  # noqa: F401  (others look for them here)
     _holes, cap_farads, decap_limit, GROUND_RE, henries, is_crystal, is_ground, is_hole, is_power, MOUNT_PAD, mst_length, Part, POWER_RE, ratsnest, REG_RE, SIDES, SIGNAL_PINS, snap, tf)
