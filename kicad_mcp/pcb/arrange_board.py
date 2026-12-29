@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import iu, load, mcp, save
+from ..app import flip, iu, load, mcp, save
+from ..kicad.sexpr import NEAR
 from . import board_conditions, bounds, conditions as C
 from .layout_seeds import side_by_side
 
@@ -21,25 +22,14 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     starts from other places. mend: work on the layout as it stands. effort: how many tries each part gets; twice as many take twice as long. seeds: so
     many from `seed` on are tried side by side, and the best layout stays. Answers {ok, unplaced, missed: [...], conditions: each with its range, who set it, the value reached and the
     margin, wire_mm, crossings}. ok: every part has a place and every hard condition holds."""
-    return arranged(board_path, conditions, sides, keep, seed, grid_mm, edge_clearance_mm, apply, mend, effort, seeds)
+    got = arranged(board_path, conditions, sides, keep, seed, grid_mm, edge_clearance_mm, apply, mend, effort, seeds)
+    return {k: v for k, v in got.items() if k != "at"}
 
 
 def arranged(board_path, conditions=None, sides="top", keep=None, seed=0, grid_mm=.5, edge_clearance_mm=.5, apply=True, mend=False, effort=50, seeds=1,
-             shape=None, together=()) -> dict:
-    """arrange_board's work. shape(problem): the last word on how its bodies may stand; together: groups of parts to be drawn to each other."""
-    if sides not in ("top", "both"):
-        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
-    from .layout import _tech, flip, snapshot
-    b = load(board_path)
-    snap = snapshot(b, board_path)
-    if not snap["outline"]:
-        raise ValueError("No board outline. Call set_board_outline first.")
-    snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path)
-    pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both=sides == "both", edge=edge_clearance_mm, step=grid_mm, together=together, keep=keep or ())
-    if shape:
-        shape(pb)
-    if full := board_conditions.too_much(pb):
-        raise ValueError("More area is asked for than there is: " + "; ".join(full))
+             pins=None, **how) -> dict:
+    """arrange_board's work. pins: {ref: "U2.5"}, what a part is there for, kept with it; how: as asked()."""
+    b, snap, pb = asked(board_path, conditions, sides, keep, grid_mm, edge_clearance_mm, pins, **how)
     here = {d["ref"]: (d["x"], d["y"], round(d.get("rot", 0) / 90) % 4, int(d.get("side") == "bottom")) for d in snap["footprints"]} if mend else None
     got, tried = side_by_side(pb, range(seed, seed + max(seeds, 1)), here, effort)
     if apply:
@@ -53,11 +43,34 @@ def arranged(board_path, conditions=None, sides="top", keep=None, seed=0, grid_m
                 flip(f)
             f.SetPosition(pcbnew.VECTOR2I(iu(x), iu(y)))
             f.SetOrientationDegrees(90 * turn)
+        for ref, pin in (pins or {}).items():       # later judgements and layouts go by it too
+            by[ref].SetField(NEAR, pin)
+            by[ref].GetField(NEAR).SetVisible(False)
         save(b, board_path)
     bd = board_conditions.Board(snap)
     rows = [r.tag.row(bd, v) for r, v in got["values"] if v is not None]
     missed = [r for r in rows if not r["ok"] and r["hard"]]
-    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **({"seeds": tried} if tried else {})}
+    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "at": got["at"], "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **({"seeds": tried} if tried else {})}
+
+
+def asked(board_path, conditions=None, sides="top", keep=None, grid_mm=.5, edge_clearance_mm=.5, pins=None, shape=None, together=(), figures=None) -> tuple:
+    """(the board, its snapshot, the problem as arrange() takes it), or ValueError saying what of it can't be. shape(problem): the last word on
+    how its bodies may stand; together: groups of parts to be drawn to each other; figures: the formulas' inputs that aren't at their defaults."""
+    if sides not in ("top", "both"):
+        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
+    from .layout import _tech, snapshot
+    b = load(board_path)
+    snap = snapshot(b, board_path)
+    if not snap["outline"]:
+        raise ValueError("No board outline. Call set_board_outline first.")
+    snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path)
+    snap["footprints"] = [{**d, "near": pins[d["ref"]]} if d["ref"] in (pins or {}) else d for d in snap["footprints"]]
+    pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both=sides == "both", edge=edge_clearance_mm, step=grid_mm, figures=figures, together=together, keep=keep or ())
+    if shape:
+        shape(pb)
+    if full := board_conditions.too_much(pb):
+        raise ValueError("More area is asked for than there is: " + "; ".join(full))
+    return b, snap, pb
 
 
 @mcp.tool()

@@ -202,7 +202,7 @@ OWN_POUR = "ground on top, by finish_board"
 def layout_worker(spec: dict) -> dict:
     """One try: place (spec['place']: all, or the named parts), route, measure, and finish a clean one. Runs in a process of its own (explore_core.run_all)."""
     from ..pcb.guided_route import route_board
-    from ..pcb.layout import auto_place
+    from ..pcb.arrange_choices import limits_missed, loosened, placed
     pcb, t0, out = spec["pcb"], time.time(), {"name": spec["name"]}
     if spec["place"]:
         every = {f.GetReference() for f in load(pcb).GetFootprints() if not f.IsLocked()}
@@ -213,21 +213,13 @@ def layout_worker(spec: dict) -> dict:
             steer = spec.get("steer") or {}
             if spec["place"] is True:
                 _bare(pcb)
-            if os.environ.get("BM_PLACER") == "new":
-                from ..pcb.arrange_choices import placed
-                rl = dict(steer.get("rules") or {})
-                r = placed(pcb, steer.get("constraints"), spec["sides"], refs, steer.get("keep"), spec["seed"], mend=rl.pop("start", "") == "here")
-                out["unplaced"], out["limits_missed"], out["wires_mm"] = r["unplaced"], len(r["missed"]), r["wire_mm"]
-                if spec.get("until") != "place":
-                    del out["wires_mm"]
-            else:
-                r = auto_place(pcb, seed=spec["seed"], refs=refs, sides=spec["sides"], **{k: v for k, v in steer.items() if v})
-                out["unplaced"] = r.get("unplaced") or []
-                out["limits_missed"] = len(r["principles_report"]["limits_missed"])
-                if r.get("loosened"):
-                    out["loosened"] = r["loosened"]
-                if spec.get("until") == "place":
-                    out["wires_mm"] = r["ratsnest_after_mm"]
+            r = placed(pcb, sides=spec["sides"], refs=refs, seed=spec["seed"], mend=bool(spec.get("mend")), **steer)
+            out["unplaced"] = r["unplaced"]
+            if spec.get("until") == "place":
+                out["wires_mm"] = r["wire_mm"]
+            how = {k: steer.get(k) for k in ("constraints", "rules")}
+            out["limits_missed"] = len(limits_missed(pcb, **how))
+            out.update(loosened(pcb, **how))
     out["place_s"] = round(time.time() - t0, 1)
     if spec.get("until") == "place":
         out.update(_not_routed(pcb))
@@ -237,7 +229,7 @@ def layout_worker(spec: dict) -> dict:
     if _clean(out):
         out["done"] = _finishing(pcb, [])
     elif spec["place"]:
-        out["room"] = T.trouble_of(pcb, (spec.get("steer") or {}).get("constraints")).get("room") or {}
+        out["room"] = T.trouble_of(pcb, spec.get("steer")).get("room") or {}
     return {**out, "seconds": round(time.time() - t0, 1)}
 
 
@@ -520,7 +512,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         out = (best.get("done") or _finishing(best["pcb"], best.get("unplaced") or [])) if until == "finish" else _only_placed(best)
         now = {**T.judged(best, out), **({"not_routed": True} if until == "place" else {})}
         worse = T.why_worse(old, now) if old and "board_mm" not in did else None
-        told = T.trouble(best["pcb"], now, constraints) if place else {}
+        told = T.trouble(best["pcb"], now, steer) if place else {}
         look = T.look_at(best["pcb"]) if until == "place" else {}
         shown = {**({"before": old} if old else {}), "now": now, "written": not worse}
         check_not_open(pcb)             # it took a while: KiCad may have opened the board since
@@ -588,7 +580,7 @@ def _mend(best: dict, steer: dict, room: dict) -> dict:
     for ref, mm_ in (best.get("room") or {}).items():
         room[ref] = round(max(room[ref] + mm_ / 2, mm_), 2) if ref in room else mm_
     cons = steer.get("constraints") or {}
-    return {**steer, "constraints": {**cons, "room": {**room, **(cons.get("room") or {})}}, "rules": {**(steer.get("rules") or {}), "start": "here"}}
+    return {**steer, "constraints": {**cons, "room": {**room, **(cons.get("room") or {})}}}
 
 
 def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float,
@@ -612,7 +604,7 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90, "until": until,
                           "pcb": str(E.copy_design(stuck["pcb"] if mend else base, work / name)), "timeout": 1800})
             if steer or mend:
-                specs[-1]["steer"] = _mend(stuck, steer or {}, room) if mend else steer
+                specs[-1] |= {"steer": _mend(stuck, steer or {}, room) if mend else steer, "mend": bool(mend)}
             if sizing:
                 specs[-1]["board_mm"] = list(_size_for(load(base), grown * SIZES[i % len(SIZES)], sides))
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])

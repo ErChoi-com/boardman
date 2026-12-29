@@ -81,20 +81,14 @@ Limits are not yours to bend. A rule can be changed (rules, layout_rules) when t
 Every rule that is not at its default is listed in the answer under `loosened`, with the limits that the layout would miss without it."""
 
 
-def for_board(rules: dict, bounds: list[dict], checked: int) -> list[dict]:
-    """The limits as they stand on one board: [{limit, asks, why, if_missed, on: how many, mm: [least, most]}] and which are left out."""
-    from .place_limits import BOUND_OF
-    seen: dict = {}
-    for b in bounds:
-        name = BOUND_OF.get(b.get("what") or b.get("rule", ""), b.get("bound"))
-        if name:
-            seen.setdefault(name, []).append(b)
+def for_board(rules: dict, held: list[dict]) -> list[dict]:
+    """The limits as they stand on one board: [{limit, asks, why, if_missed, on: how many, at_most_mm / at_least_mm: [least, most]}] and which are left out."""
     out = []
     for name, (asks, why, fix) in LIMITS.items():
-        row = {"limit": name, "asks": asks, "why": why, "if_missed": fix}
-        mm = sorted(b["at_most_mm"] for b in seen.get(name, ()) if b.get("at_most_mm") is not None)
-        if mm:
-            row["on"], row["at_most_mm"] = len(mm), [mm[0], mm[-1]]
+        row, mine = {"limit": name, "asks": asks, "why": why, "if_missed": fix}, [h for h in held if h["bound"] == name]
+        for k in ("at_most_mm", "at_least_mm"):
+            if mm := sorted(h[k] for h in mine if h.get(k) is not None):
+                row["on"], row[k] = len(mine), [round(mm[0], 2), round(mm[-1], 2)]
         if name in rules["without"]:
             row["LEFT_OUT"] = "rule without: this limit is not kept now"
         out.append(row)

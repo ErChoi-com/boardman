@@ -170,3 +170,18 @@ def test_seeds_side_by_side_give_what_they_give_alone():
     alone = [arrange(pb, s, effort=5) for s in range(3)]
     assert [t["rank"] for t in tried] == [a["rank"] for a in alone]
     assert best["at"] == alone[best["seed"]]["at"] and best["rank"] == min(a["rank"] for a in alone)
+
+
+def test_a_capacitor_is_never_asked_nearer_than_courtyards_let_it():
+    """Catches: a limit that no layout can keep, because the pads' clearance is less than what the two courtyards already take."""
+    import math
+    from kicad_mcp.pcb import board_conditions as BC, bounds as B
+    pad = lambda n, x, net, w=2.0: {"num": n, "lx": x, "ly": 0.0, "w": w, "h": 1.5, "net": net}      # noqa: E731
+    fps = [{"ref": "U1", "value": "REG", "footprint": "Package_TO_SOT_SMD:SOT-223-3", "lbbox": [-4.5, -3.7, 4.5, 3.7], "lsolids": [[-4.1, -3.3, 4.1, 3.3]],
+            "pad_list": [pad("1", -3.1, "GND"), pad("2", 3.1, "+3V3"), pad("3", 0.0, "VBUS")]},
+           {"ref": "C1", "value": "10u", "footprint": "Capacitor_SMD:C_0805_2012Metric", "lbbox": [-1.8, -1.1, 1.8, 1.1], "lsolids": [[-1.4, -0.7, 1.4, 0.7]],
+            "pad_list": [pad("1", -0.9, "+3V3", 1.0), pad("2", 0.9, "GND", 1.0)]}]
+    bd = BC.Board({"footprints": fps, "tech": B.TECH, "facts": {}}, {"decap_max_mm": 0.1, "reservoir_max_mm": 0.1})
+    asked = next(c.upper for c in BC.of_board(bd) if c.of[0].startswith("C1"))
+    touching = (4.5 - 3.1) + (1.8 - 0.9)            # pad to pad with the two courtyards edge to edge
+    assert asked >= touching + B.PART_GRID / math.sqrt(2) - .01

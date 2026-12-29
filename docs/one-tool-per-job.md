@@ -12,7 +12,7 @@ The names on the left still answer, for scripts and prompts that use them; the t
 | --- | --- | --- |
 | `auto_place` | `place(board=...)` | places parts by the rules, as `route(board=...)` routes them: one step on a whole board, under its verb |
 | `place(and_route=...)` | `finish_board` | both place, route, make room where the router got stuck and go again; `until="place"` stops after the placing, `place=false` begins with the routing |
-| `arrange_board`, `layout_conditions` | `place(board=...)`, for now | the new placer and its list of conditions; they answer by these names and take over `place(board=...)` once they are the better ones |
+| `arrange_board`, `arrange_and_route` | `place(board=...)`, `finish_board` | the placer that takes a list of conditions now stands behind both; the big choices become entries of that list, and `set(layout_conditions=...)` keeps those of your own with the project |
 | `placement_trouble`, `get(layout_report=...)` | `check(layout=...)` | both say how a layout stands; one had what is missed and the other what overlaps, so a caller needed both. The answer is the one `finish_board` gives of its own boards |
 | `move(footprints=...)`, `move(rotate=...)`, `set(footprint_side=...)` | `move(footprint=...)` | where a part stands is its place, its angle and its side; many parts are a list |
 | `set(footprint_locked=...)` | `set(items_locked=...)` | a lock is a lock, on a part (`refs`) as on a track |

@@ -33,7 +33,8 @@ def place_and_route(board_path: str, constraints: dict | None = None, rules: dic
     Answers {open, errors, limits_missed, rounds: [{open, errors, limits_missed, room}]}; open is KiCad's own count over all nets."""
     from ..app import load, save
     from .guided_route import route_board
-    from .layout import auto_place, placement_trouble
+    from .layout import auto_place
+    from .place_board import placement_trouble
     f = Path(board_path)
     b = load(board_path)
     for t in list(b.GetTracks()):

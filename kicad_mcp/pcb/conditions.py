@@ -33,6 +33,7 @@ class Condition:
     hard: bool = True
     why: str = ""
     by: str = "user"                # formula, factory, user or agent ("from" in the file)
+    limit: str = ""                 # the name placement_guide explains it under, where it is one of the board's own
 
     def __str__(self):
         rng = " to ".join(f"{v:g}" if v is not None else "" for v in (self.lower, self.upper)) if self.lower is not None and self.upper is not None else \
@@ -178,7 +179,7 @@ class Range:
         v = q.at(bd, c.of, mm)
         margin = min(v - self.lower if self.low else math.inf, self.upper - v if self.high else math.inf)
         out = {"quantity": c.quantity, "unit": q.unit, "of": list(c.of), "lower": self.lower if self.low else None, "upper": round(self.upper, 3) if self.high else None, "value": round(v, 2),
-               "margin": round(margin, 2), "ok": margin > -1e-2, "hard": c.hard, "set_by": sorted({str(s) for s in (self.low, self.high) if s})}
+               "margin": round(margin, 2), "ok": margin > -1e-2, "hard": c.hard, "limit": c.limit or None, "set_by": sorted({str(s) for s in (self.low, self.high) if s})}
         return {k: v for k, v in out.items() if v is not None}
 
 

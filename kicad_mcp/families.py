@@ -57,14 +57,14 @@ _family("add", """Add an item. Schematic kinds (symbol, symbol_units, wire, labe
                  **{f"schematic_{k}": f"add_schematic_{k}" for k in ("arc", "circle", "rectangle", "polyline")}})
 ARGUMENTS_NOW["add_via_advanced"] = {"size_mm": "diameter_mm"}
 _family("set", """Change a setting or property. Of a part on a board: footprint_field (Value and Reference too), footprint_attributes,
-    3d_model. Of a board: board_shape, fit_board_outline, net (put pads on one), design_rules, layout_rules, custom_rules, items_locked (parts
+    3d_model. Of a board: board_shape, fit_board_outline, net (put pads on one), design_rules, layout_rules, layout_conditions (a gap or distance of your own to keep), custom_rules, items_locked (parts
     by refs too), drc_violations (exclude them), and the others that take board_path. Symbol and sheet kinds take schematic_path.
     Example: set(footprint_field={'board_path': ..., 'ref': 'R1', 'field': 'Value', 'value': '10k'}).""",
         _kinds("set_", but=("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline"), extra={
-            "fit_board_outline": "fit_board_outline", "layers": "configure_layers", "layout_rules": "layout_rules",
+            "fit_board_outline": "fit_board_outline", "layout_conditions": "layout_conditions", "layers": "configure_layers", "layout_rules": "layout_rules",
             "diff_pair": "define_diff_pair", "net": "assign_net", "drc_violations": "exclude_drc_violations",
             "drawing_sheet": "assign_drawing_sheet"}),
-        retired={k: f"set_{k}" for k in ("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline")} | {"layout_conditions": "layout_conditions"})
+        retired={k: f"set_{k}" for k in ("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline")})
 _family("delete", """Delete or remove items; the file is saved, so take a checkpoint first if unsure. items: anything on a board, by uuid;
     tracks: all of them, or those of a net or layer; track_at: the one nearest a point. Schematic kinds take schematic_path, library kinds
     a library. Example: delete(footprint={'board_path': ..., 'ref': 'R7'}).""",
@@ -108,8 +108,7 @@ _family("place", """Put footprints on a board: board (all of its parts, or some,
     routes each and keeps the best), footprint (one from a library), footprint_array (a grid of copies),
     near (beside another part, e.g. a decoupling cap by its IC), duplicate (a copy of a placed one).
     Example: place(near={'board_path': ..., 'ref': 'C1', 'anchor': 'U1'}).""",
-        _kinds("place_", but=("and_route",), extra={"duplicate": "duplicate_footprint"}), retired={"and_route": "place_and_route", "arrange_board": "arrange_board",       # until the new placer takes over place(board=...)
-                                                                                              "arrange_and_route": "arrange_and_route"})
+        _kinds("place_", but=("and_route",), extra={"duplicate": "duplicate_footprint"}), retired={"and_route": "place_and_route", "arrange_board": "arrange_board", "arrange_and_route": "arrange_and_route"})
 _family("import", """Bring outside data in: dxf_outline (board outline from DXF), svg_logo (silkscreen
     art), image_to_footprint and image_to_symbol (a bitmap as artwork), ses (an autorouter's session), board (another EDA
     tool's board), from_pcb (footprints changed on the board, back into the schematic). Example:
@@ -193,7 +192,7 @@ for _name, _now in {
         "get_unit_pins": "get(symbol_pins=...)", "label_unit_pin": "connect(label=...)",
         "live_move_footprint": "live(move_footprints=...)",
         # one job each: how a layout stands, laying a whole board out, where a part stands, which tracks to change
-        "auto_place": "place(board=...)", "place_and_route": "finish_board", "placement_trouble": "check(layout=...)",
+        "auto_place": "place(board=...)", "arrange_board": "place(board=...)", "arrange_and_route": "finish_board", "place_and_route": "finish_board", "placement_trouble": "check(layout=...)",
         "layout_report": "check(layout=...)", "move_footprints": "move(footprint=[...])", "rotate_footprint": "move(footprint={'turn_deg': ...})",
         "set_footprint_side": "move(footprint={'side': ...})", "set_footprint_locked": "set(items_locked=...)",
         "modify_tracks": "edit(tracks=...)", "list_vias_by_type": "list(tracks={'kind': 'via'})", "board_extents": "get(board_info=...)",
@@ -225,7 +224,7 @@ def _pictured(r: dict) -> dict:
 
 
 _app.BRIEF["render_3d"] = _pictured
-_app.BRIEF["auto_place"] = _app.BRIEF["place_board"] = _placed
+_app.BRIEF["auto_place"] = _placed
 
 # what a tool says of other tools uses the names it is listed under
 for _name, (_fn, *_rest) in _ALL.items():

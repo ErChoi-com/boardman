@@ -1,16 +1,26 @@
-"""The big choices of whoever steers a layout (choices.py) for the placer that takes a list of conditions (arrange_board): what a region, a
-side, room, a distance or a warm part comes to in numbers, and what only says how a part may stand. One list, one form: conditions.py's."""
+"""The big choices of whoever steers a layout (choices.py) for the placer that takes a list of conditions (arrange_board), and the same list
+as the judge of any layout.
+
+    as_conditions   what a region, a side, room, a distance or a warm part comes to in numbers: entries of the one list, in conditions.py's form
+    narrow          what only says how a part may stand: its angle, the edge a plug goes to
+    placed          a board placed so
+    limits_missed   which conditions a board misses as it stands, whoever placed it, in the form that trouble.py and its readers use"""
 from __future__ import annotations
 
-from . import place_anneal as PA
-from .choices import pins
+from . import board_conditions, bounds, conditions as C, place_anneal as PA
+from .arrange.data import box_at, gap
+from .arrange.layout import Layout
+from .choices import TOUCH, pins
+from .kept import LIMIT_RULES
+from .place_rules import RULES, validate_rules
 
-AT_PIN_MM = 3.0         # as near as the placer asks a capacitor to its pin where no formula has a figure (place_rules: decap_max_mm)
+HEAD_PINS = 4           # a part with so many pins is named in an answer: the chips and plugs, not what belongs to them
+ASKED = "asked"         # the name of a limit that somebody gave, not one of the board's own
 
 
 def as_conditions(constraints: dict, footprints: list[dict], outline: list) -> list[dict]:
-    """The big choices as entries of the project's list of conditions (conditions.py), as `from: "agent"`: what a region, a side, a keep-out,
-    a distance or a warm part comes to in numbers. What that list has no quantity for is in narrow()."""
+    """The big choices as entries of the project's list of conditions (conditions.py), as `from: "agent"`. What that list has no quantity
+    for is in narrow()."""
     refs = {d["ref"] for d in footprints}
     cons = PA.validate(constraints, refs, outline)
     out = [{"quantity": "area", "of": ["*"], "outside": list(k), "why": "kept free"} for k in cons["keepouts"]]
@@ -21,39 +31,137 @@ def as_conditions(constraints: dict, footprints: list[dict], outline: list) -> l
     out += [{"quantity": "gap", "of": [ref, "*"], "lower": mm, "hard": False, "why": "room for its tracks"} for ref, mm in sorted(cons["room"].items())]
     hot = cons["hot"]
     out += [{"quantity": "gap", "of": [a, b], "lower": cons["hot_spacing"], "hard": False, "why": "both get warm"} for i, a in enumerate(hot) for b in hot[i + 1:]]
-    for ref, pin in pins((constraints or {}).get("at_pin") or {}, footprints).items():
-        net = next(p.get("net") for d in footprints if d["ref"] == pin.partition(".")[0] for p in d["pad_list"] if str(p["num"]) == pin.partition(".")[2])
-        own = next(p["num"] for d in footprints if d["ref"] == ref for p in d["pad_list"] if p.get("net") == net)
-        out.append({"quantity": "distance", "of": [f"{ref}.{own}", pin], "upper": AT_PIN_MM, "hard": False, "why": "it is there for that pin"})
     return [{k: v for k, v in {**e, "from": "agent"}.items() if v is not None} for e in out]
 
 
-def narrow(problem, constraints: dict, step: float = 90.0) -> None:
-    """The choices that say how a part may stand, not where: an angle, and the edge a plug goes to. Fewer turns and fewer lines for its body."""
-    axis = {"left": (0, 0), "right": (0, 1), "top": (1, 0), "bottom": (1, 1)}       # which way the edge runs, and whether it is the far one
-    x0, y0, x1, y1 = problem.box
+def narrow(problem, constraints: dict, whole: list, step: float = 90.0) -> None:
+    """The choices that say how a part may stand, not where: an angle, and the edge a plug goes to. Fewer turns and fewer lines for its body.
+    whole: the board's outline."""
+    axis = {"left": (0, 0), "right": (0, 2), "top": (1, 0), "bottom": (1, 2)}       # which way out, and which corner of a box is out there
+    middle = [(problem.box[k] + problem.box[k + 2]) / 2 for k in (0, 1)]
     for b in problem.bodies:
         if b.at is not None:
             continue
+
+        def bodily(on, far):
+            """Lines for a part that shows no opening, a button or a header: its body at that edge, whichever way it may stand."""
+            return tuple((on, round(problem.box[on + far] - box_at(b.box, t)[on + far], 4), t) for t in b.turns)
+        out = lambda w: 2 * (w[1] > middle[w[0]])  # noqa: E731
         if (deg := (constraints.get("rotation") or {}).get(b.name)) is not None:
             b.turns = (int(deg % 360 // step),)
+            b.lines = tuple(w for w in b.lines if w[2] in b.turns) or tuple(dict.fromkeys(v for w in b.lines for v in bodily(w[0], out(w))))
         if (edge := (constraints.get("edge") or {}).get(b.name)) is not None:
             on, far = axis[edge]
-            mid = ((x0 + x1) / 2, (y0 + y1) / 2)[on]
-            b.lines = tuple(w for w in b.lines if w[0] == on and (w[1] > mid) == bool(far)) or b.lines
-        if len(b.turns) == 1 and b.lines:
-            b.lines = tuple((a, v, b.turns[0]) for a, v, _ in b.lines)
+            if b.inside and abs(b.inside[on + far] - whole[on + far]) > TOUCH:
+                raise ValueError(f"{b.name}: its region {[round(v, 2) for v in b.inside]} doesn't reach the {edge} edge that it is to stand on")
+            b.lines = tuple(w for w in b.lines if w[0] == on and out(w) == far) or bodily(on, far)
 
 
-def placed(board_path: str, constraints: dict | None = None, sides: str = "top", refs: list[str] | None = None, keep: list[str] | None = None, seed: int = 0,
-           mend: bool = False) -> dict:
-    """arrange_board, steered by the big choices. refs: the parts to place (None: all that aren't locked); keep: parts that stay; mend: from the layout as it stands."""
+def _figures(board_path: str, rules: dict | None) -> dict:
+    """The rules that aren't at their defaults: the project's, then those given."""
+    from .layout import project_rules
+    given = {**project_rules(board_path), **{k: v for k, v in (rules or {}).items() if k != "start"}}
+    full = validate_rules(given)
+    return {k: full[k] for k in given if full[k] != RULES[k][0]}
+
+
+def read(board_path: str, constraints: dict | None = None, rules: dict | None = None, keep: list[str] | None = None, refs: list[str] | None = None,
+         sides: str = "top") -> tuple[dict, set, dict]:
+    """(the board's snapshot, the parts that stay, arranged()'s arguments) of the big choices, or KeyError / ValueError saying what is wrong
+    with them on this board. refs: the parts to place (None: all that aren't locked); keep: parts that stay."""
     from ..app import load
-    from .arrange_board import arranged
+    from .arrange_board import asked
     from .layout import snapshot
     snap = snapshot(load(board_path), board_path)
+    if not snap["outline"]:
+        raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
     every, box = {d["ref"] for d in snap["footprints"]}, snap["outline"]["bbox"]
+    if wrong := sorted({*(refs or ()), *(keep or ())} - every):
+        raise KeyError(f"no footprint {', '.join(wrong)} on the board")
     said = PA.validate(constraints, every, box)
     stay = {*(keep or ()), *(every - set(refs) if refs is not None else ())}
-    return arranged(board_path, as_conditions(constraints or {}, snap["footprints"], box), sides, sorted(stay), seed, mend=mend,
-                    shape=lambda pb: narrow(pb, said), together=said["together"])
+    how = {"conditions": as_conditions(constraints or {}, snap["footprints"], box), "sides": sides, "keep": sorted(stay), "shape": lambda pb: narrow(pb, said, box),
+           "together": said["together"], "pins": pins((constraints or {}).get("at_pin") or {}, snap["footprints"]), "figures": _figures(board_path, rules)}
+    asked(board_path, **how)
+    return snap, stay, how
+
+
+def placed(board_path: str, constraints: dict | None = None, rules: dict | None = None, keep: list[str] | None = None, refs: list[str] | None = None,
+           sides: str = "top", seed: int = 0, seeds: int = 1, mend: bool = False, apply: bool = True) -> dict:
+    """arrange_board, steered by the big choices. mend: from the layout as it stands."""
+    from .arrange_board import arranged
+    snap, stay, how = read(board_path, constraints, rules, keep, refs, sides)
+    r = arranged(board_path, seed=seed, seeds=seeds, mend=mend or (rules or {}).get("start") == "here", apply=apply, **how)
+    moved = {d["ref"]: d for d in snap["footprints"] if d["ref"] in r["at"] and d["ref"] not in stay and not d.get("locked")}
+    heads = [ref for ref, d in moved.items() if len({p.get("num") for p in d["pad_list"]}) >= HEAD_PINS]
+    return {**r, "placed": len(moved), "stands": {ref: [r["at"][ref][0], r["at"][ref][1], 90 * r["at"][ref][2], "bottom" if r["at"][ref][3] else "top"] for ref in heads}}
+
+
+def limits_missed(board_path: str, constraints: dict | None = None, rules: dict | None = None) -> list[dict]:
+    """[{bound, what, parts, wanted_mm, reached_mm, means}] of every hard condition that the board misses as it stands, and of every gap that is
+    smaller than the assembler or the volts between two parts ask for. bound: the limit's name in placement_guide. What only locked parts
+    miss is their owner's."""
+    from ..app import load
+    from .layout import _tech, snapshot
+    b = load(board_path)
+    snap = snapshot(b, board_path)
+    if not snap["outline"]:
+        raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
+    return _missed(snap, _tech(b, board_path), bounds.facts_of(board_path), C.of_project(board_path), constraints or {}, _figures(board_path, rules))
+
+
+def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
+    fps = [{**d, "near": pin} if (pin := (constraints.get("at_pin") or {}).get(d["ref"])) else d for d in snap["footprints"]]
+    snap = {**snap, "tech": tech, "facts": facts, "footprints": fps}
+    own, both = {d["ref"] for d in fps if d.get("locked")}, any(d.get("side") == "bottom" for d in fps)
+    asked = [c for c in C.read(as_conditions(constraints, fps, snap["outline"]["bbox"])) if c.quantity != "area"]
+    pb = board_conditions.problem(snap, [*(c for c in project if c.quantity != "area"), *asked], both=both, figures=figures, keep=[d["ref"] for d in fps])
+    lay, out = Layout(pb), []
+    _alike(lay, {d["ref"]: (d.get("value"), d.get("footprint"), *sorted({p.get("net") or "" for p in d["pad_list"]})) for d in fps})
+    for k, (a, i, b, _, rule) in enumerate(lay.rules):
+        c, v = rule.tag.first, lay.value(k)
+        if rule.hard and v is not None and rule.off(v) > .01 and not {pb.bodies[a].name, pb.bodies[b].name} <= own:
+            out.append({"bound": c.limit or ASKED, "what": " to ".join([f"{pb.bodies[a].name}.{c.of[0].partition('.')[2]}", c.of[1]] if i is not None and "." in c.of[0] else c.of), "parts": sorted({pb.bodies[a].name, pb.bodies[b].name}),
+                        "wanted_mm": round(rule.lower if v < rule.lower else rule.upper, 2), "reached_mm": round(v, 2), "means": c.why})
+    for a, one in enumerate(pb.bodies):
+        for b, two in enumerate(pb.bodies[:a]):
+            if lay.on[a] != lay.on[b] or pb.need[a, b] <= 0 or {one.name, two.name} <= own:
+                continue
+            got = float(gap(lay.around[a], lay.around[b]))
+            if got < pb.need[a, b] - .01:
+                out.append({"bound": "factory", "what": "gap", "parts": sorted((one.name, two.name)), "wanted_mm": round(float(pb.need[a, b]), 2), "reached_mm": round(got, 2),
+                            "means": "nearer than the assembler, or the volts between them, allow"})
+    return sorted(out, key=lambda m: (m["bound"], -abs(m["wanted_mm"] - m["reached_mm"]), m["parts"]))
+
+
+def _alike(lay, kind: dict) -> None:
+    """Parts of one value, footprint and pair of nets stand in for each other: which of three equal capacitors serves which of a chip's pins is
+    settled by where they stand, not by their names. So two of them change places in their rules as long as less is missed that way."""
+    same: dict = {}
+    for k, (a, i, b, j, rule) in enumerate(lay.rules):
+        if i is not None and j is not None and rule.hard and len(lay.pb.bodies[a].pins) == 2:
+            same.setdefault((kind[lay.pb.bodies[a].name], i), []).append(k)
+    for ks in same.values():
+        better = len(ks) > 1
+        while better:
+            better = False
+            for n, k in enumerate(ks):
+                for m in ks[:n]:
+                    was, (one, two) = lay.missed(k) + lay.missed(m), (lay.rules[k], lay.rules[m])
+                    lay.rules[k], lay.rules[m] = (two[0], *one[1:]), (one[0], *two[1:])
+                    if lay.missed(k) + lay.missed(m) < was - 1e-6:
+                        better = True
+                    else:
+                        lay.rules[k], lay.rules[m] = one, two
+
+
+def loosened(board_path: str, constraints: dict | None = None, rules: dict | None = None) -> dict:
+    """{loosened: {...}} when rules that a limit's number comes from aren't at their defaults: each with its default and what is used, and the
+    limits that the board misses with the defaults. {} when none is changed."""
+    given = _figures(board_path, rules)
+    if not (some := [k for k in given if k in LIMIT_RULES]):
+        return {}
+    now = {(m["bound"], m["what"], *m["parts"]) for m in limits_missed(board_path, constraints, rules)}
+    plain = limits_missed(board_path, constraints, {k: RULES[k][0] for k in given})
+    return {"loosened": {"rules": [{"rule": k, "default": RULES[k][0], "used": given[k], "means": RULES[k][4]} for k in some],
+                         "limits_missed_with_the_defaults": [m for m in plain if (m["bound"], m["what"], *m["parts"]) not in now]}}

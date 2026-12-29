@@ -14,12 +14,12 @@ from ..app import forget, load
 SHOWN = 8               # rows of one kind of trouble: enough to see where it clusters, and by_part counts them all
 
 
-def trouble_of(pcb: str, constraints: dict | None = None) -> dict:
+def trouble_of(pcb: str, steer: dict | None = None) -> dict:
     """placement_trouble's report, or {} where the board can't be judged (it has no outline)."""
-    from ..pcb.layout import placement_trouble
+    from ..pcb.place_board import placement_trouble
     forget(pcb)
     try:
-        return placement_trouble(pcb, constraints)
+        return placement_trouble(pcb, **{k: v for k, v in (steer or {}).items() if k in ("constraints", "rules")})
     except ValueError:
         return {}
 
@@ -59,15 +59,15 @@ def why_worse(old: dict, now: dict) -> str | None:
 
 def try_out(pcb: str, steer: dict, sides: str) -> None:
     """The steering read once before the work begins: a wrong reference or a region that can't be is said now, not after minutes."""
-    from ..pcb.layout import auto_place
-    auto_place(pcb, apply=False, effort=0, sides=sides, **{**steer, "rules": {**(steer.get("rules") or {}), "start": "grown"}})
+    from ..pcb.arrange_choices import read
+    read(pcb, sides=sides, **steer)
 
 
-def trouble(pcb: str, now: dict, constraints: dict | None = None) -> dict:
+def trouble(pcb: str, now: dict, steer: dict | None = None) -> dict:
     """{trouble: {...}} of a board that isn't done; {} of one that is."""
     if not (now["open"] or now["limits_missed"]):
         return {}
-    t = trouble_of(pcb, constraints)
+    t = trouble_of(pcb, steer)
     opens, limits = t.get("open") or [], t.get("limits_missed") or []
     at = Counter(o.get("tightest_at", o["from"]).rpartition(".")[0] for o in opens)
     keys = ("net", "from", "to", "tightest_at", "missing_mm", "in_the_way", "under_it", "why")

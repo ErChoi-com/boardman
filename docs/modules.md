@@ -112,7 +112,8 @@ kicad_mcp/
     pairs.py             which nets are the two lines of a pair, and the parts that stand in both alike
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
     choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps
-    arrange_choices.py   the same choices as entries of the list of conditions, for arrange_board
+    arrange_choices.py   the big choices as entries of that list, a board placed by them, and which of its conditions any layout misses
+    place_board.py       what a caller sees of it: placement_guide, place_board, placement_trouble
     picture.py           a flat picture of a layout to look at (render_board)
     placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where

@@ -267,6 +267,27 @@ def test_the_same_choices_go_to_the_placer_that_takes_conditions(tmp_path):
     said = choices.as_conditions(want, snap["footprints"], snap["outline"]["bbox"])
     assert [(c.quantity, c.by) for c in conditions.read(said)] == [("area", "agent"), ("gap", "agent"), ("gap", "agent")]
     pb = board_conditions.problem(snap, conditions.read(said))
-    choices.narrow(pb, want)
+    choices.narrow(pb, want, snap["outline"]["bbox"])
     x, _, turn, _ = arrange(pb)["at"]["U1"]
     assert x > 120 and turn == 2
+
+
+def test_edges_regions_and_angles_hold_together(tmp_path):
+    """Catches: a plug with a region that stands inside the board instead of at the edge, an edge that is ignored for a part whose footprint
+    shows no opening, an angle that brings a plug's body over the border."""
+    from kicad_mcp.pcb import arrange_choices, board_conditions, conditions
+    from kicad_mcp.pcb.arrange import arrange
+    from kicad_mcp.pcb.arrange.data import box_at
+    from kicad_mcp.pcb.layout import snapshot
+    pcb = _chip_board(tmp_path)
+    snap = snapshot(app.load(pcb), pcb)
+    whole = snap["outline"]["bbox"]
+    for want, side in (({"edge": {"U1": "left"}}, 0), ({"edge": {"U1": "bottom"}, "rotation": {"U1": 90}}, 3), ({"edge": {"U1": "top"}, "regions": {"U1": "right"}}, 1)):
+        pb = board_conditions.problem(snap, conditions.read(arrange_choices.as_conditions(want, snap["footprints"], whole)))
+        arrange_choices.narrow(pb, arrange_choices.PA.validate(want, {d["ref"] for d in snap["footprints"]}, whole), whole)
+        x, y, turn, _ = arrange(pb)["at"]["U1"]
+        body = box_at(next(b.box for b in pb.bodies if b.name == "U1"), turn)
+        at = (body[0] + x, body[1] + y, body[2] + x, body[3] + y)
+        assert abs(at[side] - pb.box[side]) < .01, (want, at, pb.box)
+        assert "rotation" not in want or turn == 1
+        assert "regions" not in want or at[0] >= (whole[0] + whole[2]) / 2 - .01
