@@ -1,0 +1,84 @@
+"""Which sheets a schematic project has: its root, the tree of sheet files below it, and the references on them.
+Reading only; hierarchy.py makes and changes sheets."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ..kicad import sexpr as S
+
+
+def _file_uuid(path: Path) -> str:
+    m = re.search(r'^\t\(uuid "([^"]+)"\)', path.read_text(encoding="utf-8"), re.M)
+    if not m:
+        raise ValueError(f"{path.name} has no top-level uuid")
+    return m.group(1)
+
+
+def project_root(path) -> Path:
+    """The project's root schematic: <name>.kicad_sch next to <name>.kicad_pro, else the file itself."""
+    p = Path(path).resolve()
+    for pro in p.parent.glob("*.kicad_pro"):
+        root = pro.with_suffix(".kicad_sch")
+        if root.exists():
+            return root
+    return p
+
+
+def sheet_blocks(text: str) -> list[dict]:
+    """Top-level (sheet ...) blocks of a schematic file: name, file, uuid, at, size, pins, span."""
+    out = []
+    for s, e in S.top_level_blocks(text, "sheet"):
+        t = S.parse(text[s:e])
+        props = {p[1]: p[2] for p in S.find(t, "property")}
+        at, size = S.first(t, "at"), S.first(t, "size")
+        pins = []
+        for p in S.find(t, "pin"):
+            pa = S.first(p, "at")
+            pins.append({"name": p[1], "shape": str(p[2]), "x_mm": float(pa[1]), "y_mm": float(pa[2]),
+                         "angle": float(pa[3]) if len(pa) > 3 else 0.0})
+        out.append({"name": props.get("Sheetname") or props.get("Sheet name"),
+                    "file": props.get("Sheetfile") or props.get("Sheet file"),
+                    "uuid": S.first(t, "uuid")[1], "x_mm": float(at[1]), "y_mm": float(at[2]),
+                    "w_mm": float(size[1]), "h_mm": float(size[2]), "pins": pins, "span": (s, e)})
+    return out
+
+
+def tree(root: Path | None = None, start=None) -> list[dict]:
+    """Walk the hierarchy from the root: [{file, path (instance path), name, depth}]. A sheet file used
+    twice appears twice with different paths."""
+    root = Path(root or project_root(start)).resolve()
+    out = []
+
+    def walk(f: Path, path: str, name: str, depth: int, seen: tuple):
+        out.append({"file": f, "path": path, "name": name, "depth": depth})
+        if not f.exists() or depth > 20:
+            return
+        for b in sheet_blocks(f.read_text(encoding="utf-8")):
+            child = (f.parent / b["file"]).resolve()
+            if child in seen:
+                continue
+            walk(child, f"{path}/{b['uuid']}", b["name"], depth + 1, seen + (child,))
+
+    walk(root, "/" + _file_uuid(root), "Root", 0, (root,))
+    return out
+
+
+def instance_paths(sch_file) -> tuple[str, list[str]]:
+    """(project name, instance paths) for symbols placed in sch_file."""
+    f = Path(sch_file).resolve()
+    root = project_root(f)
+    paths = [n["path"] for n in tree(root) if n["file"] == f]
+    if not paths:  # stand-alone file or not linked yet
+        paths = ["/" + _file_uuid(f)]
+    return root.stem, paths
+
+
+def used_refs(start) -> set[str]:
+    """Every reference used anywhere in the project (all sheets, all instances)."""
+    refs = set()
+    files = {n["file"] for n in tree(start=start)} | {Path(start).resolve()}
+    for f in files:
+        if f.exists():
+            refs.update(re.findall(r'\(reference "([^"]+)"\)', f.read_text(encoding="utf-8")))
+    return refs

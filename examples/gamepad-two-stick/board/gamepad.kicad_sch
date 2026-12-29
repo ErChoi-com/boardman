@@ -5,8 +5,8 @@
 	(paper "A3")
 	(title_block
 		(title "USB gamepad (SNES-style + thumbstick + rumble)")
-		(date "2026-12-14")
-		(rev "0.1")
+		(date "2026-12-27")
+		(rev "0.2")
 		(comment 1 "STM32F072C8T6, crystal-less USB FS HID")
 		(comment 2 "Rumble: AO3400A low-side, B5819W flyback, motor from USB 5 V")
 	)
@@ -3149,9 +3149,9 @@
 			(on_board yes)
 			(property "Reference" "U" (at -7.62 11.43 0) (effects (font (size 1.27 1.27)) (justify left bottom)))
 			(property "Value" "Joystick_XY_SW" (at 7.62 11.43 0) (effects (font (size 1.27 1.27)) (justify right bottom)))
-			(property "Footprint" "gamepad_lib:Joystick_Alps_RKJXV1224005" (at 0 -15.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
+			(property "Footprint" "gamepad_lib:Joystick_Alps_RKJXV122400R" (at 0 -15.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
 			(property "Datasheet" "~" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
-			(property "Description" "2-axis analog thumbstick (two 10k pots) with push switch, Alps RKJXV1224005 style" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+			(property "Description" "2-axis analog thumbstick (two 10k pots) with push switch, Alps RKJXV122400R" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 			(property "ki_keywords" "joystick thumbstick" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 			(symbol "Joystick_XY_SW_0_1"
 				(rectangle (start -7.62 10.16) (end 7.62 -10.16)
@@ -3190,6 +3190,18 @@
 				(pin passive line (at 2.54 -12.7 90) (length 2.54)
 					(name "SW_B" (effects (font (size 1.27 1.27))))
 					(number "8" (effects (font (size 1.27 1.27))))
+				)
+				(pin passive line (at -10.16 -2.54 0) (length 2.54)
+					(name "SW_C" (effects (font (size 1.27 1.27))))
+					(number "9" (effects (font (size 1.27 1.27))))
+				)
+				(pin passive line (at -10.16 -5.08 0) (length 2.54)
+					(name "SW_D" (effects (font (size 1.27 1.27))))
+					(number "10" (effects (font (size 1.27 1.27))))
+				)
+				(pin passive line (at 5.08 -12.7 90) (length 2.54)
+					(name "SH" (effects (font (size 1.27 1.27))))
+					(number "SH" (effects (font (size 1.27 1.27))))
 				)
 			)
 			(embedded_fonts no)
@@ -6044,7 +6056,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C72043"
+		(property "LCSC" "C2986030"
 			(at 228.6 76.2 0)
 			(effects
 				(font
@@ -6921,7 +6933,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 218.44 128.27 0)
+		(at 210.82 128.27 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -6939,7 +6951,7 @@
 			)
 		)
 		(property "Value" "100n"
-			(at 223.266 129.105 0)
+			(at 215.646 129.105 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -6949,7 +6961,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 219.405 132.08 0)
+			(at 211.785 132.08 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -6960,7 +6972,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 218.44 128.27 0)
+			(at 210.82 128.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -6971,7 +6983,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 218.44 128.27 0)
+			(at 210.82 128.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -6982,7 +6994,7 @@
 			)
 		)
 		(property "LCSC" "C14663"
-			(at 218.44 128.27 0)
+			(at 210.82 128.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6991,7 +7003,7 @@
 			)
 		)
 		(property "Voltage" "50V"
-			(at 218.44 128.27 0)
+			(at 210.82 128.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7016,7 +7028,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 228.6 128.27 0)
+		(at 220.98 128.27 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -7024,7 +7036,7 @@
 		(dnp no)
 		(uuid "b40cc3c7-2ea8-4df4-9e49-b970aafb4e7e")
 		(property "Reference" "C9"
-			(at 232.41 122.355 0)
+			(at 224.79 122.355 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -7034,7 +7046,7 @@
 			)
 		)
 		(property "Value" "100n"
-			(at 233.426 129.105 0)
+			(at 225.806 129.105 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -7044,7 +7056,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 229.565 132.08 0)
+			(at 221.945 132.08 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -7055,7 +7067,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 228.6 128.27 0)
+			(at 220.98 128.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -7066,7 +7078,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 228.6 128.27 0)
+			(at 220.98 128.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -7077,7 +7089,7 @@
 			)
 		)
 		(property "LCSC" "C14663"
-			(at 228.6 128.27 0)
+			(at 220.98 128.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7086,7 +7098,7 @@
 			)
 		)
 		(property "Voltage" "50V"
-			(at 228.6 128.27 0)
+			(at 220.98 128.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7111,7 +7123,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 238.76 128.27 0)
+		(at 231.14 128.27 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -7119,7 +7131,7 @@
 		(dnp no)
 		(uuid "ba4df43f-1fe2-4c26-9da0-47eab70cd090")
 		(property "Reference" "C8"
-			(at 242.57 122.355 0)
+			(at 234.95 122.355 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -7129,7 +7141,7 @@
 			)
 		)
 		(property "Value" "1u"
-			(at 242.57 129.105 0)
+			(at 234.95 129.105 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -7139,7 +7151,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 239.725 132.08 0)
+			(at 232.105 132.08 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -7150,7 +7162,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 238.76 128.27 0)
+			(at 231.14 128.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -7161,7 +7173,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 238.76 128.27 0)
+			(at 231.14 128.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -7172,7 +7184,7 @@
 			)
 		)
 		(property "LCSC" "C15849"
-			(at 238.76 128.27 0)
+			(at 231.14 128.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7181,7 +7193,7 @@
 			)
 		)
 		(property "Voltage" "16V"
-			(at 238.76 128.27 0)
+			(at 231.14 128.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8976,8 +8988,8 @@
 		(uuid "56244fe9-7c07-4318-9713-dc7c5bad7539")
 		(property "Reference" "U4" (at 318.77 186.69 0) (effects (font (size 1.27 1.27))))
 		(property "Value" "Thumbstick 10k" (at 318.77 189.23 0) (effects (font (size 1.27 1.27))))
-		(property "Footprint" "gamepad_lib:Joystick_Alps_RKJXV1224005" (at 340.36 218.44 0) (effects (font (size 1.27 1.27)) (hide yes)))
-		(property "Datasheet" "~" (at 340.36 203.2 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Footprint" "gamepad_lib:Joystick_Alps_RKJXV122400R" (at 340.36 218.44 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "https://tech.alpsalpine.com/e/products/detail/RKJXV122400R/" (at 340.36 203.2 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "Description" "2-axis analog thumbstick (two 10k pots) with push switch, Alps RKJXV122400R" (at 340.36 203.2 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "LCSC" "C918854"
 			(at 340.36 203.2 0)
@@ -9020,6 +9032,15 @@
 		)
 		(pin "7"
 			(uuid "15a5dd4d-83df-4953-a0fb-8264a96361f7")
+		)
+		(pin "9"
+			(uuid "439f40fe-ad53-4628-8747-9df97a1421c4")
+		)
+		(pin "10"
+			(uuid "82b633be-8894-4511-a8ad-9e6114c9bb79")
+		)
+		(pin "SH"
+			(uuid "e4b484f8-fef7-424a-9226-c77e7cdb9cd1")
 		)
 		(instances
 			(project "gamepad"
@@ -11039,7 +11060,7 @@
 		(uuid "7a8a009f-3471-494d-9044-5c17dcb39dd4")
 	)
 	(wire
-		(pts (xy 205.74 124.46) (xy 218.44 124.46))
+		(pts (xy 205.74 124.46) (xy 210.82 124.46))
 		(stroke
 			(width 0)
 			(type default)
@@ -11047,7 +11068,7 @@
 		(uuid "b7008368-2c70-47fb-a457-326c77cb684b")
 	)
 	(wire
-		(pts (xy 218.44 124.46) (xy 228.6 124.46))
+		(pts (xy 210.82 124.46) (xy 220.98 124.46))
 		(stroke
 			(width 0)
 			(type default)
@@ -11055,7 +11076,7 @@
 		(uuid "3f46109a-bf36-4ac7-9363-ba7f8dad43ee")
 	)
 	(wire
-		(pts (xy 228.6 124.46) (xy 238.76 124.46))
+		(pts (xy 220.98 124.46) (xy 231.14 124.46))
 		(stroke
 			(width 0)
 			(type default)
@@ -11145,13 +11166,13 @@
 		(uuid "c4e590a9-abaf-46f6-938e-7313912f83ef")
 	)
 	(junction
-		(at 218.44 124.46)
+		(at 210.82 124.46)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "6eb045de-6d36-4f7b-9f42-4c2624715f35")
 	)
 	(junction
-		(at 228.6 124.46)
+		(at 220.98 124.46)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "5ad59e76-f0b9-46a6-a05d-7233a8669d01")
@@ -11351,7 +11372,7 @@
 		(uuid "93831dc1-a523-4387-8e08-87b0fcb45d32")
 	)
 	(wire
-		(pts (xy 218.44 132.08) (xy 218.44 133.35))
+		(pts (xy 210.82 132.08) (xy 210.82 133.35))
 		(stroke
 			(width 0)
 			(type default)
@@ -11359,7 +11380,7 @@
 		(uuid "f8e1d42e-abe4-468c-8849-7f7def54477e")
 	)
 	(wire
-		(pts (xy 218.44 133.35) (xy 222.25 133.35))
+		(pts (xy 210.82 133.35) (xy 214.63 133.35))
 		(stroke
 			(width 0)
 			(type default)
@@ -11367,7 +11388,7 @@
 		(uuid "5763da9b-6d1d-4c27-84fb-e2defaa67099")
 	)
 	(wire
-		(pts (xy 222.25 133.35) (xy 222.25 134.62))
+		(pts (xy 214.63 133.35) (xy 214.63 134.62))
 		(stroke
 			(width 0)
 			(type default)
@@ -11376,7 +11397,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 222.25 134.62 0)
+		(at 214.63 134.62 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom no)
@@ -11395,7 +11416,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 222.25 138.43 0)
+			(at 214.63 138.43 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -11405,7 +11426,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 222.25 134.62 0)
+			(at 214.63 134.62 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -11416,7 +11437,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 222.25 134.62 0)
+			(at 214.63 134.62 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -11427,7 +11448,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
-			(at 222.25 134.62 0)
+			(at 214.63 134.62 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -11450,7 +11471,7 @@
 		)
 	)
 	(wire
-		(pts (xy 226.06 133.35) (xy 228.6 133.35))
+		(pts (xy 218.44 133.35) (xy 220.98 133.35))
 		(stroke
 			(width 0)
 			(type default)
@@ -11458,7 +11479,7 @@
 		(uuid "431df06f-db6a-4acf-83e3-549c1324af90")
 	)
 	(wire
-		(pts (xy 228.6 133.35) (xy 228.6 132.08))
+		(pts (xy 220.98 133.35) (xy 220.98 132.08))
 		(stroke
 			(width 0)
 			(type default)
@@ -11466,7 +11487,7 @@
 		(uuid "869d600e-1b5d-4e3e-b397-3e5de262fc94")
 	)
 	(wire
-		(pts (xy 226.06 133.35) (xy 222.25 133.35))
+		(pts (xy 218.44 133.35) (xy 214.63 133.35))
 		(stroke
 			(width 0)
 			(type default)
@@ -11474,13 +11495,13 @@
 		(uuid "0d89418c-63b3-49dc-b322-3b402bc122b0")
 	)
 	(junction
-		(at 222.25 133.35)
+		(at 214.63 133.35)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "27e33a00-2c42-452a-8dae-69c9c72cfcc1")
 	)
 	(wire
-		(pts (xy 228.6 132.08) (xy 238.76 132.08))
+		(pts (xy 220.98 132.08) (xy 231.14 132.08))
 		(stroke
 			(width 0)
 			(type default)
@@ -11488,7 +11509,7 @@
 		(uuid "6cd9fdca-6387-47b3-a9d1-cc546eba37ba")
 	)
 	(junction
-		(at 228.6 132.08)
+		(at 220.98 132.08)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "41600e84-12c9-4232-bce9-2da6b4e21d01")
@@ -14664,20 +14685,20 @@
 	)
 	(symbol
 		(lib_id "gamepad_lib:Joystick_XY_SW")
-		(at 340.36 251.46 0)
+		(at 251.46 251.46 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
 		(dnp no)
 		(uuid "b3f63fa1-47d2-41f2-a5bd-89a791c4e733")
-		(property "Reference" "U5" (at 318.77 234.95 0) (effects (font (size 1.27 1.27))))
-		(property "Value" "Thumbstick 10k" (at 318.77 237.49 0) (effects (font (size 1.27 1.27))))
-		(property "Footprint" "gamepad_lib:Joystick_Alps_RKJXV1224005" (at 340.36 266.7 0) (effects (font (size 1.27 1.27)) (hide yes)))
-		(property "Datasheet" "~" (at 340.36 251.46 0) (effects (font (size 1.27 1.27)) (hide yes)))
-		(property "Description" "2-axis analog thumbstick (two 10k pots) with push switch, Alps RKJXV122400R" (at 340.36 251.46 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Reference" "U5" (at 229.87 234.95 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "Thumbstick 10k" (at 229.87 237.49 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "gamepad_lib:Joystick_Alps_RKJXV122400R" (at 251.46 266.7 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "https://tech.alpsalpine.com/e/products/detail/RKJXV122400R/" (at 251.46 251.46 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Description" "2-axis analog thumbstick (two 10k pots) with push switch, Alps RKJXV122400R" (at 251.46 251.46 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "LCSC" "C918854"
-			(at 340.36 251.46 0)
+			(at 251.46 251.46 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -14686,7 +14707,7 @@
 			)
 		)
 		(property "MPN" "RKJXV122400R"
-			(at 340.36 251.46 0)
+			(at 251.46 251.46 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -14718,6 +14739,15 @@
 		(pin "8"
 			(uuid "7771c1e1-045e-4c71-a2f7-ebe6cbc08b4a")
 		)
+		(pin "9"
+			(uuid "10ce4fbd-5e66-4320-ba3d-897dc9fd8950")
+		)
+		(pin "10"
+			(uuid "cc702fe9-99f6-4e6d-ac7d-c048069c29e7")
+		)
+		(pin "SH"
+			(uuid "e059a114-ace2-43fc-940e-f622045d06a3")
+		)
 		(instances
 			(project "gamepad"
 				(path "/9a7a9672-c7a9-41d3-aba0-e135f55c7d39"
@@ -14729,7 +14759,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 370.84 255.27 0)
+		(at 281.94 255.27 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -14737,7 +14767,7 @@
 		(dnp no)
 		(uuid "9b96f73b-b1bb-415f-bbd6-939ad848381c")
 		(property "Reference" "C15"
-			(at 365.633 254.435 0)
+			(at 276.733 254.435 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14747,7 +14777,7 @@
 			)
 		)
 		(property "Value" "100n"
-			(at 375.666 256.105 0)
+			(at 286.766 256.105 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14757,7 +14787,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 371.805 259.08 0)
+			(at 282.905 259.08 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14768,7 +14798,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 370.84 255.27 0)
+			(at 281.94 255.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14779,7 +14809,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 370.84 255.27 0)
+			(at 281.94 255.27 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14790,7 +14820,7 @@
 			)
 		)
 		(property "LCSC" "C14663"
-			(at 370.84 255.27 0)
+			(at 281.94 255.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -14799,7 +14829,7 @@
 			)
 		)
 		(property "Voltage" "50V"
-			(at 370.84 255.27 0)
+			(at 281.94 255.27 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -14824,7 +14854,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 360.68 257.81 0)
+		(at 271.78 257.81 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -14832,7 +14862,7 @@
 		(dnp no)
 		(uuid "1490be31-183f-43f4-9e3a-ca603326e02f")
 		(property "Reference" "C16"
-			(at 355.473 256.975 0)
+			(at 266.573 256.975 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14842,7 +14872,7 @@
 			)
 		)
 		(property "Value" "100n"
-			(at 365.506 258.645 0)
+			(at 276.606 258.645 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14852,7 +14882,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 361.645 261.62 0)
+			(at 272.745 261.62 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14863,7 +14893,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 360.68 257.81 0)
+			(at 271.78 257.81 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14874,7 +14904,7 @@
 			)
 		)
 		(property "Description" "Unpolarized capacitor"
-			(at 360.68 257.81 0)
+			(at 271.78 257.81 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14885,7 +14915,7 @@
 			)
 		)
 		(property "LCSC" "C14663"
-			(at 360.68 257.81 0)
+			(at 271.78 257.81 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -14894,7 +14924,7 @@
 			)
 		)
 		(property "Voltage" "50V"
-			(at 360.68 257.81 0)
+			(at 271.78 257.81 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -14918,7 +14948,7 @@
 		)
 	)
 	(wire
-		(pts (xy 330.2 251.46) (xy 327.66 251.46))
+		(pts (xy 241.3 251.46) (xy 238.76 251.46))
 		(stroke
 			(width 0)
 			(type default)
@@ -14926,7 +14956,7 @@
 		(uuid "0cea4538-4ec9-4e7c-8bd8-1fb992c9c588")
 	)
 	(label "STICK2_SW"
-		(at 327.66 251.46 180)
+		(at 238.76 251.46 180)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -14936,7 +14966,7 @@
 		(uuid "00300954-b75f-4c8f-9f3e-9e801438d770")
 	)
 	(wire
-		(pts (xy 340.36 238.76) (xy 340.36 236.22))
+		(pts (xy 251.46 238.76) (xy 251.46 236.22))
 		(stroke
 			(width 0)
 			(type default)
@@ -14945,7 +14975,7 @@
 	)
 	(symbol
 		(lib_id "power:+3V3")
-		(at 340.36 236.22 0)
+		(at 251.46 236.22 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom no)
@@ -14953,7 +14983,7 @@
 		(dnp no)
 		(uuid "54df8fb3-c06b-4497-b7a0-ddedc2094e27")
 		(property "Reference" "#PWR040"
-			(at 340.36 240.03 0)
+			(at 251.46 240.03 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14964,7 +14994,7 @@
 			)
 		)
 		(property "Value" "+3V3"
-			(at 340.36 232.664 0)
+			(at 251.46 232.664 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -14974,7 +15004,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 340.36 236.22 0)
+			(at 251.46 236.22 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14985,7 +15015,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 340.36 236.22 0)
+			(at 251.46 236.22 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -14996,7 +15026,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \"+3V3\""
-			(at 340.36 236.22 0)
+			(at 251.46 236.22 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15019,7 +15049,7 @@
 		)
 	)
 	(wire
-		(pts (xy 342.9 238.76) (xy 340.36 238.76))
+		(pts (xy 254 238.76) (xy 251.46 238.76))
 		(stroke
 			(width 0)
 			(type default)
@@ -15027,13 +15057,13 @@
 		(uuid "ee0c920b-8172-4b8d-a0e9-42d4b39e5180")
 	)
 	(junction
-		(at 340.36 238.76)
+		(at 251.46 238.76)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "70ff973c-af0f-49dd-9525-9b742c5d1466")
 	)
 	(wire
-		(pts (xy 337.82 264.16) (xy 337.82 266.7))
+		(pts (xy 248.92 264.16) (xy 248.92 266.7))
 		(stroke
 			(width 0)
 			(type default)
@@ -15042,7 +15072,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 337.82 266.7 0)
+		(at 248.92 266.7 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom no)
@@ -15050,7 +15080,7 @@
 		(dnp no)
 		(uuid "9bea6792-1990-4026-a245-fcc9f9e4b648")
 		(property "Reference" "#PWR042"
-			(at 337.82 273.05 0)
+			(at 248.92 273.05 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15061,7 +15091,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 337.82 270.51 0)
+			(at 248.92 270.51 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -15071,7 +15101,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 337.82 266.7 0)
+			(at 248.92 266.7 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15082,7 +15112,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 337.82 266.7 0)
+			(at 248.92 266.7 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15093,7 +15123,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
-			(at 337.82 266.7 0)
+			(at 248.92 266.7 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15116,7 +15146,7 @@
 		)
 	)
 	(wire
-		(pts (xy 340.36 264.16) (xy 337.82 264.16))
+		(pts (xy 251.46 264.16) (xy 248.92 264.16))
 		(stroke
 			(width 0)
 			(type default)
@@ -15124,13 +15154,13 @@
 		(uuid "297d6c99-3e66-462b-8c4e-d965dcfd2005")
 	)
 	(junction
-		(at 337.82 264.16)
+		(at 248.92 264.16)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "32cd8cdf-74c6-4f9e-84ac-b3dfcdf1f7b0")
 	)
 	(wire
-		(pts (xy 342.9 264.16) (xy 340.36 264.16))
+		(pts (xy 254 264.16) (xy 251.46 264.16))
 		(stroke
 			(width 0)
 			(type default)
@@ -15138,13 +15168,13 @@
 		(uuid "d2fc374f-8217-486a-a231-abc5100a63b0")
 	)
 	(junction
-		(at 340.36 264.16)
+		(at 251.46 264.16)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "103e15a7-ec5b-44a2-8d97-1e89e0c84a26")
 	)
 	(wire
-		(pts (xy 370.84 259.08) (xy 370.84 261.62))
+		(pts (xy 281.94 259.08) (xy 281.94 261.62))
 		(stroke
 			(width 0)
 			(type default)
@@ -15153,7 +15183,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 370.84 261.62 0)
+		(at 281.94 261.62 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom no)
@@ -15161,7 +15191,7 @@
 		(dnp no)
 		(uuid "0877b92d-8062-4961-b1be-6be0d5c5e904")
 		(property "Reference" "#PWR051"
-			(at 370.84 267.97 0)
+			(at 281.94 267.97 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15172,7 +15202,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 370.84 265.43 0)
+			(at 281.94 265.43 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -15182,7 +15212,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 370.84 261.62 0)
+			(at 281.94 261.62 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15193,7 +15223,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 370.84 261.62 0)
+			(at 281.94 261.62 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15204,7 +15234,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
-			(at 370.84 261.62 0)
+			(at 281.94 261.62 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15227,7 +15257,7 @@
 		)
 	)
 	(wire
-		(pts (xy 360.68 261.62) (xy 360.68 264.16))
+		(pts (xy 271.78 261.62) (xy 271.78 264.16))
 		(stroke
 			(width 0)
 			(type default)
@@ -15236,7 +15266,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 360.68 264.16 0)
+		(at 271.78 264.16 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom no)
@@ -15244,7 +15274,7 @@
 		(dnp no)
 		(uuid "2715e29e-00e8-4c4b-a231-6e5a4b6b421d")
 		(property "Reference" "#PWR052"
-			(at 360.68 270.51 0)
+			(at 271.78 270.51 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15255,7 +15285,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 360.68 267.97 0)
+			(at 271.78 267.97 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -15265,7 +15295,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 360.68 264.16 0)
+			(at 271.78 264.16 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15276,7 +15306,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 360.68 264.16 0)
+			(at 271.78 264.16 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15287,7 +15317,7 @@
 			)
 		)
 		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
-			(at 360.68 264.16 0)
+			(at 271.78 264.16 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(hide yes)
@@ -15352,7 +15382,7 @@
 		(uuid "4dac66dc-21a7-4d7f-9524-95192930db7b")
 	)
 	(wire
-		(pts (xy 370.84 251.46) (xy 350.52 251.46))
+		(pts (xy 281.94 251.46) (xy 261.62 251.46))
 		(stroke
 			(width 0)
 			(type default)
@@ -15360,7 +15390,7 @@
 		(uuid "0b158e16-9287-421c-a64f-f9a7c827f4f2")
 	)
 	(wire
-		(pts (xy 360.68 254) (xy 350.52 254))
+		(pts (xy 271.78 254) (xy 261.62 254))
 		(stroke
 			(width 0)
 			(type default)
@@ -15368,7 +15398,7 @@
 		(uuid "703a5023-4be8-46bb-b71b-d2e4e8c9f3a1")
 	)
 	(label "STICK2_X"
-		(at 353.06 251.46 0)
+		(at 264.16 251.46 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -15378,7 +15408,7 @@
 		(uuid "c2479aa2-c64d-4f3f-abe8-148230e99048")
 	)
 	(label "STICK2_Y"
-		(at 353.06 254 0)
+		(at 264.16 254 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -15979,6 +16009,50 @@
 			(type default)
 		)
 		(uuid "43435d74-9329-4925-9b18-365d56dad67a")
+	)
+	(no_connect
+		(at 330.2 205.74)
+		(uuid "bf23214f-4c47-484b-bc6e-29b7dc5ec1d8")
+	)
+	(no_connect
+		(at 330.2 208.28)
+		(uuid "6e662734-fcdd-4daf-ac71-bb9f628b911d")
+	)
+	(wire
+		(pts (xy 342.9 215.9) (xy 345.44 215.9))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "c531aa0d-12e4-485b-8c26-bd824a94555b")
+	)
+	(junction
+		(at 342.9 215.9)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "a87a1eed-52f1-4028-aea3-8e44ba9e018a")
+	)
+	(no_connect
+		(at 241.3 254)
+		(uuid "477b0317-1ce6-4a26-a34f-84c9cda51f6e")
+	)
+	(no_connect
+		(at 241.3 256.54)
+		(uuid "9ea02a15-76ba-4914-ad20-6c4af7c2d767")
+	)
+	(wire
+		(pts (xy 254 264.16) (xy 256.54 264.16))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "80d7784f-76ea-43c6-a81c-3038957b2a97")
+	)
+	(junction
+		(at 254 264.16)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "32103b60-5bcd-462d-8779-9b99dbfdb038")
 	)
 	(sheet_instances
 		(path "/"

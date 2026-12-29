@@ -26,8 +26,8 @@ def _get(id: str):
 def _watch(c, nets: list[str] | None):
     """Have ngspice record more nets; it takes them only before its first step."""
     from .cosim import _node
-    from ..checks.design_check import _netlist
-    known = {n.lstrip("/"): n for n in _netlist(c.schematic)[1]}
+    from ..sch.netlist import parts_and_nets
+    known = {n.lstrip("/"): n for n in parts_and_nets(c.schematic)[1]}
     for n in nets or []:
         if n.lstrip("/") not in known:
             raise KeyError(f"no net {n!r}; there are {', '.join(sorted(known))}")

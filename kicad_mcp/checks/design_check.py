@@ -41,20 +41,19 @@ check_board runs everything (ERC, voltages, design, worst case, drawing, PCB) in
 """
 from __future__ import annotations
 
-import copy
 import hashlib
 import itertools
 import json
 import math
 import os
 import re
-import tempfile
 from pathlib import Path
 
 from ..answer import elsewhere, near
 from . import check_voltages as CV
 from . import simulate as SIM
 from ..app import mcp
+from ..sch.netlist import parts_and_nets
 from .verdict import NO_SUCH_THING, not_there, overall, unchecked, verdict
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
@@ -227,35 +226,14 @@ def _only(d: dict, keys: tuple, what: str):
         raise ValueError(f"{what}: unknown key(s) {bad}; allowed: {list(keys)}")
 
 
-_NL_CACHE: dict = {}
-
-
-def _netlist(schematic_path: str):
-    """parts, nets from kicad-cli, cached on the project's sheet files and their change times. Each
-    caller gets its own copy: a check that adds or edits a part must not change the next check's board."""
-    from ..sch.hierarchy import project_root, tree
-    root = Path(project_root(schematic_path))
-    if not root.exists():
-        raise FileNotFoundError(f"No schematic at {schematic_path}")
-    try:
-        files = {s["file"] for s in tree(root)}
-    except ValueError:   # a hand-written sheet with no uuid: every sheet file beside the root instead
-        files = set(root.parent.glob("*.kicad_sch"))
-    key = (str(root), tuple(sorted({(str(f), f.stat().st_mtime_ns if f.exists() else 0) for f in files})))
-    if key not in _NL_CACHE:
-        with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
-            _NL_CACHE.clear()
-            _NL_CACHE[key] = CV._kicad_netlist(str(root), Path(tmp))
-    return copy.deepcopy(_NL_CACHE[key])
-
-
-def load_intent(intent, schematic_path: str, missing: list | None = None) -> dict:
+def load_intent(intent, schematic_path: str, missing: list | None = None, known: tuple | None = None) -> dict:
     """Read and check an intent: a dict, a path to a JSON file, or None for <project>/intent.json
     (an empty intent when there is none). Refs and nets must exist in the schematic; with a
     `missing` list, one that no longer does (renamed or deleted by an edit) is left out and listed
-    there as (section, name, message) instead of raising KeyError."""
+    there as (section, name, message) instead of raising KeyError. known: the parts ({ref: {"pins": {number: {"name"}}}})
+    and nets to hold it against while there is no schematic yet."""
     from ..sch.hierarchy import project_root
-    if intent is None:
+    if intent is None and known is None:
         f = Path(project_root(schematic_path)).parent / "intent.json"
         intent = f if f.exists() else {}
     if isinstance(intent, (str, Path)):
@@ -268,7 +246,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
             raise ValueError(f"{f.name} is not valid JSON: {e}") from None
     it = _dict(intent, "intent")
     _only(it, _KEYS, "intent")
-    parts, knets = _netlist(schematic_path)
+    parts, knets = known or parts_and_nets(schematic_path)
     nets = {n.lstrip("/") for n in knets}
 
     gone = []
@@ -393,7 +371,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
 class _Board:
     def __init__(self, schematic_path: str, it: dict):
         self.path = schematic_path
-        parts, knets = _netlist(schematic_path)
+        parts, knets = parts_and_nets(schematic_path)
         self.parts = {r: info for r, info in parts.items() if not info.get("dnp")}      # one not fitted connects nothing and carries nothing
         self.not_fitted = set(parts) - set(self.parts)
         fitted = {n: {r: a for r, a in per.items() if r in self.parts} for n, per in it.get("load_parts", {}).items()}
@@ -581,9 +559,11 @@ def _leds(b: _Board, findings, needs):
         if not a or not k or not b.two_pin(ref):
             continue
         d = {"vf": None, "vf_tol": 0.2, "min_ma": 1.0, "max_ma": 20.0, **led_it.get("default", {}), **led_it.get(ref, {})}
+        guessed = None
         if d["vf"] is None:
             low = str(info.get("value", "")).lower()
             d["vf"] = next((v for c, v in _LED_VF if c in low), 2.0)
+            guessed = f"Vf {d['vf']:g} V is a guess from the value {info.get('value')!r}, not this part's figure: give leds.{ref}.vf from its datasheet"
         series = None
         for side, net, other in (("A", a, k), ("K", k, a)):
             pins = b.nets.get(net, [])
@@ -614,6 +594,8 @@ def _leds(b: _Board, findings, needs):
         findings.append(_finding("led_current", ref, [ref, r],
                                  f"({src} {vs[0]:g} V − Vf {vf:g} V − {sink} {vk[0]:g} V) / {r} {R:g} Ω",
                                  f(vs[0], vk[0], vf, R), "mA", rng, (d["min_ma"], d["max_ma"])))
+        if guessed:
+            findings[-1]["guessed"] = guessed
 
 
 def _crystals(b: _Board, findings, needs):
@@ -1059,7 +1041,7 @@ def _project(path) -> tuple[Path, Path]:
         if len(pros) != 1:
             raise FileNotFoundError(f"{p}: expected one .kicad_pro, found {len(pros)}")
         p = pros[0]
-    if p.suffix == ".kicad_pro":
+    if p.suffix in (".kicad_pro", ".kicad_pcb"):
         p = p.with_suffix(".kicad_sch")
     if p.suffix != ".kicad_sch" or not p.exists():
         raise FileNotFoundError(f"No schematic at {p}")
@@ -1073,7 +1055,7 @@ def design_files(sch: Path, pcb: Path) -> dict[str, str]:
     sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
     try:
         files = {Path(s["file"]) for s in tree(sch)}
-    except ValueError:   # as in _netlist
+    except ValueError:   # as in sch/netlist.py
         files = set(sch.parent.glob("*.kicad_sch"))
     real = lambda f: f.parent.resolve() / f.name  # noqa: E731 - tree() gives resolved paths, the caller any: one folder, one name
     def name(f):
@@ -1205,7 +1187,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     def no_parts() -> str | None:
         """Why a schematic section says nothing: a sheet with no parts has nothing to be wrong."""
         try:
-            parts, _ = _netlist(str(sch))
+            parts, _ = parts_and_nets(str(sch))
         except Exception:  # noqa: BLE001 - the sections that need the netlist report this themselves
             return None
         return None if any(not r.startswith("#") for r in parts) else "the schematic has no parts"
@@ -1278,6 +1260,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if not res["findings"] and not res["needs"] and (absent := _no_design_maths(_Board(str(sch), it))):
             return {"absent": absent}
         warns += [f"{f['check']}: {f['part']}: {f['formula']}" for f in res["findings"] if f.get("stated")]
+        warns += [f"{f['check']}: {f['part']}: {f['guessed']}" for f in res["findings"] if f.get("guessed")]
         gaps = [f"{n['part']}: {n['why']}" for n in res["needs"]]
         return {"gaps": gaps} if gaps and any(not f.get("stated") for f in res["findings"]) else {"why": res.get("why"), "gaps": gaps}
 
