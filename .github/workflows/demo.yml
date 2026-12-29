@@ -1,0 +1,36 @@
+# The one-file demo pages (docs/demo/*.html) opened in Chrome as a visitor would, on a computer and on a phone. The pictures and the clip
+# are kept with the run, to be looked at. What the page has to do is checked in tests/test_demo.py, by the test suite.
+name: demo pages
+
+on:
+  pull_request:
+    paths: ["docs/demo/**", "kicad_mcp/sim/demo.py", "kicad_mcp/sim/bench_ui/**", "tests/_demo_page.py", ".github/workflows/demo.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: a look at each page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Playwright, for the Chrome that is here
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q "playwright>=1.40"
+          "$RUNNER_TEMP/venv/bin/playwright" install ffmpeg
+
+      - name: Work every page
+        run: |
+          for f in docs/demo/*.html; do "$RUNNER_TEMP/venv/bin/python" tests/_demo_page.py "$f" "shots/$(basename "$f" .html)"; done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+          retention-days: 14

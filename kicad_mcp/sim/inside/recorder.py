@@ -64,6 +64,8 @@ class Recorder:
         self.used: dict = {}                # in the last take()
         self.count = 0                      # of events: also what a page has seen up to
         self._gave: dict[str, Event] = {}
+        self._turning: Event | None = None      # the last value a knob was given, while it may still be on its way
+        self._handles: dict[str, float] = {}    # when each input of that knob or stick was given its last value
         self._doer: dict[str, Event] = {}       # flow -> what it did last
         self._did: dict[tuple, Event] = {}      # and with each instruction
         self._of: dict[int, int] = {}       # event -> story
@@ -138,9 +140,10 @@ class Recorder:
         self._tell(e, story)
 
     def _turned(self, e: Event):
-        """A knob on its way is one story, however many values it gives."""
-        last = self._gave.get(e.at)
-        story = self.stories.get(self._of.get(last.id, 0)) if last and last.kind == GIVEN and e.t - last.t < ONE_TURN_S else None
+        """A knob on its way is one story, however many values it gives; so is a stick, which gives two at the same moment."""
+        last, self._turning = self._turning, e
+        story = self.stories.get(self._of.get(last.id, 0)) if last and (e.t == last.t or e.at in self._handles and e.t - self._handles[e.at] < ONE_TURN_S) else None
+        self._handles = {**(self._handles if story else {}), e.at: e.t}
         self._gave.update({p: e for p in e.gives})
         self._tell(e, story)
 

@@ -277,6 +277,7 @@ kicad_mcp/
     bench_signals.py     the addresses an element can be joined to, their units and ranges, and the numbers in printed text
     bench_circuit.py     the co-simulation behind the page, in a thread of its own, compiled (cosim_live.py) or exact (cosim.py)
     bench_web.py         serves the page (127.0.0.1 only): bench_ui/ and the board drawn from the PCB
+    demo.py              one HTML file of a board that anyone can open and work: each control's run recorded and played back. docs/bench.md
     inside/              the bench's inside view: what a press sets off in the circuit, the chip and the firmware. docs/bench.md
       events.py          one thing that happened, whoever tells it: when, where, what it changed, what it goes back to
       source.py          Source, what tells the events, and sources/: circuit.py (nets), outside.py (presses, lamps, reports, print),
