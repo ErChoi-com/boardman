@@ -21,8 +21,6 @@ import re
 ROLES = ("plane", "power", "pair", "bus", "critical", "signal")
 ROLE_ORDER = {"critical": 0, "pair": 1, "bus": 2, "signal": 3, "power": 4, "plane": 5}
 
-ENGINES = ("guided", "v2")
-DEFAULT_ENGINE = "v2"              # owner decision 2026-11-11; "guided" (v1) stays selectable via global.engine
 TIME_BUDGET_MAX_S = 14400          # a crowded board (600 connections, a 121-ball chip) still gains after an hour of search work
 STAGES = ("classify", "power", "fanout", "global", "detail", "repair", "polish", "judge")
 TREES = ("star", "chain", "mst")
@@ -33,8 +31,6 @@ _SIDE_ALIAS = {"north": "n", "east": "e", "south": "s", "west": "w", "up": "n", 
 
 # ── schema (name -> help text; also what a model reads) ───────────────────
 V2_GLOBAL: dict = {
-    "engine": "'v2' (default; staged router: reservations, fan-out, global corridors, repair, polish) or 'guided' "
-              "(the classic single-pass router)",
     "stages": "v2: which stages run, any of classify, power, fanout, global, detail, repair, polish, judge "
               "(default all). With dry_run, stages ending at 'global' returns cuts + the corridor sketch in seconds",
     "tile_mm": "v2: global-route tile size 0.25..5 mm (default: 1, or 0.5 with pad pitch <= 0.5 mm)",
@@ -100,8 +96,8 @@ FIELD_ALIASES = {"tolerance": "tol", "tolerance_mm": "tol", "target": "len", "ta
                  "skew_mm": "skew", "impedance": "z", "impedance_ohm": "z", "ohm": "z", "max_uncoupled": "uncoupled"}
 
 SCHEMA_V2 = """
-// v2 fields (engine 'v2', the default; ignored by global.engine:"guided", still validated):
- global: {engine:"v2"|"guided", stages:["classify","power","fanout","global","detail","repair","polish","judge"],
+// further fields:
+ global: {stages:["classify","power","fanout","global","detail","repair","polish","judge"],
           tile_mm, negotiation_iters:30, power_width_factor:2, fanout:"auto"|"none", polish:true, plane_rescue:true,
           via_frugal:true}
  nets: {"<name|glob>": {role:"plane"|"power"|"pair"|"bus"|"critical"|"signal", protect:true, via_budget:2,
@@ -110,24 +106,7 @@ SCHEMA_V2 = """
  reserve: [{at:[x,y], for:"<net>"}], regions[]: + capacity_scale:0.5, no_vias:true (cost/forbid then optional)
  global.constraints:"auto"|"plan"|"report"|"off", groups: [{nets:[..], tol:0.5, len, amp, name, off}] (length match),
  diff_pairs[]: + skew, uncoupled, coupled, z; nets: + widths:{"F.Cu":0.15}, z:50"""
-_MARK = "// v2 fields"
-
-
-def v2_plan(suggested: dict) -> dict:
-    """The suggested plan of ``pcb_route_plan`` (v1's ``default_plan``) turned into a plan that routes the whole
-    board with engine 'v2' (what the benchmark sends): ``global.engine = 'v2'``, and every automatic ``skip: true``
-    (a ground net without a pour, left for a later ``pcb_pour``) becomes an explicit ``skip: false`` — the net is
-    then routed as a power net (design §4.3). Without that entry both engines leave such a net for the pour, as the
-    tool promises. Everything else is copied unchanged; idempotent."""
-    import copy
-    plan = copy.deepcopy(suggested or {})
-    plan.setdefault("global", {})["engine"] = "v2"
-    nets = plan.get("nets") or {}
-    for name in sorted(nets):
-        d = nets[name]
-        if isinstance(d, dict) and d.get("skip") is True:
-            d["skip"] = False
-    return plan
+_MARK = "// further fields"
 
 
 def extend_schema(plan_module) -> None:
@@ -195,7 +174,6 @@ class V2Cfg:
     """Resolved v2 hints + auto{} (everything the router decided on its own, filled by the stages)."""
 
     def __init__(self):
-        self.engine = DEFAULT_ENGINE
         self.stages = STAGES                 # canonical order, always contains 'classify'
         self.tile_mm = None                  # None = automatic (design §4.6)
         self.negotiation_iters = 30
@@ -257,7 +235,7 @@ class V2Cfg:
     def as_dict(self) -> dict:
         """Everything resolved, as plain data (auto{} excluded): equal dicts = equal steering."""
         return {
-            "engine": self.engine, "stages": list(self.stages), "tile_mm": self.tile_mm,
+            "stages": list(self.stages), "tile_mm": self.tile_mm,
             "negotiation_iters": self.negotiation_iters, "power_width_factor": self.power_width_factor,
             "fanout": self.fanout, "polish": self.polish, "spread": self.spread, "plane_rescue": self.plane_rescue,
             "via_frugal": self.via_frugal,
@@ -319,13 +297,8 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
     # ── global ────────────────────────────────────────────────────────────
     g = plan.get("global") or {}
     for k in V2_GLOBAL:
-        if g.get(k) is not None and k != "engine":
+        if g.get(k) is not None:
             given.add(f"global.{k}")
-    if g.get("engine") is not None:
-        if g["engine"] not in ENGINES:
-            bad(f"plan.global.engine must be one of {list(ENGINES)}, got {g['engine']!r}",
-                fix="'v2' is the staged router (the default), 'guided' the classic one")
-        x.engine = g["engine"]
     if g.get("stages") is not None:
         st = g["stages"]
         if not isinstance(st, (list, tuple)) or not st or not all(isinstance(s, str) for s in st):
@@ -704,9 +677,6 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
         x.regions.append(r)
 
     x.given = sorted(given)
-    if x.engine != "v2" and x.given:
-        x.warnings.append(f"the plan sets v2-only field(s) {x.given}, which the 'guided' engine ignores — "
-                          f"drop global.engine='guided' (engine 'v2' is the default) to use them")
     cfg.warnings.extend(x.warnings)
     return x
 

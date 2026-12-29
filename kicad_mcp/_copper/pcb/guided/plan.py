@@ -31,8 +31,7 @@ GLOBAL_FIELDS = {
                      "result does not depend on machine speed); what is left when it runs out is reported as failed "
                      "(default 90)",
     "effort": "0.2..5 multiplier on the per-connection search limit (default 1)",
-    "engine": "'v2' (default: the staged router; reads the v2 fields below) or 'guided' (the classic router)",
-    "stages": "v2 only: [stage, ...] of classify, power, fanout, global, detail, repair, polish, judge (default all)",
+    "stages": "[stage, ...] of classify, power, fanout, global, detail, repair, polish, judge (default all)",
 }
 NET_FIELDS = {
     "priority": "0..100, higher routes earlier (ignored for nets matched by 'order')",
@@ -250,7 +249,6 @@ class Config(Limits):
         self.time_budget = 90.0
         self.warnings = []
         self.used = {}              # the plan actually applied (defaults merged with the caller's plan)
-        self.engine = "v2"          # 'v2' | 'guided' (plan.global.engine; resolve() sets it from planx)
         self.stages = None          # v2 stage subset (plan.global.stages), canonical order
 
 
@@ -459,7 +457,7 @@ def resolve(board, plan: dict | None) -> Config:
         r.forbid = bool(d.get("forbid"))
         if not r.forbid and d.get("cost") is None and not any(d.get(k) is not None for k in _planx.V2_REGION):
             _bad(f"plan.regions[{i}] needs either cost: <multiplier> or forbid: true"
-                 f" (or, for engine 'v2', {' / '.join(_planx.V2_REGION)})")
+                 f" (or {' / '.join(_planx.V2_REGION)})")
         r.cost = _num(d.get("cost", 1.0), f"regions[{i}].cost", 1.0, 1000.0)
         r.layers = _layers(board, d["layers"], f"regions[{i}].layers") if d.get("layers") else None
         r.nets = None
@@ -568,8 +566,8 @@ def resolve(board, plan: dict | None) -> Config:
     if used_nets:
         used["nets"] = used_nets
     cfg.used = used
-    cfg.x = _planx.resolve(board, plan, cfg)      # v2 fields: validated for every engine, used by 'v2'
-    cfg.engine, cfg.stages = cfg.x.engine, cfg.x.stages
+    cfg.x = _planx.resolve(board, plan, cfg)      # the further fields
+    cfg.stages = cfg.x.stages
     return cfg
 
 

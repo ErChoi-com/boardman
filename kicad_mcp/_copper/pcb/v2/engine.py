@@ -3,7 +3,7 @@
     route(pr, cfg, x, ex, *, scratch, baseline_raw, budget_units, progress=None) -> dict
 
 runs the stage pipeline on one ``Ctx`` and leaves the judged result in ``scratch.pcb``; the session-level write
-(checkpoint, all-or-nothing, dry_run, compare) stays in ``guided/session.py``::
+(checkpoint, all-or-nothing, dry_run) stays in ``guided/session.py``::
 
     classify → power → fanout → global → detail → together → repair → vias → room → polish → judge (+ pours pass)
 
@@ -44,7 +44,7 @@ STAGE_SHARE = {"power": 0.03, "fanout": 0.05, "global": 0.10, "detail": 0.45, "r
 STAGES = ("classify", "power", "fanout", "global", "detail", "repair", "polish", "judge")
 RESERVING = ("power", "fanout", "global")          # gated on legality, exempt from the score gate (design §2)
 SEARCHING = ("detail", "repair", "polish")         # gated on the score
-_MODULE = {"global": "globalroute", "together": ".core.together", "pieces": ".core.pieces"}
+_MODULE = {"global": "globalroute", "together": ".core.together", "pieces": ".core.pieces", "kio": ".boardfile"}
 # where each stage sits on the 0..1 progress bar the session shows (session uses 0..0.06 and the tail itself)
 _SPAN = {"classify": (0.06, 0.08), "power": (0.08, 0.10), "fanout": (0.10, 0.13), "global": (0.13, 0.18),
          "detail": (0.18, 0.60), "repair": (0.60, 0.70), "polish": (0.70, 0.76), "judge": (0.76, 0.92),
@@ -267,7 +267,7 @@ class _Run:
         pieces = _module("pieces")
         if pieces is None:
             raise ToolError("router v2 is not available in this build (its route state module is missing)",
-                            code="V2_UNAVAILABLE", fix="use plan.global.engine='guided' (the classic router)")
+                            code="V2_UNAVAILABLE", fix="reinstall boardman")
         pr, cfg = self.pr, self.cfg
         board = model.Board(self.ex, model.dru_minimums(Path(pr.dir) / f"{pr.name}.kicad_dru"))
         try:

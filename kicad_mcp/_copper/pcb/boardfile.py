@@ -1,47 +1,96 @@
-"""KiCad I/O for router v2 (design §4.11, §9): the pcbnew worker and kicad-cli DRC, no routing logic.
+"""The KiCad side of the router: reading a board into plain data, writing tracks and vias back, and KiCad's own verdict. No routing here.
 
-Thin wrappers over ``guided.session`` (``_run``, ``_scratch``, ``_raw_drc``, ``_sig``) so v2 talks to KiCad
-exactly as v1 does: every board access is a short worker subprocess (``workers/guided_board.py``), the
-judge is ``kicad-cli pcb drc --refill-zones``. Nothing here touches the user's board unless the caller
-passes it as ``scratch``.
+Every access is a short worker subprocess (``workers/guided_board.py``), the judge is ``kicad-cli pcb drc --refill-zones``. Nothing touches the
+user's board unless the caller passes it as ``scratch``.
 
-    extract(pr, ripup, nets)                         the worker's extract dict (rip-up applied in memory only)
+    extract(pr, ripup, nets)                         the board as plain data (rip-up applied in memory only): what core/board.py reads
     scratch(pr) / cleanup(sc)                        a temp copy of the project / remove it
-    baseline_drc(pr, ripup, nets)                    raw DRC violations of the board before any new copper
+    violations(pr), baseline_drc(pr, ripup, nets)    raw DRC violations; those of the board before any new copper
     commit_and_check(pr, sc, tracks, vias, base)     write copper to the scratch board, refill, DRC, diff
     new_markers(raw, baseline_raw)                   the new errors, as markers that keep the item uuids
     marker_pieces(marker, uuids, piece_ids, state)   which pieces a marker blames (uuid, else proximity)
 
-Marker format (a superset of what ``session._new_errors`` returns, so ``drc.new_top`` keeps its shape):
+Marker format:
 
     {"type", "message", "items": [description, ...] (first two), "at": [x, y] (when known),
-     "uuids": [uuid of every item], "pos": [[x, y] of every item], "copper": type in session.COPPER_TYPES}
+     "uuids": [uuid of every item], "pos": [[x, y] of every item], "copper": type in COPPER_TYPES}
 """
 from __future__ import annotations
 
+import json
 import math
 import shutil
+import tempfile
 from pathlib import Path
 
-from ..core import geom
-from ..guided import session as _s
+from .. import project as projmod
+from ..kicad import env
+from ..mcp.registry import ToolError
+from . import worker
+from .core import geom
 
+WORKER = "guided_board"
+# DRC error types that copper we add can cause; anything else is not ours to fix
+COPPER_TYPES = {"clearance", "shorting_items", "tracks_crossing", "copper_edge_clearance", "hole_clearance",
+                "hole_to_hole", "via_dangling", "track_dangling", "annular_width", "via_diameter", "track_width",
+                "drill_out_of_range", "items_not_allowed", "zones_intersect", "holes_co_located",
+                "diff_pair_gap_out_of_range", "length_out_of_range", "track_angle", "track_segment_length",
+                "connection_width", "solder_mask_bridge"}
 BLAME_RADIUS = 0.3        # mm: "pieces within 0.3 mm of the marker" (design §4.11)
+
+
+def run(pcb: Path, ops: list[dict], save: bool, timeout: int = 600) -> list[dict]:
+    return worker.run(WORKER, {"pcb": str(pcb), "ops": ops, "save": save}, timeout=timeout)["results"]
+
+
+def need_board(pr):
+    if not pr.pcb.exists():
+        raise ToolError(f"{pr.pcb.name} does not exist yet", code="NO_BOARD",
+                        fix="pcb_sync() to create the board from the schematic, then pcb_setup() and pcb_place(auto=true)")
+
+
+def scratch(pr):
+    """Copy the design files to a temp project so a trial run gets real KiCad numbers without touching the board."""
+    tmp = Path(tempfile.mkdtemp(prefix="copper-guided-"))
+    for f in pr.dir.iterdir():
+        if f.is_file() and (f.suffix in (".kicad_pro", ".kicad_pcb", ".kicad_dru", ".kicad_prl")
+                            or f.name in ("fp-lib-table", "sym-lib-table")):
+            shutil.copy2(f, tmp / f.name)
+    try:
+        for sh in pr.sheets():
+            rel = sh.resolve().relative_to(pr.dir.resolve())
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(sh, tmp / rel)
+    except (OSError, ValueError):
+        pass
+    return projmod.Project(tmp, pr.name)
+
+
+def violations(pr) -> list[dict]:
+    tmp = Path(tempfile.mkdtemp(prefix="copper-drc-"))
+    try:
+        rep = tmp / "drc.json"
+        env.run(["pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones",
+                 "-o", str(rep), str(pr.pcb)], timeout=600)
+        if not rep.exists():
+            return []
+        return json.loads(rep.read_text(encoding="utf-8")).get("violations", [])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _sig(v):
+    return (v.get("type"), v.get("description"), tuple(sorted(str(i.get("description")) for i in v.get("items", []))))
 
 
 def extract(pr, ripup: str = "none", nets: list[str] | None = None) -> dict:
     """The worker's ``extract`` of the board with the rip-up applied in memory (nothing is saved).
     The number of ripped items is added as ``ex["_ripped"]``. Feed it to ``guided.model.Board``."""
-    _s._need_board(pr)
-    res = _s._run(pr.pcb, [{"op": "ripup", "mode": ripup, "nets": list(nets or [])}, {"op": "extract"}], save=False)
+    need_board(pr)
+    res = run(pr.pcb, [{"op": "ripup", "mode": ripup, "nets": list(nets or [])}, {"op": "extract"}], save=False)
     ex = res[-1]
     ex["_ripped"] = res[0].get("removed", 0)
     return ex
-
-
-def scratch(pr):
-    """A temp copy of the project (board, project file, rules, sheets): ``session._scratch``."""
-    return _s._scratch(pr)
 
 
 def cleanup(sc) -> None:
@@ -54,11 +103,11 @@ def baseline_drc(pr, ripup: str = "none", nets: list[str] | None = None) -> list
     """Raw kicad-cli violations (zones refilled) of the board as it is before routing — with the rip-up
     applied on a scratch copy when there is one. This is ``baseline_raw`` of commit_and_check."""
     if ripup == "none":
-        return _s._raw_drc(pr)
+        return violations(pr)
     sc = scratch(pr)
     try:
-        _s._run(sc.pcb, [{"op": "ripup", "mode": ripup, "nets": list(nets or [])}, {"op": "fill"}], save=True)
-        return _s._raw_drc(sc)
+        run(sc.pcb, [{"op": "ripup", "mode": ripup, "nets": list(nets or [])}, {"op": "fill"}], save=True)
+        return violations(sc)
     finally:
         cleanup(sc)
 
@@ -70,18 +119,18 @@ def _pos(item) -> list | None:
 
 def new_markers(raw: list[dict], baseline_raw: list[dict]) -> list[dict]:
     """DRC errors in ``raw`` that are not in ``baseline_raw`` (multiset difference on type + text + item
-    texts, exactly ``session._new_errors``), as markers that keep the uuids and positions of their items.
+    texts), as markers that keep the uuids and positions of their items.
     Canonical order: (type, x, y, message)."""
     have = {}
     for v in baseline_raw or []:
         if v.get("severity") == "error":
-            k = _s._sig(v)
+            k = _sig(v)
             have[k] = have.get(k, 0) + 1
     out = []
     for v in raw or []:
         if v.get("severity") != "error":
             continue
-        k = _s._sig(v)
+        k = _sig(v)
         if have.get(k):
             have[k] -= 1
             continue
@@ -90,7 +139,7 @@ def new_markers(raw: list[dict], baseline_raw: list[dict]) -> list[dict]:
              "items": [i.get("description") for i in items][:2],
              "uuids": [i.get("uuid") for i in items if i.get("uuid")],
              "pos": [p for p in (_pos(i) for i in items) if p],
-             "copper": v.get("type") in _s.COPPER_TYPES}
+             "copper": v.get("type") in COPPER_TYPES}
         # where to look: a pad / track / via rather than a zone (whose position is a corner of its outline)
         its = sorted(items, key=lambda i: str(i.get("description", "")).startswith("Zone"))
         at = _pos(its[0]) if its else None
@@ -128,9 +177,9 @@ def commit_and_check(pr, scratch, tracks: list, vias: list, baseline_raw: list, 
         ops.append({"op": "remove", "uuids": list(remove)})
     n_pre = len(ops)
     ops += [{"op": "commit", "tracks": tracks, "vias": vias}, {"op": "extract"}, {"op": "stats"}]
-    res = _s._run(sc_pcb, ops, save=True)
+    res = run(sc_pcb, ops, save=True)
     cm, ex, st = res[n_pre], res[n_pre + 1], res[n_pre + 2]
-    raw = _s._raw_drc(scratch) if drc else []
+    raw = violations(scratch) if drc else []
     return {"uuids": list(cm["track_uuids"]) + list(cm["via_uuids"]),
             "track_uuids": list(cm["track_uuids"]), "via_uuids": list(cm["via_uuids"]),
             "raw": raw, "new": new_markers(raw, baseline_raw) if drc else [],

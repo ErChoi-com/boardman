@@ -29,7 +29,8 @@ from typing import Callable
 
 from ..core import geom
 from ..guided import model, plan as planmod
-from . import constraints, kio
+from .. import boardfile as kio
+from . import constraints
 from ..core.types import Budget, Ctx, Piece, Score, StageReport, q
 
 ROUNDS = 4                # local re-route rounds after the first check (design: for round in 0..4)
@@ -351,7 +352,7 @@ def _pad_at(board, x, y):
 
 
 def _pad_rect(pad) -> tuple:
-    """Room a pad needs to reach its pour: its own extent plus the thermal gap and a spoke (v1 session._pad_rect)."""
+    """Room a pad needs to reach its pour: its own extent plus the thermal gap and a spoke ."""
     ex_, ey_ = 0.25, 0.25
     for shapes in pad.shapes.values():
         for s in shapes:
