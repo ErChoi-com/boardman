@@ -29,14 +29,17 @@ def _iu(v: float) -> int:
 class _Space:
     """What a new via or stub of one net has to keep clear of."""
 
-    def __init__(self, b, code: int, via: int, drill: int):
+    def __init__(self, b, code: int, via: int, drill: int, limits: dict | None = None):
         self.b, self.code, self.via, self.drill = b, code, via, drill
         ds = b.GetDesignSettings()
         self.hole_clear, self.hole_hole = ds.m_HoleClearance, ds.m_HoleToHoleMin
         self.edge = max(ds.m_CopperEdgeClearance, _iu(0.2))
         self.layers = list(b.GetEnabledLayers().CuStack())
         net = b.FindNet(code)
-        self.clear = max(ds.m_MinClearance, net.GetNetClassSlow().GetClearance())
+        self.limits = limits or {}          # net -> what the conditions ask of it (pcb/route_conditions.py)
+        mine = self.limits.get(net.GetNetname()) or {}
+        self.clear = max(ds.m_MinClearance, net.GetNetClassSlow().GetClearance(), _iu(mine.get("clearance") or 0))
+        self.outside = [[_iu(v) for v in box] for box in mine.get("area") or ()]
         self.items = []         # (bbox, item, other net?, clearance)
         for t in b.GetTracks():
             self._add(t, t.GetNetCode() != code)
@@ -62,6 +65,8 @@ class _Space:
     def _add(self, item, foreign: bool):
         c = self.clear
         if foreign:
+            if item.IsConnected():
+                c = max(c, _iu((self.limits.get(item.GetNetname()) or {}).get("clearance") or 0))
             try:
                 c = max(c, item.GetOwnClearance(item.GetLayer()))
             except Exception:  # noqa: BLE001  (a drawing has none of its own)
@@ -79,7 +84,7 @@ class _Space:
         """own: the pad the via serves; None for one placed inside it."""
         ring = pcbnew.SHAPE_CIRCLE(at, self.via // 2)
         hole = pcbnew.SHAPE_CIRCLE(at, self.drill // 2)
-        if self.has_outline and not self.outline.Contains(at, -1, 0):
+        if self.has_outline and not self.outline.Contains(at, -1, 0) or self._shut(at, at, self.via // 2):
             return False
         if any(e.Distance(at) < self.via // 2 + self.edge for e in self.edges):
             return False
@@ -97,7 +102,13 @@ class _Space:
                 return False
         return True
 
+    def _shut(self, a, c, r: int) -> bool:
+        """Whether what lies between a and c, r to each side, comes into an area this net is to stay out of."""
+        return any(min(a.x, c.x) - r < x1 and max(a.x, c.x) + r > x0 and min(a.y, c.y) - r < y1 and max(a.y, c.y) + r > y0 for x0, y0, x1, y1 in self.outside)
+
     def track_ok(self, a, c, width: int, lid: int, near) -> bool:
+        if self._shut(a, c, width // 2):
+            return False
         seg = pcbnew.SHAPE_SEGMENT(a, c, width)
         if any(z.GetDoNotAllowTracks() and z.IsOnLayer(lid) and z.Outline().Collide(pcbnew.SEG(a, c), width // 2)
                for z in self.no_via):
@@ -282,7 +293,7 @@ def _via_size(b, net: str) -> tuple[int, int]:
     return max(w["via"], ds.m_ViasMinSize, drill + 2 * ds.m_ViasMinAnnularWidth), drill
 
 
-def add_pad_vias(board_path: str, nets: set, exposed: bool = False) -> dict:
+def add_pad_vias(board_path: str, nets: set, exposed: bool = False, limits: dict | None = None) -> dict:
     """The vias (and their stubs) for every pad of nets that lacks one; exposed: only those under a chip's exposed pad.
     {"uuids", "pads", "no_room": [pads]}."""
     from .rules import net_class_widths
@@ -293,8 +304,9 @@ def add_pad_vias(board_path: str, nets: set, exposed: bool = False) -> dict:
     for pad, lid in todo:
         code = pad.GetNetCode()
         via, drill = _via_size(b, pad.GetNetname())
+        via = max(via, _iu(((limits or {}).get(pad.GetNetname()) or {}).get("via size") or 0))
         if code not in spaces:
-            spaces[code] = _Space(b, code, via, drill)
+            spaces[code] = _Space(b, code, via, drill, limits)
         sp = spaces[code]
         size = pad.GetSize(lid)
         width = max(net_class_widths(b, pad.GetNetname())["track"], min(size.x, size.y, via))
@@ -387,7 +399,7 @@ def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
     return gone
 
 
-def join_pour_pads(board_path: str, nets: set, mine: set) -> dict:
+def join_pour_pads(board_path: str, nets: set, mine: set, limits: dict | None = None) -> dict:
     """The whole step after a routing run: nets, the poured nets it routed; mine, the uuids of what it laid. Vias
     beside the pads, KiCad's DRC on them, then the run's tracks that are needless now. The board is unchanged when
     the result would have more DRC errors or open connections than before."""
@@ -399,7 +411,7 @@ def join_pour_pads(board_path: str, nets: set, mine: set) -> dict:
                 sum(1 for v in d.get("violations", []) if v.get("severity") == "error"))
     before = Path(board_path).read_bytes()
     was = score(_drc_json(board_path))
-    new = add_pad_vias(board_path, nets)
+    new = add_pad_vias(board_path, nets, limits=limits)
     if not new["uuids"]:
         return {"pads_joined": 0, "no_room": new["no_room"]}
     forget(board_path)

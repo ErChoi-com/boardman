@@ -108,7 +108,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     plan = whole or plan        # the planes stay whole for as long as anything else is a way
     try:
         clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
-        cool = _heat_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
+        cool = _heat_first(board_path, plan, nets) if pour_vias and ripup == "none" and not dry_run else {}
         old = {t.GetNetname() for t in load(board_path).GetTracks()} & set(wide.get("widths_for_current") or {})
         n_old = len(_look(board_path, sorted(old), {})[0]) if old and ripup == "none" and not dry_run else 0
         first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
@@ -151,7 +151,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             if cut := _crossings(board_path, had):
                 out["crosses_planes"] = cut
             if pour_vias:
-                out.update(_join_pours(board_path, had, set(out.get("nets") or {})))
+                out.update(_join_pours(board_path, had, plan, set(out.get("nets") or {})))
             clean = lambda: (drop_islands(board_path, had) + trim_tails(board_path, had), remove_dangling(board_path, had))  # noqa: E731
             tails, n = clean()
             grown = _widened(board_path, had, need)
@@ -167,8 +167,6 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out.update(_too_thin(board_path, had))
             if long := _long_ways(board_path, had, plan):
                 out["long_way_round"] = long
-            if held:
-                out["conditions"] = route_conditions.reached(load(board_path), held)
         elif not dry_run and Path(board_path).read_bytes() != was:      # looking fills the pours; nothing routed is nothing written
             Path(board_path).write_bytes(was)
     except BaseException:
@@ -178,6 +176,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     finally:
         forget(board_path)
         _labels(os.urandom(16))
+    if held:            # (a dry run writes nothing: only what is asked)
+        out["conditions"] = held if dry_run else route_conditions.reached(load(board_path), held, {f["net"] for f in out.get("failed") or []})
     if out.get("written") and not out.get("failed"):    # how to do better is for a board that isn't finished
         for k in _ADVICE:
             out.pop(k, None)
@@ -235,17 +235,17 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
             {"widths_for_current": {n: wide[n] for n in add}} if add else {})
 
 
-def _with_conditions(board_path: str, plan: dict | None, more: list | None) -> tuple[dict | None, dict]:
-    """The plan with the project's conditions and these in it (route_conditions), and their ranges. None given: the plan as it came."""
+def _with_conditions(board_path: str, plan: dict | None, more: list | None) -> tuple[dict | None, list]:
+    """The plan with the project's conditions and these in it (route_conditions), and what to report on. None given: the plan as it came."""
     entries = route_conditions.of_project(board_path) + route_conditions.read(more or [])
     if not entries:
-        return plan, {}
-    from ..checks.power_widths import needed_widths
+        return plan, []
+    from ..checks.power_widths import least_widths
     try:
-        wide = needed_widths(board_path)
+        least = least_widths(board_path)
     except Exception:  # noqa: BLE001  (route_board says so itself: widths_for_current)
-        wide = {}
-    current = [{"quantity": "track width", "of": ["net:" + n], "lower": w["width_mm"], "from": "formula", "why": "IPC-2221, for its current"} for n, w in wide.items()]
+        least = {}
+    current = [{"quantity": "track width", "of": ["net:" + n], "lower": w, "from": "formula", "why": "IPC-2221, for its current"} for n, w in least.items()]
     return route_conditions.into(plan, entries, load(board_path), current)
 
 
@@ -253,7 +253,17 @@ def _least(plan: dict | None, wide: dict) -> dict:
     """{net: {"width_mm"}} no track of this run should be thinner than: the widths given for a current, and those held for one."""
     held = {n: {"width_mm": f["neck"]} for n, f in ((plan or {}).get("nets") or {}).items()
             if isinstance(f, dict) and f.get("neck_at_pins") and f.get("neck") and f["neck"] is not True}
-    return {**held, **(wide.get("widths_for_current") or {})}
+    held |= wide.get("widths_for_current") or {}
+    for n, lim in _limits(plan).items():
+        least = (lim.get("track width") or [None])[0]
+        if least and least > (held.get(n) or {}).get("width_mm", 0.0):
+            held[n] = {"width_mm": least}
+    return held
+
+
+def _limits(plan: dict | None) -> dict:
+    """{net: what the conditions ask of it}"""
+    return ((plan or {}).get("limits") or {}).get("nets") or {}
 
 
 def _thin_at_last(board_path: str, had: set, plan: dict | None, asked: dict | None, nets: list[str] | None, out: dict) -> dict:
@@ -359,7 +369,7 @@ def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) 
     return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
 
 
-def _heat_first(board_path: str, nets: list[str] | None) -> dict:
+def _heat_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
     """The vias under the chips' exposed pads, before a track on another layer takes their places: they carry the chip's heat down to its plane, and
     a track can go round. They stay for the whole run. {} when there is none to add."""
     from .._copper import project as projmod
@@ -374,7 +384,7 @@ def _heat_first(board_path: str, nets: list[str] | None) -> dict:
         b = load(board_path)
         b.BuildConnectivity()
         return b.GetConnectivity().GetUnconnectedCount(False)
-    if not want or not add_pad_vias(board_path, want, exposed=True)["uuids"]:
+    if not want or not add_pad_vias(board_path, want, exposed=True, limits=_limits(plan))["uuids"]:
         return {}
     done = Path(board_path).read_bytes()
     Path(board_path).write_bytes(was)
@@ -746,7 +756,7 @@ def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str
         widen(board_path, need, mine(load(board_path)))
         forget(board_path)
         if piercing:
-            add_pad_vias(board_path, piercing)
+            add_pad_vias(board_path, piercing, limits=_limits(plan))
             forget(board_path)
         may = [n for n in _movable(board_path, plan, nets, had) if n not in spare]       # the other signals may move for them
         for way in ways:
@@ -773,13 +783,13 @@ def _poured(b) -> set:
     return {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea() and not z.IsTeardropArea()}
 
 
-def _join_pours(board_path: str, had: set, routed: set) -> dict:
+def _join_pours(board_path: str, had: set, plan: dict | None, routed: set) -> dict:
     """Vias for the surface-mount pads of the poured nets this run routed (see pour_vias)."""
     from .pour_vias import join_pour_pads
     b = load(board_path)
     poured = _poured(b) & routed
     mine = {t.m_Uuid.AsString() for t in b.GetTracks()} - had
-    late = join_pour_pads(board_path, poured, mine) if poured and mine else {"pads_joined": 0}
+    late = join_pour_pads(board_path, poured, mine, _limits(plan)) if poured and mine else {"pads_joined": 0}
     return {"pour_vias": late} if "vias" in late or late.get("no_room") else {}
 
 

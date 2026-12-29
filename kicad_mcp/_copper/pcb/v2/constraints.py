@@ -1038,6 +1038,19 @@ def resolve(board, cfg, x, proj: ProjectRules | None = None) -> Constraints:
             elif _RF.search(s):
                 short[n] = Short(net=n, src="name", why="name: antenna / RF feed")
     max_vias = {} if plan_only else {n: v for n, v in sorted(vias_dru.items())}
+    for a, b, tol in getattr(cfg, "skews", ()):         # the conditions': a pair keeps it as a pair, other nets as a length group
+        k = next((k for k, p in enumerate(pairs) if {p.p, p.n} == {a, b}), None)
+        if k is not None:
+            pairs[k] = replace(pairs[k], skew=min(tol, pairs[k].skew if pairs[k].skew is not None else tol), src="plan")
+            continue
+        mine = [g for g in groups if g.mode == "tune" and g.target is g.lo is g.hi is None and {a, b} & set(g.nets)]
+        kept = []
+        for g in groups:
+            left = tuple(n for n in g.nets if n not in (a, b)) if g.mode == "report" else g.nets       # (a guess from the names gives way)
+            if g not in mine and (g.mode != "report" or len(left) > 1):
+                kept.append(replace(g, nets=left))
+        groups = [*kept, LenGroup(name=f"{P.short(a)} / {P.short(b)}", nets=tuple(sorted({a, b}.union(*(g.nets for g in mine)))),
+                                  tol=min([tol, *(g.tol for g in mine)]), amp=next((g.amp for g in mine if g.amp), None), why="the conditions: length difference")]
     return Constraints(mode=mode, groups=tuple(groups), pairs=tuple(pairs), widths=widths, short=short,
                        max_vias=max_vias, unread=tuple(dict.fromkeys(unread)), notes=tuple(dict.fromkeys(notes)))
 

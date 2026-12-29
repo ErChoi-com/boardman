@@ -37,7 +37,6 @@ NET_FIELDS = {
     "priority": "0..100, higher routes earlier (ignored for nets matched by 'order')",
     "width": "track width mm (default: the net class width)",
     "clearance": "clearance mm (never below the net class / board minimum)",
-    "via_size": "mm, diameter its vias have at least (default: the net class's; the drill stays)",
     "layers": "[layer, ...] the only layers this net may use",
     "prefer": "[layer, ...] preferred layers (others cost 2.5x)",
     "layer_cost": "{layer: multiplier >= 1}",
@@ -72,6 +71,7 @@ PLAN_FIELDS = {
     "nets": {"<net name or glob>": NET_FIELDS},
     "diff_pairs": [PAIR_FIELDS],
     "regions": [REGION_FIELDS],
+    "limits": "what route_board's conditions ask (pcb/route_conditions.py writes it): laid over everything else here, and only narrowing it",
 }
 
 SCHEMA_TEXT = """plan = {
@@ -79,7 +79,7 @@ SCHEMA_TEXT = """plan = {
  global: {grid:0.1|"auto", via_cost:5, bend_cost:0.3, style:"45"|"90",
           layer_directions:{"F.Cu":"h","B.Cu":"v"}, direction_bias:0.5, layer_cost:{"B.Cu":1.5},
           layers:["F.Cu","B.Cu"], ripup_rounds:3, time_budget_s:90, effort:1},
- nets: {"<name|glob>": {priority:0..100, width, clearance, via_size, layers:[..], prefer:[..], layer_cost:{..},
+ nets: {"<name|glob>": {priority:0..100, width, clearance, layers:[..], prefer:[..], layer_cost:{..},
           direction:{layer:"h"|"v"|"any"}, via_cost, max_vias, max_length, keep_short:true,
           avoid:[[x0,y0,x1,y1]], corridor:[[x,y],..], corridor_width:3, corridor_strict:false,
           neck:true|false|mm, neck_at_pins:true, skip:true}},
@@ -250,6 +250,8 @@ class Config(Limits):
         self.warnings = []
         self.used = {}              # the plan actually applied (defaults merged with the caller's plan)
         self.stages = None          # v2 stage subset (plan.global.stages), canonical order
+        self.limits = {}            # net -> {"track width": [least, most], ...}: see _narrowed
+        self.skews = ()             # (net, net, mm): how far two lengths may differ
 
 
 
@@ -348,6 +350,34 @@ def _lcost(board, v, where):
     if not isinstance(v, dict):
         _bad(f"plan.{where} must be an object like {{'B.Cu': 2}}")
     return {_layer(board, k, where): _num(x, f"{where}.{k}", 1.0, 50.0) for k, x in v.items()}
+
+
+def width_between(w: float, neck: float, lim: dict) -> tuple[float, float]:
+    """A net's width and the least it may go down to, within its limits. One that is laid at one width only stays so."""
+    least, most = lim.get("track width") or (None, None)
+    new = min(max(w, least or 0.0, lim.get("track width wanted") or 0.0), most or 1e9)
+    return new, new if neck >= w else min(max(neck, least or 0.0), new)
+
+
+def _narrowed(nc, lim: dict, pin: float, board) -> None:
+    """The conditions' limits on a net, over all the plan and the defaults gave it. ``pin``: how thin it may start at a pin that leaves no more."""
+    least, _most = lim.get("track width") or (None, None)
+    nc.width, neck = width_between(nc.width, min([nc.width, *nc.neck_widths]), lim)
+    nc.neck_widths = [neck] if neck < nc.width - 1e-9 else []
+    if least and pin < least:
+        nc.pin_neck = pin
+    nc.clearance = max(nc.clearance, lim.get("clearance") or 0.0)
+    nc.via = max(nc.via, lim.get("via size") or 0.0)
+    if lim.get("wire length"):
+        nc.max_length = min(nc.max_length or 1e9, lim["wire length"])
+    if lim.get("layer"):
+        low, high = lim["layer"]
+        ok = tuple(l for l in nc.layers_ok if (low or 1) <= l + 1 <= (high or board.L))
+        if not ok:
+            _bad(f"no copper layer is left for {nc.name}: the conditions ask layer {low or 1} to {high or board.L}, and the plan gives it "
+                 f"{', '.join(board.layers[l] for l in nc.layers_ok)}", fix="give it other layers in the plan, or a wider range in the conditions")
+        nc.layers_ok = ok
+    nc.avoid = [*nc.avoid, *(tuple(a) for a in lim.get("area") or ())]
 
 
 def resolve(board, plan: dict | None) -> Config:
@@ -485,6 +515,10 @@ def resolve(board, plan: dict | None) -> Config:
         used["regions"] = [dict(d) for d in regs]
 
     # ── build NetCfg for every net with >= 2 pads ─────────────────────────
+    limits = plan.get("limits") or {}
+    cfg.limits, cfg.skews = limits.get("nets") or {}, tuple(limits.get("length difference") or ())
+    if limits:
+        used["limits"] = limits
     df_w = max(board.rules["default"].get("width") or 0.2, board.rules["track_width"])
     for n in names.routable:
         net = board.nets[n]
@@ -522,8 +556,6 @@ def resolve(board, plan: dict | None) -> Config:
                                     f"using {net.clearance} (KiCad DRC would reject less)")
             nc.clearance = max(c, net.clearance)
         nc.via, nc.drill = net.via, net.drill
-        if d.get("via_size") is not None:
-            nc.via = max(nc.via, _num(d["via_size"], f"{where}.via_size", 0.01, 20.0))
         nc.neck_widths = []
         least = d.get("neck", True)
         if least is not False and least is not None:
@@ -560,6 +592,8 @@ def resolve(board, plan: dict | None) -> Config:
             nc.corridor = {"points": [(float(p[0]), float(p[1])) for p in pts],
                            "width": _num(d.get("corridor_width", 3.0), f"{where}.corridor_width", 0.2, 500.0),
                            "strict": bool(d.get("corridor_strict", False)), "outside_cost": 3.0}
+        if n in cfg.limits:
+            _narrowed(nc, cfg.limits[n], df_w, board)
         nc.moves_key = (nc.layers_ok, tuple(sorted(nc.layer_cost.items())), tuple(sorted(nc.layer_dir.items())),
                         nc.keep_short)
         cfg.nets[n] = nc

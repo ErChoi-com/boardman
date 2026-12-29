@@ -360,6 +360,8 @@ def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
             # of its layers (detail.layer_width then lays each layer's own) and the net is never necked below it
             w = max([rule.width or w] + [v for _l, v in rule.by_layer])
             neck = w
+        if cfg is not None and n in cfg.limits:
+            w, neck = P.width_between(w, neck, cfg.limits[n])
         out[n] = (q(w), q(neck))
     return out
 

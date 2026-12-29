@@ -835,7 +835,7 @@ class _Run:
                 conn = st.conn(i)
                 nc = self.cfg.net(conn.net)
                 ok0, lc0 = nc.layers_ok, nc.layer_cost
-                extra = [l for l in planes if l not in (ok0 or ())]
+                extra = [l for l in self._within(conn.net, planes) if l not in (ok0 or ())]
                 if not extra:
                     continue
                 fail0 = st.fail(i)
@@ -863,6 +863,11 @@ class _Run:
             return rep
         self.stage("planes", run, b, "score")
 
+    def _within(self, net: str, layers: list) -> list:
+        """Those of the layers that the conditions leave this net."""
+        low, high = (self.cfg.limits.get(net) or {}).get("layer") or (None, None)
+        return [l for l in layers if (low or 1) <= l + 1 <= (high or self.ctx.board.L)]
+
     def plane_ladder(self) -> None:
         """What is still open after the plane rescue is blocked by routed copper more often than by pads: the
         ladder once more, with the planes open to every unpoured net — a victim of a rip that had no other way
@@ -884,7 +889,7 @@ class _Run:
             net = ctx.board.nets.get(name)
             if net is None or net.has_pour:
                 continue
-            extra = [l for l in planes if l not in (nc.layers_ok or ())]
+            extra = [l for l in self._within(name, planes) if l not in (nc.layers_ok or ())]
             if not extra:
                 continue
             saved.append((nc, nc.layers_ok, nc.layer_cost))
@@ -958,7 +963,7 @@ class _Run:
                     c.a, c.b, c.est = t, u, max(dx, dy) + 0.41421356 * min(dx, dy)
                     nc = self.cfg.net(c.net)
                     ok0, lc0 = nc.layers_ok, nc.layer_cost
-                    extra = [] if ctx.board.nets[c.net].has_pour else [l for l in planes if l not in (ok0 or ())]
+                    extra = [] if ctx.board.nets[c.net].has_pour else [l for l in self._within(c.net, planes) if l not in (ok0 or ())]
                     if extra:
                         nc.layers_ok = tuple(sorted(set(ok0 or range(ctx.board.L)) | set(extra)))
                         nc.layer_cost = dict(lc0 or {})

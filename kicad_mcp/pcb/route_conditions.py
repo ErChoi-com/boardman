@@ -4,15 +4,20 @@
 
 One list for the whole board, kicad_mcp_conditions.json beside it, the same one the layout reads: what is measured on parts and pins is the
 layout's and passed over here. Entries only narrow: on the same quantity and nets the highest lower and the lowest upper bound count, together with
-the board's own rules and the width a net's current asks for. Entries that leave no range are named with their reasons, and nothing is routed.
+the board's own rules and the width a net's current asks for. Entries that leave no range are named with their reasons, and nothing is routed. A wish
+("hard": false) is dropped where it leaves no range, and on width a track may still go thinner where the wished one doesn't fit.
 
-This module turns the list into the router's plan (``into``) and says afterwards what was reached (``reached``). The router itself never sees it."""
+This module turns the list into limits for the router (``into``: the plan's ``limits``, laid over all else the plan says) and tells afterwards what
+was reached (``reached``)."""
 from __future__ import annotations
 
+import difflib
 import json
 import math
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import Path
+
+import pcbnew
 
 VERSION, FILE = 1, "kicad_mcp_conditions.json"
 MINE = {"track width": 1, "clearance": 1, "via size": 1, "layer": 1, "wire length": 1, "length difference": 2, "area": 1}      # quantity: on how many nets
@@ -66,15 +71,35 @@ def _say(e: dict) -> str:
     return f"{e['quantity']} of {' and '.join(o[4:] for o in e['of'])} {rng} ({e.get('from') or 'user'}{': ' + e['why'] if e.get('why') else ''})"
 
 
-def ranges(entries: list[dict], names, given=()) -> dict:
+def matching(name: str, names) -> list[str]:
+    """The nets an entry means, by the plan's rules: a net's own name, a pattern, or its name without the sheet path in front."""
+    short = lambda n: n.rsplit("/", 1)[-1]      # noqa: E731
+    if name in names:
+        return [name]
+    if any(c in name for c in "*?["):
+        got = sorted(n for n in names if any(fnmatchcase(x, name) for x in (n, n.lstrip("/"), short(n))))
+    else:
+        got = sorted(n for n in names if short(n) == short(name))
+    if not got or len(got) > 1 and not any(c in name for c in "*?["):
+        near = got or difflib.get_close_matches(name, [*names, *map(short, names)], 3, 0.5)
+        raise ValueError(f"conditions: {'more than one net is' if got else 'no net is'} called {name!r}" + (f"; there is {', '.join(near)}" if near else ""))
+    return got
+
+
+def ranges(entries: list[dict], names, given=(), dropped: set = frozenset()) -> dict:
     """{(quantity, nets): {"lower", "upper", "low", "high"}}, low and high being the entries that set them. ``names``: the board's nets, for patterns.
-    ``given``: entries of the board's own rules and of the formulas; they hold only where the list asks for something. A wish ("hard": false) is
-    dropped where it leaves no range."""
+    ``given``: entries of the board's own rules and of the formulas; they hold only where the list asks for something. ``dropped``:
+    (entry's place, key) of the wishes that found no range; one added here is filled in, one given is gone by."""
     got: dict = {}
 
     def each(e):
-        for n in sorted(n for n in names if fnmatch(n, e["of"][0][4:])) if len(e["of"]) == 1 else [None]:
-            yield (e["quantity"], (n,)) if n else (e["quantity"], tuple(sorted(o[4:] for o in e["of"])))
+        if len(e["of"]) == 1:
+            yield from ((e["quantity"], (n,)) for n in matching(e["of"][0][4:], names))
+            return
+        both = {n for o in e["of"] for n in matching(o[4:], names)}
+        if len(both) != 2:
+            raise ValueError(f"conditions: {e['quantity']} is between two nets, and {' and '.join(o[4:] for o in e['of'])} are {len(both)}")
+        yield e["quantity"], tuple(sorted(both))
 
     def narrow(r: dict, e: dict) -> dict:
         new = dict(r)
@@ -84,8 +109,10 @@ def ranges(entries: list[dict], names, given=()) -> dict:
             new.update(upper=e["upper"], high=e)
         return new
 
-    for e in sorted((e for e in entries if e["quantity"] != "area"), key=lambda e: e.get("hard", True) is False):       # what must hold first
+    for k, e in sorted(enumerate(entries), key=lambda ke: ke[1].get("hard", True) is False):       # what must hold first
         for key in each(e):
+            if (k, key) in dropped:
+                continue
             r = got.get(key) or {}
             for g in () if r else given:
                 if key in each(g):
@@ -93,93 +120,123 @@ def ranges(entries: list[dict], names, given=()) -> dict:
             new = narrow(r, e)
             if new.get("lower", 0) > new.get("upper", math.inf):
                 if e.get("hard", True) is False:
+                    dropped |= {(k, key)}
                     continue
                 raise ValueError(f"these conditions can't hold together: {_say(new['low'])} and {_say(new['high'])}")
             got[key] = new
     return got
 
 
-def into(plan: dict | None, entries: list[dict], board, given=()) -> tuple[dict | None, dict]:
-    """(the plan with the conditions in it, their ranges). ``board``: the pcbnew board. No entries: the plan as it came."""
+def into(plan: dict | None, entries: list[dict], board, given=()) -> tuple[dict | None, list[dict]]:
+    """(the plan with the conditions as its ``limits``, what to report on). ``board``: the pcbnew board. No entries: the plan as it came."""
     if not entries:
-        return plan, {}
-    b, names = board, {n for n in (p.GetNetname() for p in board.GetPads()) if n and not n.startswith("unconnected-")}
-    rules, settings = b.GetDesignSettings(), b.GetDesignSettings().m_NetSettings
-    copper = [b.GetLayerName(l) for l in b.GetEnabledLayers().CuStack()]
-    asked = {n for e in entries for n in names if any(fnmatch(n, o[4:]) for o in e["of"])}
-    cls = {n: settings.GetEffectiveNetClass(n) for n in asked}
-    own = [{"quantity": q, "of": ["net:" + n], "lower": v / 1e6, "why": "the board's rules", "from": "factory"} for n in sorted(asked)
-           for q, v in (("track width", rules.m_TrackMinWidth), ("clearance", cls[n].GetClearance()), ("via size", max(cls[n].GetViaDiameter(), rules.m_ViasMinSize)))]
-    own += [{"quantity": "layer", "of": ["net:" + n], "lower": 1, "upper": len(copper), "why": "the board's layers", "from": "factory"} for n in sorted(asked)]
-    got = ranges(entries, names, [*given, *own])
-    plan = json.loads(json.dumps(plan or {}))
-    nets, pairs, groups = plan.setdefault("nets", {}), plan.get("diff_pairs") or [], plan.get("groups") or []
-    for (q, of), r in sorted(got.items()):
-        lo, hi = r.get("lower"), r.get("upper")
-        f = nets.setdefault(of[0], {}) if len(of) == 1 else {}
+        return plan, []
+    names = {n for n in (p.GetNetname() for p in board.GetPads()) if n and not n.startswith("unconnected-")}
+    rules, settings = board.GetDesignSettings(), board.GetDesignSettings().m_NetSettings
+    count = board.GetCopperLayerCount()
+    on = [e for e in entries if e["quantity"] != "area"]
+    asked = {n for e in on for o in e["of"] for n in matching(o[4:], names)}
+    own = []
+    for n in sorted(asked):
+        cls, of = settings.GetEffectiveNetClass(n), {"of": ["net:" + n], "from": "factory"}
+        own += [{"quantity": q, "lower": v / 1e6, "why": "the board's rules", **of} for q, v in (
+            ("track width", rules.m_TrackMinWidth), ("clearance", cls.GetClearance()), ("via size", max(cls.GetViaDiameter(), rules.m_ViasMinSize)))]
+        own.append({"quantity": "layer", "lower": 1, "upper": count, "why": "the board's layers", **of})
+    gone: set = set()
+    whole = ranges(on, names, [*(g for g in given if g["of"][0][4:] in asked), *own], gone)          # names what can't hold together
+    must, wish = ranges([e for e in on if e.get("hard", True) is not False], names), ranges(on, names, dropped=gone)
+    nets, apart = {}, []
+    for (q, of), r in sorted(wish.items()):
+        lo, hi, hard = r.get("lower"), r.get("upper"), must.get((q, of)) or {}
+        if q == "length difference":
+            apart += [[*of, max(hi, 0.01)]] if hi is not None else []
+            continue
+        f = nets.setdefault(of[0], {})
         if q == "track width":
-            was = f.get("width") or cls[of[0]].GetTrackWidth() / 1e6
-            f["width"] = min(max(was, lo or 0.0), hi if hi is not None else math.inf)
-            if r.get("low") and r["low"].get("from") != "factory":
-                f.update(neck=lo, neck_at_pins=True) if lo < f["width"] else f.update(neck=False, neck_at_pins=True)
-        elif q == "clearance":
-            f["clearance"] = max(f.get("clearance") or 0.0, lo)
-        elif q == "via size":
-            f["via_size"] = max(f.get("via_size") or 0.0, lo)
-        elif q == "wire length" and hi is not None:
-            f["max_length"] = min(f.get("max_length") or math.inf, hi)
+            f[q] = [hard.get("lower"), hi]
+            if lo is not None and lo > (hard.get("lower") or 0.0):
+                f["track width wanted"] = lo
         elif q == "layer":
-            f["layers"] = [l for k, l in enumerate(copper, 1) if (lo or 1) <= k <= (hi or len(copper)) and l in (f.get("layers") or copper)]
-            if not f["layers"]:
-                raise ValueError(f"no copper layer is left for {of[0]}: {_say(r.get('low') or r['high'])}, and the plan gives it others")
-        elif q == "length difference" and hi is not None:
-            pair = next((p for p in pairs if {p.get("p"), p.get("n")} == set(of)), None)
-            if pair:
-                pair["skew"] = min(pair.get("skew") or math.inf, hi)
-            else:
-                groups.append({"nets": list(of), "tol": hi})
-                plan["groups"] = groups
-    for e in entries:
-        if e["quantity"] == "area":
-            for n in sorted(n for n in names if fnmatch(n, e["of"][0][4:])):
-                f = nets.setdefault(n, {})
-                f["avoid"] = [*(f.get("avoid") or []), list(e["outside"])]
-    return plan, got
+            f[q] = [lo, hi]
+        elif q == "wire length":
+            f[q] = hi
+        else:
+            f[q] = lo
+    areas = [{"quantity": "area", "of": [n], "outside": list(e["outside"]), "set_by": [_say(e)]} for e in entries if e["quantity"] == "area" for n in matching(e["of"][0][4:], names)]
+    for a in areas:
+        nets.setdefault(a["of"][0], {}).setdefault("area", []).append(a["outside"])
+    held = [{"quantity": q, "of": list(of), **{k: r[k] for k in BOUNDS if k in r}, "set_by": sorted({_say(r[k]) for k in ("low", "high") if k in r})}
+            for (q, of), r in sorted(whole.items())]
+    return {**(plan or {}), "limits": {"nets": nets, "length difference": apart}}, held + areas
 
 
-def reached(board, got: dict) -> list[dict]:
-    """What the tracks on the board make of each range: value, margin, ok, and which entries set it. A track may be thinner than its bound where it
-    leaves a pad: only what lies away from the net's pads is measured."""
-    rows, copper = [], [board.GetLayerName(l) for l in board.GetEnabledLayers().CuStack()]
-    by: dict = {}
-    for t in board.GetTracks():
-        by.setdefault(t.GetNetname(), []).append(t)
-    pads: dict = {}
-    for p in board.GetPads():
-        pads.setdefault(p.GetNetname(), []).append(p)
+def _nearest(mine: list, others: list, asked: float) -> float:
+    """mm from a net's tracks and vias to another net's copper on the same layer, ``asked`` where nothing lies nearer than that."""
+    best = round(asked * 1e6)
+    for t in mine:
+        box = t.GetBoundingBox()
+        box.Inflate(best)
+        for o in others:
+            if o.GetNetCode() == t.GetNetCode() or not box.Intersects(o.GetBoundingBox()):
+                continue
+            for lay in t.GetLayerSet().CuStack():
+                if o.IsOnLayer(lay):
+                    a, b = t.GetEffectiveShape(lay), o.GetEffectiveShape(lay)
+                    low = 0
+                    while best - low > 1000 and a.Collide(b, best - 1000):       # to the thousandth of a mm
+                        half = (low + best) // 2
+                        low, best = (low, half) if a.Collide(b, half) else (half, best)
+    return best / 1e6
+
+
+def reached(board, held: list[dict], unfinished=()) -> list[dict]:
+    """What the tracks on the board make of each range: value (the one furthest out), margin, ok, and which entries set it. A track may start thinner
+    than its bound at a pin that leaves it no more room, as far as the pads beside it reach; what lies there isn't measured. Clearance is to other
+    nets' tracks, vias and pads (a poured area keeps to its own). ``unfinished``: nets with an open connection, whose length isn't known."""
+    rows, copper = [], list(board.GetEnabledLayers().CuStack())
+    tracks, pads = list(board.GetTracks()), list(board.GetPads())
+    of_net = lambda items, n: [i for i in items if i.GetNetname() == n]     # noqa: E731
     is_via = lambda t: t.GetClass() == "PCB_VIA"     # noqa: E731
-    for (q, of), r in sorted(got.items()):
-        mine = [t for n in of for t in by.get(n, ())]
-        tracks, vias = [t for t in mine if not is_via(t)], [t for t in mine if is_via(t)]
-        values: list = []
+
+    def at_a_pin(t, own: list, width: float) -> bool:
+        far = lambda e, p: math.hypot(e.x - p.x, e.y - p.y)      # noqa: E731
+        for p in own:
+            size = p.GetBoundingBox()
+            if p.IsOnLayer(t.GetLayer()) and max(far(e, p.GetPosition()) for e in (t.GetStart(), t.GetEnd())) <= 2 * max(size.GetWidth(), size.GetHeight()) + width * 1e6:
+                return True
+        return False
+
+    for h in held:
+        q, of = h["quantity"], h["of"]
+        mine = [t for n in of for t in of_net(tracks, n)]
+        laid, vias = [t for t in mine if not is_via(t)], [t for t in mine if is_via(t)]
+        row, values = {k: round(v, 3) if k in BOUNDS else v for k, v in h.items()}, []
         if q == "track width":
-            values = [t.GetWidth() / 1e6 for t in tracks if not any(p.HitTest(e) and p.IsOnLayer(t.GetLayer()) for p in pads.get(of[0], ()) for e in (t.GetStart(), t.GetEnd()))]
-            values = values or [max(t.GetWidth() for t in tracks) / 1e6] if tracks else []     # (one straight piece from pad to pad)
+            own = of_net(pads, of[0])
+            values = [t.GetWidth() / 1e6 for t in laid if not at_a_pin(t, own, h.get("lower", 0.0))] or ([max(t.GetWidth() for t in laid) / 1e6] if laid else [])
         elif q == "via size":
             values = [v.GetWidth(v.TopLayer()) / 1e6 for v in vias]
-        elif q == "wire length":
-            values = [sum(t.GetLength() for t in tracks) / 1e6] if tracks else []
-        elif q == "length difference":
-            each = [sum(t.GetLength() for t in by.get(n, ()) if not is_via(t)) / 1e6 for n in of]
-            values = [abs(each[0] - each[1])] if all(each) else []
+        elif q in ("wire length", "length difference"):
+            each = [sum(t.GetLength() for t in of_net(laid, n)) / 1e6 for n in of]
+            values = [each[0] if len(of) == 1 else abs(each[0] - each[1])] if all(each) else []
         elif q == "layer":
-            values = [copper.index(board.GetLayerName(t.GetLayer())) + 1 for t in tracks]
-        row = {"quantity": q, "of": list(of), **{k: round(r[k], 3) for k in BOUNDS if k in r}, "set_by": sorted({_say(r[k]) for k in ("low", "high") if k in r})}
-        if q == "clearance":            # held by the search on every track it lays; KiCad's check knows only the net class
-            row["held"] = "while laying"
-        elif values:
-            low, high = min(values), max(values)
-            margin = min(low - r.get("lower", -math.inf), r.get("upper", math.inf) - high)
-            row.update(value=round(low if "lower" in r else high, 3), margin=round(margin, 3), ok=margin > -1e-3)
+            values = [copper.index(t.GetLayer()) + 1 for t in laid]
+        elif q == "clearance":
+            values = [_nearest(mine, [*tracks, *pads], h["lower"])] if mine else []
+        elif q == "area":
+            x0, y0, x1, y1 = (round(v * 1e6) for v in h["outside"])
+            box = pcbnew.BOX2I(pcbnew.VECTOR2I(x0, y0), pcbnew.VECTOR2I(x1 - x0, y1 - y0))
+            inside = sum(t.HitTest(box, False) for t in mine)
+            row.update(inside=inside, ok=not inside)
+        if values:
+            least, most = h.get("lower", -math.inf), h.get("upper", math.inf)
+            v = min(values, key=lambda v: min(v - least, most - v))
+            row.update(value=round(v, 3), margin=round(min(v - least, most - v), 3), ok=min(v - least, most - v) > -1e-3)
+        elif q != "area":
+            row["why"] = "none laid"
+        if set(of) & set(unfinished):
+            row["unfinished"] = True
+            if q in ("wire length", "length difference"):
+                row["ok"] = False
         rows.append(row)
     return rows
