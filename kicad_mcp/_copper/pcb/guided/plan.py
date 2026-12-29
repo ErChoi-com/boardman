@@ -27,9 +27,10 @@ GLOBAL_FIELDS = {
     "layers": "[layer, ...] copper layers signals may use (default: all; inner plane layers excluded)",
     "time_budget_s": f"5..{TIME_BUDGET_MAX_S} routing budget in seconds of a typical desktop CPU (counted as search work, so the "
                      "result does not depend on machine speed); what is left when it runs out is reported as failed "
-                     "(default 90)",
+                     "(default: half a second for each connection of the board, at least 90)",
     "effort": "0.2..5 multiplier on the per-connection search limit (default 1)",
 }
+BUDGET_S, BUDGET_EACH_S = 90.0, 0.5    # time_budget_s where the plan gives none: at least, and for each connection
 GONE = ("grid", "ripup_rounds")        # plans written for an older router name these; nothing reads them any more
 NET_FIELDS = {
     "priority": "0..100, higher routes earlier (ignored for nets matched by 'order')",
@@ -400,7 +401,9 @@ def resolve(board, plan: dict | None) -> Config:
     if cfg.style not in ("45", "90"):
         _bad(f"plan.global.style must be '45' or '90', got {g.get('style')!r}")
     cfg.direction_bias = _num(g.get("direction_bias", 0.5), "global.direction_bias", 0.0, 3.0)
-    cfg.time_budget = _num(g.get("time_budget_s", 90), "global.time_budget_s", 5, TIME_BUDGET_MAX_S)
+    # by the size of the board: with the same for all, a board of 580 connections had 85 open where the search ran out and 33 with three times as much
+    size = sum(max(0, len(n.pads) - 1) for n in board.nets.values())
+    cfg.time_budget = _num(g.get("time_budget_s", max(BUDGET_S, min(size * BUDGET_EACH_S, TIME_BUDGET_MAX_S))), "global.time_budget_s", 5, TIME_BUDGET_MAX_S)
     cfg.effort = _num(g.get("effort", 1.0), "global.effort", 0.2, 5.0)
     gdir = _dirs(board, g["layer_directions"], "global.layer_directions") if g.get("layer_directions") else {}
     gcost = _lcost(board, g["layer_cost"], "global.layer_cost") if g.get("layer_cost") else {}

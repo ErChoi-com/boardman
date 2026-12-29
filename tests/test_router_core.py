@@ -77,3 +77,20 @@ def test_the_core_runs_as_a_package_of_its_own():
     assert run.returncode == 0, run.stderr[-800:]
     alone = json.loads(run.stdout.splitlines()[-1])
     assert alone["open"] == [] and alone == json.loads(json.dumps(route(board, pairs, seconds=5)))
+
+
+def test_a_bigger_board_gets_more_work_unless_the_plan_says_how_much(board):
+    """The same 90 s of work for every board: one with 580 connections ran out in the middle of its planning and came out with 85 open, 33 with more."""
+    from kicad_mcp.pcb import board as B, routing as R
+    from kicad_mcp.pcb.guided_route import _pr
+    from kicad_mcp._copper.pcb import boardfile
+    from kicad_mcp._copper.pcb.core.board import Board
+    from kicad_mcp._copper.pcb.guided import plan
+    for ref, x in (("R1", 110), ("R2", 140)):
+        B.place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "1k", x, 120)
+    R.assign_net(board, "A", ["R1.2", "R2.1"])
+    brd = Board(boardfile.extract(_pr(board)))
+    assert plan.resolve(brd, None).time_budget == 90
+    brd.nets["A"].pads *= 300
+    assert plan.resolve(brd, None).time_budget == 599 / 2
+    assert plan.resolve(brd, {"global": {"time_budget_s": 20}}).time_budget == 20

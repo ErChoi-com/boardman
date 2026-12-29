@@ -70,7 +70,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     ripup: "none" (keep existing tracks) | "nets" (re-route `nets`) | "all" (start over) | "move" (go on from a routed board: nothing is taken
       off, but what is there may move to let the rest through; pairs, crystals, locked and poured copper stay. Kept only if it gains.)
     plan (optional, mm): {"order":[nets], "global":{"via_cost":..,"layers":[..],
-      "time_budget_s": 5..14400 (default 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
+      "time_budget_s": 5..14400 (default: by the board's size, at least 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
       "max_vias","skip"}}, "diff_pairs":[{"p","n","gap","width"}], "regions":[{"rect","cost"|"forbid"}]}.
       route_analyze returns a suggested plan to start from.
     conditions: what the tracks must keep to, as ranges, on top of those in the project's kicad_mcp_conditions.json: [{"quantity":
