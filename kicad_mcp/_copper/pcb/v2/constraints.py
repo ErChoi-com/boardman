@@ -1260,10 +1260,11 @@ def coupled_stats(segs_p, segs_n, width: float, gap: float, gap_lo: float | None
     edge is ``gap`` away (inside [gap_lo, gap_hi] when a rule gives a window), +- ``tol``.
 
     -> {'coupled_mm': [p, n], 'uncoupled_mm': [p, n], 'coupled_pct': share of the longer net, 'gap_seen': the
-        edge gap most of the side-by-side length runs at (None when the two never run in parallel within 1 mm)}"""
+        edge gap most of the side-by-side length runs at (None when the two never run in parallel within 1 mm),
+        'far_mm': how much faces a parallel stretch of the other from more than ``gap_hi`` away}"""
     lo = (gap_lo if gap_lo is not None else gap) - tol
     hi = (gap_hi if gap_hi is not None else gap) + tol
-    seen = {}
+    seen, far = {}, [0.0]
 
     def one(mine, theirs, tally):
         total = cov = 0.0
@@ -1296,6 +1297,8 @@ def coupled_stats(segs_p, segs_n, width: float, gap: float, gap_lo: float | None
                 if tally and -1e-6 <= edge <= 1.0:
                     k = round(edge, 3)
                     seen[k] = seen.get(k, 0.0) + (s1 - s0)
+                if tally and gap_hi is not None and edge > hi:
+                    far[0] += s1 - s0
                 if lo - 1e-9 <= edge <= hi + 1e-9:
                     spans.append((s0, s1))
             spans.sort()
@@ -1310,7 +1313,7 @@ def coupled_stats(segs_p, segs_n, width: float, gap: float, gap_lo: float | None
     longer = max(tp, tn)
     return {"coupled_mm": [cpl, cnl], "uncoupled_mm": [tp - cpl, tn - cnl],
             "coupled_pct": 100.0 * (cpl if tp >= tn else cnl) / longer if longer > 1e-9 else 0.0,
-            "gap_seen": max(sorted(seen), key=lambda k: seen[k]) if seen else None}
+            "far_mm": far[0], "gap_seen": max(sorted(seen), key=lambda k: seen[k]) if seen else None}
 
 
 # ── KiCad's own verdict (KiCad 10.0, English) ──

@@ -43,6 +43,7 @@ DIRS8 = ((1.0, 0.0), (SQ, SQ), (0.0, 1.0), (-SQ, SQ), (-1.0, 0.0), (-SQ, -SQ), (
 REACH = 4.0               # mm: P and N terminals further apart than this at one end are not a pair's end
 FAT_EXTRA = 0.05          # mm added to 2w + gap for the centre-line search (a mitred corner leaves the envelope)
 LEAD_MIN = 0.3            # mm: lanes run at least this far (or one lane spacing) straight before the gather point
+BESIDE_PRICE = 3.0        # what a mm away from the partner costs beside one next to it (beside)
 GATHER_STEP = 0.1         # mm between gather-point candidates along the exit direction
 GATHER_TRIES = 30
 RUNG_CLEAR = 0.05         # mm a rung keeps from the pair's own pads / vias (KiCad: a touched rung uncouples the segment)
@@ -763,6 +764,56 @@ def route_pair(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
             except Exception:  # noqa: BLE001 — the pair is laid; its skew is measured and reported either way
                 pass
     return out
+
+
+BESIDE = 4                # rounds over a pair's connections at most
+
+
+def beside(ctx: Ctx, pair, alone: list, budget: Budget) -> int:
+    """The connections of a pair that found no room as lanes (``alone``: indexes), laid one by one: each went its own shortest way, and what the
+    pair's rules ask for came out by chance. One after the other is laid again, with the way beside its partner cheaper than any other, for as
+    long as that brings the pair nearer to its rules; while it breaks one, also with vias for less: under the partner instead of round it.
+    -> how often it did."""
+    from . import detail
+    from .constraints import coupled_stats, net_copper, net_length
+    state = ctx.state
+
+    def amiss() -> tuple:           # mm that break a rule: too long for the other, facing it from too far off (KiCad measures the gap of all that is
+        #                             parallel); then what the pair costs by the prices it was laid with
+        (sp, vp), (sn, vn), lp, ln = net_copper(ctx, pair.p), net_copper(ctx, pair.n), net_length(ctx, pair.p), net_length(ctx, pair.n)
+        got = coupled_stats(sp, sn, pair.width, pair.gap, pair.gap_lo, pair.gap_hi)
+        return (round((max(0.0, abs(lp.total - ln.total) - pair.skew) if pair.skew is not None else 0.0) + got["far_mm"], 3),
+                round(BESIDE_PRICE * max(got["uncoupled_mm"]) + lp.track + ln.track + len(vp + vn) * ctx.cfg.via_cost, 3))
+    joined = lambda: sum(state.connected(c.idx) or state.connected(c.idx, loose=True) for c in ctx.conns if c.net in (pair.p, pair.n))     # noqa: E731
+    best, better, whole = amiss(), 0, joined()      # (another of the net may end on the track that is laid again)
+    for _ in range(BESIDE):
+        was = best
+        for i in alone:
+            conn = state.conn(i)
+            nc, there = ctx.cfg.nets.get(conn.net), net_copper(ctx, pair.n if conn.net == pair.p else pair.p)[0]
+            if nc is None or not there or state.status(i) != "routed" or budget.spent_out():
+                continue
+            given, wide = nc.corridor, 4 * (pair.gap + pair.width)
+            nc.corridor = {"points": (), "lines": [((s[1], s[2]), (s[3], s[4])) for s in there], "strict": False, "outside_cost": BESIDE_PRICE, "width": wide}
+            try:
+                for via in (1.0, 0.5, 0.25, 0.0):
+                    if via < 1.0 and not best[0]:
+                        break
+                    tok = state.begin()
+                    state.rip_conn(i)
+                    now = amiss() if detail.route_conn(ctx, conn, budget, lateral=detail.via_worth(ctx), via_scale=via).get("ok") \
+                        and joined() == whole else best
+                    if now < best:
+                        state.commit(tok)
+                        best, better = now, better + 1
+                    else:
+                        state.rollback(tok)
+                    state.set_status(i, "routed")
+            finally:
+                nc.corridor = given
+        if best == was:
+            break
+    return better
 
 
 def _lay(ctx: Ctx, job: PairJob, budget: Budget) -> dict:

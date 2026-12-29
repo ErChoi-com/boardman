@@ -103,3 +103,14 @@ def test_nets_the_call_did_not_name_are_not_ripped(board):
     before = Path(board).read_bytes()
     out = session._rescue_pour_pads(pr, PLAN, first, ripup="nets", sel={"GND"})
     assert "pour_rescue" not in out and Path(board).read_bytes() == before
+
+
+def test_a_pad_far_from_its_small_pour_is_joined(board):
+    """The search for a way to a pour looked at 30 mm at most, with both ends outside of it: a battery board's supply plugs, 60 mm from the
+    regulators whose pour they belong to, stayed open."""
+    for ref, x, y in (("R1", 104, 104), ("R2", 144, 134), ("R3", 144, 137)):
+        B.place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "1k", x, y)
+    R.assign_net(board, "V", ["R1.1", "R2.1", "R3.1"])
+    R.add_zone(board, "V", "F.Cu", polygon_mm=[[141, 132], [144.5, 132], [144.5, 138.5], [141, 138.5]])
+    r = route_board(board, plan=PLAN)
+    assert not r["failed"] and _open(board) == [] and not r["drc"]["errors"], r

@@ -545,7 +545,7 @@ def build(ctx: Ctx, conn: ConnV2, box, *, width: float, pitch: float | None = No
              round(cl, 6), round(vsize, 6), round(vdrill, 6),
              orc.soft_ids(looked, box, max(grow_max, hw + p), late), late, tuple(orc._ally.items()),
              tuple((tuple(r.rect), r.cost, bool(r.forbid), None if r.layers is None else tuple(r.layers),
-                    r.idx < PLAN_FIRST_AUTO) for r in regs), orc.mask_openings_hard)
+                    r.idx < PLAN_FIRST_AUTO) for r in regs), orc.mask_openings_hard, repr(getattr(nc, "corridor", None)))
     seen = max([grow_max, *(hw + gap + 2 * p + GUARD_MM for l in lays if aim for gap, _ in aim[l])])
     near = {} if drawn else {l: orc.near_routed(l, box, seen) for l in looked}
     key = None
@@ -697,8 +697,8 @@ def _plan_prices(g, lays, cmul, regs, nc, pads):
     if cor:
         pts, width, strict, outside = cor["points"], cor["width"], cor["strict"], cor["outside_cost"]
         spans = []
-        for i in range(len(pts) - 1):
-            spans += list(g.capsule_spans(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], width / 2))
+        for a, b in cor.get("lines") or zip(pts, pts[1:]):
+            spans += list(g.capsule_spans(a[0], a[1], b[0], b[1], width / 2))
         if len(pts) == 1:
             spans += list(g.capsule_spans(pts[0][0], pts[0][1], pts[0][0], pts[0][1], width / 2))
         for pad in pads:                                   # the net's own pads are always reachable

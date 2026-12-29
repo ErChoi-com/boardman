@@ -14,7 +14,8 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp.pcb import diff_pairs as DP
+from kicad_mcp.pcb import board as B, diff_pairs as DP, routing as R
+from kicad_mcp.pcb.guided_route import route_board
 
 ALLOWED = (ValueError, KeyError, TypeError, FileNotFoundError)
 PAIRS = [("USB_D+", "USB_D-"), ("LVDS_P", "LVDS_N"), ("CLK_P0", "CLK_N0"), ("/eth/TX+", "/eth/TX-")]
@@ -227,3 +228,18 @@ def test_the_halves_may_part_towards_a_wide_connector(board):
     assert wrong()
     with pytest.raises(ValueError):
         DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15, gap_max_mm=0.1)
+
+
+def test_a_pair_whose_pins_cross_keeps_its_skew_limit(board):
+    """No room for the pair as two lanes, because its pins are swapped at one end: its halves are laid one by one. The second went round the first,
+    5.7 mm longer, over the limit of 4; now it is laid again beside its partner, under it where that is what the limit takes."""
+    for ref, x, y in (("R1", 110, 115), ("R2", 110, 119), ("R3", 122, 115), ("R4", 122, 119)):
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, y)
+    R.assign_net(board, "USB_D+", ["R1.2", "R4.1"])
+    R.assign_net(board, "USB_D-", ["R2.2", "R3.1"])
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15, max_skew_mm=4.0)
+    dru = Path(board).with_suffix(".kicad_dru")
+    dru.write_text(dru.read_text().replace("(max 0.17mm)", "(max 5mm)"))        # (its pins are further apart than its lanes)
+    r = route_board(board, plan={"global": {"time_budget_s": 20}})
+    pair, = DP.check_diff_pairs(board)["pairs"]
+    assert not r["failed"] and pair["skew_mm"] <= 4.0 and not r["drc"]["errors"], (pair, r["drc"]["top"])

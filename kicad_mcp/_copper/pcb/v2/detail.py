@@ -54,7 +54,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     failed = []
     pairs_n = [0, 0]
     pairs_work = 0
-    pairs_tried = set()
+    pairs_tried, alone = set(), {}
     pair_jobs = _pair_jobs(ctx)
     for k, conn in enumerate(todo):
         if budget.left() < CHARGE_PATTERN:
@@ -71,7 +71,13 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
                 pr = _pairs.route_pair(ctx, job, pb)
                 pairs_work += pb.used
                 pairs_n[0 if pr["ok"] else 1] += 1
+                if not pr["ok"]:
+                    alone.setdefault(job.pair.p, (job.pair, []))[1].extend((job.p, job.n))
             r = route_conn(ctx, conn, budget, lateral=via_worth(ctx))
+        for p, (pair, ids) in list(alone.items()):
+            if r["ok"] and not any(c.net in (pair.p, pair.n) for c in todo[k + 1:]):       # the last of this pair is laid
+                state.set_status(conn.idx, "routed")
+                _pairs.beside(ctx, *alone.pop(p), Budget(PAIR_CAP))
         if r["ok"]:
             rep.routed += 1
             how[r["how"]] = how.get(r["how"], 0) + 1

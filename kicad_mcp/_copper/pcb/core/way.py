@@ -44,7 +44,7 @@ TOUCH = 2e-6                  # mm: two points this close are the same point
 SQ = 0.7071067811865476
 BRIDGE_MARGIN = 0.1           # mm: a bridge end / stitch via keeps this far inside a pour island's outline
 BRIDGE_GROW = (2.0, 5.0)      # mm round the nearest pair of the two sides: the bridge windows (then: the whole side)
-BRIDGE_SPAN = 30.0            # mm: largest side of a bridge window
+BRIDGE_SPAN = 30.0            # mm: largest side of the window round the whole side
 STITCH_TRIES = 400            # exact via checks per bridge window for a one-via bridge (stitch via)
 
 REASON_EFFORT = "search effort limit reached before a path was found (raise global.effort or time_budget_s)"
@@ -1319,7 +1319,8 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                            "width": conn.width}
             return out
     # 1: pattern
-    if soft_cost is None and pitch_scale == 1.0 and bridge is None and not (ctx.history or {}).get("aim"):     # (a pattern asks no price)
+    if soft_cost is None and pitch_scale == 1.0 and bridge is None and not (ctx.history or {}).get("aim") \
+            and not getattr(wnd.net_cfg(ctx, conn.net), "corridor", None):      # (a pattern asks no price)
         tried.append("pattern")
         if budget.left() >= CHARGE_PATTERN:
             n0, c0 = st["pattern_tries"], orc.checks
@@ -1376,11 +1377,11 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                 best = {"reason": "budget"}
             break
         if bridge is not None:
-            bb = bridge["box"] if rings < len(BRIDGE_GROW) else bridge["all"]
-            gr = BRIDGE_GROW[rings] if rings < len(BRIDGE_GROW) else BRIDGE_GROW[0]
+            near = rings < len(BRIDGE_GROW)             # (both ends of the way are in that box, so it is never cut)
+            bb, gr, most = (bridge["box"], BRIDGE_GROW[rings], math.inf) if near else (bridge["all"], BRIDGE_GROW[0], BRIDGE_SPAN / 2)
             cx, cy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
-            hx = min(BRIDGE_SPAN / 2, (bb[2] - bb[0]) / 2 + gr)
-            hy = min(BRIDGE_SPAN / 2, (bb[3] - bb[1]) / 2 + gr)
+            hx = min(most, (bb[2] - bb[0]) / 2 + gr)
+            hy = min(most, (bb[3] - bb[1]) / 2 + gr)
             box = (cx - hx, cy - hy, cx + hx, cy + hy)
         elif rings == "lat":
             box = _terminal_box(conn, 0.0, float(lateral))
