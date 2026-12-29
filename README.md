@@ -80,7 +80,8 @@ once if the contacts bounce for 3 ms and USB gives only 4.4 V?"
 - **The full simulation is slower than real time.** A second with a motor running takes many minutes. A [quicker one](docs/live-cosim.md)
   runs at about real time, with values that are close to the full one's and not the same.
 - **No example board has been ordered.** For the gamepad, [three things](examples/gamepad-two-stick/build-and-measure.md) want a person's
-  eye first. [NodeX-F407](examples/NodeX-F407/README.md) says what was checked on it, and what wasn't.
+  eye first. [NodeX-F407](examples/NodeX-F407/README.md), the [flight controller](examples/flight-controller/README.md) and the
+  [FPGA computer](examples/fpga-computer/README.md) each say what was checked on them, and what wasn't.
 - **Known gaps are written down:** [limits](docs/limits.md) and [faults](docs/known-faults.md).
 
 ## Setup

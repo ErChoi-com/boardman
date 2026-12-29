@@ -420,6 +420,11 @@ def test_a_small_series_resistor_carries_the_rail_and_its_heat_is_checked(work):
     assert g is None or _ap(g["value"], 0.2), g
     hot = _by(S.check_stress(sch, {"sources": ["VRAW"], "loads": {"VSYS_R": 0.8}}))[("link_heat", "R1")]
     assert _ap(hot["value"], 0.8 ** 2 * 0.47) and not hot["ok"], hot
+    # both its ends given as rails with a wide range: they move together, so it is judged by its current alone. Mistake
+    # caught: a battery's 10 milliohm shunt said to burn 14 kW, one end at the battery's lowest voltage, one at its highest
+    wide = {"nom": 16.8, "min": 13.2, "max": 25.2}
+    out = _by(S.check_stress(sch, {"sources": ["VRAW"], "rails": {"VRAW": wide, "VSYS_R": wide}, "loads": {"VSYS_R": 0.2}}))
+    assert out[("link_heat", "R1")]["ok"] and ("resistor_power", "R1") not in out, sorted(out)
 
 
 def test_bad_stress_intent_is_refused(work):
@@ -643,6 +648,24 @@ def test_a_capacitors_type_is_read_from_what_states_it():
                 kind("10u/16V/Tant"), kind(Material="Tantalum", lib=alu), kind(lib=alu, Description="CAP TANT 10UF 10% 16V"),
                 kind(lib=alu, CapacitorType="Tantalum"), kind(lib=alu, Category="Tantalum Capacitors")):
         assert got == "tantalum", got
+
+
+def test_a_rail_behind_a_filter_resistor_keeps_its_voltage(work):
+    """VPLL (at least 1.15 V) behind 100 ohm from +1V2 (at least 1.18 V): 0.2 mA leaves it 1.16 V, 5 mA leaves 0.68 V.
+    The same current is part of what +1V2 is asked for. Catches: a supply's own filter dropping it out of its range with
+    every check passing, because only a resistor under 1 ohm was taken for part of the supply."""
+    sch = _new(work, "pll")
+    SC.add_symbol(sch, "Device:R", 40, 50, ref="R1", value="100", footprint="Resistor_SMD:R_0402_1005Metric")
+    SC.add_symbol(sch, "Device:C", 80, 50, ref="C1", value="4.7u", footprint="Capacitor_SMD:C_0402_1005Metric")
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 120, 50, ref="J1", value="IN", footprint="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+    for pin, net in (("R1.1", "V1V2"), ("J1.1", "V1V2"), ("R1.2", "VPLL"), ("C1.1", "VPLL")):
+        SC.label_pin(sch, pin, net)
+    for pin in ("C1.2", "J1.2"):
+        SC.connect_power(sch, pin, "GND")
+    rails = {"V1V2": {"nom": 1.2, "min": 1.18, "max": 1.24}, "VPLL": {"nom": 1.2, "min": 1.15, "max": 1.24}}
+    for amps, ok in ((0.0002, True), (0.005, False)):
+        f = _by(_S().check_stress(sch, {"sources": ["V1V2"], "rails": rails, "tolerance": {"R": 0}, "loads": {"VPLL": amps}}))[("link_drop", "R1")]
+        assert _ap(f["value"], 1.18 - 100 * amps) and f["limit"] == 1.15 and f["ok"] is ok, f
 
 
 def test_a_fuses_hold_current_is_read_from_its_value():

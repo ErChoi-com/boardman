@@ -30,7 +30,7 @@ corner of its parts' tolerances, into the same findings / needs lists.
       USB 2.0 §7.1.5, table 7-7. No pull-up on either line is listed in needs, unless the intent says why:
       usb.pullup "internal" (the chip has its own), "host" (a host has none) or "charger" (a charging port: no
       pull-up, and data lines that go to no chip). A pull-up that is there is checked all the same; "device" (it is on
-      this board) has it checked even where the lines reach no chip.
+      this board) has it checked even where the lines reach no chip. Ports of different kinds: {"J1": "internal", "J5": "host"}.
 A line of signals.pulled_internally needs no I2C pull-up on the board either. What the intent settles this way is a
 finding with stated: true, whose formula says it was not checked.
 Nothing is passed over in silence: what can't be worked out is in needs, with the reason.
@@ -79,9 +79,12 @@ def parse_intent(it: dict, net, ref, num, dictv, only, tol) -> dict:
     u = dictv(it.get("usb", {}), "usb")
     only(u, ("rd_tol", "pullup"), "usb")
     if "pullup" in u:
-        if u["pullup"] not in USB_PULLUP_WORDS:
-            raise ValueError(f"usb.pullup: one of {list(USB_PULLUP_WORDS)}, got {u['pullup']!r}")
-        out["usb"]["pullup"] = u["pullup"]
+        each = u["pullup"] if isinstance(u["pullup"], dict) else {None: u["pullup"]}
+        for word in each.values():
+            if word not in USB_PULLUP_WORDS:
+                raise ValueError(f"usb.pullup: one of {list(USB_PULLUP_WORDS)}, or one for each port "
+                                 f"({{'J1': 'internal', 'J5': 'host'}}), got {word!r}")
+        out["usb"]["pullup"] = {ref(c, "usb.pullup"): w for c, w in each.items()} if None not in each else u["pullup"]
     if "rd_tol" in u:
         out["usb"]["rd_tol"] = tol(u["rd_tol"], "usb.rd_tol")
     return out
@@ -97,8 +100,22 @@ def _tokens(name) -> set:
     return {t for t in re.split(r"[^A-Z0-9+\-]+", str(name).replace("~{", "").replace("}", "").upper()) if t}
 
 
+_SELECT = {"CS", "NCS", "CSN", "CSB", "CS#", "SS", "NSS", "SSN", "SS#"}
+
+
+def talks_spi(b, ref) -> bool:
+    """A sensor with both buses, wired for SPI: its chip select goes to another chip, not to a rail. Its clock and data
+    pins may be called SCL and SDA all the same."""
+    for p, d in (b.parts.get(ref, {}).get("pins") or {}).items():
+        net = b.pins.get(ref, {}).get(p)
+        if net and _tokens(d.get("name", "")) & _SELECT and not (_unwired(net) or b.ground(net) or b.rail(net) is not None):
+            if any(r != ref and len(b.pins.get(r, {})) > 2 and _fitted(b, r) for r, _ in b.nets.get(net, [])):
+                return True
+    return False
+
+
 def _pin_names(b, net) -> set:
-    return {t for r, p in b.nets.get(net, []) for t in _tokens(b.parts.get(r, {}).get("pins", {}).get(p, {}).get("name", ""))}
+    return {t for r, p in b.nets.get(net, []) if not talks_spi(b, r) for t in _tokens(b.parts.get(r, {}).get("pins", {}).get(p, {}).get("name", ""))}
 
 
 def _rails_on(b, net):
@@ -592,7 +609,7 @@ def usb(b, findings, needs, corners, finding):
         chip = any(_follow(b, net, conn)[0] for net in lines)
         lines = {net: next(iter(sides)) for net, sides in lines.items() if len(sides) == 1}
         if not chip:          # a charging port joins D+ and D−, or holds them at a level with resistors
-            said = b.it["usb"].get("pullup")
+            said = _pullup_said(b, conn)
             if said == "device":
                 _pullup(b, conn, lines, findings, needs, finding)
             if said == "charger":
@@ -610,6 +627,12 @@ def usb(b, findings, needs, corners, finding):
         if len(set(lines.values())) == 2:      # with one side missing the port has failed above already
             _data_order(b, conn, lines, findings, needs, finding)
         _pullup(b, conn, lines, findings, needs, finding)
+
+
+def _pullup_said(b, conn):
+    """What the intent says of a port's pull-up: one word for every port, or one for each by its connector."""
+    said = b.it["usb"].get("pullup")
+    return said.get(conn) if isinstance(said, dict) else said
 
 
 def _pullup(b, conn, lines, findings, needs, finding):
@@ -631,7 +654,7 @@ def _pullup(b, conn, lines, findings, needs, finding):
                                         b.value(r), "Ω", (lo, hi), USB_PULLUP))
                 findings.append(finding("usb_pullup_rail", rail, [r], f"{rail}, the rail {r} pulls {line} to",
                                         v[0], "V", (v[1], v[2]), USB_PULLUP_RAIL))
-    said = b.it["usb"].get("pullup")
+    said = _pullup_said(b, conn)
     if not found and said in USB_NO_PULLUP and said != "charger":      # this port reaches a chip
         findings.append(_stated("usb_pullup", conn, [conn], f"{USB_NO_PULLUP[said]} (usb.pullup)"))
     elif not found:

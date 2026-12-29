@@ -26,6 +26,7 @@ import re
 
 from ..answer import near
 from ..app import mcp
+from .bus_checks import talks_spi, usb_side
 from .verdict import verdict
 
 CROSS_MARGIN_V = 0.3
@@ -39,6 +40,7 @@ DRIVES = ("output", "tri_state", "bidirectional")
 RECEIVES = ("input", "bidirectional")
 OPEN = ("open_collector", "open_emitter")
 PULL_NAMES = ("SDA", "SCL", "SMBDAT", "SMBCLK", "SMBALERT", "ALERT", "INT", "IRQ", "OS", "FAULT", "DQ")
+USB_LINE_V = (3.3, 2.8, 3.6)     # a USB data line driven high: 2.8 to 3.6 V (USB 2.0, table 7-7), whatever supplies the port
 SIGNAL_KEYS = ("allow_tied", "pulled_internally")
 PART_KEYS = ("vin_max", "vih")
 _TOKEN = re.compile(r"[A-Z0-9]+")
@@ -161,6 +163,8 @@ def check_signals_board(b, it) -> dict:
         receivers = [(r, p) for r, p, d in members if d.get("type") in RECEIVES]
         for dr, dp in drivers:
             ddom = domain(dr)
+            if connector(dr) and usb_side(pins[dr][dp].get("name")):
+                ddom = USB_LINE_V       # the port's 5 V pin supplies the far end; its data lines don't swing to that
             for rr, rp in receivers:
                 if rr == dr:
                     continue
@@ -210,7 +214,8 @@ def check_signals_board(b, it) -> dict:
         if n in sg["pulled_internally"] or n.startswith(UNCONNECTED):
             continue
         is_open = any(d.get("type") in OPEN for _, _, d in members)
-        named = any(set(_TOKEN.findall(_clean(d.get("name") or ""))) & set(PULL_NAMES) for _, _, d in members)
+        named = any(set(_TOKEN.findall(_clean(d.get("name") or ""))) & set(PULL_NAMES) and not talks_spi(b, r)
+                    for r, _, d in members)
         push = any(d.get("type") == "output" for _, _, d in members)
         if not (is_open or named) or push:
             continue

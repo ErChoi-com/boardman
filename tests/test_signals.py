@@ -196,6 +196,18 @@ def test_a_connectors_inputs_on_one_net_are_not_tied_inputs(work):
     assert not _has(res, "tied_inputs", where="warnings") and not _has(res, "tied_inputs"), res
 
 
+def test_a_usb_ports_data_lines_do_not_swing_to_its_5_v(work):
+    """Mistake caught: a host port's D+ and D- said to drive the 3.3 V USB chip up to VBUS, 5.25 V."""
+    import _validation as V
+    sch = V.schematic(work / "usb", {"J1": ("Connector:USB_A", "USB_A"), "U1": ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")}, {
+        "+5V": ["J1.1"], "GND": ["J1.4", "U1.8"], "DP": ["J1.3", "U1.33"], "DM": ["J1.2", "U1.32"]})
+    it = {"rails": {"+5V": R5}, "parts": {"U1": {"vin_max": 3.6, "vih": 2.0}}}
+    res = _S().check_signals(sch, it)
+    assert not _has(res, "cross_domain") and not res["warnings"], res
+    it["parts"]["U1"]["vin_max"] = 3.3       # a chip that doesn't take what USB allows is still found
+    assert _has(_S().check_signals(sch, it), "cross_domain")
+
+
 def _i2c(work, pull=None):
     sch = _new(work)
     SC.add_symbol(sch, "Sensor_Temperature:LM75B", 60, 60, ref="U1", value="LM75B", footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
@@ -222,6 +234,35 @@ def test_open_drain_lines_need_a_pull_up_to_a_rail(work):
     assert warned == {"ALERT_N"}, ("a resistor to another signal is not a pull-up", res["warnings"])
     res = _S().check_signals(_i2c(work), _it(rails=("+3V3",), signals={"pulled_internally": ["SDA", "SCL", "ALERT_N"]}))
     assert not _has(res, "pull_up", where="warnings")
+
+
+def _imu(work, cs):
+    """A motion sensor whose clock and data pins are called SCL and SDA whichever bus it is on, and a chip that drives it.
+    cs: what the sensor's chip select is joined to, a net of the other chip or a rail."""
+    from kicad_mcp.design.netlist_design import _symbol_pins
+    sch = _new(work)
+    SC.add_symbol(sch, "Sensor_Motion:ISM330DHCX", 60, 60, ref="U1", value="ISM330DHCX", footprint="x:y")
+    SC.add_symbol(sch, "74xGxx:74LVC1G86", 160, 60, ref="U2", value="74LVC1G86", footprint="x:y")
+    name = {k: f"U1.{v[0]}" for k, v in _symbol_pins("Sensor_Motion:ISM330DHCX", None)[0].items()}
+    for pin, net in (("SCL", "CK"), ("SDA", "SI")):
+        SC.label_pin(sch, name[pin], net)
+    for pin in ("VDD", "VDDIO"):
+        SC.connect_power(sch, name[pin], "+3V3")
+    (SC.connect_power if cs.startswith("+") else SC.label_pin)(sch, name["CS"], cs)
+    SC.label_pin(sch, "U2.4", "SEL")
+    return sch
+
+
+def test_a_sensor_wired_for_spi_wants_no_i2c_pull_ups(work):
+    """Its select goes to a chip, so SCL and SDA are SPI's clock and data: neither check asks for pull-ups. Its select on
+    a rail makes it I2C, and both ask. Mistake caught: four lines of a flight controller's two sensors flagged."""
+    from kicad_mcp.checks.design_check import check_design
+    for cs, want in (("SEL", set()), ("+3V3", {"CK", "SI"})):
+        sch = _imu(work / cs.strip("+"), cs)
+        warned = {w["net"] for w in _has(_S().check_signals(sch, _it(rails=("+3V3",))), "pull_up", where="warnings")}
+        assert warned == want, (cs, warned)
+        needs = check_design(sch, _it(rails=("+3V3",)))["needs"]
+        assert {n["part"] for n in needs if n["check"] == "i2c_rise"} == want, (cs, needs)
 
 
 def test_an_open_drain_line_driving_an_led_to_a_rail_needs_no_pull_up(work):

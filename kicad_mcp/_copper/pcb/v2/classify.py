@@ -1,10 +1,10 @@
-"""S0 classify: net roles, widths, buses, decoupling pairs, connections in Steiner order (design §4.3).
+"""S0 classify: net roles, widths, buses, decoupling pairs, connections in Steiner order.
 
 Pure functions over ``guided.model.Board`` + ``guided.plan.Config`` (+ the optional v2 hints ``x``); the only
 side effects are in ``run``: it fills ``ctx.conns``, ``ctx.x.auto`` and ``ctx.history["classify"]`` and raises
 the oracle clearance of nets whose plan clearance is above their class.
 
-Role of a net, first match (§4.3):
+Role of a net, first match:
     plan ``role`` > has a pour (``plane``) > ground / power name, power net class or a power-output pin
     (``power``) > declared differential pair (``pair``) > bus member (``bus``) > ``keep_short`` (``critical``)
     > ``signal``.
@@ -12,11 +12,6 @@ A ground without a pour (GNDA ...) is ``power``. The plan's ``skip`` is honoured
 "leave a ground net with 6+ pads and no pour for pcb_pour" (what the tool promises with no plan, reported in
 ``skipped``), a plan entry, or the session's net selection (``nets=[...]``: reason 'not selected'). Such a ground is
 routed, late and as power, only when the plan says so: ``plan.nets[<net>].skip = false`` (``auto.unskipped``).
-
-What ``x`` (planx.V2Cfg) is read for, all optional and looked up defensively (``_hint`` / ``_net_hint``, so a
-plain dict or None works too):
-    per net  ``x.nets[name].role``, ``.tree`` ('star' | 'chain' | 'mst')
-    global   ``x.power_width_factor`` (default 2.0), ``x.buses`` ([{nets, order?, layer?, spacing?}])
 
 No clock, no randomness; every order is canonical (net name, cluster id, pad name).
 """
@@ -26,7 +21,8 @@ import math
 import re
 
 from ..guided import plan as P
-from .types import ROLE_ORDER, ROLES, Budget, ConnV2, Ctx, StageReport, Terminal, q
+from .planx import ROLE_ORDER, ROLES
+from ..core.types import Budget, ConnV2, Ctx, StageReport, Terminal, q
 
 POWER_WIDTH_FACTOR = 2.0      # power width = class width x this ...
 POWER_WIDTH_MAX = 1.0         # ... but never above 1.0 mm ...
@@ -35,47 +31,11 @@ BUS_MIN_NETS = 4
 BUS_STEP_TOL = 0.05           # mm: two pad-to-pad steps are "the same" within this
 DECAP_RADIUS = 3.0            # mm: a decoupling capacitor serves an IC pin of its power net within this distance
 DECAP_IC_PADS = 4             # a footprint with at least this many pads counts as an IC
-TREES = ("steiner", "mst", "star", "chain")
 _SQ2M1 = 0.41421356237309515
 
 _ANALOG_NAME = re.compile(r"^/?(A(GND|VDD|VCC|VSS)\w*|(GND|VDD|VCC|VSS)A\w*|VREF\w*|V?REF[+-]?\w*)$", re.I)
 _CAP_REF = re.compile(r"^C\d")
 _NUM_CHUNK = re.compile(r"(\d+)")
-
-
-# ── reading the v2 hints (planx.V2Cfg is written by another work package) ──
-def _hint(x, name, default=None):
-    """A global v2 hint: ``x.<name>``, ``x[name]`` or ``x.glob[name]`` (also ``globals`` / ``g``)."""
-    if x is None:
-        return default
-    if isinstance(x, dict):
-        v = x.get(name)
-        if v is None and isinstance(x.get("global"), dict):
-            v = x["global"].get(name)
-        return default if v is None else v
-    v = getattr(x, name, None)
-    if v is None:
-        for holder in ("glob", "globals", "g"):
-            d = getattr(x, holder, None)
-            if isinstance(d, dict) and d.get(name) is not None:
-                return d[name]
-        return default
-    return v
-
-
-def _net_hint(x, net: str, field: str):
-    """A per-net v2 hint: ``x.<field>s[net]``, ``x.<field>[net]``, ``x.nets[net][field]`` or ``x.nets[net].<field>``."""
-    if x is None:
-        return None
-    for holder in (field + "s", field):
-        d = _hint(x, holder)
-        if isinstance(d, dict) and net in d:
-            return d[net]
-    nets = _hint(x, "nets")
-    if isinstance(nets, dict) and net in nets:
-        e = nets[net]
-        return e.get(field) if isinstance(e, dict) else getattr(e, field, None)
-    return None
 
 
 # ── net facts ─────────────────────────────────────────────────────────────
@@ -149,7 +109,7 @@ def _row_neighbours(pads: list) -> dict:
 
 
 def detect_buses(board) -> list[dict]:
-    """Conservative bus detection (§4.3): >= 4 two-pad nets between the same two footprints whose pads are
+    """Conservative bus detection: >= 4 two-pad nets between the same two footprints whose pads are
     consecutive (row neighbours at one constant step) on both, in the same or exactly reversed order.
     Ground / power / poured nets and nets with a pad anywhere else never take part.
 
@@ -259,31 +219,6 @@ def detect_buses(board) -> list[dict]:
     return out
 
 
-def _plan_buses(board, x) -> list[dict]:
-    out = []
-    for d in _hint(x, "buses") or []:
-        if not isinstance(d, dict):
-            continue
-        nets = [n for n in (d.get("order") or d.get("nets") or []) if n in board.nets]
-        if len(nets) >= 2:
-            e = {"nets": nets, "auto": False}
-            for k in ("layer", "spacing"):
-                if d.get(k) is not None:
-                    e[k] = d[k]
-            out.append(e)
-    return out
-
-
-def buses(board, x=None) -> list[dict]:
-    """Declared buses (plan ``buses``) first, then auto-detected ones that share no net with a declared bus."""
-    out = _plan_buses(board, x)
-    used = {n for d in out for n in d["nets"]}
-    for d in detect_buses(board):
-        if used.isdisjoint(d["nets"]):
-            out.append(d)
-    return out
-
-
 # ── roles and widths ──────────────────────────────────────────────────────
 def _roles(board, cfg, x, bus_list) -> tuple[dict, dict]:
     """-> ({net: role}, {net: why}) for every net with >= 2 pads; why in plan|pour|name|pair|bus|keep_short|default."""
@@ -292,8 +227,8 @@ def _roles(board, cfg, x, bus_list) -> tuple[dict, dict]:
     for n in _routable(board, cfg):
         net = board.nets[n]
         nc = cfg.nets.get(n) if cfg is not None else None
-        r = _net_hint(x, n, "role")
-        if r in ROLES:
+        r = x.net(n).role if x is not None else None
+        if r:
             out[n], why[n] = r, "plan"
         elif net.has_pour:
             out[n], why[n] = "plane", "pour"
@@ -310,9 +245,6 @@ def _roles(board, cfg, x, bus_list) -> tuple[dict, dict]:
     return out, why
 
 
-def roles(board, cfg, x) -> dict[str, str]:
-    """{net: role} for every net with >= 2 pads (§4.3 precedence)."""
-    return _roles(board, cfg, x, buses(board, x))[0]
 
 
 def _plan_net(cfg, n: str) -> dict:
@@ -320,15 +252,12 @@ def _plan_net(cfg, n: str) -> dict:
 
 
 def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
-    """{net: (width, neck)}. Plan ``width`` wins; ``power``: min(class x power_width_factor, 0.8 x the smallest
+    """{net: (width, neck)}. Plan ``width`` wins; ``power``: min(class x ``POWER_WIDTH_FACTOR``, 0.8 x the smallest
     pad minor dimension on the net, 1.0 mm), floored to 0.01 mm and never below the class width; everything
     else: the class (or pair) width. ``neck`` is the narrowest width a segment of the net may fall back to where
-    the full width does not fit: min(width, class width, Default-class width) — v1's ``neck_widths`` rule, so a
-    0.4 mm power class can still leave a 0.5 mm-pitch pad; == width for pairs and with plan ``neck: false``."""
-    try:
-        factor = float(_hint(x, "power_width_factor", POWER_WIDTH_FACTOR) or POWER_WIDTH_FACTOR)
-    except (TypeError, ValueError):
-        factor = POWER_WIDTH_FACTOR
+    the full width does not fit: min(width, class width, Default-class width): so a
+    0.4 mm power class can still leave a 0.5 mm-pitch pad; == width for pairs and with plan ``neck: false``; a plan
+    ``neck`` in mm is that narrowest width itself."""
     out = {}
     floor_w = board.rules["track_width"]
     df_w = max((board.rules.get("default") or {}).get("width") or 0.2, floor_w)
@@ -345,27 +274,44 @@ def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
         elif role == "power":
             minors = [m for m in (pad_minor(p) for p in net.pads) if m > 0]
             cap = POWER_PAD_SHARE * min(minors) if minors else POWER_WIDTH_MAX
-            w = min(class_w * max(1.0, factor), cap, POWER_WIDTH_MAX)
+            w = min(class_w * POWER_WIDTH_FACTOR, cap, POWER_WIDTH_MAX)
             w = math.floor(w * 100.0 + 1e-6) / 100.0
             w = max(w, class_w)
         elif nc is not None:
             w = nc.width                                 # class width, or the pair width of a declared pair
         else:
             w = class_w
-        neck = w if (role == "pair" or d.get("neck", True) is False) else max(min(w, class_w, df_w), floor_w)
+        least = d.get("neck", True)
+        if role == "pair" or least is False:
+            neck = w
+        elif least is True or least is None:
+            neck = max(min(w, class_w, df_w), floor_w)
+        else:
+            neck = max(min(w, float(least)), floor_w)
         rule = rules.get(n)
         if rule is not None and not rule.neck:
             # a width rule (plan nets[..].widths / z, a KiCad track_width rule): the search runs at the widest
             # of its layers (detail.layer_width then lays each layer's own) and the net is never necked below it
             w = max([rule.width or w] + [v for _l, v in rule.by_layer])
             neck = w
+        if cfg is not None and n in cfg.limits:
+            w, neck = P.width_between(w, neck, cfg.limits[n])
         out[n] = (q(w), q(neck))
     return out
 
 
+def _pin_neck(cfg, x, name: str) -> float:
+    """The least width of a net's stub out of a pad its width can't leave (plan ``neck_at_pins``); 0 = none, as under a
+    width rule, which holds at the pads too."""
+    nc = cfg.nets.get(name) if cfg is not None else None
+    cons = x.get("cons") if isinstance(x, dict) else getattr(x, "cons", None)
+    rule = (getattr(cons, "widths", None) or {}).get(name) if getattr(cons, "mode", None) in ("auto", "plan") else None
+    return 0.0 if nc is None or rule is not None and not rule.neck else getattr(nc, "pin_neck", 0.0)
+
+
 def net_table(board, cfg, x=None) -> dict[str, dict]:
-    """Everything S0 decides per net: {net: {role, why, kind, analog, width, neck, clearance, via, skip}}."""
-    bl = buses(board, x)
+    """Everything S0 decides per net: {net: {role, why, kind, analog, width, neck, pin_neck, clearance, via, skip}}."""
+    bl = detect_buses(board)
     r, why = _roles(board, cfg, x, bl)
     w = widths(board, cfg, x, r)
     out = {}
@@ -374,7 +320,7 @@ def net_table(board, cfg, x=None) -> dict[str, dict]:
         nc = cfg.nets.get(n) if cfg is not None else None
         skip = bool(nc is not None and nc.skip)
         out[n] = {"role": r[n], "why": why[n], "kind": net_kind(board, n), "analog": is_analog(board, n),
-                  "width": w[n][0], "neck": w[n][1],
+                  "width": w[n][0], "neck": w[n][1], "pin_neck": _pin_neck(cfg, x, n),
                   "clearance": nc.clearance if nc is not None else net.clearance,
                   "via": (nc.via, nc.drill) if nc is not None else (net.via, net.drill),
                   "skip": skip, "unskipped": bool(nc is not None and not nc.skip and nc.explicit and not net.has_pour
@@ -444,8 +390,7 @@ class _Tree:
     """Incremental nearest-point bookkeeping for one net: every pad outside the tree knows its nearest tree
     point (pads, kept copper and the planned doglegs) and its nearest tree pad."""
 
-    def __init__(self, groups: dict, steiner: bool):
-        self.steiner = steiner
+    def __init__(self, groups: dict):
         self.out = []                       # [x, y, gid, pad, d_tree, tx, ty, d_pad, tree pad]
         for gid in sorted(groups):
             for p in groups[gid]["pads"]:
@@ -454,13 +399,8 @@ class _Tree:
     def drop(self, gid):
         self.out = [o for o in self.out if o[2] != gid]
 
-    def reset(self):
-        for o in self.out:
-            o[4] = o[7] = math.inf
-            o[8] = None
-
     def grow(self, pads, segs):
-        """Add tree pads and (Steiner mode only) tree segments."""
+        """Add tree pads and tree segments."""
         out = self.out
         for t in pads:
             tx, ty = t.x, t.y
@@ -479,8 +419,6 @@ class _Tree:
                     o[4] = d
                     o[5] = tx
                     o[6] = ty
-        if not self.steiner:
-            return
         for x1, y1, x2, y2 in segs:
             ex, ey = x2 - x1, y2 - y1
             L = ex * ex + ey * ey
@@ -559,7 +497,7 @@ def _plane_edges(cl: dict) -> list:
     return out
 
 
-def _tree_edges(cl: dict, mode: str, forced: list) -> list:
+def _tree_edges(cl: dict, forced: list) -> list:
     """Decompose one unpoured net into connections. ``forced`` = [(pad a, pad b)] connections that come first
     (decoupling capacitor -> its IC pin). -> [(pad a, pad b, est, tree_target, forced?)]"""
     cids = [c for c in sorted(cl) if cl[c]["pads"]]
@@ -599,51 +537,22 @@ def _tree_edges(cl: dict, mode: str, forced: list) -> list:
     for g in groups.values():
         g["pads"].sort(key=_pad_key)
     root = max(groups, key=lambda gid: (groups[gid]["w"], -gid))
-    steiner = mode == "steiner"
-    tree = _Tree(groups, steiner)
+    tree = _Tree(groups)
     tree.drop(root)
     tree.grow(groups[root]["pads"], groups[root]["segs"])
     while tree.out:
         o = tree.nearest()
         if o is None:
             break
-        px, py, gid, pad, d, tx, ty, d_pad, tpad = o
-        est = d if steiner else d_pad
-        edges.append((pad, tpad, est, mode in ("steiner", "mst"), False))
+        px, py, gid, pad, d, tx, ty, _d_pad, tpad = o
+        edges.append((pad, tpad, d, True, False))
         tree.drop(gid)
         g = groups[gid]
-        if mode == "star":
-            continue
-        if mode == "chain":
-            tree.reset()
-            tree.grow(g["pads"], ())
-            continue
-        tree.grow(g["pads"], g["segs"] + _dogleg(px, py, tx, ty) if steiner else ())
+        tree.grow(g["pads"], g["segs"] + _dogleg(px, py, tx, ty))
     return edges
 
 
 TUNED_PRIORITY = 70.0     # below clock (85) and high-speed (80), above ordinary signals (50)
-
-
-GROUP_BIAS = "long+prio"  # how members of a tuned group are ordered: 'long' (one block, longest member first),
-#                           'prio' (priority TUNED_PRIORITY), 'long+prio', 'none'. Measured on the constraint bench
-#                           boards (docs/internal/v2-interface-notes.md, "Electrical constraints, step B")
-
-
-def _group_bias() -> str:
-    import os
-    return os.environ.get("COPPER_V2_GROUP_BIAS") or GROUP_BIAS
-
-
-def _tuner_built() -> bool:
-    """Is the length tuner (v2/tune.py, design §14.7) there? Routing the members of a tuned group early only pays
-    when something adds the missing length afterwards; until then the order stays exactly what it was (measured
-    without a tuner on bench board cons_bus_match: one member 10 mm longer and 2 vias more, the spread unchanged)."""
-    try:
-        from . import tune
-    except Exception:  # noqa: BLE001 — not built yet
-        return False
-    return not getattr(tune, "STUB", False)
 
 
 def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
@@ -670,9 +579,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
         if board.nets[name].has_pour:
             edges = [e + (False,) for e in _plane_edges(cl)]
         else:
-            mode = _net_hint(x, name, "tree")
-            mode = mode if mode in TREES else "steiner"
-            edges = _tree_edges(cl, mode, forced_by_net.get(name, ()))
+            edges = _tree_edges(cl, forced_by_net.get(name, ()))
         open_b = board.nets[name].has_pour
         for a, b, est, tree_target, forced in edges:
             # a poured net: the target is "anything else of this net" (pieces.is_open: no pad, no cluster, no layers),
@@ -680,7 +587,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
             tb = Terminal(x=q(b.x), y=q(b.y), layers=()) if open_b else _terminal(b)
             c = ConnV2(idx=len(conns), net=name, a=_terminal(a), b=tb, est=round(est, 6), role=t["role"],
                        width=t["width"], neck=t["neck"], clearance=t["clearance"], via=tuple(t["via"]),
-                       tree_target=tree_target)
+                       tree_target=tree_target, pin_neck=t["pin_neck"])
             conns.append(c)
             if forced:
                 decaps.append(c.idx)
@@ -688,17 +595,15 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
     by_net = {}
     for c in conns:
         by_net.setdefault(c.net, []).append(c)
-    # members of a length group that will be tuned go early (direct paths need less added length, design §14.6);
-    # empty on every board without a plan- or rule-backed group, and while the tuner is not built
+    # members of a length group that will be tuned go early (direct paths need less added length);
+    # empty on every board without a plan- or rule-backed group
     cons = x.get("cons") if isinstance(x, dict) else getattr(x, "cons", None)
-    tuned = {n for g in cons.tuned() for n in g.nets} if (
-        cons is not None and hasattr(cons, "tuned") and _tuner_built()) else set()
-    bias = _group_bias()
+    tuned = {n for g in cons.tuned() for n in g.nets} if cons is not None else set()
     # keep-short nets the plan did not already make 'critical' (a KiCad `length (max ..)` rule, plan max_length, a
     # switch node, an antenna feed): routed with the critical ones, before anything can stand in their way
     short = set(getattr(cons, "short", None) or ()) if getattr(cons, "mode", None) in ("auto", "plan") else set()
     lead = {}                               # net -> (est of its group's shortest member, group name)
-    if tuned and "long" in bias:
+    if tuned:
         for g in cons.tuned():
             ests = [max(c.est for c in by_net[n]) for n in g.nets if n in by_net]
             for n in g.nets:
@@ -714,7 +619,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
             k = mine.index(c)
             if k < len(theirs):
                 est = theirs[k].est
-        if c.net in tuned and "prio" in bias:
+        if c.net in tuned:
             prio = max(prio, TUNED_PRIORITY)
         est_key = round(est, 3)
         if c.net in lead and not (nc is not None and nc.dp_partner):
@@ -729,35 +634,13 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
     return conns, {"skipped": skipped, "decaps": decaps}
 
 
-def connections(board, cfg, x, roles: dict) -> list[ConnV2]:
-    """Every connection still to be made, ``conns[i].idx == i``; route in ``sorted(conns, key=lambda c: c.rank)``.
-
-    Per unpoured net, incremental Steiner order: start from the largest cluster, repeatedly attach the cluster
-    nearest to the tree built so far (its pads, kept copper and the doglegs of the connections already planned);
-    ``a`` is the attaching pad, ``b`` the nearest pad of the tree, ``est`` the octile distance to the nearest tree
-    point, ``tree_target=True``. Plan ``tree``: 'mst' (pad-to-pad Prim), 'star' (all to the largest cluster) and
-    'chain' (each to the previous one) — the last two with ``tree_target=False``. Decoupling pairs come first
-    (capacitor pad -> IC pin, ``tree_target=False``). Poured nets: one connection per cluster outside the main
-    one; ``b`` is an *open* terminal (no pad, no cluster, no layers: "anything else of this net") located at the
-    nearest pad of another cluster (role 'plane' unless the plan says otherwise, ranked last). ``roles`` overrides the role of the
-    nets it names."""
-    table = net_table(board, cfg, x)
-    if roles:
-        changed = {n: r for n, r in roles.items() if n in table and table[n]["role"] != r and r in ROLES}
-        if changed:
-            for n, r in changed.items():
-                table[n]["role"] = r
-            w = widths(board, cfg, x, {n: t["role"] for n, t in table.items()})
-            for n in table:
-                table[n]["width"], table[n]["neck"] = w[n]
-    return _connections(board, cfg, x, table)[0]
 
 
 def auto_report(table: dict, bus_list: list, decaps: list) -> dict:
     """The ``auto{}`` block: everything S0 decided on its own, for veto by the plan."""
     return {
         "roles": {n: t["role"] for n, t in table.items() if t["why"] != "plan" and t["role"] != "signal"},
-        "buses": [dict(d) for d in bus_list if d.get("auto")],
+        "buses": [dict(d) for d in bus_list],
         "widths": {n: t["width"] for n, t in table.items() if t["role"] == "power" and t["width"] > t["neck"] + 1e-9},
         "analog": sorted(n for n, t in table.items() if t["analog"]),
         "unskipped": sorted(n for n, t in table.items() if t["unskipped"]),
@@ -769,7 +652,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     """Fills ctx.conns, ctx.x.auto and ctx.history['classify'] = {nets, buses, decaps, skipped}."""
     board, cfg, x = ctx.board, ctx.cfg, ctx.x
     table = net_table(board, cfg, x)
-    bl = buses(board, x)
+    bl = detect_buses(board)
     conns, info = _connections(board, cfg, x, table)
     ctx.conns[:] = conns                  # in place: a RouteState built earlier holds this very list
     r = {n: t["role"] for n, t in table.items()}

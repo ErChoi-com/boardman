@@ -14,7 +14,8 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp.pcb import diff_pairs as DP
+from kicad_mcp.pcb import board as B, diff_pairs as DP, routing as R
+from kicad_mcp.pcb.guided_route import route_board
 
 ALLOWED = (ValueError, KeyError, TypeError, FileNotFoundError)
 PAIRS = [("USB_D+", "USB_D-"), ("LVDS_P", "LVDS_N"), ("CLK_P0", "CLK_N0"), ("/eth/TX+", "/eth/TX-")]
@@ -172,3 +173,73 @@ def test_non_pairs_and_hostile_input_are_refused(board):
                     gen, allowed=ALLOWED, seeds=range(60))
     P.never_crashes(lambda a: DP.check_diff_pairs(board, pairs=a[0] if isinstance(a[0], list) else [a[0]]),
                     gen, allowed=ALLOWED, seeds=range(20))
+
+
+def test_the_widest_pair_does_not_set_the_width_of_the_whole_board(tmp_path):
+    """Mistake caught: the width of one pair read as every net's minimum. Signals were laid as wide as the widest pair,
+    and a board with two pairs of different widths was refused ("width=0.14 is below the board's minimum 0.17")."""
+    from kicad_mcp._copper.pcb.guided.model import dru_minimums
+    dru = tmp_path / "x.kicad_dru"
+    rule = lambda name, cond, con: f'(rule "{name}"\n\t(condition "{cond}")\n\t(constraint track_width {con}))\n'  # noqa: E731
+    pair = rule("diffpair_USB", "A.NetName == '/USB_D+' || A.NetName == '/USB_D-'", "(min 0.17mm) (opt 0.17mm)")
+    dru.write_text("(version 1)\n" + pair + rule("all", "A.Type == 'track'", "(min 0.12mm)"), encoding="utf-8")
+    assert dru_minimums(dru) == {"track_width": 0.12}
+    # a rule that gives no width to lay, or whose condition is not only names, still holds everywhere
+    for cond, con in (("A.NetName == '/USB_D+'", "(min 0.17mm)"),
+                      ("A.NetName == '/USB_D+' && A.insideArea('x')", "(min 0.17mm) (opt 0.17mm)")):
+        dru.write_text("(version 1)\n" + rule("r", cond, con), encoding="utf-8")
+        assert dru_minimums(dru) == {"track_width": 0.17}, (cond, con)
+
+
+def test_a_width_a_rule_asks_for_is_not_tried_thinner(board):
+    """Mistake caught: a pair that doesn't fit at its rule's width was routed at the Default width, which KiCad's DRC then
+    refused: search time spent on copper that is taken away again, and a reason that hides the real one."""
+    from kicad_mcp.pcb import board as B, routing as R
+    from kicad_mcp.pcb.guided_route import route_board
+    B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "x", 120, 115)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 112, 104)
+    R.assign_net(board, "USB_D+", ["U1.3", "R1.1"])
+    R.assign_net(board, "USB_D-", ["U1.4", "R1.2"])
+    for i in (1, 2, 5, 6):
+        R.assign_net(board, f"N{i}", [f"U1.{i}"])
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", width_mm=0.5, gap_mm=0.2)      # wider than the pads' pitch allows
+    out = route_board(board, plan={"global": {"time_budget_s": 10}})
+    assert out["failed"] and not any("track_width" in f["reason"] for f in out["failed"]), out["failed"]
+
+
+def test_the_halves_may_part_towards_a_wide_connector(board):
+    """Side by side at 0.15 mm, then 1 mm apart for the last bit to a connector: KiCad's DRC calls that an error unless the pair says
+    how far they may part; what is too close stays one. No gap below the usual upper end is taken for a widest one."""
+    import pytest
+    from kicad_mcp.pcb import routing as R
+    from kicad_mcp.checks.cli_tools import run_drc
+    R.add_track(board, [[110, 115], [120, 115], [120.5, 114.5], [123, 114.5]], width_mm=0.2, net="USB_D+")
+    R.add_track(board, [[110, 115.35], [120, 115.35], [120.5, 115.7], [123, 115.7]], width_mm=0.2, net="USB_D-")
+
+    def wrong():
+        rep = json.loads(Path(run_drc(board, max_items=0)["report"]).read_text(encoding="utf-8"))
+        return [v for v in rep["violations"] if v["type"] == "diff_pair_gap_out_of_range"]
+
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15)
+    assert wrong()
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15, gap_max_mm=1.2)
+    assert not wrong() and DP.check_diff_pairs(board)["ok"]
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.3, gap_max_mm=1.2)
+    assert wrong()
+    with pytest.raises(ValueError):
+        DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15, gap_max_mm=0.1)
+
+
+def test_a_pair_whose_pins_cross_keeps_its_skew_limit(board):
+    """No room for the pair as two lanes, because its pins are swapped at one end: its halves are laid one by one. The second went round the first,
+    5.7 mm longer, over the limit of 4; now it is laid again beside its partner, under it where that is what the limit takes."""
+    for ref, x, y in (("R1", 110, 115), ("R2", 110, 119), ("R3", 122, 115), ("R4", 122, 119)):
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, y)
+    R.assign_net(board, "USB_D+", ["R1.2", "R4.1"])
+    R.assign_net(board, "USB_D-", ["R2.2", "R3.1"])
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15, max_skew_mm=4.0)
+    dru = Path(board).with_suffix(".kicad_dru")
+    dru.write_text(dru.read_text().replace("(max 0.17mm)", "(max 5mm)"))        # (its pins are further apart than its lanes)
+    r = route_board(board, plan={"global": {"time_budget_s": 20}})
+    pair, = DP.check_diff_pairs(board)["pairs"]
+    assert not r["failed"] and pair["skew_mm"] <= 4.0 and not r["drc"]["errors"], (pair, r["drc"]["top"])

@@ -267,10 +267,17 @@ def load_intent(intent, schematic_path: str, missing: list | None = None, known:
     _only(it, _KEYS, "intent")
     parts, knets = known or parts_and_nets(schematic_path)
     nets = {n.lstrip("/") for n in knets}
+    by_label: dict = {}         # a net inside one sheet is '/usb/VBUS_HOST' to KiCad and VBUS_HOST to whoever named it
+    for n in sorted(nets):
+        by_label.setdefault(n.rsplit("/", 1)[-1], []).append(n)
 
     gone = []
 
     def net(n, what):
+        if isinstance(n, str) and n.lstrip("/") not in nets and "/" not in n and n in by_label:
+            if len(by_label[n]) > 1:
+                raise KeyError(f"{what}: {n!r} names a net on more than one sheet: {by_label[n]}; give its sheet too")
+            return by_label[n][0]
         if not isinstance(n, str) or n.lstrip("/") not in nets:
             if missing is not None and isinstance(n, str):
                 gone.append((what, n.lstrip("/"), f"intent {what} names net {n!r}, which is not in the schematic "
@@ -1425,7 +1432,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     def voltages(fails, warns):
         res = CV._check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
-                                 rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"])
+                                 rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"],
+                                 vin_max={r: p["vin_max"] for r, p in it["parts"].items() if "vin_max" in p})
         mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
         # a pin that takes what it is pulled to, by its datasheet: said in the intent
         res["warnings"] = [v for v in res["warnings"] if v["check"] != "pulled_above" or v["volts"] > it["parts"].get(v["part"], {}).get("vin_max", 0.0)]

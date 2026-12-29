@@ -13,6 +13,8 @@ Text form (one statement per line, '#' starts a comment, quotes for values with 
     +12V: J1.1 U2.VIN C1.1              net: pins as REF.number or REF.pinname (all pins of that name)
     +3V3~GND: C10 C11 C12               two-pin parts: pin 1 to the first net, pin 2 to the second
     NC: U1.PA0 U1.GPIO1* U3.*           no connects; * covers the pins left over (never a supply pin)
+    C2 C "100n 50V" 0603 NEAR=U1.VDDA   the pin a part belongs at (or NEAR=U1): it is drawn and placed there. Worth saying
+                                        for a capacitor on a rail with several chips; left out, it is worked out
     Pin names are matched as KiCad spells them, without its overbars and subscripts (~{WP}/IO_{2} is WP/IO2), by
     one half of a slashed name (IO2), and in any case; a footprint of - (or none) takes the symbol's own.
     intent {"rails": {"+5V": 5}, "loads": {"+5V": 0.5}}     one line of JSON, saved as intent.json
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 import shlex
 from collections import defaultdict
@@ -30,13 +33,16 @@ from pathlib import Path
 
 from ..kicad.files import write_bytes, write_text
 from ..app import mcp, resolve_fp_lib
+from ..kicad.sexpr import GROUND, NEAR, one_by_one as _one_by_one
+from ..kicad.workers import run_all
 
 SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
     "D": "Device:D", "DS": "Device:D_Schottky", "DZ": "Device:D_Zener", "TVS": "Device:D_TVS", "LED": "Device:LED",
     "Y": "Device:Crystal", "Y4": "Device:Crystal_GND24", "F": "Device:Polyfuse", "SW": "Switch:SW_Push",
-    "TP": "Connector:TestPoint", "NMOS": "Device:Q_NMOS", "PMOS": "Device:Q_PMOS", "NPN": "Device:Q_NPN_BEC",
-    "PNP": "Device:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
+    "TP": "Connector:TestPoint", "NMOS": "Transistor_FET:Q_NMOS_GSD", "PMOS": "Transistor_FET:Q_PMOS_GSD",
+    "NPN": "Transistor_BJT:Q_NPN_BEC",      # these four on SOT-23 and its like; on others: _transistor
+    "PNP": "Transistor_BJT:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
 }
 FP = {  # footprint aliases
     "SOT23": "Package_TO_SOT_SMD:SOT-23", "SOT23-5": "Package_TO_SOT_SMD:SOT-23-5",
@@ -55,11 +61,11 @@ METRIC = {"0402": "1005", "0603": "1608", "0805": "2012", "1206": "3216", "1210"
 # pins that feed a part or ground it, whatever type KiCad gave them (a USB-C socket's GND and VBUS are "passive")
 SUPPLY_PIN = re.compile(r"^(?:[A-Z]{0,5}[_-]?)(?:GND|VSS|VCC|VDD|VEE|VBUS|VBAT|VSYS|VMOT|VIN)\w*$|^(?:VM|VP|VS|0V|EP|(?:E|EX|POWER|THERMAL)?_?PAD|EARTH)$"
                         r"|^[+-]?\d+V\d*$", re.I)
-SOURCES = re.compile(r"Connector|Switch:|Jumper:|Transistor_|Diode|Relay|Transformer:|Battery|"
+SOURCES = re.compile(r"Connector|Simulation_SPICE:|Switch:|Jumper:|Transistor_|Diode|Relay|Transformer:|Battery|"
                      r"Device:(?:L|D|Q|Battery|Fuse|FerriteBead|Polyfuse|Solar|Transformer)(?![A-Z])")  # a supply comes in by these
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
+OWN_PROCESS = 8   # parts on a sheet that make drawing it take longer than starting a process
 OWN = "-"  # footprint: the one the symbol names itself
-GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
 FIXED_FIELDS = {"reference", "value", "footprint"}   # set by the part line itself, not NAME=value
 POWER = re.compile(r"^(\+.*|-\d.*|VCC\w*|VDD\w*|VBUS|VBAT|VIN|VSYS|VM|VMOT)$", re.I)
 
@@ -83,11 +89,14 @@ def _name_nets(path: str, nets: dict) -> int:
     """Write each netlist net's own name onto the sheet. Auto layout draws the wires but names only
     nets it had to label, so VSENSE or LED_A would come out as Net-(R1-Pad2), and intent, checks and
     the board that name them would not find them. A local label goes on a plain mid-run cell of one
-    of the net's wires (no junction or crossing there), the one whose text runs over the least."""
+    of the net's wires (no junction or crossing there), the first whose text is clear of all the drawing check looks at,
+    along the wire before across it; with none, the one whose text runs over the least."""
     from ..sch import schematic as SC
     from ..sch import sch_router as R
+    from ..sch.sch_drawing_check import label_claimer
     sch = SC.Sch(path)
     m = R._Model(sch, by_name=False)
+    claim = label_claimer(sch)
     named = {t for _, t, _ in m._labels}
     added = 0
     for name, pins in nets.items():
@@ -95,11 +104,12 @@ def _name_nets(path: str, nets: dict) -> int:
         if name in named or not here:
             continue
         comp = m.comp(m.pins[here[0]]["node"])
-        best = None
+        best, cells = None, []
         for cell, items in m.occ.items():
             if len(items) != 1 or items[0][0] != "wint" or m.comp(items[0][1]) != comp:
                 continue
             orient = items[0][2]
+            cells.append((orient != "H", cell[1], cell[0]))
             dx, dy = (1, 0) if orient == "H" else (0, -1)
             span = [(cell[0] + dx * k, cell[1] + dy * k) for k in range(1, len(name) + 3)]
             clash = sum(1 for c in span if c in m.geo or any(m.comp(n) != comp for _, n, _ in m.occ.get(c, [])))
@@ -109,10 +119,14 @@ def _name_nets(path: str, nets: dict) -> int:
         if best is None:  # pins joined end to end with no wire: a stub off the first pin
             SC.label_pin(path, here[0], name)
         else:
-            _, cell, orient = best
+            clear = next(((x, y, ang) for turn in (0, 90) for v, y, x in sorted(cells) for ang in ((90, 270) if v == (turn == 0) else (0, 180))
+                          if claim("label", name, (R._mm(x), R._mm(y)), ang)), None)
+            (x, y), ang = (clear[:2], clear[2]) if clear else (best[1], 0 if best[2] == "H" else 90)
             sch = SC.Sch(path)
-            sch.insert(SC._label_block("local", name, R._mm(cell[0]), R._mm(cell[1]), 0 if orient == "H" else 90))
+            sch.insert(SC._label_block("local", name, R._mm(x), R._mm(y), ang))
             sch.save()
+            if not clear:
+                claim = label_claimer(sch)
         added += 1
     return added
 
@@ -293,6 +307,8 @@ def _footprint(fp: str, lib: str, project_dir: Path | None) -> str:
     """The full footprint name behind what a part line gave; ValueError says what to give instead."""
     if fp in ("", OWN):
         fp = _own_footprint(lib, project_dir)
+        if not fp and lib.startswith("Simulation_SPICE:"):      # a source or a load of the simulation: nothing to solder
+            return ""
         if not fp:
             raise ValueError(f"symbol {lib} names no footprint of its own: give one")
     try:
@@ -306,6 +322,43 @@ def _footprint(fp: str, lib: str, project_dir: Path | None) -> str:
     except FileNotFoundError:
         raise ValueError(f"no footprint library {flib}" + _near_footprints(fname)) from None
     raise ValueError(f"no footprint {full}" + _near_footprints(fname, flib))
+
+
+SMALL_SOT = re.compile(r"SOT-(?:23|323|346|416|523|723|883)(?![-\d])|SC-(?:59|70|75|89|101)(?![-\d])")
+TAB_IN_THE_MIDDLE = re.compile(r"TO-(?:220|247|251|252|263|3P)-[23](?!\d)|SOT-223(?:-3)?(?![-\d])")
+
+
+def _transistor(word: str, footprint: str) -> str:
+    """The symbol NMOS, PMOS, NPN or PNP means on a footprint: SOT-23 and smaller have the source (emitter) on pin 2, the
+    packages with a tab the drain (collector). ValueError where makers differ: a swapped pair is worse than no answer."""
+    lib, name = SYM[word], footprint.split(":")[-1]
+    if SMALL_SOT.search(name):
+        return lib
+    if TAB_IN_THE_MIDDLE.search(name):
+        if name == "SOT-223" or re.search(r"TabPin[^2]", name):
+            raise ValueError(f"{word} on {name}: the tab, which is the {'drain' if 'MOS' in word else 'collector'}, doesn't have number 2 "
+                             f"there, so it would be joined to nothing or to the wrong net; take the footprint whose name ends in _TabPin2")
+        return lib.replace("_GSD", "_GDS").replace("_BEC", "_BCE")
+    kind = lib.split(":")[1].rsplit("_", 1)[0]
+    raise ValueError(f"{word} on {name}: which pin is which differs from part to part there; give the part's own symbol, "
+                     f"or {lib.split(':')[0]}:{kind}_ and its pins' letters in order")
+
+
+def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path | None) -> str:
+    """What to say when a pin on a net has no pad on the part's footprint, as the lettered pins of Device:Q_NMOS (G, D, S)
+    on SOT-23's 1, 2, 3: the net would end in the drawing and nothing on the board would be joined. '' when all have."""
+    lib, _, full, _ = part
+    if ":" not in full:             # a source of a simulation has no footprint
+        return ""
+    flib, fname = full.split(":", 1)
+    text = (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").read_text(encoding="utf-8")
+    pads = set(re.findall(r'\(pad\s+"?([^"\s)]+)"?\s', text))
+    lost = [n for q, net in pins.used.items() if net for r, _, n in [q.partition(".")]
+            if r == ref and not pads & {m for x in (n, *stack.get(n, ())) for m in _one_by_one(x)}]
+    if not lost or not pads:
+        return ""
+    return (f"{ref}: {lib} pin {', '.join(sorted(lost))} has no pad on {full} (pads: {', '.join(sorted(pads)[:8])}"
+            f"{', ...' if len(pads) > 8 else ''}): give the symbol or the footprint whose numbers match")
 
 
 def _near_footprints(name: str, lib: str | None = None) -> str:
@@ -406,6 +459,26 @@ class _Pins:
                    for m in self.stack[ref].get(n, [n])) and self.types[ref].get(n) != "no_connect"
 
 
+def _resolve_near(fields: dict, pins: _Pins, errs: list[str]) -> None:
+    """Each part's NEAR field, as "REF" or "REF.pin", becomes "REF.number" of a pin that is on a net with the part."""
+    for ref, fs in fields.items():
+        key = next((k for k in fs if k.lower() == NEAR.lower()), None)
+        if key is None or ref not in pins.name_of:
+            continue
+        said = fs.pop(key)
+        other = said.split(".", 1)[0]
+        if other not in pins.name_of or other == ref:
+            errs.append(f"{ref}: NEAR={said}: no other part {other}")
+            continue
+        mine = {pins.used.get(f"{ref}.{n}") for n in pins._numbers(ref)} - {None}
+        there = pins.find(said, f"{ref} NEAR") if "." in said else [f"{other}.{n}" for n in pins._numbers(other)]
+        joined = [q for q in there or [] if pins.used.get(q) in mine]
+        if joined:
+            fs[NEAR] = min(joined, key=lambda q: bool(GROUND.match(pins.used[q])))
+        elif there:
+            errs.append(f"{ref}: NEAR={said}: no net of {ref} is on it")
+
+
 def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
     """Resolve aliases and pins. Returns (resolved, errors): resolved = parts with full ids, pins per
     ref, nets as REF.number lists."""
@@ -419,8 +492,10 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
                         + (f" (near: {', '.join(near)})" if near else ""))
             continue
         try:
+            if sym in ("NMOS", "PMOS", "NPN", "PNP"):
+                lib = _transistor(sym, FP.get(fp, fp))
             pins_of[ref], units[ref], types[ref], stack[ref] = _symbol_pins(lib, project_dir)
-        except (KeyError, FileNotFoundError) as e:
+        except (KeyError, FileNotFoundError, ValueError) as e:
             errs.append(f"{ref}: {e.args[0] if e.args else e}")
             continue
         try:
@@ -461,6 +536,8 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
         left = pins.left(ref)
         if left:
             errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
+    errs += filter(None, (_no_pad(ref, part, pins, stack.get(ref, {}), project_dir) for ref, part in parts.items()))
+    _resolve_near(d["fields"], pins, errs)
     from ..checks.design_check import load_intent
     named = {r: {"pins": {n: {"name": x} for n, x in (pins.name_of.get(r) or {}).items()}} for r in d["parts"]}
     try:                        # intent.json is what the checks read: refuse now what they would refuse later
@@ -477,6 +554,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
                         check_only: bool = False, pwr_flags: bool = True) -> dict:
     """Whole design from a compact netlist, text with one statement a line ('#' starts a comment):
       U1 MCU_ST_STM32F1:STM32F103C8Tx STM32F103C8T6 - LCSC=C8734   REF symbol value footprint [NAME=value ...]
+      C2 C "100n 50V" 0603 NEAR=U1.VDDA   the pin it belongs at (or NEAR=U1); say it for a cap on a rail of many chips
       R1-R4 R 10k 0603            a range of refs; footprint - (or none) = the symbol's own
       C1 C "100n 50V" 0603        quotes round a value with spaces
       GND: U1.VSS C1.2 J1.4       net: pins by number or name (a name takes every pin of that name)
@@ -563,8 +641,58 @@ def _restore(out: Path, before: dict | None):
             write_bytes(q, data)
 
 
+def _draw(sheets: dict[str, dict]) -> dict:
+    """Draw every sheet; {sheet: paper}. The sheets don't depend on each other, and a big one takes minutes: they are
+    drawn side by side, each in a process of its own, when there is more than one worth a process."""
+    big = sum(v["parts"] >= OWN_PROCESS for v in sheets.values())
+    specs = [{"worker": "kicad_mcp.design.netlist_design:draw_sheet", "name": str(i), **v} for i, v in enumerate(sheets.values())]
+    if big > 1:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="boardman-sheets-") as tmp:
+            # the longest first, so that none is left alone at the end
+            order = sorted(range(len(specs)), key=lambda i: -specs[i]["parts"])
+            got = run_all([specs[i] for i in order], min(len(specs), os.cpu_count() or 2), Path(tmp))
+        done = dict(zip(order, got))
+        for i, s in enumerate(sheets):
+            if "error" in done[i]:
+                raise ValueError(f"sheet {s}: {done[i]['error']}")
+        _number_power(v["path"] for v in sheets.values())
+        return {s: done[i]["paper"] for i, s in enumerate(sheets)}
+    return {s: draw_sheet(spec)["paper"] for s, spec in zip(sheets, specs)}
+
+
+def _number_power(paths) -> None:
+    """Sheets drawn apart each count their power symbols (#PWR01) from the first: number them through the design."""
+    n = 0
+    for path in paths:
+        text = Path(path).read_text(encoding="utf-8")
+        new: dict = {}
+        for r in re.findall(r'"Reference" "(#PWR\d+)"', text):
+            if r not in new:
+                n += 1
+                new[r] = f"#PWR0{n}"
+        write_text(path, re.sub(r'"(#PWR\d+)"', lambda m: f'"{new.get(m[1], m[1])}"', text))
+
+
+def draw_sheet(spec: dict) -> dict:
+    """One sheet of a design whose parts stand on it anyhow: its labels to other sheets, the layout, the nets' names."""
+    from ..sch import sch_autoplace, sch_nets
+    from ..sch import schematic as SC
+    path, every, ports = spec["path"], spec["nets"], set(spec["ports"])
+    for n in every:
+        if n in ports:
+            SC.label_pin(path, every[n][0], n, kind="global")
+    nets = {n: ps for n, ps in every.items() if len(ps) > 1}
+    r = sch_autoplace.auto_layout_schematic(path, nets, spec["power"], spec["nc"])
+    _name_nets(path, every)
+    # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
+    sch_nets.name_nets(path, {ps[0]: n for n, ps in nets.items() if n not in ports})
+    sch_autoplace.tidy_fields(path)     # a name label may have landed on a Reference or Value
+    return {"paper": r.get("paper")}
+
+
 def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool) -> dict:
-    from ..sch import hierarchy, sch_autoplace, sch_nets
+    from ..sch import hierarchy, sch_autoplace
     from . import project
     from ..sch import schematic as SC
     from ..checks.cli_tools import run_erc
@@ -603,22 +731,10 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     for s, v in per.items():
         for n in v["nets"]:
             spans[n].add(s)
-    lay = {}
-    for s in sheets:
-        v = per[s]
-        nets = {}
-        for n, ps in v["nets"].items():
-            if len(spans[n]) > 1:
-                SC.label_pin(str(files[s]), ps[0], n, kind="global")
-            if len(ps) > 1:
-                nets[n] = ps
-        r = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(v["power"]), v["nc"])
-        _name_nets(str(files[s]), dict(v["nets"]))
-        lay[s] = r.get("paper")
-        # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
-        sch_nets.name_nets(str(files[s]), {ps[0]: n for n, ps in nets.items() if len(spans[n]) == 1})
-        sch_autoplace.tidy_fields(str(files[s]))  # a name label may have landed on a Reference or Value
-    flags = []
+    lay = _draw({s: {"path": str(files[s]), "nets": dict(per[s]["nets"]), "power": dict(per[s]["power"]), "nc": per[s]["nc"],
+                                "ports": sorted(n for n in per[s]["nets"] if len(spans[n]) > 1),
+                                "parts": sum(1 for v in sheet_of.values() if v == s)} for s in sheets})
+    flags, flagged = [], set()
     type_of = lambda q: res["types"][q.split(".")[0]].get(q.split(".", 1)[1])  # noqa: E731
 
     def fed(ps) -> bool:
@@ -646,6 +762,9 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
                 q = min(ps, key=kind)
                 SC.add_power_flag(str(files[sheet_of[q.split(".")[0]]]), q)
                 flags.append(n)
+                flagged.add(sheet_of[q.split(".")[0]])
+        for s in sorted(flagged):       # a flag's text may stand where a part's does
+            sch_autoplace.tidy_fields(str(files[s]))
     if d["intent"]:
         write_text(out / "intent.json", json.dumps(d["intent"], indent=1))
     erc = run_erc(str(root))

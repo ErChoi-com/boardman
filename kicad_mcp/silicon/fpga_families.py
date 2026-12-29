@@ -40,7 +40,7 @@ class Device:
 @dataclass(frozen=True)
 class Family:
     """programs: {short name: program}. gates: Yosys's command that makes its cells. words: {nextpnr's name of a cell: what the result calls it}.
-    cells: the ones of Yosys's that can be simulated here; clock_ports: of those. net: what nextpnr adds to a net's name.
+    cells: the ones of Yosys's that can be simulated here; clock_ports: of those. refuses(cell): what of one of them can't be, or None. net: what nextpnr adds to a net's name.
     constraints({port: pin}, {port: MHz}): the text of nextpnr's file of pins and clocks. fit(options, files): nextpnr's arguments.
     pack(step, tools, device, files): writes the bitstream and returns ({ports it has}, Yosys's lines that read FITTED); step runs a program.
     tested: what these lines are read from. untested: why that isn't the bitstream itself, or None. ram_note: what to know of RAM blocks."""
@@ -58,6 +58,7 @@ class Family:
     tested: str
     untested: str | None = None
     ram_note: str | None = None
+    refuses: Callable = lambda cell: None
 
     def tools(self) -> dict:
         """{short name: its path}. On Windows also from the folder Verilator is in."""
@@ -115,13 +116,21 @@ def _ice40_pack(step, tools: dict, dev: Device, files: dict) -> tuple[set, list]
     return set(re.findall(r"\bp\d+\b", header[1])) if header else set(), [*ram, f'read_verilog "{verilog.as_posix()}"']
 
 
+def _ice40_refuses(cell: dict) -> str | None:
+    """Neither a pull-up nor a differential input is in the Verilog that is read back."""
+    c = cell["parameters"]
+    if cell["type"] == "SB_IO" and ("1" in c.get("PULLUP", "0") or c.get("IO_STANDARD", "SB_LVCMOS") not in ("SB_LVCMOS", "SB_LVTTL")):
+        return "an SB_IO with a pull-up or a differential input"
+    return None
+
+
 ICE40 = Family(
     programs={"yosys": "yosys", "nextpnr": "nextpnr-ice40", "pack": "icepack"},
     how_to_get=_how_to_get("yosys nextpnr-ice40 fpga-icestorm", "yosys", "nextpnr", "icestorm"),
     gates="synth_ice40",
     words={"ICESTORM_LC": "logic cells", "ICESTORM_RAM": "RAM blocks"},
-    cells=re.compile(r"SB_(LUT4|CARRY|DFF\w*|RAM40_4K\w*)"),        # what icebox_vlog reads back: no PLL, multiplier or pull-up
-    clock_ports=("C", "RCLK", "WCLK", "RCLKN", "WCLKN"),
+    cells=re.compile(r"SB_(LUT4|CARRY|DFF\w*|RAM40_4K\w*|IO)"),     # what icebox_vlog reads back: no PLL or multiplier
+    clock_ports=("C", "RCLK", "WCLK", "RCLKN", "WCLKN", "INPUT_CLK", "OUTPUT_CLK"), refuses=_ice40_refuses,
     net=re.compile(r"(\$SB_IO_IN)?(_\$glb_clk)?$"),
     constraints=lambda pins, mhz: "".join([f"set_io {p} {n}\n" for p, n in pins.items()] + [f"set_frequency {p} {f:.6f}\n" for p, f in mhz.items()]),
     fit=lambda options, files: [*options, "--pcf", files["constraints"], "--asc", files["fitted"]],
@@ -216,6 +225,10 @@ DEVICES = {
          *range(73, 77), *range(78, 86), 87, 88, 90, 91, *range(93, 100), 101, 102, *range(104, 108), 110, *range(112, 123), 124, 125, 128, 129,
          130, *range(134, 140), *range(141, 145)),
         {**dict.fromkeys((67, 68, 70, 71), FLASH), **dict.fromkeys((63, 64), "also chooses the design to load, on a board that uses that")}),
+    "ICE40HX8K-BG121": Device(          # the HX4K's die, sold whole
+        ICE40, ("--hx8k", "--package", "bg121"), "G1", 275, {"ICESTORM_LC": 7680, "ICESTORM_RAM": 32}, 230,
+        _balls("A 1-11 B 1-9,11 C 1-4,7-9,11 D 1-3,5,7,9-11 E 1-3,8-11 F 1-4,9-11 G 1-3,8-11 H 1-3,7,10,11 J 1-5,7,8,10,11 K 1-7,11 L 1-5,7"),
+        {**dict.fromkeys(("J9", "K9", "K10", "L10"), FLASH), **dict.fromkeys(("H9", "L8"), "also chooses the design to load, on a board that uses that")}),
     "LFE5U-85F-6BG381": Device(
         ECP5, ("--85k", "--package", "CABGA381", "--speed", "6"), "G2", 257, {"TRELLIS_COMB": 83640, "TRELLIS_FF": 83640, "DP16KD": 208}, 7650,
         _balls("A 2-19 B 1-6,8-13,15-20 C 1-18,20 D 1-3,5-20 E 1-20 F 1-5,16-20 G 1-3,5,16,18-20 H 1-5,16-18,20 J 1,3-5,16-20 K 1-5,16-20 L "

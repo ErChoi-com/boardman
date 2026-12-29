@@ -85,6 +85,8 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
+- a power track can't be wider than the room at the pin it goes to: the 0.45 mm pads of a DRV8833 (HTSSOP-16) leave 0.45 mm, and 1.5 A over 10 C wants 0.53 mm (benchmarks/boards/rover.net). route_board lays it thin there and at its width from where that fits; what is too thin for its current even so is named under power_too_thin
+- check_copper doesn't follow a converter's switch node, so it says nothing of a thin track there; route_board does (power_too_thin), by the net's whole current
 - a stretch of track thinner than IPC-2221 asks passes where the copper at its ends keeps it within the rise allowed, up to twice its own IPC-2221 current, as a via does (sources in kicad_mcp/calc/copper_heat.py). A pour it ends in is not counted, though it cools it: such a stretch can fail and be fine
 - nobody was found who measured such a stretch: what backs it is a driver maker's word and product, the four vias Brooks and Adam measured, and a three-dimensional sum of the board (tests/test_copper_short.py)
 - each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
@@ -96,9 +98,28 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
   other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out
   clean with their parts left in place
-- KiCad's interf_u demo (174 nets, two layers, tracks 0.4 mm) keeps 12 connections open at its own track width, where
+- measured before the router's search was rewritten: KiCad's interf_u demo (174 nets, two layers, tracks 0.4 mm) keeps 12 connections open at its own track width, where
   the original has none; the net class the answer's `try` suggests (0.2 mm tracks) routes all of it with less track than the original
 - the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3 (options fill, smaller, grow and aspect change all of these). The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
-- finish_board lays out one side: parts on the top. It adds copper layers only when asked (layers=4): ground on In1, the supply with the most pads on In2, the other supplies as tracks
+- finish_board uses the top side only unless given sides='both'. It adds copper layers only when asked: with 4, ground on In1 and the supply with the most pads on In2; from 6 on, ground on In1 and the last inner layer, the supply between them; the other supplies as tracks
+- auto_place(sides='both') keeps a part of 60 mm2 or more on top unless it finds no room there; a coil's height on the other side of a sensor is not looked at, only the distance in the plane
+- a crowded two-sided board (parts over 75 % of both sides, 158 parts on 36 x 36 mm) takes 2 to 4 minutes to place and 2 to 10 to route, as the router takes copper up and lays it again for as long as that gains; time_budget_s bounds each search, not the whole. Most of its silkscreen labels find no room: the assembly drawing (Fab layer) has them all
+- a differential pair laid first keeps its layers and lane, but the router's own figure for its coupling can be low where it leaves a connector with two rows of pins (USB-C); full speed doesn't mind, high speed does: look at diff_pairs in the answer
+- which of a crowded board's last few connections the router finds hangs on small things: up to three tries, and the best stands. A small
+  change of the plan or the board can leave one open that was closed, or the other way round. The same plan and board give the same copper, but for a short
+  ground track now and then: KiCad's DRC names another place of the same short from run to run, and the mending starts there
+- the room between tracks comes from the height over the plane alone (5 % of a signal seen by the neighbour): not from how long two run side by side, how fast their
+  edges are, or what the plan says a net carries
+- on a board where nothing else is a way a few signals cross the supply's plane (crosses_planes): a signal on the layer next to it then loses its return for that stretch
+- finish_board pours ground only on the outsides of a crowded board. A pour for each supply with a stated current, above ground's, widens what tracks can't: examples/flight-controller/make does it by hand
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so
+
+## A ball grid array and its crowd (examples/fpga-computer)
+- a full board (121 balls, 184 parts, 72 x 50 mm, eight layers) takes route_board 15 to 25 minutes. When it stops with a few connections open, going on from there
+  with its copper movable (ripup='move', also by itself after each run) may close them. What it can't say is that a layer more is the only way
+- differential pairs the board's rules name are not laid first by themselves: lay them alone on the empty board (nets=), then the rest
+- check(voltages) and check(signals) can't judge nets that an FPGA, a memory or a card drives: no such model
+- design_from_netlist still draws a big chip's sheet with labels over labels: 14 remarks on seven sheets of the FPGA computer
+- under a ball grid with a 0.8 mm pitch a via's hole can cut the edge of a ball's mask opening (0.05 mm clear of the ball, 0.075 mm of opening): order filled and capped vias
+- check(copper) holds one via to the current it carries; that a whole supply hangs on that one via, it doesn't say: look at the vias from a converter's output to its plane

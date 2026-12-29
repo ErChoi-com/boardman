@@ -9,7 +9,8 @@ kicad_mcp/
   installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
   app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
-  _copper/             copper-kicad-mcp's guided/v2 router, changed here since, plus small shims
+  _copper/             the router, grown out of copper-kicad-mcp's guided/v2: pcb/core/ is the algorithm on plain data (no KiCad, no
+                       part kinds), pcb/v2/ its stages, pcb/guided/ the plan, pcb/boardfile.py reads and writes the board
   _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
   compact.py           the short forms of an answer's rows and texts
@@ -17,11 +18,13 @@ kicad_mcp/
   recipes.py           MCP prompts: the tool chains for common edits, with the checks between them
   kicad/               KiCad itself: where it is, running kicad-cli, reading and splicing its files
     cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started
+    workers.py           jobs side by side, each in a Python process of its own: a search's candidates, a schematic's sheets
     lib_config.py        a settings folder with only the libraries a design uses, so that DRC and ERC start faster
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
+    workers.py           work done side by side, each piece in a Python process of its own: the searches' candidates, a design's sheets
   bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
     equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
     bake.py              one block, then cuts and coarser times, each tried by running it and kept only if faster and close enough
@@ -30,7 +33,9 @@ kicad_mcp/
     known.py             optional shortcuts for bake.py: which cuts to try on a board
     to_js.py             BakedCircuit.cs as JavaScript, for avr8js and rp2040js
   calc/                engineering calculators
+    copper_heat.py       how warm a net's tracks and vias get, each cooled by the copper it is joined to
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
+    copper_heat.py       how warm a net's tracks and vias get once the copper they join is counted
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
@@ -78,6 +83,8 @@ kicad_mcp/
     sch_tidy.py          tidy_schematic, arrange_symbols, untangle_labels
   pcb/                 boards
     courtyard.py         footprint courtyards, for the overlap checks and the placement
+    track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it, tails and scraps that
+                         join nothing are cleared away
     board.py             footprints: place / move / rotate / flip / lock / align / distribute / grid,
                          outline (rounded), text, mounting holes, footprint search
     rules.py             net classes (widths, clearances, vias), design rules + fab presets, custom .kicad_dru rules
@@ -85,6 +92,7 @@ kicad_mcp/
                          track and via sizes default to the net class
     specctra.py          export_dsn, import_ses: hand a board to an external autorouter and read its session back
     guided_route.py      route_board, route_analyze: built-in autorouter; removes dangling stubs afterwards
+    route_conditions.py  route_board: the conditions a board is routed under, quantities with a lower and an upper bound as data
     pcb_extra.py         keep-outs, list/delete zones, stitching vias, net at point, items in region, via report,
                          bulk track edits, duplicate / array / replace footprints, groups, origins, stackup,
                          board thickness, library footprint info (feature list after mixelpixx)
@@ -106,6 +114,7 @@ kicad_mcp/
     fabs.py              the board fabs as data (data/fabs.json): limits, preset, order formats; a project's own
                          boardman_fabs.json beside the board adds one or changes one name by name
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
+    track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it, tails cut off
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
     live.py              the live tool: drive a running PCB editor over KiCad's IPC API
@@ -165,7 +174,8 @@ kicad_mcp/
                          zone fills; an unplaced load is put at whichever consumer is worst
     cli_tools.py         run_drc, run_erc
     verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
-    power_widths.py      route_board: track widths from the currents the intent states, and thin stretches widened
+    power_widths.py      route_board: track widths from the currents the intent states, thin stretches widened, and what
+                         stands beside them
                          where there is room
     spice_study.py, spice_measure.py  simulate's figures, varied values, tolerances, tf / sens / pz
   datasheets/          register tables from datasheets, and the Renode models made from them
@@ -214,6 +224,7 @@ kicad_mcp/
                          UART text, LED changes, errors
     fw_create.py         create(firmware=...): a firmware project from the schematic, for STM32, ATmega328P / ATtiny85 and RP2040;
                          fw_pins.py decides each pin's use, fw_chips.py has the chips' facts and ST's start-up files
+    cortex_fault.py      a Cortex-M's fault registers in words, for a run that ended in a fault
     fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
                          finds the compilers; fw_run.py: run_firmware on a folder
     fw_pin_rules.py      check(firmware_pins)'s: a function the chip hasn't got on a pin, direction, pull and clock against the board
@@ -245,6 +256,7 @@ kicad_mcp/
     cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
     renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
                          records and sums up, gdb_stub.py answers the toolchain's gdb (127.0.0.1 only), elf_info.py reads the ELF
+    cortex_fault.py      what a Cortex-M's fault registers say, for a run that ended in one
   generated_tests/     the tests the tools write for a design
     circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
     property_tests.py    property_tests: generated property tests in three layers, each row naming its template

@@ -420,6 +420,25 @@ def _is_via(pad) -> bool:
         for p in pad.GetParentFootprint().Pads())
 
 
+def _hole_gap(a, c, need: float) -> float | None:
+    """The mm between a part lead's hole and the other one's copper, the smaller one where both are leads; `need` when
+    nothing is nearer than that, None when neither is a lead. KiCad's hole_clearance rule measures the other way round
+    too, from a via's hole to the pad's copper, for which the limit for vias counts."""
+    gaps = []
+    for pad, other in ((a, c), (c, a)):
+        if not isinstance(pad, pcbnew.PAD) or pad.GetAttribute() != pcbnew.PAD_ATTRIB_PTH or _is_via(pad) or not pad.HasHole():
+            continue
+        hole, near = pad.GetEffectiveHoleShape(), need
+        copper = [other.GetEffectiveShape(x) for x in pad.GetBoard().GetEnabledLayers().CuStack() if other.IsOnLayer(x)]
+        if any(s.Collide(hole, iu(need - 0.0005)) for s in copper):
+            low, near = 0.0, need
+            while near - low > 0.0005:
+                mid = (low + near) / 2
+                low, near = (low, mid) if any(s.Collide(hole, iu(mid)) for s in copper) else (mid, near)
+        gaps.append(near)
+    return min(gaps, default=None)
+
+
 def below_fab_limits(board_path: str, fab: str) -> list[dict]:
     """DRC errors on a copy of the board held to the fab's own limits (data/fabs.json), without the
     project's custom rules file and with KiCad's default severities: the spacing, width and hole
@@ -462,10 +481,28 @@ def below_fab_limits(board_path: str, fab: str) -> list[dict]:
         for k in ("rule_severities", "drc_exclusions"):  # a lowered severity or a GUI exclusion hides a spot too
             ds_json.pop(k, None)
         cpro.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        rep = run_drc(str(copy), max_items=None, refill_zones=False)
+        rep = run_drc(str(copy), max_items=None, severity="error", refill_zones=False)
+        by = {i.m_Uuid.AsString(): i for i in [*b.GetPads(), *b.GetTracks()]}
     ring = limits.get("part_ring_mm", 0)
+    seen, details = set(), []
+    for d in rep["details"]:
+        ids, items = [i.get("uuid") for i in d["items"]], [i.get("description") for i in d["items"]]
+        need = next((limits[k] for k in ("part_hole_to_track_mm", "part_hole_to_inner_mm") if k[:-3] in str(d["description"])), None)
+        says = str(d["description"])
+        if need and len(ids) == 2 and all(i in by for i in ids):
+            gap = _hole_gap(by[ids[0]], by[ids[1]], need)
+            if gap is not None:
+                if gap >= need:
+                    continue
+                says = re.sub(r"actual -?[\d.]+ mm", f"actual {gap:.4f} mm", says)
+        once = (re.sub(r"actual -?[\d.]+ mm", "", says), *sorted(map(str, ids)))       # KiCad says it once a layer
+        if once in seen:
+            continue
+        seen.add(once)
+        details.append({"type": d["type"], "severity": d["severity"], "description": says, "items": items,
+                        "at_mm": next((i["at_mm"] for i in d["items"] if i.get("at_mm")), None)})
     return [{**d, "description": str(d["description"]).replace(f"{_slack('part_ring_mm', ring)} mm", f"{ring} mm")}
-            for d in rep["details"] if d.get("severity") == "error" and d.get("type") in FAB_LIMIT_CHECKS]
+            for d in details if d.get("type") in FAB_LIMIT_CHECKS]
 
 
 def _gap(p, q, upto: float) -> float:

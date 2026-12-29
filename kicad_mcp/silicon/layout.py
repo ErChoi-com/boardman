@@ -361,6 +361,9 @@ def lay_out(built: Built, tests, seconds: float = SECONDS, maker: str | None = N
     into: another folder than the chip's own for the files. maker: the whole chip as that maker takes it (see makers.py), with maker, pads: {chip pin: pad}
     and, for a maker whose package is known, solder and files' module added."""
     desc = built.description
+    if inouts := sorted({p.port for p in built.pins if p.inout}):
+        raise ValueError(f"{desc.part}: port {', '.join(inouts)} is an inout, which can't be laid out here: the kit's cells for it belong to the pads. "
+                         "Use an input, an output and one that says when it drives")
     exe = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET)
     kit, by, size = _kit(desc.kit), None, None
     if maker is not None:

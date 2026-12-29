@@ -1,0 +1,34 @@
+# AC, 1 V on each rail. PLL supply: 100 ohm + 4.7 uF + 100 nF, no load. Video: PVDD, the video chip's
+# least loaded supply (30 mA): bead (R93: a damping resistor in series, none on the board) + 4.7 uF + 100 nF as drawn, and with the 22 uF tantalum of the TFP410 datasheet (7.3) added
+# (ASSUMED ESR 0.3 ohm; ceramics 5 mohm). Line out: 470 ohm + 2.2 nF, no load.
+V1 Simulation_SPICE:VDC 1.2 "Sim.Params=dc=1.2 ac=1"
+R18 R 100 0402
+C40 C 4.7u 0402
+R81 R 0.005 0402
+C42 C 100n 0402
+FB3 FB 120R 0603 Sim.Library=../models.lib Sim.Name=BEAD120 Sim.Device=SUBCKT "Sim.Pins=1=A 2=B" "Sim.Params=RDC=0.1"
+R93 R 0.001 0402
+C63 C 4.7u 0603
+R82 R 0.005 0402
+C59 C 100n 0402
+R71 R 110 0402
+FB9 FB 120R 0603 Sim.Library=../models.lib Sim.Name=BEAD120 Sim.Device=SUBCKT "Sim.Pins=1=A 2=B" "Sim.Params=RDC=0.1"
+C93 C 4.7u 0603
+R83 R 0.005 0402
+C94 C 22u 0805
+R84 R 0.3 0402
+C99 C 100n 0402
+R79 R 110 0402
+R40 R 470 0402
+C83 C 2.2n 0402
+RAIL: V1.1 R18.1 FB3.1 FB9.1 R40.1
+VCCPLL: R18.2 C40.1 C42.1
+ESR_PLL: C40.2 R81.1
+PVDD_BEAD: FB3.2 R93.1
+PVDD: R93.2 C63.1 C59.1 R71.1
+ESR_PVDD: C63.2 R82.1
+PVDD_TANTALUM: FB9.2 C93.1 C94.1 C99.1 R79.1
+ESR_CER: C93.2 R83.1
+ESR_TAN: C94.2 R84.1
+LINE: R40.2 C83.1
+GND: V1.2 R81.2 C42.2 R82.2 C59.2 R71.2 R83.2 R84.2 C99.2 R79.2 C83.2

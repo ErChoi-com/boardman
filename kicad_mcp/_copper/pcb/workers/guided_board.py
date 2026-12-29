@@ -23,6 +23,7 @@ import math
 import os
 import sys
 import traceback
+import zlib
 
 MARK = "@@COPPER_RESULT@@"
 
@@ -70,6 +71,14 @@ def uuid(item):
 
 def _chain_pts(chain):
     return [[tomm(chain.CPoint(i).x), tomm(chain.CPoint(i).y)] for i in range(chain.PointCount())]
+
+
+def _whole(ps):
+    """The same area with every hole joined to its outline by a cut of no width: one ring says it all, so nobody can
+    read the outline and miss the hole (a "no tracks" frame along the board edge would close the whole board)."""
+    ps = P.SHAPE_POLY_SET(ps)
+    ps.Fracture()
+    return ps
 
 
 def _polyset(ps):
@@ -459,7 +468,7 @@ def op_extract(b, a, ctx):
     # ("solder_mask_bridge"), so the router keeps new tracks out of them
     masks = []
 
-    def mask_item(g):
+    def mask_item(g, own=()):
         for mlay, cu in ((P.F_Mask, 0), (P.B_Mask, len(lays) - 1)):
             try:
                 if not g.IsOnLayer(mlay):
@@ -470,6 +479,7 @@ def op_extract(b, a, ctx):
             try:
                 ps = P.SHAPE_POLY_SET()
                 g.TransformShapeToPolygon(ps, mlay, 0, 20000, P.ERROR_OUTSIDE)
+                ps = _whole(ps)
                 polys = [_chain_pts(ps.Outline(i)) for i in range(ps.OutlineCount())]
             except Exception:  # noqa: BLE001
                 polys = []
@@ -478,17 +488,16 @@ def op_extract(b, a, ctx):
                 x0, y0, x1, y1 = _bbox(g)
                 polys = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]
             for q in polys:
-                masks.append({"layer": cu, "poly": q})
+                masks.append({"layer": cu, "poly": q, **({"nets": own} if own else {})})
     for d in b.GetDrawings():
         mask_item(d)
     for fp in b.GetFootprints():
-        # only pad-less footprints (logos, fiducial art): a part's own mask graphics (solder jumpers,
-        # exposed-pad windows) belong to its pads and must not wall them in
-        if len(fp.Pads()):
-            continue
+        # a part's own openings (solder jumpers, the bare contacts of a button) are for the nets of its pads: those may
+        # not be walled in, and any other net's copper would lie bare in there
+        own = sorted({p.GetNetname() for p in fp.Pads()} - {""})
         try:
             for g in fp.GraphicalItems():
-                mask_item(g)
+                mask_item(g, own)
         except Exception:  # noqa: BLE001
             pass
     out["mask_openings"] = masks
@@ -534,7 +543,7 @@ def op_extract(b, a, ctx):
         on = [lidx[l] for l, _n in lays if ls.Contains(l)]
         if not on:
             return
-        d = {"name": z.GetZoneName(), "layers": on, "polys": _polyset(z.Outline())}
+        d = {"name": z.GetZoneName(), "layers": on, "polys": _polyset(_whole(z.Outline()) if z.GetIsRuleArea() else z.Outline())}
         if ref:
             d["ref"] = ref
         if z.GetIsRuleArea():
@@ -670,6 +679,8 @@ def handle(req):
     b = P.LoadBoard(path)
     if b is None:
         raise WorkerError("pcbnew could not load %s" % path, "LOAD_FAILED")
+    with open(path, "rb") as f:         # new tracks are labelled by what is asked of which board, not at random: a saved board's order hangs on it
+        P.KIID.SeedGenerator(zlib.crc32(json.dumps(req.get("ops"), sort_keys=True).encode(), zlib.crc32(f.read())))
     ctx = {"modified": False, "needs_fill": False}
     results = []
     for o in req.get("ops", []):

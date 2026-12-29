@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
+from kicad_mcp._copper.pcb.v2.planx import TIME_BUDGET_MAX_S
 from kicad_mcp import app
 from kicad_mcp._copper.mcp.registry import ours
 from kicad_mcp.pcb.board import place_footprint
@@ -44,8 +45,8 @@ def test_every_copper_tool_hint_names_one_of_ours(work):
 def test_time_budget_range_error_names_route_analyze(board):
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "10k", 110, 110)
     with pytest.raises(Exception) as e:
-        route_board(board, plan={"global": {"time_budget_s": 900}})
+        route_board(board, plan={"global": {"time_budget_s": TIME_BUDGET_MAX_S + 1}})
     msg = str(e.value)
-    assert "5..600" in msg or "600" in msg, msg
+    assert str(TIME_BUDGET_MAX_S) in msg, msg
     assert "route_analyze" in msg and "pcb_route_plan" not in msg, msg
-    assert "5..600" in app._ALL["route_board"][0].__doc__
+    assert f"5..{TIME_BUDGET_MAX_S}" in app._ALL["route_board"][0].__doc__

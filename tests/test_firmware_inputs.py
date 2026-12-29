@@ -98,10 +98,10 @@ ADC_TOL = 2                                    # counts
 LINE = re.compile(r"PA2=(\d) PB12=(\d) PA7=(\d) PA6=(\d) ADC0=(\d+)")
 
 
-def _elf(work: Path) -> str:
+def _elf(work: Path, code: str = FW_C) -> str:
     gcc = shutil.which("arm-none-eabi-gcc")
     assert gcc, "arm-none-eabi-gcc is needed to build the test firmware"
-    (work / "fw.c").write_text(FW_C, encoding="utf-8")
+    (work / "fw.c").write_text(code, encoding="utf-8")
     (work / "fw.ld").write_text(FW_LD, encoding="utf-8")
     elf = work / "fw.elf"
     subprocess.run([gcc, "-mcpu=cortex-m0", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", "-T", str(work / "fw.ld"),
@@ -362,3 +362,46 @@ def test_systick_runs_at_the_chips_clock(work):
         assert "sysclk_hz" in str(e)
     else:
         raise AssertionError("a sysclk_hz that is not a number was taken")
+
+
+FW_COPY = r"""
+#include <stdint.h>
+#define R(a) (*(volatile uint32_t *)(a))
+int main(void)
+{
+    R(0x40021014) |= (1u << 17) | (1u << 18);       /* GPIOA, GPIOB clocks */
+    R(0x48000404) = 1u << 1;                        /* PB1 open drain */
+    R(0x48000400) = (1u << 0) | (1u << 2);          /* PB0, PB1 outputs */
+    for (;;) {                                      /* PB0 = PA2, PB1 = not PA2 */
+        uint32_t in = R(0x48000010) >> 2 & 1;
+        R(0x48000418) = in ? (1u << 0) | (1u << 17) : (1u << 16) | (1u << 1);
+    }
+}
+extern uint32_t _estack;
+void Reset_Handler(void) { main(); for (;;) { } }
+__attribute__((section(".isr_vector"), used)) const void *vectors[2] = { &_estack, Reset_Handler };
+"""
+
+
+def test_a_fault_line_rests_at_its_resistor_and_the_outputs_that_follow_it_are_told(work):
+    """A power switch's open-drain fault output with a pull-up, on PA2: the firmware reads 1 until the run pulls the line low, and
+    0 from then on, as the changes of its outputs PB0 and PB1 say, with their nets and times.
+    Catches: the fault line taken as driven, so that it read 0, a fault, from the start (STM32F072 board with a TPS2051C); output
+    pins that only a LED would show; a change told with another pin's net or at another time."""
+    d = work / "sw"
+    sch = create_project(str(d), "sw")["schematic"]
+    switch = create_symbol(str(d), "Switch", [{"number": "1", "name": "EN", "type": "input"}, {"number": "2", "name": "~{FLT}", "type": "open_collector"}])["lib_id"]
+    SC.add_symbol(sch, "MCU_ST_STM32F0:STM32F072CBTx", 100, 100, ref="U1", value="STM32F072CBTx", footprint="Package_QFP:LQFP-48_7x7mm_P0.5mm")
+    SC.add_symbol(sch, switch, 180, 100, ref="U2", value="Switch")
+    SC.add_symbol(sch, "Device:R", 180, 60, ref="R1", value="10k")
+    for pin, net in (("U1.12", "FAULT"), ("U2.2", "FAULT"), ("R1.2", "FAULT"), ("U1.18", "EN"), ("U2.1", "EN"), ("U1.19", "ALARM")):
+        SC.label_pin(sch, pin, net)
+    SC.connect_power(sch, "R1.1", "+3V3")
+    fw = d / "pins.json"
+    fw.write_text(json.dumps({"mcu": "STM32F072CBT6", "pins": {"PA2": {"function": "GPIO_Input"}, "PB0": {"function": "GPIO_Output"},
+                                                               "PB1": {"function": "GPIO_Output"}}}), encoding="utf-8")
+    out = F.run_firmware(sch, _elf(work, FW_COPY), str(fw), seconds=0.1, out_dir=str(work / "renode"), inputs=[{"at": 0.05, "pin": "PA2", "level": 0}])
+    assert out["errors"] == [] and out["held"] == {"PA2": True}, out
+    got = [(c["pin"], c["net"], c["level"]) for c in out["outputs"]]
+    assert got == [("PB0", "EN", 1), ("PB0", "EN", 0), ("PB1", "ALARM", 1)], out["outputs"]
+    assert out["outputs"][0]["t"] < 0.001 and all(0.05 <= c["t"] < 0.051 for c in out["outputs"][1:]), out["outputs"]

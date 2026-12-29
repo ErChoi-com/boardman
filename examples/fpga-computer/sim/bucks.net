@@ -1,0 +1,25 @@
+# Both bucks at full load (+3V3 0.6 A and 0.25 A behind the video ferrites; +1V2 0.3 A): open-loop power stages (models.lib), output capacitors at half their value (DC bias, the
+# most the TLV62569 datasheet's table 4 allows for), 5 mohm ESR. R91/R92: the inductors' DCR.
+V1 Simulation_SPICE:VDC 5.25
+U2 Regulator_Switching:TLV62569DBV TLV62569 - Sim.Library=../models.lib Sim.Name=TLV62569_OPEN Sim.Device=SUBCKT "Sim.Pins=1=EN 2=GND 3=SW 4=VIN 5=FB" "Sim.Params=VSET=3.318 IOUT=0.85 DCR=0.1"
+L1 L 2.2u 0603
+R91 R 0.1 0402
+C6 C 22u 0805
+R61 R 0.005 0402
+R33 R 3.904 0402
+U3 Regulator_Switching:TLV62569DBV TLV62569 - Sim.Library=../models.lib Sim.Name=TLV62569_OPEN Sim.Device=SUBCKT "Sim.Pins=1=EN 2=GND 3=SW 4=VIN 5=FB" "Sim.Params=VSET=1.2 IOUT=0.3 DCR=0.1"
+L2 L 2.2u 0603
+R92 R 0.1 0402
+C10 C 22u 0805
+R62 R 0.005 0402
+R12 R 4 0402
+VIN: V1.1 U2.VIN U2.EN U3.VIN U3.EN
+GND: V1.2 U2.GND U3.GND R61.2 R62.2 R33.2 R12.2
+SW_3V3: U2.SW L1.1
+LX_3V3: L1.2 R91.1
++3V3: R91.2 C6.1 R33.1 U2.FB
+ESR_3V3: C6.2 R61.1
+SW_1V2: U3.SW L2.1
+LX_1V2: L2.2 R92.1
++1V2: R92.2 C10.1 R12.1 U3.FB
+ESR_1V2: C10.2 R62.1

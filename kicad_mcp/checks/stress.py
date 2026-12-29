@@ -38,6 +38,8 @@ Checks, each against its rating times a derating fraction (DERATING):
   fet_vgs, fet_vds   rail max (or the gate zener's Vz max) ≤ vgs_max; rail max ≤ vds_max
   link_heat          Ta + (I²·Rds_on or I·Vf)·θja ≤ tj_max − tj_margin_c; a series resistor of at most
                      SERIES_R_MAX in a rail (a shunt, a damping resistor): I²·R ≤ its power rating
+  link_drop          such a resistor, of any value, between two rails of the intent with the same voltage: min of
+                     the first − I·R ≥ min of the second
   discrete buck FET  switch_current  inductor peak ≤ i_max;  fet_vds  Vin_max + Vf ≤ vds_max;
                      fet_vgs  parts.<ref>.vgs_drive (or a gate zener, else the rail) ≤ vgs_max;
                      switch_heat  Ta + Iout²·D_max·Rds_on·θja (conduction only)
@@ -612,7 +614,9 @@ class _Tree:
                 return (d, s, "fet")
             return None
         ns = b.two_pin(ref)
-        if not ns or ns[0] == ns[1] or any(b.ground(n) for n in ns) or any(n in sw_nets for n in ns):
+        if not ns:
+            return self._power_switch(ref, info)
+        if ns[0] == ns[1] or any(b.ground(n) for n in ns) or any(n in sw_nets for n in ns):
             return None
         if _is_fuse(info):
             return (ns[0], ns[1], "fuse")
@@ -627,6 +631,9 @@ class _Tree:
                 return (ns[0], ns[1], "jumper")
             if r <= SERIES_R_MAX and not any(self._signal_net(n) for n in ns):
                 return (ns[0], ns[1], "resistor")
+            va, vb = b.rail(ns[0]), b.rail(ns[1])       # a PLL's supply behind its 100 ohm: one rail of the intent feeds the other
+            if va and vb and va[0] and abs(va[0] - vb[0]) <= 0.05 * abs(va[0]):
+                return (ns[0], ns[1], "resistor")
             return None
         if ref[:1] == "L":
             return (ns[0], ns[1], "inductor")
@@ -635,6 +642,21 @@ class _Tree:
             if a and k and not (self._signal_net(a) or self._signal_net(k)) and not self._flyback(ref, a, k) and a not in self.switched:
                 return (a, k, "diode")
         return None
+
+    def _power_switch(self, ref, info):
+        """A chip that hands a rail on, as a USB port's power switch does: one supply output, to a net with a load, and one
+        supply input at that voltage. Without this the port's current was on no net before the switch. Not where the intent
+        already gives the chip a load on the net before it: then what it hands on is in that figure."""
+        b, nets = self.b, {t: {p["net"].lstrip("/") for p in (info.get("pins") or {}).values() if p.get("type") == t and p.get("net")}
+                           for t in POWER_PIN_TYPES}
+        outs = [n for n in nets["power_out"] if self.loads.get(n) or b.it.get("load_parts", {}).get(n)]
+        if len(outs) != 1 or b.ground(outs[0]) or not b.rail(outs[0]):
+            return None
+        v = b.rail(outs[0])[0]
+        ins = [n for n in nets["power_in"] - nets["power_out"] if not b.ground(n) and b.rail(n) and v and abs(b.rail(n)[0] - v) <= 0.1 * abs(v)]
+        if len(ins) != 1 or ref in b.it.get("load_parts", {}).get(ins[0], {}):
+            return None
+        return (ins[0], outs[0], "switch")
 
     def _signal_net(self, n):
         """A net of chip signal pins and no supply pin (SCL, a GPIO): a diode to it is a clamp, not a
@@ -714,6 +736,10 @@ class _Tree:
         return vout[0] * io / (eff * (vin[0] if self.nominal else vin[1]))
 
     def link_current(self, ref) -> float:
+        return self.comp_demand(self.fed_through(ref))
+
+    def fed_through(self, ref) -> set:
+        """The nets on the side of a link that its current feeds."""
         a, c, _ = self.links[ref]
         comp = self.comp_of[a]
         sup = set(self.supply(comp))
@@ -738,7 +764,7 @@ class _Tree:
         down = side_c if sup & side_a else side_a if sup & side_c else None
         if down is None:
             raise ValueError(f"no supply found on either side of {ref} ({a} / {c}): give intent sources")
-        return self.comp_demand(down)
+        return down
 
     def volts(self, net):
         """(nom, min, max) of a net: its own rail, else the rail of its component's supply side."""
@@ -766,7 +792,7 @@ def driven_currents(tree) -> dict[str, float]:
         shares = b.it.get("load_parts") or {}
         amps = max((shares.get(n, {}).get(ref, tree.loads.get(n, 0.0)) for n in fed), default=0.0)
         driven = {p["net"].lstrip("/") for p in pins if p["type"] == "power_out"} - fed
-        if not amps or not driven or ref in tree.regs:
+        if not amps or not driven or ref in tree.regs or ref in tree.links:
             continue
         for net in driven | {p["net"].lstrip("/") for p in pins if _senses(b, p["net"].lstrip("/"))}:
             out[net] = max(out.get(net, 0.0), amps)
@@ -967,6 +993,10 @@ def check_stress_board(b) -> dict:
             if ih is not None:
                 run.find("link_current", ref, i, ih * pol["fuse_hold"], "A",
                          f"{i:.4g} A through {a} → {c} ≤ hold {ih:g} A · {pol['fuse_hold']:g}", s)
+        elif kind == "switch":      # its rated load current is what it is made to pass, not a maximum to stay well below
+            im, s = run.rating(ref, "i_max", "link_current")
+            if im is not None:
+                run.find("link_current", ref, i, im, "A", f"{i:.4g} A through {a} → {c}, its rated load current", s)
         elif kind in ("ferrite", "jumper", "inductor"):
             key = "irms" if kind == "inductor" else "i_max"
             im, s = run.rating(ref, key, "link_current")
@@ -981,6 +1011,10 @@ def check_stress_board(b) -> dict:
             else:
                 run.find("link_heat", ref, i * i * R, rating * pol["resistor_power"], "W",
                          f"I² · R = {i:.4g}² A² · {R:g} Ω", src)
+            up, down = (a, c) if c in tree.fed_through(ref) else (c, a)
+            if i and not set(tree.supply(tree.comp_of[a])) & tree.fed_through(ref) and (vu := b.rail(up)) and (vd := b.rail(down)):
+                run.find("link_drop", ref, vu[1] - i * R * (1 + b.tol(ref)), vd[1], "V",
+                         f"{up} min {vu[1]:g} V − {i:.4g} A · {R:g} Ω + {b.tol(ref):.0%} ≥ {down} min", "intent", "ge")
         elif kind == "fet":
             im, s = run.rating(ref, "i_max", "link_current")
             if im is not None:
@@ -1183,6 +1217,8 @@ def _passives(self, tree):
         pins = b.pins.get(ref, {})
         if len(pins) != 2 or ref[:1] not in "CR":
             continue
+        if ref[:1] == "R" and ref in tree.links:
+            continue        # a shunt between two rails: link_heat judges it by its current, its ends move together
         (p1, n1), (p2, n2) = sorted(pins.items())
         vals = [(v_at(r, n1), v_at(r, n2)) for r in rows]
         vals = [(x, y) for x, y in vals if x is not None and y is not None]

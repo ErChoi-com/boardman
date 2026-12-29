@@ -1,4 +1,4 @@
-"""S7 judge: commit, refill, DRC, blame, local re-route, keep best, pours pass (design §4.11).
+"""S7 judge: commit, refill, DRC, blame, local re-route, keep best, pours pass.
 
 KiCad is the judge. The whole route state is committed to a scratch board (always from the same *base* file:
 the board without any v2 copper), KiCad refills the zones and runs DRC, and every *new* error is blamed on the
@@ -21,23 +21,26 @@ Bookkeeping shared with the engine lives in ``ctx.history['judge']`` (see ``_jst
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 import re
 import shutil
 from pathlib import Path
 from typing import Callable
 
-from ..guided import geom, model, plan as planmod
-from . import constraints, kio
-from .types import Budget, Ctx, Piece, Score, StageReport, q
+from ..core import geom
+from ..guided import model, plan as planmod
+from .. import boardfile as kio
+from . import constraints
+from ..core.types import Budget, Ctx, Piece, Score, StageReport, q
 
-ROUNDS = 4                # local re-route rounds after the first check (design: for round in 0..4)
+ROUNDS = 4                # local re-route rounds after the first check
 REMOVE_ROUNDS = 3         # removal passes when the best round still has blamed errors
 POUR_ROUNDS = 4          # plain rounds while each one pays (a stub or stitch via opens the way for the next)
 POUR_CULPRITS = 3         # pours pass: removal rounds for stubs KiCad rejects, before the whole round is undone
 POUR_BLAME_MM = 5.0       # ... how far from a marker a new stub is still a suspect
 GIVE_ROOM = 2             # pours pass: how often crowded pour pads are given room (re-route of the crowd)
-TUNE_ROUNDS = 3           # length tuning: tuner runs KiCad judges, each followed by one commit + DRC (design §14.6)
+TUNE_ROUNDS = 3           # length tuning: tuner runs KiCad judges, each followed by one commit + DRC
 TUNE_BLAME_MM = 1.0       # ... how far from a marker a meander is still the suspect when the marker names no item
 TUNE_AVOID_MM = 1.0       # ... half size of the square closed to that net's meanders round a marker KiCad raised
 POUR_RIPS = 8             # pours pass: bridges that move routed connections out of the way, tried by KiCad per run
@@ -48,10 +51,8 @@ COST_PAD = 8.0            # ... when a forbid is impossible because the net has 
 FORBID_RADIUS = 0.4       # mm: half size of the forbid square the second time
 WIDEN_STARVED = 1.5       # mm: second look around a starved pad (a track can cut the pour off further out)
 EPS_JOIN = 2e-6           # two piece ends are the same point
-SPOKE_BLAME = True        # a starved pad that lacks N spokes: first free only the N cheapest spoke corridors
 SPOKE_MARGIN = 0.05       # mm added to "this copper keeps the pour out of the spoke corridor"
 SPOKE_GROW = 0.3          # mm the forbid rectangle of a protected spoke corridor is grown by (track half width + gap)
-THERMAL_COPPER = True     # a starved thermal relief is first repaired with copper (a spoke track / a pour stub)
 SPOKE_TRACK_W = 0.5       # mm: widest spoke track (the net's own width when that is smaller)
 SPOKE_TRACK_REACH = 4.0   # mm past the pad edge a spoke track may run to find the pour
 ISLAND_MIN_AREA = 10.0    # mm2: a piece of pour at least this large counts as "the rest of the pour"
@@ -59,11 +60,6 @@ ISLAND_TRACK_REACH = 8.0  # ... and to find the rest of the pour from a pad on a
 SPOKE_TRACK_GAP = 0.2     # mm past the pad edge: pour found here already = this direction has its spoke
 _SPOKES_RE = re.compile(r"min spoke count (\d+); actual (\d+)")
 _LAYER_RE = re.compile(r"layer ([^;)]+)")
-
-
-def _copper_types() -> set:
-    from ..guided import session        # lazy: session imports the engine lazily too
-    return session.COPPER_TYPES
 
 
 # ── shared bookkeeping ────────────────────────────────────────────────────
@@ -76,7 +72,7 @@ def _jst(ctx: Ctx) -> dict:
       protected         {pad name: [rect]} pads that were given room (starved thermal, unreachable pour pad)
       repairs           [str]              human-readable list of the above
       last              the accepted check: {new, raw, unconnected, stats, uuids, pids, score}
-      pour_failed       [v1-format failed dicts of the last pours round]
+      pour_failed       [failed dicts of the last pours round]
       pour_pieces       [piece ids added by the pours pass]
       rounds            [{round, new_errors, opens, removed, rerouted}]
     """
@@ -94,21 +90,6 @@ def _prog(ctx: Ctx, f: float, msg: str) -> None:
             ctx.progress(f, msg)
         except Exception:  # noqa: BLE001 — progress is cosmetic
             pass
-
-
-def fail_of(state, idx: int) -> dict | None:
-    """The failure record stored by set_status(conn, 'failed', fail) (§9 has no getter: interface notes W2.2)."""
-    for name in ("fail", "failure"):
-        f = getattr(state, name, None)
-        if callable(f):
-            try:
-                return f(idx)
-            except Exception:  # noqa: BLE001
-                return None
-    d = getattr(state, "fails", None)
-    if isinstance(d, dict):
-        return d.get(idx)
-    return None
 
 
 def is_target(ctx: Ctx, net: str) -> bool:
@@ -163,7 +144,7 @@ def cleanup(ctx: Ctx) -> None:
 
 # ── one commit + DRC round trip ───────────────────────────────────────────
 def marker_key(m: dict) -> tuple:
-    """Canonical marker order (§7): type, x, y, description."""
+    """Canonical marker order: type, x, y, description."""
     at = marker_at(m) or (0.0, 0.0)
     return (str(m.get("type")), round(at[0], 4), round(at[1], 4), str(m.get("message") or m.get("description") or ""))
 
@@ -182,24 +163,32 @@ def marker_at(m: dict):
     return None
 
 
+def _hard(ctx: Ctx, new: list) -> list:
+    """The new errors that may cost a connection: all, or with the plan's ``flaws_stay`` all but kio.FLAWS."""
+    return [m for m in new if m.get("type") not in kio.FLAWS] if getattr(ctx.x, "flaws_stay", False) else list(new)
+
+
 def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
-    """Commit the whole state to the base board, let KiCad refill and judge. -> the check record."""
+    """Commit the whole state to the base board, let KiCad refill and judge. -> the check record. While j["like"] is set (pours_pass), KiCad only
+    fills and counts what is open, and its errors are taken to be those of that check."""
     j = _jst(ctx)
+    like = j.get("like")
     _ensure_base(ctx, scratch)
     _copy(j["base"], _pcb(scratch))
     tracks, vias, pids = ctx.state.export()
     # kio resets the scratch board from the project it is given (fresh=True): hand it the base file, never pr's
     # board (which may still hold the copper a rip-up removed)
-    res = kio.commit_and_check(_BaseRef(pr, j["base"]) if j["base"] else pr, scratch, tracks, vias, baseline_raw)
+    res = kio.commit_and_check(_BaseRef(pr, j["base"]) if j["base"] else pr, scratch, tracks, vias, baseline_raw, drc=like is None)
     j["commits"] += 1
-    every = sorted(res.get("new") or [], key=marker_key)
+    if like is not None:
+        res = {**res, "raw": like["raw"]}
+    every = like["every"] if like is not None else sorted(res.get("new") or [], key=marker_key)
     # KiCad's length / skew / pair / via-count markers are constraint verdicts, not copper errors: ripping a
     # connection up never makes a net longer or a pair better matched, so they are never blamed and never in the
     # score. They are read from the raw list (a `length (min ..)` rule already fails on the unrouted board with
-    # "actual 0" and changes its text once routed) and reported per group (design §14.6)
+    # "actual 0" and changes its text once routed) and reported per group
     new = [m for m in every if m.get("type") not in constraints.KICAD_TYPES]
-    _dump(j, scratch, new)
-    chk = {"new": new, "raw": res.get("raw") or [], "unconnected": res.get("unconnected"), "stats": res.get("stats") or {},
+    chk = {"new": new, "every": every, "raw": res.get("raw") or [], "unconnected": res.get("unconnected"), "stats": res.get("stats") or {},
            "uuids": list(res.get("uuids") or []), "pids": list(pids), "ex": res.get("ex"),
            "cons": constraints.kicad_markers(res.get("raw") or []), "cons_new": len(every) - len(new)}
     s = ctx.state.score()
@@ -213,28 +202,11 @@ def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
             extra = 0
         chk["orphans"] = max(0, extra)
         opens += chk["orphans"]
-    chk["score"] = Score(new_errors=len(new), opens=s.opens if opens is None else opens, necked_mm=s.necked_mm,
+    chk["score"] = Score(new_errors=len(_hard(ctx, chk["new"])), opens=s.opens if opens is None else opens,
+                         flaws=len(new) - len(_hard(ctx, chk["new"])), necked_mm=s.necked_mm,
                          vias=s.vias, length_mm=s.length_mm, bends=s.bends)
-    ctx.state.new_errors = len(new)
+    ctx.state.new_errors = len(_hard(ctx, chk["new"]))
     return chk
-
-
-def _dump(j: dict, scratch, new: list) -> None:
-    """Diagnostics only (off unless COPPER_V2_DUMP names a directory): keep every committed board and its new
-    markers, so a judge round can be looked at in KiCad afterwards. Never read back."""
-    import os
-    d = os.environ.get("COPPER_V2_DUMP")
-    pcb = _pcb(scratch)
-    if not d or pcb is None:
-        return
-    try:
-        import json
-        Path(d).mkdir(parents=True, exist_ok=True)
-        n = j["commits"]
-        shutil.copy2(pcb, Path(d) / f"commit{n:02d}.kicad_pcb")
-        (Path(d) / f"commit{n:02d}.json").write_text(json.dumps(new, default=str, indent=1), encoding="utf-8")
-    except OSError:
-        pass
 
 
 class _BaseRef:
@@ -297,14 +269,14 @@ def _key(state, p: Piece):
 
 
 def _late(ctx: Ctx, p: Piece) -> tuple:
-    """Sort key 'routed later = removed first' (v1: of two new items, drop the one routed later)."""
+    """Sort key 'routed later = removed first' (of two new items, drop the one routed later)."""
     if p.conn >= 0:
         order = ctx.history.get("_judge_order")
         if order is None or len(order) != len(ctx.conns):
             ranked = sorted(ctx.conns, key=lambda c: (c.rank, c.idx))
             order = ctx.history["_judge_order"] = {c.idx: i for i, c in enumerate(ranked)}
         return (1, order.get(p.conn, p.conn), p.id)
-    if p.protected or p.stage in ("power", "fanout"):
+    if p.protected or p.stage == "power":
         return (0, 0, p.id)             # reservations were placed first: the last to go
     return (2, 0, p.id)                 # pour stubs were added last
 
@@ -371,7 +343,7 @@ def _pad_at(board, x, y):
 
 
 def _pad_rect(pad) -> tuple:
-    """Room a pad needs to reach its pour: its own extent plus the thermal gap and a spoke (v1 session._pad_rect)."""
+    """Room a pad needs to reach its pour: its own extent plus the thermal gap and a spoke ."""
     ex_, ey_ = 0.25, 0.25
     for shapes in pad.shapes.values():
         for s in shapes:
@@ -416,7 +388,7 @@ def _pads_in(board, rect) -> set:
 
 
 def _protect_pad(ctx: Ctx, pad, net: str, rect, spokes: bool = True) -> None:
-    """Keep other nets out of a pad's neighbourhood: plan regions (what v1's search and every region-aware search
+    """Keep other nets out of a pad's neighbourhood: plan regions (what every region-aware search
     reads) and, for a starved thermal relief (``spokes``), the pad's spoke corridors as hard shapes in the oracle
     when the power module can give them."""
     inside = _pads_in(ctx.board, rect) - {net}
@@ -433,10 +405,9 @@ def _protect_pad(ctx: Ctx, pad, net: str, rect, spokes: bool = True) -> None:
                 ctx.oracle.harden(sid)
             return
         from . import power
-        if not getattr(power, "STUB", False):
-            for sh in power.thermal_spokes(ctx.board, pad) or []:
-                for lay in (getattr(sh, "layers", None) or (-1,)):
-                    ctx.oracle.harden(ctx.oracle.add_soft("thermal", net, lay, sh))
+        for sh in power.thermal_spokes(ctx.board, pad) or []:
+            for lay in (getattr(sh, "layers", None) or (-1,)):
+                ctx.oracle.harden(ctx.oracle.add_soft("thermal", net, lay, sh))
     except Exception:  # noqa: BLE001 — the regions above already carry the constraint
         pass
 
@@ -464,8 +435,6 @@ def _spoke_crowd(ctx: Ctx, pad, net: str, m: dict, by_id: dict):
         return None
     try:
         from . import power
-        if getattr(power, "STUB", False):
-            return None
         spokes = list(power.thermal_spokes(ctx.board, pad) or [])
     except Exception:  # noqa: BLE001 — no geometry: the rectangle rule applies
         return None
@@ -546,7 +515,7 @@ def _blame(ctx: Ctx, chk: dict, fine: bool = False) -> tuple[dict, list]:
     state, j = ctx.state, _jst(ctx)
     by_id = _pieces_by_id(state)
     uu = set(chk["uuids"])
-    copper = _copper_types()
+    copper = kio.COPPER_TYPES
     victims, unblamed = {}, []
 
     def add(p: Piece, m, at, starved=None, spokes=None):
@@ -565,7 +534,7 @@ def _blame(ctx: Ctx, chk: dict, fine: bool = False) -> tuple[dict, list]:
                 unblamed.append(m)
                 continue
             net = _net_name(ctx.board, pad.net)
-            if fine and SPOKE_BLAME and not j["protected"].get(pad.name):
+            if fine and not j["protected"].get(pad.name):
                 # first time this pad is starved: free only the spokes it lacks (the rectangle comes next time)
                 sp = _spoke_crowd(ctx, pad, net, m, by_id)
                 if sp:
@@ -616,7 +585,7 @@ def _feedback(ctx: Ctx, key, v: dict) -> bool:
             return (pad.name, rect) in j.get("fresh", ())
         if not seen:
             j["repairs"].append(f"gave room to the {pnet} pad {pad.name} at ({round(pad.x, 2)}, {round(pad.y, 2)})")
-        seen.append(rect)                   # the close rectangle first, the wide one the next time (v1 does the same)
+        seen.append(rect)                   # the close rectangle first, the wide one the next time
         j.setdefault("fresh", set()).add((pad.name, rect))
         if v.get("spokes") is not None:
             _protect_spokes(ctx, pad, pnet, v["spokes"])
@@ -644,7 +613,7 @@ def _feedback(ctx: Ctx, key, v: dict) -> bool:
 def _remove(ctx: Ctx, key, v: dict) -> None:
     state = ctx.state
     if v["conn"] >= 0:
-        state.rip_conn(v["conn"])           # its escape stubs (protected) stay for the re-route ...
+        state.rip_conn(v["conn"])           # protected copper stays for the re-route ...
         if state_has(state, v.get("blamed_id", -1)):
             _rip_all(state, v["conn"])      # ... unless the blamed piece is one of them
         state.set_status(v["conn"], "todo")
@@ -667,7 +636,7 @@ def _mark_removed(ctx: Ctx, key, v: dict, note: str = "") -> None:
     j["removed"][key] = (v["net"], v["why"])
     if v["conn"] >= 0:
         c = ctx.conns[v["conn"]] if 0 <= v["conn"] < len(ctx.conns) and ctx.conns[v["conn"]].idx == v["conn"] else None
-        old = fail_of(ctx.state, v["conn"]) if ctx.state.status(v["conn"]) == "failed" else None
+        old = ctx.state.fail(v["conn"]) if ctx.state.status(v["conn"]) == "failed" else None
         fail = dict(old or {})
         reason = "routed, then removed: " + v["why"]
         if note:
@@ -874,7 +843,7 @@ def _thermal_copper(ctx: Ctx, pr, scratch, baseline_raw, chk: dict, connect, bud
         j["repairs"].append(f"{len(todo)} starved thermal relief(s): gave the pad(s) spoke tracks / a stub to the pour")
         return chk2
     state.restore(snap)
-    state.new_errors = len(chk["new"])
+    state.new_errors = len(_hard(ctx, chk["new"]))
     row["undone"] = True
     return chk
 
@@ -897,7 +866,7 @@ def run(ctx: Ctx, budget: Budget, pr, scratch, baseline_raw: list,
         j["rounds"].append(row)
         if best is None or chk["score"] < best.score:
             best = _Best(ctx, scratch, chk, rnd)
-        if chk["new"] and THERMAL_COPPER:
+        if chk["new"]:
             chk2 = _thermal_copper(ctx, pr, scratch, baseline_raw, chk, connect, budget)
             if chk2 is not chk:
                 chk = chk2
@@ -946,7 +915,7 @@ def run(ctx: Ctx, budget: Budget, pr, scratch, baseline_raw: list,
     for _k in range(REMOVE_ROUNDS):
         if not best.score.new_errors:
             break
-        victims, _unblamed = _blame(ctx, best.chk)
+        victims, _unblamed = _blame(ctx, {**best.chk, "new": _hard(ctx, best.chk["new"])})      # a flaw stays: it is better than an open connection
         if not victims:
             break
         for key in sorted(victims, key=str):
@@ -964,7 +933,7 @@ def run(ctx: Ctx, budget: Budget, pr, scratch, baseline_raw: list,
                              "the residual is reported in drc.new_top")
             break
     j["last"] = best.chk
-    if best.score.new_errors:
+    if best.chk["new"]:
         _blame(ctx, best.chk)               # refresh j['unblamed'] for the report
     rep.routed, rep.failed = _counts(ctx)
     rep.score = best.score
@@ -1000,7 +969,7 @@ def _pour_clusters(ctx: Ctx, b2) -> list[tuple]:
         cl = b2.clusters[name]
         if not net.has_pour or not is_target(ctx, name) or name not in cfg.nets or len(cl) < 2:
             continue
-        from ..guided import geom
+        from ..core import geom
 
         def weight(c):
             return (sum(geom.poly_area(p) for _l, p in cl[c]["islands"]), len(cl[c]["pads"]), -c)
@@ -1047,7 +1016,7 @@ class _Accepted:
     """The last state the pours pass accepted: what a failed attempt goes back to."""
 
     def __init__(self, ctx, scratch, chk):
-        j = _jst(ctx)
+        self.ctx, j = ctx, _jst(ctx)
         self.snap = ctx.state.snapshot()
         self.chk = chk                      # None: no check yet (pours pass without a judge run)
         self.removed = dict(j["removed"])
@@ -1062,7 +1031,11 @@ class _Accepted:
 
     @property
     def new(self) -> int:
-        return len(self.chk["new"]) if self.chk is not None else 0
+        return len(_hard(self.ctx, self.chk["new"])) if self.chk is not None else 0
+
+    def better(self, chk) -> bool:
+        """This check beats the accepted one: no more errors, and fewer open connections or as many with fewer flaws."""
+        return len(_hard(self.ctx, chk["new"])) <= self.new and (self.score is None or chk["score"] < self.score)
 
     def restore(self, ctx, scratch):
         j = _jst(ctx)
@@ -1109,7 +1082,7 @@ def _room_cost(ctx: Ctx, n: int) -> int:
 
 def _crowd(ctx: Ctx, failed: list[dict]) -> dict:
     """{pad name: (pad, net, rect, [connection idx])}: routed connections of other nets inside the neighbourhood
-    of a pour pad the search could not connect (v1: "give the pad room")."""
+    of a pour pad the search could not connect."""
     j = _jst(ctx)
     out = {}
     pieces = [p for p in ctx.state.pieces() if p.conn >= 0 and not p.protected]
@@ -1180,7 +1153,7 @@ def _prune_orphans(ctx: Ctx, pr, scratch, baseline_raw, acc, dru, rep: StageRepo
     for pid in gone:
         ctx.state.remove(pid)
     chk = _check(ctx, pr, scratch, baseline_raw)
-    ok = len(chk["new"]) <= acc.new and not acc.score < chk["score"]
+    ok = len(_hard(ctx, chk["new"])) <= acc.new and not acc.score < chk["score"]
     j["rounds"].append({"round": "prune", "new_errors": len(chk["new"]), "opens": chk["score"].opens,
                         "removed": len(gone), "rerouted": 0, "kept": ok})
     if not ok:
@@ -1212,9 +1185,9 @@ def _rip_phase(ctx: Ctx, pr, scratch, baseline_raw, budget: Budget, acc, rip, dr
             for prop in gen:
                 tries += 1
                 chk = _check(ctx, pr, scratch, baseline_raw)
-                ok = len(chk["new"]) <= acc.new and chk["score"] < acc.score
+                ok = acc.better(chk)
                 more = []
-                if not ok and len(chk["new"]) <= acc.new and connect is not None and not budget.spent_out():
+                if not ok and len(_hard(ctx, chk["new"])) <= acc.new and connect is not None and not budget.spent_out():
                     # the moved connections may have cut other pour pads off: one plain round for those, then
                     # KiCad once more (the proposal is judged as a whole)
                     more, _f = connect(model.Board(chk["ex"], dru), budget) if chk.get("ex") else ([], [])
@@ -1222,7 +1195,7 @@ def _rip_phase(ctx: Ctx, pr, scratch, baseline_raw, budget: Budget, acc, rip, dr
                         j["rounds"].append({"round": f"rip{tries}", "new_errors": len(chk["new"]),
                                             "opens": chk["score"].opens, "removed": 0, "rerouted": 0, "kept": False})
                         chk = _check(ctx, pr, scratch, baseline_raw)
-                        ok = len(chk["new"]) <= acc.new and chk["score"] < acc.score
+                        ok = acc.better(chk)
                 j["rounds"].append({"round": f"rip{tries}", "new_errors": len(chk["new"]), "opens": chk["score"].opens,
                                     "removed": len(prop.get("victims") or ()), "rerouted": len(prop.get("victims") or ()),
                                     "kept": ok})
@@ -1245,8 +1218,43 @@ def _rip_phase(ctx: Ctx, pr, scratch, baseline_raw, budget: Budget, acc, rip, dr
 
 
 def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = None,
-               reroute: Callable[[list[int], Budget], None] | None = None, dogbones: bool | None = None,
+               reroute: Callable[[list[int], Budget], None] | None = None,
                rip: Callable | None = None, rip_budget: Budget | None = None) -> StageReport:
+    """``_pours``, and KiCad's full check once at its end instead of after each step: on a large board that is most of the time it takes. The steps
+    are nearly always clean, because the oracle allowed them; where the check finds more errors than before, all is undone and gone through
+    again with a check after each step."""
+    j = _jst(ctx)
+    start = j["last"]
+    if start is None or "every" not in start:
+        return _pours(ctx, pr, scratch, budget, connect, reroute, rip, rip_budget)
+    _ensure_base(ctx, scratch)
+    acc, board = _Accepted(ctx, scratch, start), _pcb(scratch).read_bytes()
+    j["like"] = start
+    try:
+        rep = _pours(ctx, pr, scratch, budget, connect, reroute, rip, rip_budget)
+    finally:
+        j["like"] = None
+    last = j["last"]
+    if last is start:
+        return rep
+    raw = kio.violations(scratch)
+    every = sorted(kio.new_markers(raw, j.get("baseline_raw") or []), key=marker_key)
+    new = [m for m in every if m.get("type") not in constraints.KICAD_TYPES]
+    if len(new) > len(start["new"]):
+        _pcb(scratch).write_bytes(board)
+        _copy(_pcb(scratch), j["best_file"])
+        acc.restore(ctx, scratch)
+        return _pours(ctx, pr, scratch, budget, connect, reroute, rip, rip_budget)
+    last.update(new=new, every=every, raw=raw, cons=constraints.kicad_markers(raw), cons_new=len(every) - len(new),
+                score=dataclasses.replace(last["score"], new_errors=len(_hard(ctx, new)), flaws=len(new) - len(_hard(ctx, new))))
+    ctx.state.new_errors = last["score"].new_errors
+    rep.score = last["score"]
+    return rep
+
+
+def _pours(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = None,
+           reroute: Callable[[list[int], Budget], None] | None = None,
+           rip: Callable | None = None, rip_budget: Budget | None = None) -> StageReport:
     """Pour pads still unconnected after the refill get their reserved dog-bone / a new one
     (``power.place_dogbone``, first round) or a searched stub (``connect``, the engine's pours search): ≤ 2 rounds,
     because a stub can split a pour. A round that adds DRC errors loses the copper KiCad blames; a round that
@@ -1256,22 +1264,14 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
     its neighbourhood is closed to other nets, the crowding connections are re-routed through ``reroute`` and the
     pours search runs again. The whole attempt is kept only if the board ends up better than before it.
 
-    ``connect(board2, budget) -> (piece ids added to ctx.state, failed dicts in v1's format)``: ``board2`` is
+    ``connect(board2, budget) -> (piece ids added to ctx.state, failed dicts)``: ``board2`` is
     the ``guided.model.Board`` of the committed, refilled scratch board; the new pieces are ``conn == -1``.
-    ``dogbones``: use ``power.place_dogbone`` first (default: when the power module is built; the engine passes
-    False when the plan's stages leave 'power' out). Dog-bones that do not help are undone and the search runs."""
+    First ``power.place_dogbone``. Dog-bones that do not help are undone and the search runs."""
     j = _jst(ctx)
     state = ctx.state
     used0 = budget.used
     rep = StageReport(name="pours")
     _ensure_base(ctx, scratch)
-    have_power = False
-    if dogbones is not False:
-        try:
-            from . import power
-            have_power = not getattr(power, "STUB", False)
-        except Exception:  # noqa: BLE001
-            have_power = False
     dru = model.dru_minimums(Path(pr.dir) / f"{pr.name}.kicad_dru") if getattr(pr, "dir", None) else {}
     baseline_raw = j.get("baseline_raw") or []
     acc = _Accepted(ctx, scratch, j["last"])
@@ -1287,7 +1287,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
             break
         nets = sorted({n for n, _p in clusters})
         _prog(ctx, rnd / float(limit), f"connecting {', '.join(nets[:4])} pads the pour does not reach")
-        bones = have_power and rnd == 0
+        bones = rnd == 0
         if bones:
             added, n = _dogbones(ctx, clusters)
             failed = []
@@ -1304,11 +1304,12 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
             row = {"round": f"pours{rnd}", "new_errors": len(chk["new"]), "opens": chk["score"].opens, "removed": 0,
                    "rerouted": 0}
             j["rounds"].append(row)
-            if len(chk["new"]) > acc.new and THERMAL_COPPER:
+            had = len(acc.chk["new"]) if acc.chk is not None else 0
+            if len(chk["new"]) > had:
                 # a new stub starved a thermal relief next to it: spoke tracks first, removal of the stub second
                 chk = _thermal_copper(ctx, pr, scratch, baseline_raw, chk, None, budget, force=True)
             tries = 0
-            while len(chk["new"]) > acc.new and tries < POUR_CULPRITS:
+            while len(chk["new"]) > had and not acc.better(chk) and tries < POUR_CULPRITS:
                 # KiCad rejects some of the new stubs: those go, the rest stay. Blamed by uuid / neighbourhood when
                 # a marker names them, else the new stub nearest to the marker
                 tries += 1
@@ -1329,7 +1330,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
                 j["rounds"].append({"round": f"pours{rnd}{'bcd'[tries - 1]}", "new_errors": len(chk["new"]),
                                     "opens": chk["score"].opens, "removed": len(hit), "rerouted": 0})
             # useful = no more errors than before and a better score (KiCad sees fewer open connections)
-            if len(chk["new"]) > acc.new or (acc.score is not None and not chk["score"] < acc.score):
+            if not acc.better(chk):
                 acc.restore(ctx, scratch)
                 j["pour_failed"] = open_pads if tentative else _unreached(clusters)
                 tentative = False
@@ -1350,7 +1351,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
             break                           # the room that was made bought nothing / nothing left to try
         # pads the search could not reach: is this run's own copper in the way? Only once the plain rounds are
         # through (a second round often reaches what the first one's stubs opened up), and only when the budget
-        # can finish the re-route (v1: never rip up and then run out)
+        # can finish the re-route (never rip up and then run out)
         plain_done = rnd + 1 >= POUR_ROUNDS or not added
         crowd = _crowd(ctx, failed) if (failed and reroute is not None and gave < GIVE_ROOM and plain_done) else {}
         if crowd and _room_cost(ctx, len({i for _p, _n, _r, conns in crowd.values() for i in conns})) > budget.left():
@@ -1376,7 +1377,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
         chk = _check(ctx, pr, scratch, baseline_raw)        # the refill around the re-routed copper
         j["rounds"].append({"round": f"pours{rnd}r", "new_errors": len(chk["new"]), "opens": chk["score"].opens,
                             "removed": len(ids), "rerouted": sum(1 for i in ids if state.status(i) == "routed")})
-        if len(chk["new"]) > acc.new:
+        if len(_hard(ctx, chk["new"])) > acc.new:
             # the re-route itself broke rules KiCad checks: stubs laid on top of it cannot leave the board better
             # (measured: three more commit + DRC rounds, all undone) - undo now
             acc.restore(ctx, scratch)
@@ -1425,7 +1426,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
     return rep
 
 
-# ── length tuning, judged (design §14.6 step 4) ───────────────────────────
+# ── length tuning, judged ───────────────────────────
 def _tune_blame(ctx: Ctx, chk: dict, acc) -> dict:
     """{net: [(type, x, y), ...]} — nets whose meanders KiCad blames: the new markers of ``chk`` that the accepted
     board did not have, by the tune pieces they name (uuid, else within ``kio.BLAME_RADIUS``; else the nearest
@@ -1477,7 +1478,7 @@ def _pair_rules_worse(ctx: Ctx, chk: dict, acc, tune) -> dict:
         return out
     now, was = flagged(chk), flagged(acc.chk)
     cons = getattr(ctx.x, "cons", None)
-    if not now or cons is None or not hasattr(cons, "pair_of"):
+    if not now or cons is None:
         return {}
     edits = (ctx.history.get("tune") or {}).get("edits") or {}
     out = {}
@@ -1511,7 +1512,7 @@ def tune_pass(ctx: Ctx, pr, scratch, budget: Budget, tune=None) -> StageReport:
     if tune is None:
         from . import tune as tune                  # noqa: PLW0127 — the built module
     cons = getattr(ctx.x, "cons", None)
-    skew = cons.skew_pairs() if cons is not None and hasattr(cons, "skew_pairs") else ()
+    skew = cons.skew_pairs() if cons is not None else ()
     if j["last"] is None or cons is None or not (cons.tuned() or skew):
         rep.score = (j["last"] or {}).get("score") or ctx.state.score()
         rep.data = _data(ctx)
@@ -1556,7 +1557,7 @@ def tune_pass(ctx: Ctx, pr, scratch, budget: Budget, tune=None) -> StageReport:
             only = set(pair_worse)
             dirty = True
             continue
-        if len(chk["new"]) > acc.new or (acc.score is not None and chk["score"].opens > acc.score.opens):
+        if len(chk["new"]) > len(acc.chk["new"] if acc.chk else ()) or (acc.score is not None and chk["score"].opens > acc.score.opens):
             blame = _tune_blame(ctx, chk, acc)
             if not blame:
                 # nobody to blame, and some nets carry a stretch on another layer (two vias + copper where the

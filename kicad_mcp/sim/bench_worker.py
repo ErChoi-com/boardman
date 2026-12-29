@@ -373,7 +373,7 @@ def _event(b: Bench, i: int, e, seconds: float):
 
 def run_board(schematic: str, elf: str, firmware: str | None, seconds: float, out_dir: str, mcu: str | None,
               inputs: list | None, register_tables=None) -> dict:
-    """run_firmware on a chip fwsim covers: the same result keys. ADC inputs start at 0 V, as there."""
+    """run_firmware on a chip fwsim covers: the same result keys, but for `outputs`. ADC inputs start at 0 V, as there."""
     if inputs is not None and not isinstance(inputs, list):
         raise TypeError("inputs must be a list of {at, press|release|adc|pin|read|uart: ...}")
     if not 0 < seconds <= MAX_RUN_SECONDS:

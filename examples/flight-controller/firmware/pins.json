@@ -1,0 +1,142 @@
+{
+ "mcu": "STM32F405RGT6",
+ "sysclk_hz": 168000000,
+ "pins": {
+  "PA0": {
+   "function": "TIM2_CH1",
+   "label": "M7"
+  },
+  "PA1": {
+   "function": "TIM2_CH2",
+   "label": "M8"
+  },
+  "PA2": {
+   "function": "GPIO_Output",
+   "label": "BUZZ"
+  },
+  "PA4": {
+   "function": "GPIO_Output",
+   "label": "IMU1_CS"
+  },
+  "PA5": {
+   "function": "SPI1_SCK",
+   "label": "IMU1_SCK"
+  },
+  "PA6": {
+   "function": "SPI1_MISO",
+   "label": "IMU1_MISO"
+  },
+  "PA7": {
+   "function": "SPI1_MOSI",
+   "label": "IMU1_MOSI"
+  },
+  "PA9": {
+   "function": "USART1_TX",
+   "label": "RC_TX"
+  },
+  "PA10": {
+   "function": "USART1_RX",
+   "label": "RC_RX"
+  },
+  "PA13": {
+   "function": "SYS_SWDIO",
+   "label": "SWDIO"
+  },
+  "PA14": {
+   "function": "SYS_SWCLK",
+   "label": "SWCLK"
+  },
+  "PA15": {
+   "function": "GPIO_Output",
+   "label": "FLASH_CS"
+  },
+  "PB0": {
+   "function": "TIM3_CH3",
+   "label": "M5"
+  },
+  "PB1": {
+   "function": "TIM3_CH4",
+   "label": "M6"
+  },
+  "PB2": {
+   "function": "GPIO_Output",
+   "label": "RX_INV"
+  },
+  "PB3": {
+   "function": "SPI3_SCK",
+   "label": "FLASH_SCK"
+  },
+  "PB4": {
+   "function": "SPI3_MISO",
+   "label": "FLASH_MISO"
+  },
+  "PB5": {
+   "function": "SPI3_MOSI",
+   "label": "FLASH_MOSI"
+  },
+  "PB6": {
+   "function": "I2C1_SCL",
+   "label": "I2C1_SCL"
+  },
+  "PB7": {
+   "function": "I2C1_SDA",
+   "label": "I2C1_SDA"
+  },
+  "PB12": {
+   "function": "GPIO_Output",
+   "label": "IMU2_CS"
+  },
+  "PB13": {
+   "function": "SPI2_SCK",
+   "label": "IMU2_SCK"
+  },
+  "PB14": {
+   "function": "SPI2_MISO",
+   "label": "IMU2_MISO"
+  },
+  "PB15": {
+   "function": "SPI2_MOSI",
+   "label": "IMU2_MOSI"
+  },
+  "PC5": {
+   "function": "GPIO_Output",
+   "label": "BEC10_EN"
+  },
+  "PC6": {
+   "function": "TIM8_CH1",
+   "label": "M1"
+  },
+  "PC7": {
+   "function": "TIM8_CH2",
+   "label": "M2"
+  },
+  "PC8": {
+   "function": "TIM8_CH3",
+   "label": "M3"
+  },
+  "PC9": {
+   "function": "TIM8_CH4",
+   "label": "M4"
+  },
+  "PC12": {
+   "function": "UART5_TX",
+   "label": "VTX_TX"
+  },
+  "PC13": {
+   "function": "GPIO_Output",
+   "label": "LED_R_N"
+  },
+  "PC14": {
+   "function": "GPIO_Output",
+   "label": "LED_Y_N"
+  },
+  "PH0": {
+   "function": "RCC_OSC_IN",
+   "label": "OSC_IN"
+  },
+  "PH1": {
+   "function": "RCC_OSC_OUT",
+   "label": "OSC_OUT"
+  }
+ }
+}

@@ -60,13 +60,12 @@ def test_spread_opens_the_gap_without_vias_or_errors(board):
 
 
 def test_room_already_there_is_left_alone(board):
-    """Here A is laid further from R4 than the default target (2 x its clearance): the default pass spends
-    no length on it, so the board is the same as with the pass off."""
+    """Here A is laid further from R4 than the plan asks for (0.4 mm): the pass spends no length on it, and takes no more of the room than asked."""
     _detour(board)
     _r0, q0 = _routed(board, "off", False)
-    _r1, q1 = _routed(board, "default", True)
-    assert q0["gap_mm"]["min"] >= polish.SPREAD_TARGET * 0.2 - 1e-6     # the premise: already past the target
-    assert (q1["length_mm"], q1["vias"], q1["gap_mm"]) == (q0["length_mm"], q0["vias"], q0["gap_mm"])
+    _r1, q1 = _routed(board, "said", 0.4)
+    assert q0["gap_mm"]["min"] >= 0.4 - 1e-6     # the premise: already past the target
+    assert q1["length_mm"] <= q0["length_mm"] + 1e-6 and q1["vias"] == q0["vias"] and q1["gap_mm"]["min"] >= 0.4 - 1e-6
 
 
 def test_spread_values_are_checked(board):

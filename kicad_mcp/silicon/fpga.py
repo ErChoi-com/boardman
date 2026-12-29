@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 from ..checks.verdict import verdict
-from .build import Built, Pin, _run, shortened
+from .build import Built, _run, ports, shortened, width
 from .description import Description
 from .fpga_families import DEFAULT, DEVICES, FITTED, Device, Family, Refused
 
@@ -31,8 +31,9 @@ SIMULATION_ONLY = "What only a simulation needs, like $stop and assert, goes bet
 LATCH = "That can be a latch, a register without a clock, which these programs don't make for this FPGA"
 WATCHERS = ("assert", "assume", "cover", "check", "print")      # Yosys's cells for assertions and $display: no logic of the chip's
 ENDINGS = (*sorted({d.family.ending for d in DEVICES.values()}), "v", "timing.json", "log")   # of the files made, <top>.fitted.<ending>; no others are deleted
-# How Yosys writes some gates, and a RAM written from two clocks, which Verilator would refuse. Its own check has looked for undriven wires
-NO_FAULTS = ("WIDTH", "UNOPTFLAT", "MULTIDRIVEN", "UNDRIVEN")
+# How Yosys writes some gates, a RAM written from two clocks, and the latch in a pin's cell, which Verilator would refuse. Its own check has
+# looked for undriven wires
+NO_FAULTS = ("WIDTH", "UNOPTFLAT", "MULTIDRIVEN", "LATCH", "UNDRIVEN")
 
 
 # ----------------------------------------------------------------------------- pins
@@ -79,31 +80,20 @@ def notes(desc: Description, pins: dict) -> list[str]:
     return [f"pin {n} ({p}) {dev.other[n]}" for p, n in pins.items() if n in dev.other]
 
 
-def _ports(pins: tuple[Pin, ...]) -> dict:
-    """{port: [the numbers of its pins, highest bit first]}."""
-    out: dict = {}
-    for i, p in enumerate(pins):
-        out.setdefault(p.port, []).append(i)
-    return out
-
-
 def around(built: Built) -> str:
     """Verilog: the chip with a port of one bit for each pin."""
-    ports = ", ".join(f"{'output' if p.output else 'input'} wire p{i}" for i, p in enumerate(built.pins))
-    joined = ", ".join(f".{port}({{{', '.join(f'p{i}' for i in on)}}})" for port, on in _ports(built.pins).items())
-    return f"module {MADE} ({ports});\n {built.description.top} chip ({joined});\nendmodule\n"
+    heads = ", ".join(f"{p.way} wire p{i}" for i, p in enumerate(built.pins))
+    joined = ", ".join(f".{port}({{{', '.join(f'p{i}' for i in on)}}})" for port, on in ports(built.pins).items())
+    return f"module {MADE} ({heads});\n {built.description.top} chip ({joined});\nendmodule\n"
 
 
 def as_before(built: Built, there: set) -> str:
     """Verilog: a module with the chip's name and ports around what was fitted, which has the ports there."""
     if lost := [p.name for i, p in enumerate(built.pins) if p.output and f"p{i}" not in there]:
         raise Refused(f"what was fitted has no output {', '.join(lost)}")
-    ports = []
-    for port, on in _ports(built.pins).items():
-        ends = [re.search(r"\[(\d+)\]$", built.pins[i].name) for i in (on[0], on[-1])]
-        ports.append(f"{'output' if built.pins[on[0]].output else 'input'} wire {f'[{ends[0][1]}:{ends[1][1]}] ' if ends[0] else ''}{port}")
+    heads = [f"{built.pins[on[0]].way} wire {width(built.pins, on)}{port}" for port, on in ports(built.pins).items()]
     joined = [f".p{i}({p.name})" for i, p in enumerate(built.pins) if f"p{i}" in there]
-    return f"module {built.description.top} ({', '.join(ports)});\n {FITTED} {FITTED}_ ({', '.join(joined)});\nendmodule\n"
+    return f"module {built.description.top} ({', '.join(heads)});\n {FITTED} {FITTED}_ ({', '.join(joined)});\nendmodule\n"
 
 
 # ----------------------------------------------------------------------------- the programs
@@ -156,6 +146,8 @@ def _cells(gates: dict, built: Built, family: Family) -> tuple[set, int]:
     module = gates["modules"][MADE]
     if other := sorted({c["type"] for c in module["cells"].values() if not family.cells.fullmatch(c["type"]) and c["type"][0] != "$"}):
         raise Refused(f"it uses the FPGA's own {', '.join(other)}, which can't be simulated here, so not be tested")
+    for why in filter(None, (family.refuses(c) for c in module["cells"].values())):
+        raise Refused(f"it uses {why}, which can't be read back, so not be tested here")
     clocks = {c["connections"][p][0] for c in module["cells"].values() for p in family.clock_ports if c["connections"].get(p)}
     clocks = {bit for bit in clocks if isinstance(bit, int)}            # the others are constants
     inputs = {module["ports"][f"p{i}"]["bits"][0]: p.name for i, p in enumerate(built.pins) if not p.output}

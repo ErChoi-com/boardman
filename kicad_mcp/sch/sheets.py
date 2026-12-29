@@ -83,3 +83,21 @@ def used_refs(start) -> set[str]:
         if f.exists():
             refs.update(re.findall(r'\(reference "([^"]+)"\)', read_text(f)))
     return refs
+
+
+def symbol_places(start) -> dict[str, list]:
+    """{reference: [sheet instance path, x, y]} (mm) of every part drawn in the project, on whichever sheet: the first
+    unit of a part drawn in several, power symbols left out."""
+    out, blocks = {}, {}
+    for n in tree(start=start):
+        f = n["file"]
+        if f not in blocks:
+            text = read_text(f) if f.exists() else ""
+            blocks[f] = [text[s:e] for s, e in S.top_level_blocks(text, "symbol")]
+        for block in blocks[f]:
+            refs = dict(re.findall(r'\(path "([^"]+)"\s*\(reference "([^"]+)"\)', block))
+            at = re.search(r"\(at ([-\d.]+) ([-\d.]+)", block)
+            ref = refs.get(n["path"])
+            if at and ref and not ref.startswith("#"):
+                out.setdefault(ref, [n["path"], float(at[1]), float(at[2])])
+    return out
