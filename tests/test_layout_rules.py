@@ -435,10 +435,13 @@ def test_a_buck_built_from_a_fet_gets_its_hot_loop_kept_small(work):
         r, n = rp.split(".")
         p = [q for q in b.FindFootprintByReference(r).Pads() if q.GetNumber() == n][0].GetPosition()
         return pcbnew.ToMM(p.x), pcbnew.ToMM(p.y)
-    ring = [pad(x) for x in ("C2.1", "Q4.2", "Q4.3", "D1.1", "D1.2", "C2.2")]
-    loop = sum(math.dist(ring[k], ring[(k + 1) % 6]) for k in range(6))
-    assert loop <= LOOP_MAX, f"hot loop {loop:.1f} mm > {LOOP_MAX}"
-    assert abs(st[0]["loop_mm"] - loop) <= 2.0, (st[0], loop)
+    loops = {}
+    for c in ("C4", "C2"):      # the ceramics at the input: the fast current takes the tightest way round, the bigger one refills it
+        ring = [pad(x) for x in (f"{c}.1", "Q4.2", "Q4.3", "D1.1", "D1.2", f"{c}.2")]
+        loops[c] = sum(math.dist(ring[k], ring[(k + 1) % 6]) for k in range(6))
+    assert max(loops.values()) <= LOOP_MAX, f"hot loops {loops} mm, at most {LOOP_MAX}"
+    assert st[0]["input_cap"] == min(loops, key=loops.get), (st[0], loops)
+    assert abs(st[0]["loop_mm"] - loops[st[0]["input_cap"]]) <= 2.0, (st[0], loops)
     a, k_, li = pad("Q4.3"), pad("D1.1"), pad("L1.1")
     sw = min(math.dist(a, k_) + math.dist(a, li), math.dist(a, k_) + math.dist(k_, li),
              math.dist(a, li) + math.dist(li, k_))

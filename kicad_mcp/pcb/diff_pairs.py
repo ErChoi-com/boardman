@@ -17,6 +17,7 @@ from ..kicad import sexpr as S
 from .._copper.pcb.v2.constraints import coupled_stats
 from .._copper.pcb.guided.model import dp_complement
 from ..app import load, mcp
+from . import bounds as B
 from .highspeed import _copper_of
 from .rules import set_custom_rules, set_net_class
 
@@ -135,6 +136,9 @@ def _read_pairs(board_path: str) -> list[dict]:
                     "max_skew_mm": num(r"skew \(max ([\d.]+)mm"),
                     "max_uncoupled_mm": num(r"diff_pair_uncoupled \(max ([\d.]+)mm")})
     return out
+
+
+B.SOURCES.append(lambda path: {"pairs": [(d["p"], d["n"]) for d in _read_pairs(path)]})     # the placer keeps them side by side
 
 
 @mcp.tool()

@@ -1,0 +1,45 @@
+{
+ "kinds": {
+  "0201": "(^|_)[A-Z]*_?0201(_|$)|(RESC|CAPC|INDC|LEDC)0603X",
+  "0402": "(^|_)[A-Z]*_?0402(_|$)|(RESC|CAPC|INDC|LEDC)1005X",
+  "0603": "(^|_)[A-Z]*_?0603(_|$)|(RESC|CAPC|INDC|LEDC)1608X",
+  "0805": "(^|_)[A-Z]*_?0805(_|$)|(RESC|CAPC|INDC|LEDC)201[23]X",
+  "1206": "(^|_)[A-Z]*_?(1206|1210|1806|1812|2010|2512)(_|$)|(RESC|CAPC|INDC|LEDC)(3216|3225|4532|5025|6332)X",
+  "bga": "BGA|WLCSP|(^|_)CSP",
+  "qfn": "QFN|DFN|USON|WSON|XSON|VSON|X[12]SON|(^|[-_])SON|(^|_)(LGA|MLP|MLF|LCC)|PowerPAK",
+  "qfp": "QFP",
+  "sop": "SOIC|SOP|(^|_)SO-?\\d|MSOP|TSOP",
+  "sot": "(^|_)T?SOT|SC-?(59|70|74|75|88|89)",
+  "tall": "(^|_)CP_(Radial|Elec|Axial)|(^|_)Relay|(^|_)L_(?!\\d{4}_)|(^|_)TerminalBlock|(^|_)Jack|(^|_)USB|(^|_)JST"
+ },
+ "assemblers": {
+  "jlcpcb": {
+   "name": "JLCPCB",
+   "source": "https://jlcpcb.com/help/article/minimum-spacing-for-smd-components, read on 2026-12-28",
+   "notes": "Recommended minimums for SMD parts; it has none for through-hole parts, diodes or coils. The page's text doesn't say from where to where: taken here as the smaller of pad to pad and body to body, the stricter reading. Chips bigger than 1206 go by its 1206.",
+   "gap_mm": {
+    "0201": {"0201": 0.15, "0402": 0.15, "0603": 0.18, "0805": 0.18, "1206": 0.25, "qfn": 1.0, "qfp": 0.5, "sop": 0.4, "sot": 0.2, "bga": 1.0},
+    "0402": {"0402": 0.15, "0603": 0.18, "0805": 0.18, "1206": 0.25, "qfn": 1.0, "qfp": 0.5, "sop": 0.4, "sot": 0.2, "bga": 1.0},
+    "0603": {"0603": 0.18, "0805": 0.18, "1206": 0.25, "qfn": 1.0, "qfp": 0.5, "sop": 0.4, "sot": 0.2, "bga": 1.0},
+    "0805": {"0805": 0.18, "1206": 0.25, "qfn": 1.0, "qfp": 0.5, "sop": 0.4, "sot": 0.2, "bga": 1.0},
+    "1206": {"1206": 0.35, "qfn": 1.0, "qfp": 0.5, "sop": 0.4, "sot": 0.2, "bga": 1.0},
+    "qfn": {"qfn": 1.0, "qfp": 1.0, "sop": 1.0, "sot": 1.0, "bga": 1.5},
+    "qfp": {"qfp": 1.25, "sop": 1.25, "sot": 1.0, "bga": 1.5},
+    "sop": {"sop": 0.5, "sot": 0.4, "bga": 1.0},
+    "sot": {"sot": 0.4, "bga": 1.0},
+    "bga": {"bga": 2.0}
+   }
+  },
+  "nextpcb": {
+   "name": "NextPCB",
+   "source": "https://www.nextpcb.com/blog/pcb-assembly-dfm-guidelines, read on 2026-12-28",
+   "notes": "Its article gives 0.25 mm between 0603, 0805 and 1206 parts, and 1.0 to 1.5 mm for tall ones (electrolytic capacitors, relays, power inductors, tall connectors): the 1.0 is taken. Nothing on chips with leads or balls.",
+   "gap_mm": {
+    "0603": {"0603": 0.25, "0805": 0.25, "1206": 0.25},
+    "0805": {"0805": 0.25, "1206": 0.25},
+    "1206": {"1206": 0.25},
+    "tall": {"*": 1.0}
+   }
+  }
+ }
+}
