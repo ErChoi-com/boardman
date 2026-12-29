@@ -828,17 +828,64 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     return res
 
 
+# fields that tell two parts of one value and footprint apart, by the names people give them (letters and digits alone)
+_MPN = re.compile(r"MPN?|(MANUFACTURER|MANF|MFR|MFG)\w*(PART|PN)\w*|PARTN(O|UM|UMBER)|\w+(PARTN(O|UM|UMBER)|PN|SKU)|ORDERCODE|DIGIKEY|MOUSER|FARNELL")
+_ASKED = re.compile(r"MANUFACTURER|MANF|MFR|MFG|TOLERANCE|VOLTAGE(RATING)?|RATEDVOLTAGE|POWER(RATING)?|DIELECTRIC|TEMPCO")
+_DRAWN = re.compile(r",[^,]*\b(symbol|shape)\b[^,]*")        # how the symbol looks: "Resistor, small US symbol" is a resistor
+
+
+def _told_apart(fp) -> tuple[str, dict]:
+    """(its maker's or a dealer's part numbers, {what else tells it from a like part: maker, tolerance ..., and "kind": the symbol's description})."""
+    fields = {re.sub(r"[^A-Z0-9]", "", f.GetName().upper()): f.GetText().strip() for f in fp.GetFields()}
+    fields = {k: v for k, v in fields.items() if v and v != "~"}
+    lcsc = {re.sub(r"[^A-Z0-9]", "", n.upper()) for n in _PART_FIELDS}
+    said = {k: re.sub(r"[\s±]", "", v).upper() for k, v in fields.items() if _ASKED.fullmatch(k)}
+    if (text := _DRAWN.sub("", fields.get("DESCRIPTION", "")).strip()) and fields["DESCRIPTION"] != fp.GetLibDescription():
+        said["kind"] = text         # the footprint's own description says nothing of the part
+    mpn = [v for k, v in sorted(fields.items()) if _MPN.fullmatch(k) and k not in lcsc]
+    return next((v for k, v in sorted(fields.items()) if k == "MPN"), "") or " ".join(mpn), said
+
+
 def bom_lines(b) -> dict[tuple, list[str]]:
     """The assembled parts of a loaded board grouped into BOM lines: {(value, footprint, part number):
-    [refs]}, refs in natural order, lines ordered by their first ref."""
+    [refs]}, refs in natural order, lines ordered by their first ref. Parts of one value and footprint that something else tells apart (a thermistor among
+    the resistors: _told_apart, or without that the letters of the reference) are lines of their own, and the value of all but the largest then says it."""
     groups: dict[tuple, list] = {}
-    for fp in b.GetFootprints():
+    for fp in sorted(b.GetFootprints(), key=lambda f: _natkey(f.GetReference())):
         if _assembled(fp):
-            key = (fp.GetValue(), fp.GetFPID().GetLibItemName().wx_str(), _field(fp, _PART_FIELDS))
-            groups.setdefault(key, []).append(fp.GetReference())
-    for refs in groups.values():
-        refs.sort(key=_natkey)
-    return dict(sorted(groups.items(), key=lambda kv: _natkey(kv[1][0])))
+            mpn, said = _told_apart(fp)
+            part = _field(fp, _PART_FIELDS)
+            if part or mpn:
+                said.pop("kind", None)      # one number is one part, whatever it is drawn as
+            else:
+                said["prefix"] = re.match(r"\D*", fp.GetReference())[0]
+            if part:
+                mpn, said = "", {**said, **({"mpn": mpn.upper()} if mpn else {})}       # the fab's own number: one with no other beside it is still the same part
+            groups.setdefault((fp.GetValue(), fp.GetFPID().GetLibItemName().wx_str(), part), []).append((fp.GetReference(), mpn, said))
+
+    def agree(mine: dict, its: dict) -> bool:
+        """Nothing that both of them say differs; the letters of the reference count where one has no description."""
+        both = mine.keys() & its.keys() - ({"prefix"} if "kind" in mine and "kind" in its else set())
+        return all(mine[k] == its[k] for k in both)
+    lines: dict[tuple, list] = {}
+    for (value, name, part), rows in groups.items():
+        kinds: list = []            # [(mpn, what is said of its parts, [refs], what the first of them said)]
+        for ref, mpn, said in sorted(rows, key=lambda r: -len(r[2])):
+            fit = [k for k in kinds if k[0].upper() == mpn.upper() and agree(said, k[1])]
+            if home := next((k for k in fit if k[3] == said), fit[0] if len(fit) == 1 else None):
+                home[1].update({**said, **home[1]})
+                home[2].append(ref)
+            else:                   # like none, or like several: which one isn't known, so it is told
+                kinds.append((mpn, dict(said), [ref], said))
+        kinds.sort(key=lambda k: (-len(k[2]), _natkey(min(k[2], key=_natkey))))
+        for n, (mpn, said, refs, _) in enumerate(kinds):
+            label, usual = value, kinds[0]
+            for more in (mpn if mpn != usual[0] else "", *(v for k, v in said.items() if usual[1].get(k) != v), f"({refs[0]})") if n else ():
+                label = f"{label} {more}".strip()
+                if (label, name, part) not in lines and (label, name, part) not in groups:
+                    break
+            lines[label, name, part] = sorted(refs, key=_natkey)
+    return dict(sorted(lines.items(), key=lambda kv: _natkey(kv[1][0])))
 
 
 def _natkey(ref: str):

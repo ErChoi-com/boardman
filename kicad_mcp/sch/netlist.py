@@ -14,6 +14,7 @@ from ..kicad import sexpr as S
 from .sheets import project_root, tree
 
 _STD_FIELDS = {"Reference", "Value", "Footprint", "Datasheet", "Description"}
+FLAGS = {"exclude_from_bom", "exclude_from_pos_files", "dnp"}      # what read() tells of a part under "flags", where set
 _CACHE: dict = {}
 
 
@@ -58,7 +59,7 @@ def read(schematic_path: str) -> tuple[list[dict], list[dict]]:
         prop = _properties(c)
         comps.append({
             "ref": _need(c, "ref"), "value": _text(c, "value"), "datasheet": _text(c, "datasheet"),
-            "description": _text(c, "description"), "no_bom": "exclude_from_bom" in prop,
+            "description": _text(c, "description"), "flags": prop.keys() & FLAGS,
             "footprint": _text(c, "footprint"), "uuid": _text(c, "tstamps", missing=None),
             "sheet_tstamps": _text(c, "sheetpath", "tstamps", missing="/"),
             "sheet_names": _text(c, "sheetpath", "names", missing="/"),

@@ -21,6 +21,14 @@ kicad_mcp/
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
+    files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
+  bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
+    equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
+    bake.py              one block, then cuts and coarser times, each tried by running it and kept only if faster and close enough
+    logic.py             gates -> the smallest state machine that behaves the same, with its delays, glitches and power-up states;
+                         no board uses it yet
+    known.py             optional shortcuts for bake.py: which cuts to try on a board
+    to_js.py             BakedCircuit.cs as JavaScript, for avr8js and rp2040js
   calc/                engineering calculators
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
@@ -32,6 +40,7 @@ kicad_mcp/
                          (finish_board options, route_board pour_vias)
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
+    nets_kept.py         reads a new drawing's nets back (KiCad's netlist) before it is written
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
     style.py             the project's drawing choices (kicad_mcp_style.json), which every drawing tool follows
     sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
@@ -139,7 +148,7 @@ kicad_mcp/
                          protection does across an input sweep, every chip pin during power-up; parts with
                          no model on the path make an item unchecked, never passed
     stress.py            check_stress: the power tree from the netlist (regulators, buck inductor and catch diode,
-                         series fuses / beads / FETs / diodes) with the intent's loads, then every power-path part
+                         series fuses / beads / FETs / diodes) with the intent's loads, diodes the wrong way round, then every power-path part
                          against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
                          ripple current, FET Vgs / Vds, TVS standoff), caps and resistors by ngspice at the rail
                          corners (a part on a net ngspice can't solve is named as unchecked); unknown power-path
@@ -188,6 +197,8 @@ kicad_mcp/
     backend_renode.py    Renode as that backend, through its monitor
     cosim.py             the whole board in step: the circuit in ngspice, the firmware in its simulator
     cosim_spice.py       ngspice stepped a slice at a time, for cosim
+    cosim_live.py        LiveCosim: cosim with its circuit baked, compared with ngspice; cosim.py knows nothing of it
+    cosim_live_chips.py  that circuit beside the chip, in Renode and in the JavaScript simulators
     firmware.py          check_firmware_pins: firmware pin map (CubeMX .ioc, Zephyr .overlay / .dts pinctrl and gpios,
                          pins.json) against the schematic: wrong chip, missing / unwired pins, swapped labels, bus
                          roles (SCL on SDA, TX on TX), output contention, floating inputs, unused wired GPIOs;
@@ -202,6 +213,9 @@ kicad_mcp/
                          fw_pins.py decides each pin's use, fw_chips.py has the chips' facts and ST's start-up files
     fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
                          finds the compilers; fw_run.py: run_firmware on a folder
+    fw_pin_rules.py      check(firmware_pins)'s: a function the chip hasn't got on a pin, direction, pull and clock against the board
+    stm32_clocks.py      what clock an STM32's timers have, from the pin file's core clock and APB prescalers
+    stm32_setup.py       after a run on an STM32: clock enables, pin modes, alternate functions and baud rates against the pin file
     usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                          (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                          On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
@@ -284,14 +298,21 @@ tests/
   quality/failures.py, quality/threads.py  what must hold when a save is cut off, one item fails or a call is made
                        again and again, and with several threads at once; both from ErChoi-com/agent-harness, like the
                        current versions of the other two. test_quality_failures.py, test_quality_threads.py check them
-  test_survives.py     a drawing sheet's assignment and the price record survive a kill, a full disk and two servers
+  test_bom_lines.py    one part is one line of the order, and a thermistor of value 10k is no resistor
+  test_move_symbol.py  a schematic part goes where it is told and its connections with it; no unit is placed twice
+  test_planted_small.py  a sign, a limit or a net wrong in made footprints, copied parts, vias, tracks, pairs and figures: one test each
+  test_sync_again.py   a changed schematic brought to a board whose parts are placed: flags, nets, footprints, places
+  test_survives.py     every design file and the price record survive a kill, a full disk and two servers
+  test_planted_circuit_faults.py  one mistake put into a sound circuit (a diode the wrong way round) fails the check it belongs to
   test_store_structures.py  library tables, schematic / board / library-symbol fields and net colours answer as a
                        dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
                        into the repo" check + fresh board cache
   ci_parts.py          CI's parallel parts: deals the test files out by their time (ci_times.json; a file not in it
                        still runs) and checks that the parts together ran every test once. `ci_parts.py plan
-                       ubuntu-24.04 5` shows them, `times` renews the times from a run's records
+                       ubuntu-24.04 5` shows them, `times` renews the times from a run's records.
+                       Weekly .github/workflows/new-cases.yml runs the random tests on cases of a new number, printed
+                       first; repeat one with PROPERTY_SEED_OFFSET=<number> python -m pytest <test>, or by hand on GitHub
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error, also
                        when raised in a destructor);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
@@ -300,7 +321,9 @@ tests/
                        constraints layer in order, a term named both hard and soft is refused, and only a better
                        candidate with no hard limit worse than the design has now is written
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
-                       symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
+                       symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly; every
+                       pattern pad by pad (number, place, size) against KiCad's own footprint and the numbering rule
+  test_arrange_parts.py  parts moved, turned, lined up, spread and set in a grid stand where the arithmetic says
   test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
                        keep holes, dimensions measure in mm, hostile input refused
   test_highspeed.py    routed USB pair coupled with small skew, bus length group within tolerance, DRC clean
@@ -353,6 +376,12 @@ tests/
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
                        flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
+  test_firmware_pin_rules.py each of 19 wrong pin setups fails by its own check, right ones spelled otherwise pass, what no data knows is named
+  test_stm32_clocks.py an STM32's PWM and timer interrupts against (PSC+1)(ARR+1)/f, on six families, on the bench and in the co-simulation
+  test_bme280.py       boardman's BME280 against Bosch's compensation, over its whole range
+  test_stm32_setup.py  firmware that works in Renode only is told: a clock never on, a wrong pin mode or function, a fault, a stray interrupt
+  test_bake.py         baked circuits against ngspice and formulas, baked logic (a JK flip-flop and counters from gates) against its gates
+  test_cosim_live.py   a co-simulation with its circuit baked against the same one in ngspice
   test_example_play.py  the README's example prints what the README shows
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no

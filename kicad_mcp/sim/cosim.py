@@ -577,7 +577,7 @@ class Cosim:
             self.symbols = elf_symbols(self.elf)
             self.report_re = re.compile(report)
             self.report_uart = report_uart
-            self.timer_clock = timer_clock_hz or _repl_clock(self.plan) or 8e6
+            self.timer_clock = timer_clock_hz       # of every timer; without it each has the one that it has in the simulator
             self.tick = self._warm_up(warm_up_s)
             # reports come from the USB host when it has the board configured as a HID device, unless a UART is
             # asked for; what stopped an enumeration is in bench.errors
@@ -759,7 +759,8 @@ class Cosim:
         regs = (self.bench.regs or {}).get(name or "", {})
         if not regs:
             return 20e3
-        return self.timer_clock / ((regs.get("PSC", 0) + 1) * (regs.get("ARR", 0) + 1))
+        clock = self.timer_clock or regs.get("HZ") or _repl_clock(self.plan) or 8e6
+        return clock / ((regs.get("PSC", 0) + 1) * (regs.get("ARR", 0) + 1))
 
     def _inputs_to_renode(self, vec: dict):
         """Pin voltages at the slice's end, read the way the chip reads them."""

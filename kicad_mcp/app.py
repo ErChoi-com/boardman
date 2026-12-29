@@ -29,6 +29,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
 from . import answer
+from .kicad.files import save_board
 
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
 _CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
@@ -151,7 +152,7 @@ def _tool(*args, **kwargs):
                 return fn(*a, **kw)
             except BaseException:
                 if _BATCH["key"] is None:
-                    forget()
+                    undo()
                 raise
         name = kwargs.get("name") or fn.__name__
         _ALL[name] = (guarded, args, kwargs, _group(fn, name))
@@ -612,6 +613,16 @@ def forget(board_path: str | None = None):
         _CACHE.pop(_ckey(Path(board_path)), None)
 
 
+def undo(board_path: str | None = None):
+    """Drop what a failed edit left in memory of one board, or of all: the board, and at its next reading the project too
+    (a net class lives there)."""
+    forget(board_path)
+    key = None if board_path is None else _ckey(Path(board_path))
+    for name, known in _PROJECTS.items():
+        if key is None or _ckey(Path(name)) == key:
+            known[0] = None
+
+
 def load(board_path: str):
     p = Path(board_path)
     if not p.exists():
@@ -658,7 +669,7 @@ def save(board, board_path: str):
     name = getattr(board, "spelled", "")        # where its project is: another spelling would get a project of its own
     if not name or _ckey(Path(name)) != k:
         name = _spelled(p)
-    pcbnew.SaveBoard(name, board)
+    save_board(board, name)
     _CACHE[k] = (_stamp(p), board)
     _remember(name, p, board)
 

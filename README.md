@@ -77,7 +77,8 @@ once if the contacts bounce for 3 ms and USB gives only 4.4 V?"
 - **What a schematic doesn't say is a typical figure.** The gamepad's motor, USB cable and button contacts are such guesses.
 - **The simulated PC is there for two chips only:** the STM32F042 and the STM32F072. An RP2040's USB can be taken by a real Linux PC instead, see
   [docs/usb-real-drivers.md](docs/usb-real-drivers.md).
-- **It is slower than real time.** A second with a motor running takes many minutes.
+- **The full simulation is slower than real time.** A second with a motor running takes many minutes. A [quicker one](docs/live-cosim.md)
+  runs at about real time, with values that are close to the full one's and not the same.
 - **Neither example board has been ordered.** For the gamepad, [three things](examples/gamepad-two-stick/build-and-measure.md) want a person's
   eye first. [NodeX-F407](examples/NodeX-F407/README.md) says what was checked on it, and what wasn't.
 - **Known gaps are written down:** [limits](docs/limits.md) and [faults](docs/known-faults.md).

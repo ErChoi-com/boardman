@@ -8,34 +8,12 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 4. Regulator behind a fuse or ferrite: stress fails "no voltage known for VF" although VBUS has a range (main too).
 5. i2c_order: messages about pull-ups whose Value it can't read (R0402_4K7_1%): 44 on jetson, 8 on vme-wren.
 6. VDD typed passive passes when marked no-connect; ADuM1400's second ground pins too.
-7. LMR16020's 0.75 V (6cefa92) read only: look it up on ti.com.
 8. Windows CI: circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
-11. Regulator reference values of MP1584, XL4015/4016, AMS1117, LD1117 are from search results: read the datasheets.
+11. XL4016's reference (1.25 V) has no limits in the table: its datasheet is not read, so ±1 % is taken and said. MP1584's, XL4015's and TPS562200's limits hold at 25 °C only.
 12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
 13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us. The firmware now runs as long, so it no longer adds up.
 
-## Saving
-- **A save cut off halfway can lose the design.** `Sch.save` (schematic.py) and most other writes of a design file empty
-  the file first and then write it, so a kill, a crash or a full disk in between leaves an empty or half file. Shown with
-  `survives_faults` on `Sch.save` ("with the process killed at step 2 of 3, it loads ''") and on `_write_pro`
-  (pcb_more.py: net colours; the project file is no longer valid JSON). The branch `storage-layer` writes beside the file
-  and then swaps. When it is in, add both to tests/test_survives.py.
-
-  ```python
-  from quality import failures as F
-  from kicad_mcp.sch.schematic import Sch
-
-  def save(folder, text):
-      p = folder / "t.kicad_sch"
-      p.touch()
-      sch = Sch(str(p)); sch.text = text; sch.save()
-
-  F.survives_faults(save, lambda folder: (folder / "t.kicad_sch").read_text(encoding="utf-8"),
-                    lambda rng: ("(kicad_sch (uuid a))", "(kicad_sch (uuid b))"))
-  ```
-
 ## From the whole-version audit of 1684ddf (none worse than main)
-- a 0 ohm link leaves the net and GND unknown in check_voltages
 - stale copper is judged twice, with different tolerances
 - set_design_rules gives JLCPCB boards 0.2 mm hole clearance where its limits ask 0.28 for part holes (data/fabs.json); 1 oz is 0.0347 or 0.035 mm
 - value parsing, ground lists and MOSFET handling exist twice
@@ -44,7 +22,6 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 
 ## From the audit of the simulation code (86d853b)
 The 14 serious ones are repaired, each with a test in tests/test_simulation_audit.py. None of these was seen on a real board.
-- SysTick on every chip but the STM32F0 runs at Renode's own figure unless the pin file gives the clock, and no result says so
 - a register table's `note` (what it doesn't model: LIS3DH acceleration, INA219 current, TCA9555 inputs) never reaches the user
 - LIS3DH BOOT and MCP9808 interrupt clear read back 1 instead of clearing themselves
 - generated I2C models: a second register pointer after a repeated START without a STOP is taken as data (read, not run)
@@ -67,6 +44,17 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a restart loads the new ELF but keeps the clock of the old one's fuses (AVR; read, not run)
 - simulate(): nets /OUT and OUT are given as one
 - hid_report.py: a usage range followed by a single usage, a second range, and 4-byte usages give wrong names; a 16-bit maximum written 0x25 0xFF reads 65535
+
+## From the audit of draft pull request 43
+- own chips: an output of a module inside the chip that nothing drives and nobody reads stops the build as an undriven wire
+- the clock that a program sets (PLL) is held against the pin file's sysclk_hz in run_firmware on F0, F4, F7 and L0; not on an F1 (Renode doesn't give its RCC back) and not on the bench or in cosimulate
+- a design file that has a second name (a hard link): the other name keeps the old text
+- an STM32F1 as SPI slave with its inputs floating is judged as three dead lines (not reachable while Renode has no SPI for it), and a timer's input capture on an F1 is listed as set up otherwise
+- parts list: a part with a tolerance or an MPN among like ones without it goes into their line, or gets a line whose label doesn't say what differs; like parts whose references start with other letters (SW, RST_SW) get lines of their own
+- a program that slows its clock at the end of a run is told that its ticks are wrong (F0, F4, F7, L0; read, not run)
+- I2C address resistors: two whose Value was never filled in count as alike; 0 ohm and a wire, 10k and 10K0 don't
+- a step response with a slow part of 1000 runs gives rise and overshoot without a word (settling is refused)
+- "exclude from placement" set on the board alone, a pad's mask opening removed or a pad shrunk by hand: fab says nothing
 
 ## Left out of the connection fixes (0e40d2b)
 - router, autoplace and moving a part with its wires pass over a part whose drawing is missing, without naming it

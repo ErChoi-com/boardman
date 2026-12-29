@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from ..kicad import sexpr as S
+from ..kicad.files import write_bytes, write_text
 from ..app import mcp
 
 DEFAULT_THRESHOLD = 128        # 0..255 luminance: darker than this is ink
@@ -375,7 +376,7 @@ def image_to_footprint(image_path: str, out_mod_or_lib: str, name: str, width_mm
     S.parse(txt)
     file.parent.mkdir(parents=True, exist_ok=True)
     old = file.read_bytes() if file.exists() else None
-    file.write_text(txt, encoding="utf-8")
+    write_text(file, txt)
     import pcbnew
     try:
         fp = pcbnew.FootprintLoad(str(file.parent), file.stem)
@@ -385,7 +386,7 @@ def image_to_footprint(image_path: str, out_mod_or_lib: str, name: str, width_mm
         if old is None:
             file.unlink(missing_ok=True)
         else:
-            file.write_bytes(old)   # overwrite=True: the footprint that was there comes back
+            write_bytes(file, old)   # overwrite=True: the footprint that was there comes back
         raise RuntimeError(f"KiCad could not read the generated footprint: {e}") from e
     return _summary(r, file)
 
@@ -436,5 +437,5 @@ def image_to_symbol(image_path: str, lib_path: str, name: str, width_mm: float,
     text = text[:i].rstrip("\n") + "\n" + block + "\n" + text[i:]
     S.parse(text)
     lib.parent.mkdir(parents=True, exist_ok=True)
-    lib.write_text(text, encoding="utf-8")
+    write_text(lib, text)
     return {**_summary(r, lib), "symbol": nm}

@@ -167,6 +167,27 @@ def test_every_version_is_in_the_module():
                 assert f'"{impl}"' in cs, f"{name} version {v} is not in BoardmanAdc.cs"
 
 
+def test_the_adc_is_read_by_halves_and_bytes_as_by_words(tmp_path):
+    """A half-word DMA or a byte read gets the part of the register that lies at its address, low byte first (Arm). SQR5 of the
+    L151 holds what is written: six numbers of 5 bits. Catches: the upper half shifted by 8, or read as the lower one."""
+    out = adc("build").build(str(ADC / "recipes" / "stm32l151.json"),
+                             "adc: Analog.STM32_ADC @ sysbus 0x40012400\n\ndma1: DMA.STM32DMA @ sysbus 0x40026000\n\n"
+                             "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n", str(SVD), str(MANUALS))
+    f = tmp_path / "l151.repl"
+    f.write_text(out, encoding="utf-8")
+    from test_modelgen_tools import _monitor
+    sqr5, steps, want = 0x40012440, [], {}
+    for i, value in enumerate((0x12345678, 0x2A5AC3E1, 0x3FFF0000, 0x0000FFFF)):
+        steps += [f"sysbus WriteDoubleWord {sqr5:#x} {value:#x}", (f"W{i}", sqr5)]
+        want[f"W{i}"] = value
+        for size, n in (("Word", 2), ("Byte", 1)):
+            for at in range(0, 4, n):
+                steps.append((f"{size}{i}_{at}", sqr5 + at, size))
+                want[f"{size}{i}_{at}"] = int.from_bytes(value.to_bytes(4, "little")[at:at + n], "little")
+    got = _monitor("BoardmanAdc.cs", f, steps)
+    assert got == want, {k: (hex(got[k]), hex(v)) for k, v in want.items() if got[k] != v}
+
+
 @pytest.mark.parametrize("fault", ["", "faultConvertWhileOff"])
 def test_l151_adc_converts_in_renode(tmp_path, fault):
     """The model built from the L151 recipe, driven in the real Renode as RM0038 chapter 12 says: ADONS follows ADON,

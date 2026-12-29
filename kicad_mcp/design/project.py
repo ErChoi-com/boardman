@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pcbnew
 
+from ..kicad.files import write_text
 from ..app import KICAD_BIN, mcp, save
 
 
@@ -31,14 +32,12 @@ def create_project(directory: str, name: str) -> dict:
     for f in (pro, pcb, sch):
         if f.exists():
             raise FileExistsError(f"{f} already exists")
-    pro.write_text(json.dumps({"meta": {"filename": pro.name, "version": 3}}, indent=2), encoding="utf-8")
+    write_text(pro, json.dumps({"meta": {"filename": pro.name, "version": 3}}, indent=2))
     board = pcbnew.NewBoard(str(pcb)) if hasattr(pcbnew, "NewBoard") else pcbnew.BOARD()
     save(board, str(pcb))
-    sch.write_text(
-        f'(kicad_sch\n\t(version 20250114)\n\t(generator "kicad_mcp")\n\t(uuid "{uuid.uuid4()}")\n'
-        f'\t(paper "A4")\n\t(lib_symbols)\n\t(sheet_instances\n\t\t(path "/"\n\t\t\t(page "1")\n\t\t)\n\t)\n)\n',
-        encoding="utf-8",
-    )
+    write_text(
+        sch, f'(kicad_sch\n\t(version 20250114)\n\t(generator "kicad_mcp")\n\t(uuid "{uuid.uuid4()}")\n'
+        f'\t(paper "A4")\n\t(lib_symbols)\n\t(sheet_instances\n\t\t(path "/"\n\t\t\t(page "1")\n\t\t)\n\t)\n)\n')
     return {"project": str(pro), "board": str(pcb), "schematic": str(sch)}
 
 

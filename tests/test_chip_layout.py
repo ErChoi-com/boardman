@@ -7,6 +7,7 @@ need only Verilator.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from kicad_mcp.silicon import makers as M
 from kicad_mcp.silicon.build import _find, build
 from kicad_mcp.silicon.description import DEFAULT_KIT, load
 from kicad_mcp.checks.verdict import verdict
+from quality import properties as P
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
 CLEAN = {**{metric: 0 for metric, _, _ in L.CHECKS.values()}, "timing__clock__fmax": 124.5}
@@ -51,9 +53,46 @@ def _installed() -> bool:
 real = pytest.mark.skipif(not _installed(), reason="LibreLane or its chip kit isn't here: CI's job 'chip layout' has them")
 
 
-def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None) -> dict:
+# the end of a checks.rpt of LibreLane 3.1.1, with nothing to tell, and what stands behind it when there is
+CHECKED = f"""report_checks -unconstrained
+There are 9 unconstrained endpoints.
+  not/this
+check_setup -verbose -unconstrained_endpoints -multiple_clock -no_clock -no_input_delay -loops -generated_clocks
+{'=' * 75}
+"""
+
+
+def _untimed(unclocked=(), endless=()) -> str:
+    """OpenSTA's own words for registers without a clock and for endpoints without a limit."""
+    out = "Warning: There is 1 input port missing set_input_delay.\n  sck\n"
+    for what, pins in (("unclocked register/latch pin", unclocked), ("unconstrained endpoint", endless)):
+        if pins:
+            out += f"Warning: There {'is' if len(pins) == 1 else 'are'} {len(pins)} {what}{'s' * (len(pins) > 1)}.\n" + "".join(f"  {p}\n" for p in pins)
+    return out
+
+
+def _ran(run: Path, metrics: dict, steps=STEPS, checks: str | None = CHECKED, between: str = "") -> None:
+    """What LibreLane leaves of a run of these steps that measured this. checks: its checks.rpt (None: it wrote none); between: the report of
+    boardman's own constraints."""
+    for i, step in enumerate(steps):
+        (run / f"{i}-{step}" / "reports").mkdir(parents=True, exist_ok=True)
+        (run / f"{i}-{step}" / "state_out.json").write_text("{}", encoding="utf-8")
+    for f in run.glob("*-magic-drc"):
+        (f / "reports" / "drc.magic.rpt").write_text("", encoding="utf-8")
+    for f in run.glob(f"*-{L.TIMING}"):
+        for corner in ("nom_tt_025C_5v00", "max_ss_125C_4v50"):
+            (f / corner).mkdir()
+            if checks is not None:
+                (f / corner / "checks.rpt").write_text(checks, encoding="utf-8")
+            if between:
+                (f / corner / L.BETWEEN).write_text(between, encoding="utf-8")
+    (run / "final" / "gds").mkdir(parents=True)
+    (run / "final" / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+
+
+def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None, maker=None, **reports) -> dict:
     """What lay_out says when LibreLane ran these steps, measured this (None: it stopped before it had a layout), wrote `error`
-    and ended with this code."""
+    and ended with this code. maker: a whole chip for that one. reports: see _ran."""
     chip = shutil.copytree(CHIPS / "btn8", work / "btn8", ignore=shutil.ignore_patterns("waves", "layout"), dirs_exist_ok=True)
     if settings:
         f = chip / "chip.json"
@@ -64,21 +103,42 @@ def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = No
         if metrics is None:
             return code
         run = folder / "runs" / "run"
-        for i, step in enumerate(steps):
-            (run / f"{i}-{step}" / "reports").mkdir(parents=True, exist_ok=True)
-            (run / f"{i}-{step}" / "state_out.json").write_text("{}", encoding="utf-8")
-        for f in run.glob("*-magic-drc"):
-            (f / "reports" / "drc.magic.rpt").write_text("", encoding="utf-8")
-        (run / "final" / "gds").mkdir(parents=True)
-        (run / "final" / "gds" / "btn8.gds").write_text("", encoding="utf-8")
-        (run / "final" / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+        _ran(run, metrics, steps, **reports)
+        (run / "final" / "gds" / f"{'chip_top' if maker else 'btn8'}.gds").write_text("", encoding="utf-8")
         return code
 
     monkeypatch.setattr(L, "flow", flow)
     monkeypatch.setattr(L, "_find", lambda *_, **__: Path("librelane"))
     monkeypatch.setattr(L, "_kit", lambda _: work)
-    monkeypatch.setattr(L, "_gates", lambda *_: None)
-    return L.lay_out(build(load(chip)), lambda _: gates or verdict([]))
+    monkeypatch.setattr(L, "_gates", lambda *a: maker and a[4].write_text("", encoding="utf-8") and None)
+    if maker:
+        monkeypatch.setitem(M.MAKERS, maker.name, maker)
+        monkeypatch.setattr(L, "_python", lambda _: Path("python3"))
+        monkeypatch.setattr(M, "missing", lambda *_: "")
+    return L.lay_out(build(load(chip)), lambda _: gates or verdict([]), maker=maker and maker.name)
+
+
+class _Space(M.WaferSpace):
+    """wafer.space without its downloads. Its own run has Magic's design rules; `found` findings, of which `known` are the foundry's pads'."""
+    repositories = {}
+
+    def __init__(self, found: int, known: int):
+        self.found, self.known = found, known
+
+    def sizes(self, kit):
+        return [self.size]
+
+    def banks(self, job):
+        return [(self.INPUTS, 4), (self.BOTH, 38)]
+
+    def config(self, job, wrapper):
+        return {}
+
+    def check(self, job, run, gds):
+        theirs = job.work / "maker" / "runs" / "run"
+        _ran(theirs, {**CLEAN, "magic__drc_error__count": self.found})
+        return {"passed": ["the maker's own check"], "failed": [], "run": theirs,
+                **({"accepted": {"design rules (Magic)": (self.known, "known")}} if self.known else {})}
 
 
 def test_a_check_that_gave_no_result_is_not_passed(work, monkeypatch):
@@ -123,6 +183,77 @@ def test_an_error_that_no_check_counts_is_not_passed(work, monkeypatch):
     assert r["passed"] is None and "something else went wrong" in r["why"] and r["own_settings"] == {"FP_CORE_UTIL": 40}, r
 
 
+def test_findings_that_do_not_count_hide_no_other_error(work, monkeypatch):
+    """Catches: LibreLane ends with an error of its own, only the findings in the foundry's own pads count as faults, and once those are let
+    pass the chip is "passed" with the error gone. The rule by hand: a finding too many fails, an error alone leaves it open, else it passes."""
+    monkeypatch.setattr(L, "WHOLE", {})
+
+    def told(case):
+        found, known, code = case
+        r = _told(monkeypatch, work, CLEAN, steps=[s for s in STEPS if s != "magic-drc"], error="wire longer than the threshold - deferred", code=code,
+                  maker=_Space(found, known))
+        return r["passed"], "wire longer" in r.get("why", ""), "accepted" in r
+
+    def by_hand(case):
+        found, known, code = case
+        return False if found > known else None if code else True, bool(code) and found == known, known > 0
+
+    def gen(rng):
+        found = rng.choice([0, 1, 40])
+        return found, rng.choice([0, found, max(0, found - 1)]), rng.choice([0, 2])
+    P.matches_reference(told, by_hand, gen, seeds=range(24))
+
+
+def test_what_no_clock_times_is_not_checked(work, monkeypatch):
+    """Catches: registers on a clock that LibreLane wasn't told of are never timed, so they count as no violation and setup and hold time "pass".
+    The rule by hand: any such pin leaves both open, by name, and the other checks stay as they are."""
+    pins = ["u1/CK", "u2/CLK", "miso", "irq_n", "_12_/D"]
+
+    def told(case):
+        r = _told(monkeypatch, work, CLEAN, checks=CHECKED + _untimed(*case))
+        return r["passed"], {L.SETUP, L.HOLD} & {*r["checks_passed"]}, all(p in r.get("why", "") for p in case[0][:1]), len(r["checks_passed"])
+
+    def by_hand(case):
+        left = bool(case[0] or case[1])
+        return None if left else True, set() if left else {L.SETUP, L.HOLD}, True, len(L.CHECKS) + 1 - 2 * left
+    P.matches_reference(told, by_hand, lambda rng: (sorted(rng.sample(pins[:2], rng.randint(0, 2))), rng.sample(pins[2:], rng.randint(0, 3))), seeds=range(24))
+    r = _told(monkeypatch, work, {**CLEAN, "timing__setup_vio__count": 2}, checks=CHECKED + _untimed(["u1/CK"]))
+    assert [f["check"] for f in r["checks_failed"]] == [L.SETUP] and L.HOLD not in r["checks_passed"], r
+    for gone in (None, "", "it stopped before the last part"):
+        r = _told(monkeypatch, work, CLEAN, checks=gone)
+        assert r["passed"] is None and "checks.rpt" in r["why"] and not {L.SETUP, L.HOLD} & {*r["checks_passed"]}, r
+    r = _told(monkeypatch, work, CLEAN, between="s1/Q -> x1/D\n")
+    assert r["passed"] is None and "s1/Q -> x1/D" in r["why"] and {L.SETUP, L.HOLD} <= {*r["checks_passed"]}, r
+
+
+def test_a_makers_pads_that_the_chip_does_not_use_need_no_timing(work, monkeypatch):
+    """Catches both ways: every pad of a whole chip is an endpoint, so without the choice no chip could pass; and the pad of an output is one."""
+    monkeypatch.setattr(L, "WHOLE", {})
+    space = _Space(0, 0)
+    miso = L.M.wrap(space, M.Job(build(load(CHIPS / "btn8")), space.size, work, work, work, {}))[2]["miso"]
+    assert miso.startswith("bidir[")
+    for pins, passed in ((["analog_PAD[0]", "clk_PAD", "input_PAD[0]", "bidir_PAD[37]"], True), ([miso.replace("bidir", "bidir_PAD")], None), (["i_core/u1/D"], None)):
+        r = _told(monkeypatch, work, CLEAN, maker=space, steps=[s for s in STEPS if s != "magic-drc"], checks=CHECKED + _untimed((), pins))
+        assert r["passed"] is passed, (pins, r)
+
+
+def test_the_speed_is_of_the_chips_own_clock(work, monkeypatch):
+    """Catches: with a second clock, LibreLane's one number is the slowest of all of them."""
+    of = {f"timing__clock__fmax__corner:{c}__clock:{k}": v for c, k, v in (("a", "clk", 50.0), ("b", "clk", 40.0), ("a", L.SPI_CLOCK, 3.0), ("b", L.SPI_CLOCK, 2.0))}
+    assert _told(monkeypatch, work, {**CLEAN, **of, "timing__clock__fmax": 2.0})["fastest_clock_mhz"] == 40.0
+    assert _told(monkeypatch, work, CLEAN)["fastest_clock_mhz"] == 124.5
+
+
+def test_a_constraint_file_of_the_chips_own_is_left_alone(work, monkeypatch):
+    own = work / "own.sdc"
+    own.write_text("create_clock [get_ports clk]", encoding="utf-8")
+    for key, ours in ((None, {*L.SDC_FILES}), ("SIGNOFF_SDC_FILE", {"PNR_SDC_FILE"}), ("FALLBACK_SDC", set())):
+        r = _told(monkeypatch, work, CLEAN, settings={key: str(own)} if key else {})
+        config = json.loads(Path(r["files"]["log"]).with_name("config.json").read_text(encoding="utf-8"))
+        assert {k for k in L.SDC_FILES if str(config.get(k, own)) != str(own)} == ours and (key is None or config[key] == str(own)), config
+        assert r.get("own_settings", {}) == ({key: str(own)} if key else {}), r
+
+
 @pytest.mark.skipif(os.name == "nt", reason="LibreLane has no Windows build")
 def test_a_layout_that_takes_too_long_is_stopped_with_all_it_started(work, monkeypatch):
     fake = work / "librelane"
@@ -164,6 +295,78 @@ def test_an_old_or_missing_klayout_is_named(work, monkeypatch):
     for said, fits in (("KLayout 0.28.16", False), ("KLayout 0.30.14", True), ("KLayout 1.0", True), ("", False)):
         monkeypatch.setattr(L.subprocess, "run", lambda *_, said=said, **__: subprocess.CompletedProcess([], 0, said, ""))
         assert bool(L._klayout()[0]) is fits, said
+
+
+def _sta() -> tuple | None:
+    """(OpenSTA, the folder with LibreLane's own constraints), which need no chip kit."""
+    try:
+        at = _find("LIBRELANE", ("librelane",)).resolve().parent
+    except FileNotFoundError:
+        return None
+    scripts = next(at.parent.glob("lib/python*/site-packages/librelane/scripts"), None)
+    return (at / "sta", scripts) if (at / "sta").exists() and scripts else None
+
+
+ONE_NS = "cell_rise(scalar){values(\"1\");} cell_fall(scalar){values(\"1\");} rise_transition(scalar){values(\"0.1\");} fall_transition(scalar){values(\"0.1\");}"
+LIMIT = "rise_constraint(scalar){values(\"0.1\");} fall_constraint(scalar){values(\"0.1\");}"
+CELLS = "library(m){delay_model : table_lookup; time_unit : \"1ns\"; voltage_unit : \"1V\"; current_unit : \"1mA\"; capacitive_load_unit(1,pf);\n" + \
+    f'cell(BUF){{pin(A){{direction : input; capacitance : 0.001;}} pin(Y){{direction : output; function : "A"; timing(){{related_pin : "A"; timing_sense : positive_unate; {ONE_NS}}}}}}}\n' + \
+    "".join(f"""cell({name}){{ff(IQ,IQN){{clocked_on : "{on}"; next_state : "D";}} pin(CK){{direction : input; clock : true; capacitance : 0.001;}}
+pin(D){{direction : input; capacitance : 0.001; timing(){{related_pin : "CK"; timing_type : setup_{edge}; {LIMIT}}} timing(){{related_pin : "CK"; timing_type : hold_{edge}; {LIMIT}}}}}
+pin(Q){{direction : output; function : "IQ"; timing(){{related_pin : "CK"; timing_type : {edge}_edge; {ONE_NS}}}}}}}
+""" for name, on, edge in (("DFF", "CK", "rising"), ("DFFN", "!CK", "falling"))) + "}\n"
+CELLS = re.sub(r"([;}]) ", r"\1\n", CELLS)      # OpenSTA drops a group that ends in the middle of a line
+STA = {"SYNTH_DRIVING_CELL": "BUF/Y", "SYNTH_CLK_DRIVING_CELL": "BUF/Y", "IO_DELAY_CONSTRAINT": "20", "MAX_FANOUT_CONSTRAINT": "10", "OUTPUT_CAP_LOAD": "33",
+       "CLOCK_UNCERTAINTY_CONSTRAINT": "0", "CLOCK_TRANSITION_CONSTRAINT": "0", "TIME_DERATING_CONSTRAINT": "0", "CLOCK_PORT": "clk"}
+
+
+@pytest.mark.skipif(_sta() is None, reason="LibreLane, which brings OpenSTA, isn't here")
+def test_registers_that_sck_clocks_are_timed_at_the_spis_rate(work):
+    """OpenSTA with LibreLane's own constraints and the lines boardman adds, on small netlists. Catches: SCK's registers left without a clock
+    (their paths then read as no violation), the wrong edge for a mode, a clock made of an SCK that the chip only looks at, a crossing lost."""
+    sta, scripts = _sta()
+    (work / "m.lib").write_text(CELLS, encoding="utf-8")
+    (work / "go.tcl").write_text("""read_liberty m.lib
+read_verilog n.v
+link_design t
+read_sdc $::env(SDC)
+foreach end {s0/D s1/D} { foreach p [find_timing_paths -to [get_pins $end]] { puts "slack $end [get_property $p slack]" } }
+puts "clocks [llength [all_clocks]]"
+check_setup -verbose -unconstrained_endpoints -no_clock
+""", encoding="utf-8")
+    base = load(CHIPS / "btn8")
+
+    def told(case):
+        mode, hz, buffers, clocked, crosses, divided = case
+        flop = "DFF" if mode in (0, 3) else "DFFN"
+        ck = "sck" if clocked else "clk"
+        wires = "".join(f"BUF b{i}(.A(n{i}),.Y(n{i + 1}));\n" for i in range(buffers))
+        (work / "n.v").write_text(f"""module t(clk,rst_n,sck,mosi,cs_n,miso,q); input clk,rst_n,sck,mosi,cs_n; output miso,q;
+wire {",".join(f"n{i}" for i in range(buffers + 1))},x,y,z;
+{flop} s0(.CK({ck}),.D(mosi),.Q(n0)); {wires}{flop} s1(.CK({ck}),.D(n{buffers}),.Q(miso));
+DFF x0(.CK(clk),.D({"n0" if crosses else "sck"}),.Q(x)); DFF x1(.CK(clk),.D(x),.Q(q)); DFF d0(.CK({"x" if divided else "clk"}),.D(x),.Q(z));
+endmodule
+""", encoding="utf-8")
+        d = dataclasses.replace(base, spi=dataclasses.replace(base.spi, mode=mode, hz=hz))
+        files = L._clocks(work, {}, d, {"sck": "sck", "mosi": "mosi", "miso": "miso", "cs": "cs_n", "reset": "rst_n"})
+        r = subprocess.run([sta, "-no_splash", "-exit", "go.tcl"], cwd=work, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                           env={**os.environ, **STA, "SCRIPTS_DIR": str(scripts), "CLOCK_PERIOD": "1000", "SDC": files["SIGNOFF_SDC_FILE"]})
+        said = r.stdout + r.stderr
+        assert "Error" not in said, said
+        slack = {k: round(float(v)) for k, v in re.findall(r"^slack (\S+) (\S+)", said, re.M)}
+        left = {what: names.split() for what, names in L.UNTIMED.findall(said)}
+        return slack.get("s0/D"), slack.get("s1/D"), int(said.partition("\nclocks ")[2].split()[0]), left.get("unclocked register/latch pin", []), re.findall(r"^\S+ -> \S+$", said, re.M)
+
+    def by_hand(case):
+        """One ns for each cell, 0.1 for a register's setup. MOSI moves half a clock before the edge that samples, and a fifth of a clock late."""
+        mode, hz, buffers, clocked, crosses, divided = case
+        t = 1e9 / hz if clocked else 1000
+        first = t / 2 - t / 5 - 0.1 if clocked else t - t / 5 - 0.1 - (0 if mode in (0, 3) else t / 2)
+        return round(first), round(t - 1 - buffers - 0.1), 1 + clocked, ["d0/CK"] * divided, [f"{'s0/Q' if crosses else 'sck'} -> x0/D"] * clocked
+
+    def gen(rng):
+        return (rng.randrange(4), rng.choice([1_000_000, 2_500_000, 8_000_000]), rng.choice([0, 3, 390, 500]), rng.random() < 0.7, rng.random() < 0.5, rng.random() < 0.3)
+    P.matches_reference(told, by_hand, gen, seeds=range(30))
 
 
 @pytest.fixture(scope="module")

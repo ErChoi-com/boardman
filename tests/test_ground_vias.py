@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 
 import pcbnew
+from quality import properties as P
 
 from kicad_mcp.pcb import board as B, routing as R
 from kicad_mcp.app import forget, load
@@ -169,6 +170,64 @@ def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
         raise AssertionError("no error")
     assert seen == [True], "the vias were not there yet: the test shows nothing"
     assert Path(board).read_bytes() == before
+
+
+def test_the_vias_keep_every_rule_the_board_has(board):
+    """Vias put beside pads on a board with rules drawn at random, among holes with and without copper and flat pads of
+    other nets: judged by KiCad's DRC, before the tool's own look at it takes a wrong one back and leaves the pad without. Each
+    via is as large as its net class says and has the ring the rules ask for.
+    Catches: a ring counted on one side only, another net's copper too near the via's hole, another net's hole or a hole without copper too near the via, a hole's
+    clearance taken for the copper's."""
+    from kicad_mcp.pcb import rules as RU
+    from kicad_mcp.pcb.pour_vias import add_pad_vias
+    B.place_footprint(board, "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "U1", "x", 125, 120)
+    R.assign_net(board, "GND", ["U1.4", "U1.1", "U1.6"])
+    R.assign_net(board, "SIG", ["U1.2", "U1.3", "U1.5", "U1.7", "U1.8"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    clean = Path(board).read_bytes()
+    placed = [0]
+
+    def gen(rng):
+        # half the time wide hole clearances among small rings, so that these and not the copper's decide
+        thin = {"clear": 0.1, "hole_clear": 0.5, "ring": 0.05, "h2h": 0.25, "via": rng.choice([0.5, 0.8]), "drill": 0.3, "min_via": 0.45, "min_hole": 0.2}
+        kinds = ["TestPoint:TestPoint_Pad_D1.0mm", "via"] if (hard := rng.random() < 0.5) else \
+            ["MountingHole:MountingHole_2.2mm_M2", "TestPoint:TestPoint_THTPad_D1.0mm_Drill0.5mm", "TestPoint:TestPoint_Pad_D1.0mm", "via"]
+        return {"clear": rng.choice([0.1, 0.2]), "hole_clear": rng.choice([0.2, 0.35, 0.5]), "ring": rng.choice([0.05, 0.15, 0.25]),
+                "h2h": rng.choice([0.25, 0.5]), "via": rng.choice([0.5, 0.6]), "drill": rng.choice([0.2, 0.3]),
+                "min_via": rng.choice([0.45, 0.7]), "min_hole": rng.choice([0.2, 0.35]), **(thin if hard else {}),
+                # both sides of each pad, about where a via beside it would go
+                "holes": [(rng.choice(kinds), pad, side * rng.uniform(2.0, 2.8), rng.uniform(-0.5, 0.5)) for pad in (4, 6, 1) for side in (1, -1)]}
+
+    def check(c):
+        Path(board).write_bytes(clean)
+        forget(board)
+        RU.set_design_rules(board, min_clearance_mm=c["clear"], min_track_width_mm=0.1, min_via_diameter_mm=c["min_via"],
+                            min_via_annular_width_mm=c["ring"], min_through_hole_mm=c["min_hole"], min_hole_clearance_mm=c["hole_clear"],
+                            min_hole_to_hole_mm=c["h2h"])
+        RU.set_net_class(board, "Default", clearance_mm=c["clear"], track_width_mm=0.2, via_diameter_mm=c["via"], via_drill_mm=c["drill"])
+        at = {p.GetNumber(): p.GetPosition() for p in next(iter(load(board).GetFootprints())).Pads()}
+        for i, (fp, pad, dx, dy) in enumerate(c["holes"]):
+            if fp == "via":         # a thin ring: the new via's copper comes nearer to this hole than this copper to its hole
+                R.add_via(board, at[str(pad)].x / 1e6 + dx * 0.8, at[str(pad)].y / 1e6 + dy, net="SIG", size_mm=0.4, drill_mm=0.3)
+                continue
+            B.place_footprint(board, fp, f"H{i}", "h", at[str(pad)].x / 1e6 + dx, at[str(pad)].y / 1e6 + dy)
+            if "TestPoint" in fp:
+                R.assign_net(board, f"T{i}", [f"H{i}.1"])
+        before = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+        out = add_pad_vias(board, {"GND"})
+        forget(board)
+        vias = [t for t in load(board).GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.m_Uuid.AsString() not in before]
+        placed[0] += len(vias)
+        assert out["pads"] + len(out["no_room"]) == 3, out
+        hole = max(c["drill"], c["min_hole"])
+        for v in vias:
+            assert v.GetDrillValue() == round(hole * 1e6), v.GetDrillValue()
+            assert v.GetWidth(pcbnew.F_Cu) / 1e6 >= max(c["via"], c["min_via"], hole + 2 * c["ring"]) - 1e-6, v.GetWidth(pcbnew.F_Cu)
+        errors = [(d["type"], d["description"]) for d in run_drc(board, severity="error", max_items=200)["details"]
+                  if {i["uuid"] for i in d["items"]} & out["uuids"]]
+        assert not errors, errors
+    P.for_all(gen, check, seeds=range(16))
+    assert placed[0] >= 18, f"only {placed[0]} vias found room: the test shows little"
 
 
 def test_a_pad_at_the_board_edge_gets_its_via_on_the_inner_side(board):

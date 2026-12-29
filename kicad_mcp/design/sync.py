@@ -5,8 +5,11 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import fp_info, get_or_create_net, load, load_footprint, mcp, mm, pt, save
+from ..app import flip, fp_info, get_or_create_net, load, load_footprint, mcp, mm, pt, save
 from ..sch import netlist as NL
+
+_FLAGS = {"exclude_from_bom": pcbnew.FP_EXCLUDE_FROM_BOM, "exclude_from_pos_files": pcbnew.FP_EXCLUDE_FROM_POS_FILES,
+          "dnp": pcbnew.FP_DNP}      # what a part's netlist entry says of it -> the footprint's attribute
 
 
 @mcp.tool()
@@ -14,8 +17,9 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
                             remove_extra: bool = False, staging_x_mm: float | None = None,
                             staging_y_mm: float | None = None) -> dict:
     """Headless 'Update PCB from Schematic': add footprints for new symbols (placed in a staging grid
-    beside the board), update values/footprints, and assign every pad its net. Symbols need a
-    Footprint field (set it with add_symbol(footprint=...) or set_symbol_field).
+    beside the board), update values, fields, 'do not populate' / 'exclude from BOM' / 'exclude from position
+    files' and footprints (a changed one keeps its place, side, angle and lock), and assign every pad its net.
+    Symbols need a Footprint field (set it with add_symbol(footprint=...) or set_symbol_field).
     remove_extra=True deletes footprints whose symbol no longer exists (mounting holes etc. 'H*'
     and anything locked are kept). Run this again any time the schematic changes."""
     from ..sch.hierarchy import project_root
@@ -32,6 +36,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         staging_y_mm = mm(bb.GetY()) if bb.GetWidth() else 100.0
 
     added, updated, missing_fp, replaced = [], [], [], []
+    flagged: dict = {}
     slot = 0
     for c in comps:
         if not c["footprint"]:
@@ -40,15 +45,15 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         fp = on_board.get(c["ref"])
         if fp is not None and fp.GetFPIDAsString() != c["footprint"]:
             # footprint changed in the schematic: swap it, keeping position/rotation/side
-            pos, rot, flipped = fp.GetPosition(), fp.GetOrientationDegrees(), fp.IsFlipped()
+            pos, rot, flipped, locked = fp.GetPosition(), fp.GetOrientationDegrees(), fp.IsFlipped(), fp.IsLocked()
             b.Delete(fp)
             fp = load_footprint(c["footprint"], proj)
             b.Add(fp)
             fp.SetPosition(pos)
-            fp.SetOrientationDegrees(rot)
             if flipped:
-                from ..app import flip
                 flip(fp)
+            fp.SetOrientationDegrees(rot)       # after the flip, which changes the angle
+            fp.SetLocked(locked)
             replaced.append(c["ref"])
         elif fp is None:
             fp = load_footprint(c["footprint"], proj)
@@ -63,10 +68,19 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
                 v = ""
             if fp.GetFieldText(k) != v:
                 fp.SetField(k, v)
-        attrs = fp.GetAttributes()
-        want = (attrs | pcbnew.FP_EXCLUDE_FROM_BOM) if c["no_bom"] else (attrs & ~pcbnew.FP_EXCLUDE_FROM_BOM)
+        attrs = want = fp.GetAttributes()
+        for flag, bit in _FLAGS.items():
+            want = want | bit if flag in c["flags"] else want & ~bit
+        pos = pcbnew.FP_EXCLUDE_FROM_POS_FILES
+        if attrs & pos and not want & pos:      # a test point's footprint says so itself: that stays
+            try:
+                want |= load_footprint(c["footprint"], proj).GetAttributes() & pos
+            except Exception:  # noqa: BLE001 - its library is gone: nobody to ask, so as the board has it
+                want |= pos
         if want != attrs:
             fp.SetAttributes(want)
+            if c["ref"] not in added:
+                flagged[c["ref"]] = [f if want & bit else f"not {f}" for f, bit in _FLAGS.items() if (want ^ attrs) & bit]
         for k, v in c["fields"].items():  # custom fields (LCSC, MPN, ...) travel to the board
             if v and (not fp.HasField(k) or fp.GetFieldText(k) != v):
                 new_field = not fp.HasField(k)
@@ -117,6 +131,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
 
     save(b, board_path)
     return {"board": board_path, "added": added, "replaced_footprint": replaced, "value_updated": updated,
+            **({"flags_changed": flagged} if flagged else {}),
             "removed": removed, "symbols_without_footprint": missing_fp,
             "nets": len(nets), "pads_assigned": assigned,
             "note": "New footprints are in a staging grid to the right of the board; move them into place."}

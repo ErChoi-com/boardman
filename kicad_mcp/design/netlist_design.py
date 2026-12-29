@@ -28,6 +28,7 @@ import shlex
 from collections import defaultdict
 from pathlib import Path
 
+from ..kicad.files import write_bytes, write_text
 from ..app import mcp, resolve_fp_lib
 
 SYM = {  # symbol aliases
@@ -559,7 +560,7 @@ def _restore(out: Path, before: dict | None):
             q.rmdir() if q.is_dir() else q.unlink()
     for q, data in before.items():
         if data is not None and (not q.exists() or q.read_bytes() != data):
-            q.write_bytes(data)
+            write_bytes(q, data)
 
 
 def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool) -> dict:
@@ -646,7 +647,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
                 SC.add_power_flag(str(files[sheet_of[q.split(".")[0]]]), q)
                 flags.append(n)
     if d["intent"]:
-        (out / "intent.json").write_text(json.dumps(d["intent"], indent=1), encoding="utf-8")
+        write_text(out / "intent.json", json.dumps(d["intent"], indent=1))
     erc = run_erc(str(root))
     rep = json.loads(Path(erc["report"]).read_text(encoding="utf-8"))
     viol = [v for sh in rep.get("sheets", []) for v in sh.get("violations", [])]

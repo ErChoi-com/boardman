@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pcbnew
 
+from ..kicad.files import write_bytes
 from ..app import forget, load, save
 from ..calc.choices import chosen
 
@@ -99,6 +100,8 @@ class _Space:
                     if own is not None and it.Type() == pcbnew.PCB_PAD_T and shape.Collide(ring, self.gap - 1000):
                         return False        # touching any pad of the net would draw its solder off
             if it.HasHole() and it.GetEffectiveHoleShape().Collide(hole, self.hole_hole):
+                return False
+            if foreign and it.HasHole() and it.GetEffectiveHoleShape().Collide(ring, self.hole_clear):
                 return False
         return True
 
@@ -460,11 +463,11 @@ def join_pour_pads(board_path: str, nets: set, mine: set, options: dict | None =
     forget(board_path)
     now = score(_drc_json(board_path))
     if gone and (now[0] > was[0] or now[1] > was[1]):       # a pad may need the track that went as one of its spokes
-        Path(board_path).write_bytes(joined)
+        write_bytes(board_path, joined)
         forget(board_path)
         gone, now = 0, score(_drc_json(board_path))
     if now[0] > was[0] or now[1] > was[1]:
-        Path(board_path).write_bytes(before)
+        write_bytes(board_path, before)
         forget(board_path)
         return {"pads_joined": 0, "undone": f"open connections {was[0]} -> {now[0]}, DRC errors {was[1]} -> {now[1]}"}
     _fill(board_path)

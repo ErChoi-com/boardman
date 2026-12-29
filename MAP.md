@@ -31,6 +31,7 @@ In `kicad_mcp/`, highest first:
 - `lib/`: symbol and footprint libraries, their editors, plugins.
 - `pcb/`: everything on a board: parts, tracks, zones, rules, placement, routing.
 - `sch/`: everything on a schematic: symbols, wires, sheets, drawing and tidying it.
+- `bake/`: a circuit's or some gates' behaviour as a small model that runs fast; it knows nothing of a design.
 - `calc/`: calculators; they know nothing of a design.
 - `kicad/`: KiCad itself: where it is, kicad-cli, the file format.
 - `installed.py`: what `install.py` put on this computer, added to the environment before anything else. Uses nothing.

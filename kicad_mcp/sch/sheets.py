@@ -6,10 +6,11 @@ import re
 from pathlib import Path
 
 from ..kicad import sexpr as S
+from ..kicad.files import read_text
 
 
 def _file_uuid(path: Path) -> str:
-    m = re.search(r'^\t\(uuid "([^"]+)"\)', path.read_text(encoding="utf-8"), re.M)
+    m = re.search(r'^\t\(uuid "([^"]+)"\)', read_text(path), re.M)
     if not m:
         raise ValueError(f"{path.name} has no top-level uuid")
     return m.group(1)
@@ -54,7 +55,7 @@ def tree(root: Path | None = None, start=None) -> list[dict]:
         out.append({"file": f, "path": path, "name": name, "depth": depth})
         if not f.exists() or depth > 20:
             return
-        for b in sheet_blocks(f.read_text(encoding="utf-8")):
+        for b in sheet_blocks(read_text(f)):
             child = (f.parent / b["file"]).resolve()
             if child in seen:
                 continue
@@ -80,5 +81,5 @@ def used_refs(start) -> set[str]:
     files = {n["file"] for n in tree(start=start)} | {Path(start).resolve()}
     for f in files:
         if f.exists():
-            refs.update(re.findall(r'\(reference "([^"]+)"\)', f.read_text(encoding="utf-8")))
+            refs.update(re.findall(r'\(reference "([^"]+)"\)', read_text(f)))
     return refs

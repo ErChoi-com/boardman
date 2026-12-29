@@ -26,7 +26,9 @@ import math
 import re
 from pathlib import Path
 
+from . import nets_kept
 from . import schematic as SC
+from ..kicad.files import held_back, read_text
 from ..kicad import sexpr as S
 from . import sch_router as R
 from ..app import mcp
@@ -279,6 +281,7 @@ def _check(schematic_path, nets, power, no_connect, anchors, seed):
     for p in seen:
         if p not in have:
             raise KeyError(f"No pin {p!r} on this sheet")
+    sch.asked = seen
     refs = {part.ref for part in parts}
     for ref in anchors:
         if ref not in refs:
@@ -1039,6 +1042,21 @@ def tidy_fields(schematic_path: str) -> int:
     return _tidy_fields(schematic_path, Spacing(**{name: st[name] for name, *_ in Spacing.FIELDS}))
 
 
+def _whose_label(kind: str, name: str, pins: list, asked: dict) -> str | None:
+    """Which of the pins on one point the label belongs to, by what is asked of each ({pin: 'net B', 'rail GND',
+    'no_connect'}): one on the net of the label's name, else one that is not on a rail of another name. Still pins of
+    different nets: only the user knows."""
+    pool = [p for p in pins if asked.get(p) in (f"net {name}", f"rail {name}")] \
+        or [p for p in pins if asked.get(p) != "no_connect" and not asked.get(p, "").startswith("rail ")] \
+        or [p for p in pins if asked.get(p) != "no_connect"] or pins
+    if len({asked.get(p, p) for p in pool}) > 1:
+        raise ValueError(f"the {kind} label {name!r} lies where pins of different nets meet: "
+                         + ", ".join(f"{p} ({asked.get(p, 'in no net given')})" for p in pool)
+                         + ". Move these parts apart (move_schematic_symbol), or take the label off and put it back "
+                           "afterwards with label_pin")
+    return pool[0] if pool else None
+
+
 def _port_labels(sch):
     """Global / hierarchical labels touching a pin: (kind, text, shape, pin)."""
     m = R._Model(sch, by_name=False)
@@ -1065,9 +1083,14 @@ def _port_labels(sch):
                     return -1
                 (px, py), (ox, oy) = info["cell"], info["out"]
                 return next((k for k in range(0, 5) if (px + ox * k, py + oy * k) == cell), 9)
-            touching = [(ray(info), abs(info["cell"][0] - cell[0]) + abs(info["cell"][1] - cell[1]), p)
+            def aside(info):      # 0: the label lies straight out of the pin, as label_pin puts it
+                (px, py), (ox, oy) = info["cell"], info["out"]
+                dx, dy = cell[0] - px, cell[1] - py
+                return 0 if dx * oy == dy * ox and dx * ox + dy * oy >= 0 else 1
+            touching = [((ray(info), abs(info["cell"][0] - cell[0]) + abs(info["cell"][1] - cell[1]), aside(info)), p)
                         for p, info in sorted(m.pins.items()) if m.comp(info["node"]) == comp]
-            pin = min(touching)[2] if touching else None
+            best = min(touching)[0] if touching else None
+            pin = _whose_label(kind, str(lb[1]), [p for k, p in touching if k == best], getattr(sch, "asked", {}))
             shape = S.first(lb, "shape")
             if pin:
                 out.append((kind, str(lb[1]), str(shape[1]) if shape else "bidirectional", pin))
@@ -1146,7 +1169,41 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     Spacing (mm, all adjustable): clearance between part outlines (5.08), text_clearance round
     reference/value text (1.27), pin_lane kept free in front of IC/connector pins (5.08), sat_lane in
     front of small-part pins (2.54), block_gap between blocks (12.7), margin to the page edge (25.4),
-    label_length: wires longer than this become net-label pairs (63.5; 0 = always draw the wire)."""
+    label_length: wires longer than this become net-label pairs (63.5; 0 = always draw the wire).
+    The new sheet's nets are read back (KiCad's netlist) before it is written: if one differs from what was asked,
+    nothing is written and the error names the pin and both nets. The same when a port label lies where pins of
+    different nets meet, as with parts still piled on one point.
+    The looks can't always be held on a crowded sheet: not_ideal lists what the drawing check still finds (a capacitor far
+    from its pin, a text on a wire); another spacing, explore_schematic or a move by hand mends it."""
+    _args = locals()
+    with held_back():
+        out, sch, rails, ports, sp = _lay_out(**_args)
+        nets_kept.check(sch.path, read_text(sch.path), nets, rails, ports)
+        from .sch_drawing_check import check_drawing
+        left = [f"{i['kind']}: {i['what']}" for i in check_drawing(str(sch.path))["issues"] if i["sheet"] == sch.path.name]
+        left += _strayed(SC.Sch(str(sch.path)), nets, sp)
+    return {**out, **({"not_ideal": left[:20], **({"not_ideal_more": len(left) - 20} if len(left) > 20 else {})} if left else {})}
+
+
+def _strayed(sch, nets, sp) -> list[str]:
+    """The two-pin parts that stand further from every chip pin they serve than the lane in front of it and their own
+    length: something was in the way there."""
+    parts = [_Part(sch, t) for _, _, t in sch.placed() if not (SC._prop(t, "Reference") or "").startswith("#")]
+    at = {p["pin"]: (p["x_mm"], p["y_mm"]) for _, _, t in sch.placed() for p in SC._pin_positions(sch, t)}
+    chips = {q for p in parts if p.anchor and not _is_conn(p) for q in p.pins()}
+    out = []
+    for p in parts:
+        own = p.pins()
+        if p.anchor or len(own) != 2:
+            continue
+        served = [(math.dist(at[a], at[b]), b) for pins in nets.values() for a in pins if a in own for b in pins if b in chips]
+        if served and min(served)[0] > sp.pin_lane + math.dist(at[own[0]], at[own[1]]) + 0.01:
+            out.append(f"part_far_from_pin: {p.ref} is {min(served)[0]:.1f} mm from {min(served)[1]}")
+    return out
+
+
+def _lay_out(schematic_path, nets, power, no_connect, anchors, seed, clearance, text_clearance, pin_lane, sat_lane,
+             block_gap, margin, label_length, ground_symbol) -> tuple:
     from .style import load as _style
     st = _style(schematic_path) if isinstance(schematic_path, str) and Path(schematic_path).exists() else _style()
     given = dict(clearance=clearance, text_clearance=text_clearance, pin_lane=pin_lane, sat_lane=sat_lane,
@@ -1155,7 +1212,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     if ground_symbol is None:
         ground_symbol = st["ground_symbol"]
     sch, nets, power, no_connect, anchors, parts = _check(schematic_path, nets, power, no_connect, anchors, seed)
-    from .sch_power import _wire_power, reserve
+    from .sch_power import _rail_value, _wire_power, reserve
     ports = _port_labels(sch)
     plan, paper = _layout(parts, nets, power, anchors, sp)
     text = sch.text
@@ -1205,9 +1262,10 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     routed = R.route_schematic(path, nets, max_detour=3.0, max_length=sp.label_length or None,
                                 crossings=False, must_wire=live, served_by=serve) if nets else {"wired": 0, "labelled": 0, "connections": 0}
     moved = _tidy_fields(path, sp)
-    return {"placed": len(parts), "blocks": len(plan), "paper": paper,
+    out = {"placed": len(parts), "blocks": len(plan), "paper": paper,
             "anchors": sorted({p.ref for p in parts if p.anchor}),
             "connections": routed.get("connections", 0), "wired": routed["wired"], "labelled": routed["labelled"],
             "why_labelled": routed.get("why_labelled", {}),
             **({"label_compromises": routed["label_compromises"]} if routed.get("label_compromises") else {}),
             "power_symbols": symbols, "port_labels": len(ports), "fields_moved": moved}
+    return out, sch, {_rail_value(r if ":" in r else f"power:{r}", sch.path.parent): ps for r, ps in power.items()}, ports, sp

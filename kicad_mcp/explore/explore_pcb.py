@@ -31,6 +31,7 @@ from pathlib import Path
 import pcbnew
 
 from . import explore_core as E
+from ..kicad.files import save_board, write_text
 from ..app import check_not_open, cli, forget, mcp
 from ..pcb.courtyard import courtyard_poly
 from ..pcb.fabs import DEFAULT, fabs
@@ -733,7 +734,7 @@ def strip_tracks(pcb: str) -> int:
     for z in list(b.Zones()):
         if z.IsTeardropArea():
             b.Delete(z)
-    b.Save(pcb)
+    save_board(b, pcb)
     return n
 
 
@@ -814,7 +815,7 @@ def fab_rules(pcb: str, fab: dict) -> int:
                   ("min_via_diameter", fab["via_pad"]), ("min_via_annular_width", fab["annular"])):
         lift(rules, k, lo)
     if n:
-        pro.write_text(json.dumps(d, indent=2), encoding="utf-8")
+        write_text(pro, json.dumps(d, indent=2))
     return n
 
 

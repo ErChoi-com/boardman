@@ -10,6 +10,7 @@ from ..app import mcp
 
 MOST_OPEN = 2
 MAX_RUN_S = 2.0         # simulated seconds of one call
+LIVE_S = 0.05           # of circuit time between two looks at the clock, with the live circuit
 WALL_S = 45.0           # and the wall time after which it stops, saying how far it got
 
 _OPEN: dict = {}
@@ -78,14 +79,17 @@ def _close_all():
 @mcp.tool()
 def cosimulate(id: str | None = None, path: str | None = None, elf: str | None = None, firmware: str | None = None, run_s: float | None = None,
                set: dict | None = None, bounce_ms: float = 0.0, usb: str | None = None, watch: list[str] | None = None,
-               circuit: dict | None = None, slice_s: float | None = None, close: bool = False) -> dict:
+               circuit: dict | None = None, slice_s: float | None = None, engine: str = "exact", close: bool = False) -> dict:
     """The board's real circuit and its firmware simulated together: ngspice's voltages reach the chip's pins and ADC, and
     what the firmware drives (levels, pulls, PWM) switches the circuit. For what bench_open's ideal inputs can't show:
     filters, debounce, a motor pulling a rail down, a wrong pull-up. Start with path (the board's folder or .kicad_sch),
     elf and firmware (its pin file): returns an id for the next calls, and what can be set and watched.
     set, before the run: {'STICK_X': 0.3 (of its track), 'SW5': true, 'supply': 4.6, 'rumble': 128}; bounce_ms: how long those
     switches bounce; usb: an output report from the host in hex. run_s: circuit time to run (at most 2; a second takes
-    about half a minute to compute, and many minutes while a PWM drives a motor). Returns min, mean and max over this run of the supply rails, the nets in watch and the load
+    about half a minute to compute, and many minutes while a PWM drives a motor).
+    engine='live', at the start: about real time instead. The circuit is first baked into a small model, some seconds once per
+    circuit, and compared with ngspice; `circuit` in the answer says how far its values can be off, or why this circuit runs
+    in ngspice ('exact') after all. Returns min, mean and max over this run of the supply rails, the nets in watch and the load
     currents, the firmware's new reports and serial lines, and what can't be trusted.
     circuit={'seed': 7, 'override': {'R3': '100k'}} starts the circuit afresh with other values while the firmware runs on: a
     seed draws every part within its tolerance. watch: more nets to record, given at the start or with circuit. slice_s: how
@@ -97,6 +101,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         return {"closed": id}
     if run_s is not None and not 0 < run_s <= MAX_RUN_S:
         raise ValueError(f"run_s must be above 0 and at most {MAX_RUN_S:g}: go on with another call")
+    if engine not in ("exact", "live"):
+        raise ValueError(f"engine is 'exact' or 'live', not {engine!r}")
     out: dict = {}
     if id is None:
         if not path or not elf:
@@ -106,7 +112,10 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         from .bench import _find_files
         sch, _, fw = _find_files(path, elf, firmware, None)
         extra = _circuit(circuit)
-        c = C.Cosim(sch, elf, fw, slice_s=slice_s, **extra)
+        kind = C.Cosim
+        if engine == "live":
+            from .cosim_live import LiveCosim as kind
+        c = kind(sch, elf, fw, slice_s=slice_s, **extra)
         try:
             _known_parts(c, circuit)
             _watch(c, watch)
@@ -124,6 +133,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         c = _get(id)
         if path or elf or firmware:
             raise ValueError("an open co-simulation keeps its board and firmware: close it and start another")
+        if engine == "live" and not hasattr(c, "live"):
+            raise ValueError("engine is chosen at the start: close this one and start another")
         if slice_s is not None and circuit is None:
             raise ValueError("slice_s changes only with a fresh circuit: circuit={}")
         if circuit is not None:
@@ -141,7 +152,7 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         return {**out, "t": round(c.t, 6)}
     t0, reports, lines, start = c.t, len(c.reports), len(c.lines_seen), time.monotonic()
     while c.t < t0 + run_s - c.slice / 2 and time.monotonic() - start < WALL_S:
-        c.run(c.slice)
+        c.run(min(LIVE_S, t0 + run_s - c.t) if getattr(c, "live", None) else c.slice)
     if c.t < t0 + run_s - c.slice / 2:
         out["stopped_early"] = f"{WALL_S:g} s of computing gave {c.t - t0:.4g} s of {run_s:g}: call again to go on"
     volts = {}
@@ -151,6 +162,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         except KeyError:
             continue
     out |= {"t": round(c.t, 6), "volts": volts}
+    if hasattr(c, "live"):
+        out["circuit"] = {k: v for k, v in c.live_info().items() if k in ("engine", "why_exact", "error", "compile_s", "outside") and v}
     if c.board.currents:
         out["milliamps"] = {k: _figure(c.current(k, since=t0), 1e3) for k in c.board.currents}
     changed = [(t, r) for i, (t, r) in enumerate(c.reports[reports:]) if i == 0 or r != c.reports[reports + i - 1][1]]

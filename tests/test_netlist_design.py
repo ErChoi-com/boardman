@@ -136,6 +136,8 @@ def test_bad_netlist_refused_with_every_error_and_no_files(work):
         assert msg is not None, "accepted a broken netlist"
         assert not wrote, "files written before validation failed"
         for i in case["picks"]:
+            if i == 2 and 3 in case["picks"]:       # the pins of a symbol that isn't there are not known
+                continue
             for w in BREAKS[i][1]:
                 assert w in msg, f"error for break {i} lacks {w!r}: {msg}"
 

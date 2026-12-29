@@ -50,7 +50,7 @@ def test_every_derived_symbol_in_several_libraries_flattens_to_the_union():
             name = re.match(r'\(symbol\s+"((?:[^"\\]|\\.)*)"', block).group(1)
             ext = re.search(r'\(extends\s+"([^"]+)"\)', block)
             if not ext or S.first(S.parse(_lib(lib, ext.group(1))), "extends"):
-                continue          # only one level of extends is in KiCad's own libraries
+                continue          # over several levels: the test below
             child, parent = _props(block), _props(_lib(lib, ext.group(1)))
             got = _props(SC._resolve_symbol(f"{lib}:{name}", None))
             assert set(got) == set(parent) | set(child), (lib, name, set(got) ^ (set(parent) | set(child)))
@@ -58,6 +58,53 @@ def test_every_derived_symbol_in_several_libraries_flattens_to_the_union():
                 assert v == child.get(k, parent.get(k)), (lib, name, k)
             checked += 1
     assert checked > 50, checked
+
+
+def _stock_lines() -> dict[str, list]:
+    """{lib_id: [its own tree, what it extends, ..., the root]} for each stock symbol derived over two levels or more,
+    read from the files here and not by the code under test."""
+    out = {}
+    for f in sorted(SC._lib_file("Device", None).parent.glob("*.kicad_sym")):
+        text = f.read_text(encoding="utf-8")
+        ups = dict(re.findall(r'\(symbol "([^"]+)"\s*\(extends "([^"]+)"\)', text))
+        if not set(ups) & set(ups.values()):        # one level at most: not worth parsing
+            continue
+        trees = {t[1]: t for t in S.find(S.parse(text), "symbol")}
+        for name, t in trees.items():
+            line = [t]
+            while ext := S.first(line[-1], "extends"):
+                line.append(trees[ext[1]])
+            if len(line) > 2:
+                out[f"{f.stem}:{name}"] = line
+    return out
+
+
+def _pins(tree) -> list[tuple]:
+    """(unit, number, name, type, x, y) of every pin drawn in a symbol's tree."""
+    return sorted((sub[1].rsplit("_", 2)[1], S.first(p, "number")[1], S.first(p, "name")[1], p[1], *map(float, S.first(p, "at")[1:3]))
+                  for sub in S.find(tree, "symbol") for p in S.find(sub, "pin"))
+
+
+def test_a_symbol_derived_over_several_levels_has_the_pins_of_the_root(work):
+    """Every such stock symbol, 144 in KiCad 10 (MAX485E extends MAX481E extends LTC2850xS8). Fails if only one level is
+    followed: the symbol came out without a pin, so a net on it was refused and a sheet got an empty box."""
+    lines = _stock_lines()
+    assert len(lines) > 100, len(lines)      # 144 in 10.0.9
+    empty = work / "t.kicad_sch"
+    empty.write_text('(kicad_sch\n\t(version 20250114)\n\t(uuid "0")\n\t(paper "A4")\n\t(lib_symbols)\n)\n', encoding="utf-8")
+    for lib_id, line in lines.items():
+        want, name = _pins(line[-1]), lib_id.split(":")[1]
+        t = ND._symbol_tree(lib_id, None)                       # what design_from_netlist asks
+        assert want and _pins(t) == want and t[1] == lib_id and S.first(t, "extends") is None, lib_id
+        assert {x[1].rsplit("_", 2)[0] for x in S.find(t, "symbol")} == {name}, lib_id
+        assert set(ND._symbol_pins(lib_id, None)[0]) >= {p[1] for p in want}, lib_id
+        props = {}
+        for level in reversed(line):
+            props |= {p[1]: p[2] for p in S.find(level, "property")}
+        assert _props(SC._resolve_symbol(lib_id, None)) == {S.q(k)[1:-1]: S.q(v)[1:-1] for k, v in props.items()}, lib_id
+        sch = SC.Sch(str(empty))                                # what add_symbol puts on the sheet
+        sch.ensure_lib_symbol(lib_id)
+        assert [_pins(x) for x in S.find(S.first(S.parse(sch.text), "lib_symbols"), "symbol")] == [want], lib_id
 
 
 def test_built_design_has_no_lib_symbol_mismatch(work):

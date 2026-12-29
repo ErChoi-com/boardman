@@ -83,6 +83,8 @@ MEM_PARAM = "underlyingMemory"
 MUX_CLASS = "SPI.SPIMultiplexer"
 # a Renode class that answers for one member of the family where another is on the board: (class, part number, what differs)
 DIFFERS = (("SPI.Micron_MT25Q", re.compile("MT25QL"), "Renode's model is the 1.8 V MT25QU: its ID reads 20 BB .., this 3 V part's 20 BA .."),)
+# a Renode class that is wrong where boardman has its own: {class: (the one that takes its place, its file in data/renode)}
+MENDED = {"I2C.BME280": ("I2C.BoardmanBme280", "BoardmanBme280.cs")}
 VARIANTS = "variants"             # class key: [{re, add}], the part number (normalised) picks the address offset
 PIN_ALIASES = "aliases"           # strap key: other names the datasheet / symbols give the strap pin
 
@@ -622,8 +624,9 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 wired, notes, why = own.spi_lines(chip, lines_of, ctrl)
                 if why:
                     break
-                not_modelled += [{"ref": ref, "why": w} for w in notes]
-                d.update(model=OWN_CHIP, chip=table["path"], body=own.spi_control(cpu, ctrl) + wired + chip["lines"])
+                control, uncompared = own.spi_control(cpu, ctrl)
+                not_modelled += [{"ref": ref, "why": w} for w in notes + uncompared]
+                d.update(model=OWN_CHIP, chip=table["path"], body=control + wired + chip["lines"])
             elif table:
                 d.update(model=REGISTER_TABLE, table=table["path"], datasheet=table["table"]["datasheet"])
             part_out.append(d)
@@ -679,6 +682,8 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
             gpio.setdefault(port, []).extend([n, f"{_ident(ref)}@{pin}"] for n, pin in conns)
     lines = []
     for d in attached:
+        if d["cls"] in MENDED:
+            d["cls"], d["code"] = MENDED[d["cls"]][0], (DATA.parent / "renode" / MENDED[d["cls"]][1]).resolve().as_posix()
         d.setdefault("path", f"sysbus.{d['bus']}.{d['name']}")   # the monitor's name for it (run_firmware inputs)
         at = f"{d['bus']}" + ("" if d["addr"] is None else f" {hex(d['addr'])}" if d["cls"] != MUX_CLASS and _kind_of(d) == "i2c" else f" {d['addr']}")
         d["line"] = "\n".join([f"{d['name']}: {d['cls']} @ {at}"] + d["body"])

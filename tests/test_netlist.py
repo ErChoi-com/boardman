@@ -36,7 +36,7 @@ def test_what_a_variant_leaves_out_is_still_in_the_design(project, monkeypatch):
     """Fails if a part that one assembly variant leaves out (KiCad lists that inside the part) counts as left out
     of the default board's BOM, or as not fitted on it."""
     NL, sch, _ = _give(monkeypatch, project)
-    assert {c["ref"]: c["no_bom"] for c in NL.read(sch)[0]} == {"C1": False, "R1": True}
+    assert {c["ref"]: "exclude_from_bom" in c["flags"] for c in NL.read(sch)[0]} == {"C1": False, "R1": True}
     assert {r: p["dnp"] for r, p in NL.parts_and_nets(sch)[0].items()} == {"C1": False, "R1": True}
 
 

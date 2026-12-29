@@ -45,6 +45,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..kicad.files import write_bytes
+
 FILE = "boardman_constraints.json"
 SIDES = ("pcb", "schematic")
 
@@ -404,9 +406,7 @@ def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool
         from ..design.checkpoints import checkpoint
         check_not_open(str(target))          # the run can take long: KiCad may have opened it since
         cp = checkpoint(str(target), "before-explore")
-        tmp = target.with_name(target.name + ".tw-tmp")
-        shutil.copy2(best[file_key], tmp)
-        tmp.replace(target)
+        write_bytes(target, Path(best[file_key]).read_bytes())
         if after:
             after(str(target))
         out.update(written=True, checkpoint=cp.get("id"))

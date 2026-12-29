@@ -17,6 +17,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from ..kicad.files import write_bytes, write_text
 from ..app import check_not_open, forget, mcp
 
 DIR = ".checkpoints"
@@ -130,7 +131,7 @@ def checkpoint(project: str, label: str | None = None) -> dict:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(pd / rel, dst)
         man["files"][rel.as_posix()] = _sha(dst)
-    (cp / "manifest.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
+    write_text(cp / "manifest.json", json.dumps(man, indent=1))
     return {"id": cid, "project": str(pd), "files": len(files), "path": str(cp)}
 
 
@@ -177,7 +178,7 @@ def restore_checkpoint(project: str, checkpoint_id: str) -> dict:
     for rel in st["changed"] + st["removed_since"]:
         dst = pd / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(cp / "files" / rel, dst)
+        write_bytes(dst, (cp / "files" / rel).read_bytes())
     for rel in st["added_since"]:
         (pd / rel).unlink()
     forget()  # boards cached by path: drop them, the files changed under them

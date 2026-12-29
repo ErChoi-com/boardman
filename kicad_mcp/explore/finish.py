@@ -20,6 +20,7 @@ import pcbnew
 
 from . import explore_core as E, explore_pcb as X
 from ..app import check_not_open, forget, load, mcp, mm
+from ..kicad.files import write_bytes
 from ..calc.choices import chosen
 from ..pcb.edge_silk import outline_of, stands_on
 from ..pcb.fabs import DEFAULT, fab as fab_entry, fabs
@@ -430,7 +431,7 @@ def _top_pour(pcb: str) -> dict:
         after = _measure(pcb)
     if (after["open"], after["errors"]) <= (before["open"], before["errors"]):
         return {"ground_pour": "both sides", **({"solid_pads": solid} if solid else {})}
-    Path(pcb).write_bytes(was)
+    write_bytes(pcb, was)
     forget(pcb)
     return {}
 
@@ -548,16 +549,11 @@ def _write(src: Path, dst: Path) -> None:
             to = dst.with_suffix(ext)
             if src.with_suffix(ext).exists():
                 before = to.read_bytes() if to.exists() else None
-                new = to.with_name(to.name + ".new")
-                try:
-                    shutil.copy2(src.with_suffix(ext), new)
-                    new.replace(to)
-                finally:
-                    new.unlink(missing_ok=True)
+                write_bytes(to, src.with_suffix(ext).read_bytes())
                 old[to] = before
     except BaseException:
         for to, before in old.items():
-            to.unlink() if before is None else to.write_bytes(before)
+            to.unlink() if before is None else write_bytes(to, before)
         raise
 
 

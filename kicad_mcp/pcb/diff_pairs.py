@@ -86,7 +86,7 @@ def define_diff_pair(board_path: str, p_net: str, n_net: str, width_mm: float, g
     missing = [n for n in (p_net, n_net) if n not in nets]
     if missing:
         raise KeyError(f"No net {missing} on the board; create the nets first (assign_net or sync)")
-    set_net_class(board_path, cls, track_width_mm=w, diff_pair_width_mm=w, diff_pair_gap_mm=g, nets=[p_net, n_net])
+    made = set_net_class(board_path, cls, track_width_mm=w, diff_pair_width_mm=w, diff_pair_gap_mm=g, nets=[p_net, n_net])
     name = PREFIX + base
     cons = [f"(constraint track_width (min {_f(w)}mm) (opt {_f(w)}mm))",
             f"(constraint diff_pair_gap (min {_f(g - tol)}mm) (opt {_f(g)}mm) (max {_f(g + tol)}mm))"]
@@ -105,7 +105,7 @@ def define_diff_pair(board_path: str, p_net: str, n_net: str, width_mm: float, g
     path = set_custom_rules(board_path, (body + "\n" if body else "") + rule, append=False)
     return {"pair": [p_net, n_net], "net_class": cls, "rule": name, "file": path, "width_mm": w, "gap_mm": g,
             "gap_window_mm": [round(g - tol, 4), round(g + tol, 4)], "max_skew_mm": skew,
-            "max_uncoupled_mm": unc}
+            "max_uncoupled_mm": unc} | {k: v for k, v in made.items() if k == "other_class_first"}
 
 
 def _read_pairs(board_path: str) -> list[dict]:
