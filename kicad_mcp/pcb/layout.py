@@ -11,9 +11,11 @@ from pathlib import Path
 
 import pcbnew
 
+from . import bounds
 from . import placer as P
 from ..kicad.files import write_text
 from ..app import iu, flip, load, mcp, mm, save
+from ..calc.calculators import board_stackup, layer_geometry
 from .courtyard import courtyard_bbox_mm as _courtyard, courtyard_rects_mm
 from .edge_check import _mouth, is_edge_connector
 from ..kicad import sexpr as S
@@ -49,6 +51,12 @@ def _local_geom(fp) -> dict:
             d["far"] = True     # copper of its own on the other side, as under a chip with a thermal pad
         pads.append(d)
     out = {"lbbox": bbox, "courtyard": has_cy, "pad_list": pads}
+    fab = [_bbox_mm(g.GetBoundingBox()) for g in c.GraphicalItems() if g.GetLayer() == pcbnew.F_Fab and g.GetClass() == "PCB_SHAPE"]
+    solids = [_bbox_mm(p.GetBoundingBox()) for p in c.Pads()]
+    if fab:
+        solids.append([f(b[i] for b in fab) for i, f in enumerate((min, min, max, max))])
+    if solids:
+        out["lsolids"] = solids     # each pad, and the body: what the gap to the next part is taken from
     cut = courtyard_rects_mm(c) if has_cy else []
     texts = [_bbox_mm(g.GetBoundingBox()) for g in c.GraphicalItems()
              if g.GetClass() == "PCB_TEXT" and g.GetLayer() == pcbnew.F_SilkS and g.IsVisible()]
@@ -152,7 +160,7 @@ def snapshot(b, board_path: str | None = None) -> dict:
         d = {"ref": fp.GetReference(), "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(),
              "x": mm(pos.x), "y": mm(pos.y), "rot": round(fp.GetOrientationDegrees(), 3) % 360,
              "side": "bottom" if fp.IsFlipped() else "top", "locked": fp.IsLocked()}
-        if fp.HasField(S.NEAR):
+        if fp.HasField(S.NEAR) and fp.GetFieldText(S.NEAR):
             d["near"] = fp.GetFieldText(S.NEAR)
         d.update(_local_geom(fp))
         if d["ref"] in sch:
@@ -163,11 +171,19 @@ def snapshot(b, board_path: str | None = None) -> dict:
     fps.sort(key=lambda d: (_natural(d["ref"]), d["footprint"], d["x"], d["y"]))
     keep = sorted(_footprint_keepouts(b), key=lambda d: (d["name"], d["bbox"]))
     # texts in the copper: on the back they only matter to parts standing there or whose pins come through
-    sides = {pcbnew.F_Cu: "top", pcbnew.B_Cu: "bottom"}
-    texts = sorted([_bbox_mm(g.GetBoundingBox()), g.GetText(), sides[g.GetLayer()]] for g in b.GetDrawings()
-                   if "TEXT" in g.GetClass() and g.GetLayer() in sides)
-    return {"footprints": fps, "outline": _outline(b), "keepouts": keep,
-            "copper_texts": [{"bbox": r, "name": t, "side": s} for r, t, s in texts]}
+    return {"footprints": fps, "outline": _outline(b), "keepouts": [k for k in keep if not k.get("text")],
+            "copper_texts": [k for k in keep if k.get("text")]}
+
+
+def _tech(b, board_path: str) -> dict:
+    """What bounds.py needs of the board: its default net class, how far under the parts the next copper is, how much copper."""
+    nc = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
+    line, stack = layer_geometry(board_path, "F.Cu"), board_stackup(board_path)
+    return {"track": mm(nc.GetTrackWidth()), "clearance": mm(nc.GetClearance()), "via": mm(nc.GetViaDiameter()),
+            "height": line["height_mm"], "er": line["er"], "foil": line["thickness_mm"],
+            "copper_mm": sum(s["thickness_mm"] for s in stack if s["type"] == "copper"),
+            "layers": max(1, b.GetCopperLayerCount() - len({z.GetFirstLayer() for z in b.Zones() if not z.GetIsRuleArea() and z.GetFirstLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu)})),
+            "thick": sum(s["thickness_mm"] for s in stack), "assumed": line.get("assumed", [])}
 
 
 def _natural(ref: str) -> list:
@@ -176,9 +192,14 @@ def _natural(ref: str) -> list:
 
 
 def _footprint_keepouts(b) -> list[dict]:
-    """Rule areas that forbid footprints: [{name, bbox, side ('top', 'bottom', None: both), polygon?}] (mm). The
-    placer treats them as hard keep-outs of their side."""
-    out = []
+    """Where no part may stand: [{name, bbox, side ('top', 'bottom', None: both), polygon?}] (mm): rule areas that forbid footprints, and
+    words drawn in copper, which would join the pads set down on them."""
+    out, room = [], b.GetDesignSettings().m_NetSettings.GetDefaultNetclass().GetClearance()
+    for t in b.GetDrawings():
+        if t.GetClass() in ("PCB_TEXT", "PCB_TEXTBOX") and t.GetLayer() in (pcbnew.F_Cu, pcbnew.B_Cu):
+            box = t.GetBoundingBox()
+            box.Inflate(room)
+            out.append({"name": f"text {t.GetShownText(False)[:20]!r}", "bbox": _bbox_mm(box), "side": "top" if t.GetLayer() == pcbnew.F_Cu else "bottom", "text": True})
     for z in b.Zones():
         try:
             front, back = z.IsOnLayer(pcbnew.F_Cu), z.IsOnLayer(pcbnew.B_Cu)
@@ -266,6 +287,55 @@ def layout_report(board_path: str, gap_mm: float = 0.0) -> dict:
             "footprints": len(snap["footprints"]), "has_outline": snap["outline"] is not None}
 
 
+def _standing(b, board_path: str, rules: dict) -> tuple[dict, dict]:
+    """(the board as the placer sees it, what principles_report says of it as it stands)."""
+    from . import place_anneal as PA
+    snap = snapshot(b, board_path)
+    if not snap["outline"]:
+        raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
+    snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path) if rules["bounds"] == "formula" else {}
+    two = any(d.get("side") == "bottom" for d in snap["footprints"])
+    stay = {d["ref"] for d in snap["footprints"] if d.get("locked")}
+    return snap, PA.principles_report(snap, [], rules, two, stay=stay)
+
+
+@mcp.tool()
+def placement_guide(board_path: str | None = None) -> dict:
+    """Read this before you steer auto_place: the placement rules in short words. How the placer works, which few big choices are worth
+    making for it (which chip goes where, on which side, what belongs together or apart), how to go round by round, and every limit it
+    keeps (heat, volts, loop inductance, supply capacitors, crystals, bending, the assembler's gaps, vias under ball-grid chips ...) with what
+    it asks, why, and what to do when it is missed. With a board: also what each limit comes to there, its size and layers, and its
+    chips, plugs and groups, with the nets between them."""
+    from . import placement_guide as G
+    if board_path is None:
+        return {"guide": G.STEER, "limits": [{"limit": k, "asks": a, "why": w, "if_missed": f} for k, (a, w, f) in G.LIMITS.items()]}
+    b = load(board_path)
+    rules = P.validate_rules(project_rules(board_path))
+    snap, rep = _standing(b, board_path, rules)
+    return {"guide": G.STEER, "limits": G.for_board(rules, rep["bounds"], rep["limits_checked"]), "board": G.board(snap, rules)}
+
+
+@mcp.tool()
+def placement_trouble(board_path: str) -> dict:
+    """What is wrong with the placement as it stands, routed or not, in a form to act on: every connection KiCad's own check finds
+    open (which pads, where, what stands closest round the tighter end, how many mm are missing there for a via), every placement limit
+    that is missed (what it is for, the mm wanted and reached, what stands between), the areas where more track is wanted than fits, and
+    `room`: {part: mm} to pass to auto_place as constraints.room, with rules={"start": "here"} to mend the layout rather than make a
+    new one. On a board that isn't routed yet the open connections say nothing and are left out."""
+    from . import trouble
+    from .pcb_more import _drc_json
+    b = load(board_path)
+    rules = P.validate_rules(project_rules(board_path))
+    snap, rep = _standing(b, board_path, rules)
+    routed = any(t.GetClass() != "PCB_VIA" for t in b.GetTracks())
+    opens = _drc_json(board_path).get("unconnected_items", []) if routed else []
+    parts = [P.Part(d) for d in snap["footprints"]]
+    for p in parts:
+        p.placed = True
+    P.classify(parts, [], rules)
+    return {"routed": routed, **trouble.report(parts, opens, rep["limits_missed"], rep["track_room"], snap["tech"], rules)}
+
+
 @mcp.tool()
 def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] | None = None,
                spacing_mm: float | None = None, edge_clearance_mm: float = 0.5, grid_mm: float = 0.5,
@@ -283,13 +353,18 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     connector below first (set_footprint_side or constraints.side). A power stage, a crystal with its capacitors and an
     ESD array with its connector share a side. Parts are then packed by their courtyards' own shapes, so a small one may
     stand in the corner cut out of a connector's or a chip's. A change of side counts as rules.side_change_mm (1.6) of wiring.
-    optimize="anneal" (default): the greedy placement above, then simulated annealing (moves, swaps,
-    rotations) for shorter wiring; never worse than greedy; deterministic for a given seed; effort
-    scales the run time (0.5 quick, 1 default, 3 thorough). optimize="greedy": greedy only.
+    optimize="anneal" (default): all parts are pushed apart and pulled by their nets at once until they come to rest, from many
+    random starts; the best few are laid out and annealed (moves, swaps, turns, whole groups), and the best of those is annealed on.
+    A chip's decoupling capacitors are one block to that search, laid out exactly inside it: which serves which pin, and where.
+    Deterministic for a given seed; effort scales the run time (0.5 quick, 1 default, 3 thorough). optimize="greedy": one part
+    after another, chips first, by the set figures.
     constraints (all optional; mm, board coordinates):
       keepouts [[x0,y0,x1,y1],...]  no courtyard inside (hard). Footprint rule areas on the board
                                     (add_keepout no_footprints=True) always count as keep-outs.
-      regions {ref: [x0,y0,x1,y1]}  that part's courtyard stays inside the rect (hard).
+      regions {ref: [x0,y0,x1,y1]}  that part's courtyard stays inside the rect (hard); or the part of the board by name:
+                                    "left", "right", "top", "bottom" (that half), "center", or two of them ("top left").
+      room {ref: mm}                that much kept clear round the part, but for what belongs right at its pins (soft, but it comes
+                                    before other spare room). placement_trouble says where it is needed.
       together [[refs],...]         keep each group close (soft).
       apart [{"refs":[a,b],"min_mm":d}]  keep a and b at least d apart (soft).
       side {ref: "top" | "bottom"}  the board side of that part (hard; needs sides="both").
@@ -306,11 +381,20 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
       sw_ratio (1.0: switch-node wiring within this x the inductor's larger courtyard side),
       stage_ratio (1.0: a power-stage part's pad within this x its larger courtyard side of its
       regulator pin), fill_max_ratio (0.85, for fit), loop_weight (3, 0 = off), sw_weight (5).
-    The mm and ratio limits are hard: greedy only takes a spot that breaks one when no legal spot
-    meets it, and annealing never makes any limit worse. principles_report.limits_broken lists any
-    that could not be met.
-    principles_report gives per power stage loop_mm / sw_mm, crystal_mm, decap_worst_mm,
-    noise_min_mm and the rules used.
+    How near parts must and how far apart they may stand are limits worked out by formula from the board (stackup, net class),
+    its parts and its intent (volts, currents, watts, a crystal's load): the assembler's least gaps (part_gaps "jlcpcb" |
+    "nextpcb" | "none", min_gap_mm), room for a track or a via, volts, bending at edges and screws, heat, coils, loop
+    inductance, a crystal's stray load, voltage drop, sensitive pins, what belongs to a pin. rules.without [names] leaves some
+    out, bounds "fixed" all of them; layout_rules lists every rule. Room the board has to spare goes between the groups of related
+    parts first, then into them (spread "groups" | "even", room_weight).
+    rules {"start": "here"} mends the layout as it stands instead of making a new one. placement_guide has the rules in words.
+    A rule that a limit's number comes from and that isn't at its default is listed under `loosened`, with what the layout would miss.
+    ok is true only when every part is placed and every limit is kept. principles_report.limits_missed names each that is not: its
+    parts, the mm wanted and reached and what that means; would_help says what would make room (a board size, both sides, ...). The
+    layout is then the closest found, and it is still written.
+    principles_report.bounds gives each distance with its formula's figure, the makers' or our default, its inputs and which of
+    them were assumed; room the gaps, what is warm and by how much; track_room the tiles that tracks will fill most.
+    Also per power stage loop_mm / sw_mm, crystal_mm, decap_worst_mm, noise_min_mm and the rules used.
     fit {"width": w, "height": h} (mm): first redraw the rectangular outline at that size from the
     same top-left corner (corner radius kept), moving locked parts near a corner (mounting holes)
     so they keep their offset from that corner; refused if the board has tracks, the outline is
@@ -333,6 +417,7 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     snap = snapshot(b, board_path)
     if not snap["outline"]:
         raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
+    snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path) if rules_in["bounds"] == "formula" else {}
     resize = _plan_fit(b, snap, fit, rules_in, sides) if fit is not None else None
     res = PA.place(snap, refs=refs, keep=keep, spacing=spacing_mm, edge_clearance=edge_clearance_mm,
                    grid=grid_mm, constraints=constraints, optimize=optimize, seed=seed, effort=effort, rules=rules,
@@ -363,16 +448,34 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
             fp.SetOrientationDegrees(m["rot"])
         save(b, board_path)
     after = snapshot(b, board_path) if apply else None
-    return {"applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
+    return {"ok": not res["unplaced"] and not res["principles_report"]["limits_missed"], "applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
             "ratsnest_after_mm": res["score_after"], "unplaced": res["unplaced"], "skipped": skipped,
             **({"sides": {s: sum(d.get("side", "top") == s for d in (after or snap)["footprints"]) for s in ("top", "bottom")}}
                if sides == "both" and after else {}),
             "roles": res["roles"], "spacing_mm": res["spacing"], "fill_ratio": res["fill_ratio"],
             "overlaps_after": _shape_overlaps(b, P.overlaps(after)) if after else None, "optimize": optimize, "seed": seed,
+            **_loosened(snap, res, rules_in, sides, constraints),
             "constraints_report": res["constraints_report"], "anneal": res["anneal"],
             "principles_report": res["principles_report"],
             "fit": ({"width_mm": fit["width"], "height_mm": fit["height"], "moved": sorted(resize["moved"])}
                     if resize else None)}
+
+
+def _loosened(snap, res, rules: dict, sides: str, constraints) -> dict:
+    """{loosened: [...]} when rules that a limit's number comes from are not at their defaults: each with its default and what is used,
+    and the limits this layout would miss with the defaults. {} when none is changed."""
+    from . import place_anneal as PA
+    from .kept import LIMIT_RULES
+    given = [{"rule": k, "default": P.RULES[k][0], "used": rules[k], "means": P.RULES[k][4]} for k in P.RULES
+             if k in LIMIT_RULES and rules[k] != P.RULES[k][0]]
+    if not given:
+        return {}
+    plain = {**rules, **{g["rule"]: g["default"] for g in given}}
+    stay = {d["ref"] for d in snap["footprints"]} - {m["ref"] for m in res["moves"]}
+    full = PA.principles_report(snap, res["moves"], P.validate_rules(plain), sides == "both", unplaced=res["unplaced"], stay=stay)
+    now = {(m["bound"], m["what"], *m["parts"]) for m in res["principles_report"]["limits_missed"]}
+    more = [m for m in full["limits_missed"] if (m["bound"], m["what"], *m["parts"]) not in now]
+    return {"loosened": {"rules": given, "limits_missed_with_the_defaults": more}}
 
 
 def _plan_fit(b, snap, fit, rules, sides: str = "top") -> dict:
@@ -475,7 +578,7 @@ def layout_rules(board_path: str, rules: dict | None = None, save: bool = False,
         f = Path(board_path).parent / RULES_FILE
         write_text(f, json.dumps({"rules": {k: used[k] for k in new}}, indent=2))
     return {"file": str(Path(board_path).parent / RULES_FILE), "saved": bool(save or reset),
-            "rules": {k: {"value": used[k], "default": d, "kind": kind, "range": [lo, hi], "meaning": doc,
+            "rules": {k: {"value": used[k], "default": d, "kind": kind, "range": lo if kind == "choice" else [lo, hi], "meaning": doc,
                           "overridden": k in new}
                       for k, (d, kind, lo, hi, doc) in P.RULES.items()}}
 
