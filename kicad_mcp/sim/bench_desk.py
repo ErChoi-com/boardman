@@ -14,7 +14,7 @@ from collections import deque
 from pathlib import Path
 
 from .bench import _truthy
-from .bench_circuit import CircuitRun
+from .bench_circuit import STRETCH_S, CircuitRun
 from .bench_elements import FOLDER, Kinds
 from .bench_layout import FILE, Layout, addresses
 from .bench_signals import Signals
@@ -22,7 +22,7 @@ from .bench_suggest import MOST_IN_READOUT, printed_size, suggest
 from .inside.source import Run
 from .inside.view import View
 
-LIVE, CIRCUIT = "live", "circuit"
+LIVE, CIRCUIT, EXACT = "live", "circuit", "exact"      # EXACT is asked for only: the circuit, with ngspice itself
 HELD = ("button:", "input:", "pin:", "part:")       # what stays as it was given
 LET_GO = ("auto", "none", "release", "pull")
 MOST_SAMPLES = 40_000               # kept of each mode
@@ -52,6 +52,7 @@ class Desk:
         self.layout = Layout(self.kinds, self.folder / FILE, Path(bench.elf).stem)
         self.mode = LIVE
         self.circuit: CircuitRun | None = None
+        self._exact = False
         self.signals = {LIVE: Signals(bench)}
         self.given: dict = {}           # address -> the last value given to it; the generators' too
         self._told: dict = {LIVE: {}, CIRCUIT: {}}      # what each run was last given of that
@@ -183,8 +184,10 @@ class Desk:
             self._regrow(bool(new))
         wanted = self.joined()
         with self._lock:
-            n = self._seq[mode] = self._seq[mode] + 1
             last = self._last[mode]
+            if mode == CIRCUIT and s.circuit:
+                self._between_looks(s, wanted, last)
+            n = self._seq[mode] = self._seq[mode] + 1
             if n % SLOW_EVERY and not every and all(a in last for a in wanted if a.startswith("var:")):
                 wanted = [a for a in wanted if not a.startswith("var:")]
             try:
@@ -197,6 +200,17 @@ class Desk:
             changed.update({f"text:{u}": x for u, x in new.items()})
             t = s.bench.t if mode == LIVE else self.circuit.cosim.t if self.circuit and self.circuit.cosim else 0.0
             self._samples[mode].append((n, round(t, 6), changed))
+
+    def _between_looks(self, s: Signals, wanted: list, last: dict):
+        """The slices of a stretch before its last: only the circuit is known at each."""
+        rows, trace = self._samples[CIRCUIT], s.circuit.trace
+        for row in trace[-(round(self.circuit.longest / s.circuit.slice) + 1):-1]:
+            if rows and row["t"] > rows[-1][1] + 1e-9:
+                now = s.of_slice(wanted, row["v"])
+                if changed := {a: v for a, v in now.items() if last.get(a) != v}:
+                    last.update(changed)
+                    self._seq[CIRCUIT] += 1
+                    rows.append((self._seq[CIRCUIT], round(row["t"], 6), changed))
 
     def since(self, after: int, mode: str) -> dict:
         """The samples after number `after`; from 0, or when some are gone, everything known now first."""
@@ -380,26 +394,34 @@ class Desk:
             self._from[mode] = self._seq[mode]
 
     def _waves_in_circuit(self, c):
+        fastest = 0.0
         for a, w in list(self.given.items()):
             net = self._net(a)
             if isinstance(w, dict) and w["wave"] != "steady" and not (w["wave"] == "square" and net and net not in c.board.sticks):
                 self._apply(self.signals[CIRCUIT], c, a, w)
+                fastest = max(fastest, w["hz"])
+        self.circuit.longest = min(STRETCH_S, 1 / (STEPS_A_PERIOD * fastest)) if fastest else STRETCH_S
 
-    def _slice_done(self, c):
+    def _stretch_done(self, c):
         self._heard(c)
         if self.mode == CIRCUIT:
             self.inside.heard()
         self._waves_in_circuit(c)
 
     def switch(self, mode: str):
-        """To the live run or to the circuit; the other one stands still meanwhile."""
-        if mode not in (LIVE, CIRCUIT):
-            raise ValueError(f"mode is {LIVE} or {CIRCUIT}")
+        """To the live run or to the circuit, compiled or exact; the one it leaves stands still meanwhile."""
+        if mode not in (LIVE, CIRCUIT, EXACT):
+            raise ValueError(f"mode is {LIVE}, {CIRCUIT} or {EXACT}")
+        exact, mode = mode == EXACT, CIRCUIT if mode == EXACT else mode
         with self._switching:
-            if mode == self.mode:
+            other = mode == CIRCUIT and self.circuit is not None and self.circuit.exact != exact
+            if mode == self.mode and not other:
                 return
             if mode == CIRCUIT:
                 self.bench.pause()
+                self._exact = exact
+                if other:
+                    self.circuit.close()
                 if self.circuit is None or self.circuit.state in ("failed", "closed"):
                     self._start_circuit()
                 else:
@@ -415,7 +437,7 @@ class Desk:
         self._anew(CIRCUIT)
         self._cursors[CIRCUIT] = {}
         self._told[CIRCUIT] = {}
-        run = self.circuit = CircuitRun(self.bench, self.signals[LIVE].nets(), self._slice_done, self._prepare)
+        run = self.circuit = CircuitRun(self.bench, self.signals[LIVE].nets(), self._stretch_done, self._prepare, self._exact)
 
         def nets():
             with self._lock:                # whoever saw it starting has kept his input by now
@@ -504,7 +526,8 @@ class Desk:
             if dead:
                 out["noticed"].insert(0, f"{', '.join(dead)}: no voltage. Nothing in this circuit feeds {'it' if len(dead) == 1 else 'them'}: the microcontroller's supply is what the simulation puts in.")
             return {**out, "t": round(run.t, 6), "running": run.state == "running", "state": run.state, "failed": run.error, "starts": run.starts,
-                    "left": None if run.left == float("inf") else round(max(run.left, 0), 6), "slice_s": c.slice if c else None}
+                    "left": None if run.left == float("inf") else round(max(run.left, 0), 6), "slice_s": c.slice if c else None,
+                    "engine": {k: v for k, v in run.engine.items() if k in ("engine", "why_exact", "error")} if c else None}
         return {**out, "t": round(b.t, 6), "running": b._running.is_set(), "state": "running" if b._running.is_set() else "paused", "speed": b.speed}
 
     def describe(self) -> dict:

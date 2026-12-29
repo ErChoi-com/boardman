@@ -207,12 +207,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             s.Count++;
             var was = s.Value;
-            if(was == value)
-            {
-                if(kind != STORE || !fresh.TryGetValue(at, out var other) || other.Value == value) return;
-                was = other.Value;                          // another instruction had put something else there
-            }
             s.Value = value;
+            if(kind == STORE && fresh.TryGetValue(at, out var other)) was = other.Value;       // what another instruction put there since
+            if(was == value) return;
             var t = Clock();
             if(!codes.TryGetValue(pc, out var code)) codes[pc] = code = new Seen();
             if(!s.Rests(t, window, most) | !code.Rests(t, window, 2 * most)) { fresh.Remove(at); return; }

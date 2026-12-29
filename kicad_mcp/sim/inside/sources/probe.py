@@ -24,7 +24,7 @@ from ..elf_code import ElfCode
 from ..events import INTERRUPT, LEVEL, READ, STORE, USE, WRITE, Batch, Event
 from ..source import Source
 
-MOST, WINDOW_S = 6, 0.25        # changes a place may tell of in this time
+MOST, WINDOW_S = 24, 0.25       # changes a place may tell of in this time
 CROWDED = f"What changes more than {MOST} times in {WINDOW_S:g} s is told of that often, then only counted."
 LOST = "Too much happened at once for all of it to be told."
 KINDS = (READ, WRITE, USE, STORE, INTERRUPT, LEVEL)

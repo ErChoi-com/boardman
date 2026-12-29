@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from itertools import groupby
 
 from .events import BY, GIVEN, THEN, Event
 from .source import Run, Source, classes
@@ -85,8 +86,13 @@ class Recorder:
             self.now.update(batch.now)
             self.used.update(batch.used)
             rows += [(e.t + e.late if e.t is not None else float("inf"), s.order, n, e) for n, e in enumerate(batch.events)]
-        for *_, e in sorted(rows, key=lambda r: r[:3]):
-            self._add(e)
+        rows.sort(key=lambda r: r[:3])
+        for _, moment in groupby(rows, key=lambda r: r[:2]):
+            left = [e for *_, e in moment]
+            while left:                         # of one source at one moment: first the one whose reason is the latest, as others may go back to it
+                e = max(left, key=lambda e: max((c.id for p in e.needs if (c := self._gave.get(p))), default=0)) if len(left) > 1 and left[0].needs else left[0]
+                left.remove(e)
+                self._add(e)
 
     def _add(self, e: Event):
         self.count += 1

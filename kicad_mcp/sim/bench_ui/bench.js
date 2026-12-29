@@ -324,12 +324,19 @@ const Bench = (() => {
 
   // ---- the run
   const seconds = (t) => t.toFixed(mode === CIRCUIT ? 4 : head.follow ? 1 : 2);
+  // which engine the circuit runs on, and for the compiled one how far it is from ngspice: compared on random inputs
+  function engine() {
+    const e = run.engine;
+    if (!e || e.engine === "exact") return e && e.why_exact.length ? "Firmware and circuit in ngspice: this one can't be compiled." : "Firmware and circuit in ngspice.";
+    const off = e.error || {};
+    return "Firmware and compiled circuit" + (off.volts != null ? `, at most ${figure(off.volts, "V")} and ${figure(off.amps, "A")} off ngspice in a trial.` : off.checking ? ", being compared with ngspice." : ", not compared with ngspice.");
+  }
   function paintRun() {
     if (!desk) return;
     const c = mode === CIRCUIT;
     $("live").setAttribute("aria-pressed", !c); $("circuit").setAttribute("aria-pressed", c);
     $("run").textContent = run.running ? "Pause" : c ? "Run on" : "Run";
-    $("run").disabled = $("step").disabled = run.state === "starting" || run.state === "failed";
+    $("run").disabled = $("step").disabled = ["starting", "compiling", "failed"].includes(run.state);
     $("step").textContent = c ? "Run 50 ms" : "Step 0.1 s";
     $("speed").hidden = c; $("replay").hidden = head.follow && !(c && lastT > 0);
     const pace = run.pace;
@@ -337,7 +344,10 @@ const Bench = (() => {
     $("how").textContent = !c ? `${plan.mcu_part} · firmware only, ideal inputs`
       : run.state === "starting" ? "Starting the circuit and the firmware…"
       : run.state === "failed" ? "The circuit can't run; why stands above. Live still works."
-      : pace ? `Firmware and circuit: 1 s takes ${pace >= 90 ? Math.round(pace / 60) + " min" : Math.round(pace) + " s"}.` : "Firmware and circuit. Press Run 50 ms, then work the inputs.";
+      : run.state === "compiling" ? "Compiling the circuit: the first time this takes a moment…"
+      : engine() + (pace ? ` 1 s takes ${pace >= 90 ? Math.round(pace / 60) + " min" : (pace < 10 ? pace.toFixed(1) : Math.round(pace)) + " s"}.` : " Press Run on, then work the inputs.");
+    $("engine").hidden = !c || !run.engine || run.engine.why_exact.length > 0;
+    $("engine").textContent = run.engine && run.engine.engine === "exact" ? "Use the fast circuit" : "Use ngspice itself";
     $("clock").classList.toggle("past", !head.follow);
     $("clock").textContent = !head.follow ? `Looking back at ${seconds(head.t)} s`
       : `${seconds(lastT)} s` + (!c && run.running && pace ? (pace > 1.15 ? ` · ${(1 / pace).toFixed(2)}× real time` : " · real time") : "");
@@ -385,6 +395,7 @@ const Bench = (() => {
   };
   $("when").oninput = (e) => look(+e.target.value);
   $("now").onclick = latest;
+  $("engine").onclick = () => act({ do: "mode", mode: run.engine.engine === "exact" ? CIRCUIT : "exact" });
   $("inside").onclick = () => open("/inside", "boardman-inside", "width=1360,height=860");
   let wide = !narrow();
   addEventListener("resize", () => {

@@ -7,7 +7,7 @@ from ..source import Source
 
 MOVED = 0.02                    # of the supply: less isn't told
 MOVED_A = 0.05                  # of the most a current was so far
-CROWDED = 8                     # a net with more parts than this is a supply or a bus: it explains nothing
+CROWDED = 8                     # a net with more parts than this is a bus: it explains nothing
 
 
 class CircuitSource(Source):
@@ -20,16 +20,17 @@ class CircuitSource(Source):
     def open(self):
         from ....sch.netlist import parts_and_nets
         c, self.at = self.run.circuit, None
-        nets = {n.lstrip("/"): {r for r, *_ in pins} for n, pins in parts_and_nets(c.bench.schematic)[1].items()}
-        chip = c.board.mcu_ref
-        small = {n: refs - {chip} for n, refs in nets.items() if len(refs) <= CROWDED and c.node(n) != "0" and n not in c.board.rails and n != c.board.vdd_net}
-        self.nets = {n: f"v({c.node(n)})" for n in nets}
+        wired = {n.lstrip("/"): pins for n, pins in parts_and_nets(c.bench.schematic)[1].items()}
+        parts = {n: {r for r, *_ in pins} - {c.board.mcu_ref} for n, pins in wired.items() if c.node(n) != "0"}
+        # what a part passes on from one net to the next; a supply moves nothing, whatever hangs on it
+        small = {n: refs for n, refs in parts.items() if len(refs) <= CROWDED and not any(str(kind).startswith("power") for *_, kind in wired[n])}
+        self.nets = {n: f"v({c.node(n)})" for n in wired}
         pins = {}
         for pin, q in c.plan["pins"].items():
             pins.setdefault(q["net"].lstrip("/"), []).append(f"pin:{pin}")
         self.needs = {n: (*(f"part:{r}" for r in sorted(refs)), *pins.get(n, ()), *(f"net:{m}" for m, others in small.items() if m != n and refs & others))
-                      for n, refs in small.items()}
-        self.gives = {n: (f"net:{n}", *pins.get(n, ())) for n in small}
+                      for n, refs in parts.items()}
+        self.gives = {n: (f"net:{n}", *pins.get(n, ())) for n in parts}
         self.told, self.before, self.moving, self.most = {}, {}, set(), {}
         self._rows()                    # what was before isn't told
         self.cannot = [f"{ref} isn't in the simulated circuit: {why}" for ref, why in c.board.skipped]
