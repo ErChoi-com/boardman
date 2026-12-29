@@ -134,8 +134,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             first["closed"] = n_old - len(_look(board_path, sorted(old), {})[0]) if old else 0
             out = _clean(session.route(_pr(board_path), plan=plan, ripup="move", **way))
         else:
-            out = (_ways_out_first(board_path, plan, nets) if nets is not None and ripup == "none" and not dry_run else None) \
-                or _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
+            out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
         if ripup == "move" and out.get("written"):
             opens, bad = _look(board_path, nets, out)
             if len(opens) > len(begun[0]) or bad > begun[1]:
@@ -395,53 +394,6 @@ def _delicate(b, plan: dict | None) -> dict[str, set]:
     return out
 
 
-def _together(board_path: str, b, plan: dict | None) -> dict[str, set]:
-    """_delicate, and the pairs that the board's own rules name."""
-    from .diff_pairs import _read_pairs
-    return {**{n: {d["p"], d["n"]} for d in _read_pairs(board_path) for n in (d["p"], d["n"])}, **_delicate(b, plan)}
-
-
-def _leaving_ways_out(b, plan: dict | None, others: set, open_ends: list = ()) -> dict:
-    """The plan with a price on the room for a via round every pad of these nets, and more round these spots."""
-    of, lane = b.GetDesignSettings().m_NetSettings.GetEffectiveNetClass, _lane(b)
-    via = {n: (of(n).GetViaDiameter() + of(n).GetClearance()) / 1e6 for n in others}
-    room = [*((p.GetBoundingBox(), via[p.GetNetname()]) for p in b.GetPads() if p.GetNetname() in via),
-            *((pcbnew.BOX2I(p, pcbnew.VECTOR2L(0, 0)), CLOSE * lane) for p in open_ends)]
-    rects = sorted({tuple(round(v, 3) for v in (o.GetLeft() / 1e6 - mm, o.GetTop() / 1e6 - mm, o.GetRight() / 1e6 + mm, o.GetBottom() / 1e6 + mm))
-                    for o, mm in room})
-    return {**(plan or {}), "regions": [*((plan or {}).get("regions") or []), *({"rect": list(r), "cost": ASIDE, "name": "a way out"} for r in rects)]}
-
-
-def _ways_out_first(board_path: str, plan: dict | None, nets: list[str]) -> dict:
-    """The nets of a later call find this call's copper fixed: it leaves their pads a way out. What stays open for that, or breaks a rule of its own
-    (the two halves of a pair, among the pins of a socket), is laid again without. {} when no other net is open."""
-    from .._copper.pcb.boardfile import new_markers
-    from .._copper.pcb.guided import session
-    before = _drc_json(board_path)
-    mine = lambda n: any(_names(p, n) for p in nets)  # noqa: E731
-    later = {n for u in _still_open(before, None, set()) for n in u["nets"] if not mine(n)}
-    if not later:
-        return {}
-    had = {t.GetNetname() for t in load(board_path).GetTracks()}
-    out = _clean(session.route(_pr(board_path), plan=_leaving_ways_out(load(board_path), plan, later), ripup="none", nets=nets))
-    forget(board_path)
-    if not out.get("written"):
-        return {}
-    d = _drc_json(board_path)
-    amiss = {n for m in new_markers(d.get("violations"), before.get("violations")) for i in m["items"] for n in re.findall(r"\[([^\]]+)\]", i or "")}
-    amiss |= {n for u in _still_open(d, None, set()) for n in u["nets"]}
-    amiss |= {m for n, with_it in _together(board_path, load(board_path), plan).items() if n in amiss for m in with_it}
-    if again := sorted(n for n in amiss - had if mine(n)):
-        new = _clean(session.route(_pr(board_path), plan=plan, ripup="nets", nets=again))
-        forget(board_path)
-        if new.get("written"):
-            out.update(failed=new.get("failed") or [], unrouted_after=new["unrouted_after"], routed=out["total"] - len(new.get("failed") or []),
-                       nets={**out["nets"], **new["nets"]})
-            if "drc" in new:
-                out["drc"] = new["drc"]
-    return out
-
-
 def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None, open_ends: list = ()) -> dict:
     """What has no second way goes before anything else (_delicate): a wide track or a ground via laid there first leaves
     it none. It stands from then on, so it leaves the pads of others the room for a via where it can, and more round those that found none
@@ -451,8 +403,14 @@ def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None, 
     mine = sorted(n for n in _delicate(b, plan) if nets is None or any(_names(p, n) for p in nets))
     if not mine:
         return {}
-    out = session.route(_pr(board_path), ripup="none", nets=mine,
-                        plan=_leaving_ways_out(b, plan, {n for n in (p.GetNetname() for p in b.GetPads()) if n} - set(mine), open_ends))
+    of, lane = b.GetDesignSettings().m_NetSettings.GetEffectiveNetClass, _lane(b)
+    via = {n: (of(n).GetViaDiameter() + of(n).GetClearance()) / 1e6 for n in {p.GetNetname() for p in b.GetPads()} if n and n not in mine}
+    room = [*((p.GetBoundingBox(), via[p.GetNetname()]) for p in b.GetPads() if p.GetNetname() in via),
+            *((pcbnew.BOX2I(p, pcbnew.VECTOR2L(0, 0)), CLOSE * lane) for p in open_ends)]
+    rects = sorted({tuple(round(v, 3) for v in (o.GetLeft() / 1e6 - mm, o.GetTop() / 1e6 - mm, o.GetRight() / 1e6 + mm, o.GetBottom() / 1e6 + mm))
+                    for o, mm in room})
+    out = session.route(_pr(board_path), ripup="none", nets=mine, plan={**(plan or {}), "regions": [
+        *((plan or {}).get("regions") or []), *({"rect": list(r), "cost": ASIDE, "name": "a way out"} for r in rects)]})
     forget(board_path)
     return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
 
@@ -527,8 +485,9 @@ def _spots(b, opens: list[dict], failed: list) -> list:
 
 def _movable(board_path: str, plan: dict | None, nets: list[str] | None, had: set) -> list[str]:
     """The nets the router may lay again: those chosen, but for a pair's and a crystal's, and those that have copper named in had."""
+    from .diff_pairs import _read_pairs
     b = load(board_path)
-    still = {*_together(board_path, b, plan),
+    still = {*_delicate(b, plan), *(n for d in _read_pairs(board_path) for n in (d["p"], d["n"])),
              *(t.GetNetname() for t in b.GetTracks() if t.m_Uuid.AsString() in had)}
     return sorted({n for n in (p.GetNetname() for p in b.GetPads()) if n and n not in still and (nets is None or any(_names(p, n) for p in nets))})
 
