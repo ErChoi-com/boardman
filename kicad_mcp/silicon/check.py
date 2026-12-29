@@ -30,7 +30,7 @@ WAVES = "waves"
 STAGES = ("test", LAYOUT, "chip", FPGA)
 SECONDS = 300.0             # wall seconds for all of a chip's tests
 WAKES = (1, 2, 3)           # the random states that the registers wake up in, by their seeds: a real chip's are different each time
-PIN_TYPES = {True: "output", False: "input"}
+PIN_TYPES = {"output": "output", "input": "input", "inout": "bidirectional"}
 MAX_TEXT = 2000
 # KiCad's Python for Windows ignores PYTHONPATH. The chip's folder comes last, so that a file in it can't take the place of a module
 CHILD = """import sys
@@ -92,7 +92,7 @@ def run_tests(desc: Description) -> list[dict]:
 
 def symbol_pins(built: Built) -> list[dict]:
     """The chip's pins as create_symbol takes them, numbered in the Verilog's order, with a supply and a ground after them."""
-    names = [(p.name.upper().replace("[", "").replace("]", ""), PIN_TYPES[p.output]) for p in built.pins]
+    names = [(p.name.upper().replace("[", "").replace("]", ""), PIN_TYPES[p.way]) for p in built.pins]
     return [{"number": str(i), "name": n, "type": t} for i, (n, t) in
             enumerate([*names, ("VDD", "power_in"), ("GND", "power_in")], 1)]
 

@@ -1,19 +1,16 @@
-"""Copper router v2: a staged pipeline on top of the guided router's model.
+"""The router's stages round its core, in the order engine.py runs them.
 
-Design: ``docs/internal/ROUTER_V2_DESIGN.md`` (the single source of truth for the shared
-types in ``types.py`` and the module interfaces).
+    classify    which net is what, its width, its connections
+    power       vias that take supply pads down to their planes, room for a pour's spokes
+    detail      each connection its own way first; pairs as one object (pairs.py)
+    together    all of them planned at once (core/together.py)
+    repair      the last few, by taking others up (core/ripup.py)
+    room        shorter ways and more space, once everything is down
+    polish      straighter tracks, fewer vias
+    judge       KiCad's own check, and what it finds laid again; then pours and matched lengths (tune.py)
 
-    extract -> classify -> power -> fanout -> global -> detail -> repair -> polish -> judge
-
-v2 imports v1's ``guided.{geom, grid, model, plan}`` and leaves those files
-unchanged. The one legality test for everything v2 emits is ``oracle.Oracle``;
-grids are search accelerators, never the judge.
-
-This package imports nothing at import time: ``from copper_kicad.pcb.v2 import
-types, oracle`` (or any stage module) pulls in only what it names, so stage
-modules can land in any order (``engine.available_stages()`` decides what runs).
+The core (``core/``: one connection's way, all tracks planned at once, taking up and laying again) knows nothing of KiCad or of
+kinds of parts. The stages here decide what it is given and look after the rest: which net is what, supply vias,
+pairs, copper areas, and KiCad's own check at the end. The one legality test for everything they emit is
+``core/oracle.py``; grids are search accelerators, never the judge.
 """
-
-# every module of the package, in pipeline order (engine.py is the only orchestrator)
-MODULES = ("types", "oracle", "pieces", "kio", "legacy", "planx", "classify", "power", "tiles", "globalroute",
-           "window", "search", "detail", "flow", "fanout", "repair", "polish", "judge", "diag", "engine")

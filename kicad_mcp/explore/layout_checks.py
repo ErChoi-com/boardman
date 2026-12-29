@@ -233,7 +233,7 @@ def impedance_findings(board_path: str, segs: list, targets: dict, tolerance_pct
     """segs: [(net, layer id, (x1, y1, x2, y2), width mm)] as explore_pcb.Board.segs gives them."""
     import pcbnew
     from . import explore_core as E
-    from .._copper.pcb.v2.oracle import dp_complement
+    from .._copper.pcb.guided.model import dp_complement
     nets = {n for n, *_ in segs}
     by = defaultdict(list)
     for n, lay, s, w in segs:

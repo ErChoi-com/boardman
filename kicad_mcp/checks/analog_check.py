@@ -22,7 +22,7 @@ judged against the intent's "analog" section:
   "monte_carlo": {"runs": 200, "seed": 1},  # optional: spread and yield next to the worst case
   "ac":      {"CH1": {"in": ["AIN1P", "AIN1N"], "out": ["ADC1P", "ADC1N"], "f3db": "1k±20%",
                       "gain_db": "0±0.2", "atten_db": {"16k": 20}, "peak_db": 0.5,
-                      "phase_deg": {"100": [-10, 0]}, "passband": 10, "sweep": [1, "1meg"],
+                      "phase_deg": {"100": [-10, 0]}, "passband": 10, "sweep": [1, "1meg"],     # passband: 1 Hz if not given
                       "hold": {"AGND_IN": 0}, "vcm": 0}},
   "match":   [{"items": ["CH1", "CH2", "CH3", "CH4"], "at": 100, "gain_db": 0.05, "phase_deg": 0.5}],
   "noise":   {"CH1": {"out": ["ADC1P", "ADC1N"], "in": ["AIN1P", "AIN1N"], "band": [0.1, "1k"],
@@ -389,6 +389,7 @@ class Circuit:
         self.elems = self._models(elems)
         self.elems = [self._tempco(e) for e in self.elems]
         self.nodes = {nd for e in self.elems for nd in _nodes_of(e[0])}
+        self.let_go: set = set()    # rails another one feeds, solved instead of held
         self.rails = {}  # spice node -> VRAIL element name
         for e in self.elems:
             t = e[0].split()
@@ -415,6 +416,56 @@ class Circuit:
                 names = m.get("pins") or []
             for p in names:
                 self.covered_pins.add((r, self.pin_number(r, p)))
+        self._let_go()
+
+    def _let_go(self):
+        """Take the source off a rail that another rail feeds through a resistor, an inductor or a bead (a PLL's or
+        an analog supply behind its filter). Held at its nominal voltage such a rail has no ripple, comes up before
+        the rail that feeds it, and its filter can't be looked at. Its source stays when something else may feed it (a
+        regulator's output, a connector, a transistor or a part with no model), when the two rails' voltages differ,
+        and when the intent gives the rail its own startup ramp."""
+        volts = {self.node(f): v for f, v in self.ctx.get("rail_v", {}).items()}
+        ramped = {self.node(n) for n in (self.an.get("startup") or {}).get("rails", {}) if n not in self.an["models"]}
+        links: dict = {}
+        for e in self.elems:
+            t = e[0].split()
+            if t[0][:1].upper() in "RL" and len(t) > 3:
+                links.setdefault(t[1], []).append((t[2], t[0]))
+                links.setdefault(t[2], []).append((t[1], t[0]))
+        fed = {nd for nd in self.rails if not volts.get(nd) or nd in ramped}
+        for ref, info in self.parts.items():
+            quiet = ref.upper() in self.covered and ref[:1].upper() in "RCL" or \
+                self.an["models"].get(ref, {}).get("kind") in ("bead", "short", "tvs", "clamp", "input") or ref.startswith(("#", "TP"))
+            pins = list(info.get("pins", {}).values())
+            takes = {d["net"] for d in pins if d.get("type") == "power_in"}     # KiCad types a supply's further pins passive
+            for d in pins:
+                if d.get("type") in ("output", "power_out") or not quiet and (_connector(ref, info) or not (
+                        d["net"] in takes or d.get("type") in ("power_in", "input", "bidirectional", "no_connect"))):
+                    fed.add(self.node(d["net"]))
+        for nd in list(self.rails):             # a switcher's output: its driven pin is behind the inductor
+            if any(name[:1].upper() == "L" and far in fed and far not in self.rails for far, name in links.get(nd, [])):
+                fed.add(nd)
+        for nd in [n for n in self.rails if n not in fed]:
+            seen, todo, by, via = {nd}, [nd], None, []
+            while todo and not by:
+                for far, name in links.get(todo.pop(), []):
+                    if far == "0" or far in seen:
+                        continue
+                    seen.add(far)
+                    if far in self.rails and far in fed:
+                        if abs(volts.get(far, 0) - volts[nd]) <= 0.05 * abs(volts[nd]):
+                            by, via = far, name
+                            break
+                    elif far not in fed:
+                        todo.append(far)
+            if by:
+                self.elems = [e for e in self.elems if e[0].split()[0] != self.rails[nd]]
+                via = next((r for r in self.an["models"] if re.fullmatch(rf"[RL]M_{re.escape(re.sub(r'[^A-Za-z0-9_]', '_', r))}[ab]?", via)), via)
+                self.notes.append(f"{nd.rsplit('/', 1)[-1]} is fed from {by.rsplit('/', 1)[-1]} through {via}: solved, not held at "
+                                  f"its rail voltage")
+                self.let_go.add(nd)
+        for nd in self.let_go:
+            del self.rails[nd]
 
     # --------------------------------------------------------------- names
     def node(self, net: str) -> str:
@@ -535,11 +586,11 @@ class Circuit:
         return [e[0] + f" tc1={tc:.6g}"] + e[1:] if tc else e
 
     # --------------------------------------------------------------- reachability
-    def reach(self, starts: list[str], through_caps: bool = True, stop_rails: bool = True) -> tuple[list, set]:
-        """(elements, nodes) reached from the start nodes, not through ground (nor rails, unless a
-        rail is a start). The rails' own sources come along."""
-        stop = {"0"} | (set(self.rails) if stop_rails else set())
-        stop -= set(starts)
+    def reach(self, starts: list[str], through_caps: bool = True, held: set = frozenset()) -> tuple[list, set]:
+        """(elements, nodes) reached from the start nodes, not through ground, nor rails (unless a
+        rail is a start), nor the nodes in held. The rails' own sources come along."""
+        stop = {"0"} | set(self.rails)
+        stop = (stop - set(starts)) | set(held)
         by_node: dict = {}
         for i, e in enumerate(self.elems):
             t = e[0].split()
@@ -573,7 +624,7 @@ class Circuit:
 
     def blind(self, nodes: set) -> list[str]:
         """Why the circuit can't be trusted on these nodes: parts with no model that drive one,
-        or that sit between them (a missing link)."""
+        or that sit between them (a missing link). Leave out the nodes a source holds: nothing on one changes it."""
         why = []
         node_net = {}
         for full in self.knets:
@@ -586,19 +637,22 @@ class Circuit:
                   and not self.simulated(ref, p)]
             if not on:
                 continue
-            drives = [f"{ref}.{p}" for p, d in on if d.get("type") in _DRIVES]
-            reads = [(f"{ref}.{p}", d) for p, d in on if d.get("type") == "input"]
+            nets = lambda ds: ", ".join(sorted({node_net.get(self.node(d["net"]), "?") for d in ds}))     # noqa: E731
+            chip = [(p, d) for p, d in on if self.node(d["net"]) not in self.let_go]     # a pin tied to a rail doesn't drive it
+            pushing = [(p, d) for p, d in chip if d.get("type") in _DRIVES]
+            drives = [f"{ref}.{p}" for p, _ in pushing]
+            reads = [(f"{ref}.{p}", d) for p, d in chip if d.get("type") == "input"]
             if drives:
-                why.append(f"{', '.join(drives)} ({info.get('value', '')}) drives {node_net.get(self.node(on[0][1]['net']), '?')} "
+                why.append(f"{', '.join(drives)} ({info.get('value', '')}) drives {nets(d for _, d in pushing)} "
                            f"and has no SPICE model")
             elif reads:
                 why.append(f"{', '.join(r for r, _ in reads)} ({info.get('value', '')}) reads "
-                           f"{node_net.get(self.node(reads[0][1]['net']), '?')} with no SPICE model: its input "
+                           f"{nets(d for _, d in reads)} with no SPICE model: its input "
                            f"capacitance and protection diodes would be left out (give it analog.models, kind "
                            f"input or clamp)")
             elif _in_path(ref, info):
                 why.append(f"{ref} ({info.get('value', '')}) sits on "
-                           f"{', '.join(sorted({node_net.get(self.node(d['net']), '?') for _, d in on}))} with no SPICE "
+                           f"{nets(d for _, d in on)} with no SPICE "
                            f"model: a series part would be missing and a shunt part's capacitance or clamping "
                            f"ignored (give it analog.models or a vendor model)")
         return why
@@ -800,10 +854,18 @@ def _sweep_of(an: dict) -> tuple[float, float]:
             fs += list(a["f3db"])
         fs = [f for f in fs if f > 0]
         if fs:
-            lo, hi = min(lo, min(fs) / 100), max(hi, max(fs) * 100)
+            # with no passband named, everything is measured against the sweep's first frequency: low enough to be DC
+            lo, hi = min(lo, min(fs) / 100, *(() if "passband" in a else (1.0,))), max(hi, max(fs) * 100)
     if not math.isfinite(lo):
         lo, hi = 1.0, 1e6
     return max(lo, 1e-3), max(hi, lo * 10)
+
+
+def _judged(c: Circuit, item: dict, outs: list[str]) -> set:
+    """The nodes that can change what comes out: from the outputs back to where a source holds the voltage (the
+    inputs, the rails). A chip that drives the input itself is what the source stands for."""
+    held = {c.node(n) for n in (*item["in"], *item["hold"])}
+    return c.reach(outs, held=held)[1] - held
 
 
 def _ac_item(c: Circuit, name: str, a: dict, needs: list):
@@ -823,7 +885,11 @@ def _ac_item(c: Circuit, name: str, a: dict, needs: list):
                              f"with a SPICE model; parts with none on the way: {', '.join(map(str, c.missing_on(reached))) or 'none'} "
                              f"(give them analog.models or a vendor model)"})
         return None
-    blind = c.blind(reached)
+    if stiff := [n for n, nd in zip(a["out"], outs) if nd in c.rails]:
+        needs.append({"check": "ac", "item": name, "why": f"unchecked: {', '.join(stiff)} is held at its rail voltage by an ideal "
+                      f"source, so nothing gets through to it. Take it out of rails, unless it is fed by a part with no SPICE model"})
+        return None
+    blind = c.blind(_judged(c, a, outs))
     if blind:
         needs.append({"check": "ac", "item": name, "why": "unchecked: " + "; ".join(blind)})
         return None
@@ -992,14 +1058,15 @@ def _ac(c: Circuit, an: dict, findings: list, needs: list, temps: list, work: Pa
                              "range": [_sig(lo), _sig(hi)], "want": [_sig(want[0]), _sig(want[1])],
                              "ok": bool(lo is not None and hi is not None and want[0] - 1e-9 <= lo and hi <= want[1] + 1e-9)})
         io = f"{'-'.join(a['in'])} -> {'-'.join(a['out'])}"
+        ref = a.get("passband", a["sweep"][0] if "sweep" in a else f0)
         if "gain_db" in a:
-            add("ac_gain", "gain_db", "dB", a["gain_db"], f"gain at {a.get('passband', f0):g} Hz, {io}")
+            add("ac_gain", "gain_db", "dB", a["gain_db"], f"gain at {ref:g} Hz, {io}")
         if "f3db" in a:
             add("ac_f3db", "f3db", "Hz", a["f3db"], f"-3 dB corner, {io}")
         for f, x in a["atten_db"].items():
-            add("ac_atten", f"atten_db@{f:g}", "dB", (x, math.inf), f"attenuation at {f:g} Hz, {io}")
+            add("ac_atten", f"atten_db@{f:g}", "dB", (x, math.inf), f"attenuation at {f:g} Hz against {ref:g} Hz, {io}")
         if "peak_db" in a:
-            add("ac_peak", "peak_db", "dB", (-math.inf, a["peak_db"]), f"peak above the passband, {io}")
+            add("ac_peak", "peak_db", "dB", (-math.inf, a["peak_db"]), f"peak above the gain at {ref:g} Hz, {io}")
         for f, w in a["phase_deg"].items():
             add("ac_phase", f"phase_deg@{f:g}", "°", w, f"phase at {f:g} Hz, {io}")
     for name in jobs:
@@ -1093,7 +1160,7 @@ def _noise(c: Circuit, an: dict, findings: list, needs: list, temps: list, work:
         outs = [c.node(x) for x in n["out"]]
         starts = outs + [c.node(x) for x in n["in"]]
         comp, reached = c.reach(starts)
-        blind = c.blind(reached)
+        blind = c.blind(_judged(c, n, outs))
         if blind:
             needs.append({"check": "noise", "item": name, "why": "unchecked: " + "; ".join(blind)})
             continue
@@ -1355,6 +1422,7 @@ def _startup(c: Circuit, an: dict, findings: list, needs: list, work: Path, time
         for p, d in info.get("pins", {}).items():
             if d.get("type") in _DRIVES and not c.simulated(ref, p):
                 blind_nets.add(c.node(d["net"]))
+    blind_nets -= set(c.rails) | c.let_go       # a rail's own regulator drives it, and its source or its feed stands for that
     margin = s["margin_v"]
     unjudged, skipped = 0, []
     for ref, info in sorted(c.parts.items()):
@@ -1376,8 +1444,8 @@ def _startup(c: Circuit, an: dict, findings: list, needs: list, work: Path, time
         bot = [min(col) for col in zip(*sw)]
         worst_hi, worst_lo = (0.0, None), (0.0, None)
         for p, d in sorted(pins.items()):
-            if d.get("type") in ("power_in", "power_out", "no_connect"):
-                continue
+            if d.get("type") in ("power_in", "power_out", "no_connect") or d.get("type") == "passive" and _connector(ref, info):
+                continue        # a socket's own contact (a card's detect switch) hangs on no supply of the socket's
             nd = c.node(d["net"])
             if nd == "0" or nd not in known:
                 continue
@@ -1393,7 +1461,7 @@ def _startup(c: Circuit, an: dict, findings: list, needs: list, work: Path, time
                 if b - v > worst_lo[0]:
                     worst_lo = (b - v, (p, d["net"], ts[j], v, b))
         for over, info2, side in ((worst_hi[0], worst_hi[1], "above its supply"), (worst_lo[0], worst_lo[1], "below its ground")):
-            if info2 is None:
+            if info2 is None or over < 1e-6:        # ngspice's rounding
                 continue
             p, netn, t, v, ref_v = info2
             findings.append({"check": "startup_pin", "item": f"{ref}.{p}", "what": f"{netn} {side} during power-up "

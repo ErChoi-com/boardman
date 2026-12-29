@@ -75,7 +75,8 @@ ADDR_KEYS = ("I2CADDR", "I2CADDRESS", "ADDR", "ADDRESS")     # normalised field 
 MAKER_KEYS = ("MANUFACTURER", "MANUFACTURERNAME", "MFR", "MFRNAME", "MFG", "MAKER", "VENDOR")
 DATASHEET_KEY = "DATASHEET"
 SIZE_KEYS = ("SIZE", "CAPACITY", "DENSITY", "MEMORYSIZE")
-CS_NAMES = ("CS", "CSN", "NCS", "CSB", "SS", "NSS", "SSN")
+CS_NAMES = ("CS", "CSN", "NCS", "CSB", "SS", "NSS", "SSN", "S")     # S: Micron's and ST's flash chips
+ASYNC_NAMES = {"TX", "RX", "TXD", "RXD"}       # a transceiver's pins: on no I2C or SPI, whatever else the MCU's pins could do
 INT_PIN_PREFIXES = ("INT", "IRQ", "ALERT")
 INT_OUT_WORDS = ("IRQ", "INT", "ALERT", "READY")
 NOT_ICS = ("R", "C", "L", "FB", "D", "TP", "Y", "X", "JP", "H", "MH", "FID")
@@ -592,7 +593,8 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 on_pins.setdefault(port, []).append([n, f"{_ident(ref)}@{pin}"])
             continue
         if tok is None:
-            if inst:
+            names = [_pin_tokens(info["pins"][n].get("name", "")) for ns in lines_of.values() for n in ns] if inst else []
+            if inst and not all(ASYNC_NAMES & set(t) for t in names):
                 not_modelled.append({"ref": ref, "why": f"no Renode model or register table for "
                                      f"{info.get('value') or ref} on {inst}"})
             continue
@@ -642,7 +644,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                     break
                 control, uncompared = own.spi_control(cpu, ctrl)
                 not_modelled += [{"ref": ref, "why": w} for w in notes + uncompared]
-                d.update(model=OWN_CHIP, chip=table["path"], body=control + wired + chip["lines"])
+                d.update(model=OWN_CHIP, chip=table["path"], releases=chip["releases"], body=control + wired + chip["lines"])
             elif cls in _boardmans():
                 d.update(cls=catalogue()["classes"][cls]["renode"], **_own_model(cls))
             elif table:
@@ -675,8 +677,9 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     gpio: dict = {}
     for ctrl, devs in sorted(spi.items()):
         if len(devs) > 1:
-            not_modelled += [{"ref": d["ref"], "why": f"it drives MISO of {ctrl} also while another part is selected (a chip of your own "
-                              "has no released output): on a real board that needs a tri-state buffer"} for d in devs if d.get("model") == OWN_CHIP]
+            not_modelled += [{"ref": d["ref"], "why": f"it drives MISO of {ctrl} also while another part is selected (its miso is an output): "
+                              "on a real board that needs a tri-state buffer, or an inout that the chip releases"}
+                             for d in devs if d.get("model") == OWN_CHIP and not d["releases"]]
         if len(devs) == 1 and devs[0]["cs"] == "GND":
             attached.append(devs[0])
             continue

@@ -266,6 +266,24 @@ def test_led_with_a_label_for_a_value_gets_a_stated_generic_model(work):
     assert 1.6 < out["nets"]["LED_A"] < 2.4, out["nets"]
 
 
+def test_a_chip_that_may_take_more_than_its_supply_says_so_in_the_intent(work):
+    """A battery's current monitor runs on 3.3 V and stands at the battery's 24 V, as its datasheet allows (85 V): parts.vin_max
+    settles that for check(board) as it did for the signal checks; above that figure it still fails."""
+    from kicad_mcp.checks.design_check import check_board
+    sch = _new(work)
+    _divider(sch, "+24V", "1k", "9k")
+    SC.add_symbol(sch, "Amplifier_Operational:LM358", 120, 60, ref="U1")
+    SC.add_symbol(sch, "Amplifier_Operational:LM358", 120, 110, ref="U1", unit=3)
+    for pin, net in (("3", "MID"), ("2", "FB"), ("1", "FB")):
+        SC.label_pin(sch, f"U1.{pin}", net)
+    SC.connect_power(sch, "U1.8", "+3V3")
+    SC.connect_power(sch, "U1.4", "GND")
+    skip = ["erc", "design", "worst_case", "stress", "signals", "analog", "drawing", "pcb", "copper"]
+    for parts, fails in (({}, True), ({"U1": {"vin_max": 85}}, False), ({"U1": {"vin_max": 20}}, True)):
+        got = check_board(sch, {"rails": {"+24V": 24, "+3V3": 3.3}, "parts": parts}, skip=skip)["sections"]["voltages"]
+        assert any("above_supply" in str(f) for f in got["failures"]) is fails, (parts, got)
+
+
 def test_chip_with_an_unknown_supply_is_not_judged_against_its_grounds(work):
     """Catches: a TPS5430 whose VIN is a plain labelled net with no known voltage (its two ground pins
     are known, 0 V): its 1.23 V feedback pin was flagged 'above_supply ... a chip powered at 0 V',

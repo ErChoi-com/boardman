@@ -1,9 +1,10 @@
-"""Shim for copper's pcb.board: drc() in copper's result shape."""
+"""KiCad's own check of a board file, asked once for each state of the file."""
 from __future__ import annotations
 
+import hashlib
 import json
-import shutil
 import tempfile
+from collections import OrderedDict
 from pathlib import Path
 
 from ..kicad import env
@@ -14,28 +15,50 @@ def board_path(pr) -> Path:
     return pr.pcb
 
 
-def drc(pr, parity: bool = True, refill: bool = True, limit: int = 12, save_refill: bool = False,
-        record: bool = True) -> dict:
-    tmp = Path(tempfile.mkdtemp(prefix="kmcp-drc-"))
-    try:
-        rep = tmp / "drc.json"
-        args = ["pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "-o", str(rep)]
-        if parity and pr.sch.exists():
-            args.append("--schematic-parity")
-        if refill:
-            args.append("--refill-zones")
-            if save_refill:
-                args.append("--save-board")
-        r = env.run(args + [str(pr.pcb)], timeout=600)
-        if not rep.exists():
-            raise ToolError(f"kicad-cli pcb drc failed: {(r.stderr or r.stdout).strip()[-600:]}")
-        d = json.loads(rep.read_text(encoding="utf-8"))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+_REPORTS: OrderedDict[str, str] = OrderedDict()       # what KiCad said of the last boards it checked, by what is in their files
+
+
+def _state(pcb: Path, parity: bool) -> str:
+    h = hashlib.sha256(b"parity" if parity else b"")
+    for f in (pcb, pcb.with_suffix(".kicad_pro"), pcb.with_suffix(".kicad_dru"), pcb.with_name("fp-lib-table"),
+              *(sorted(pcb.parent.rglob("*.kicad_sch")) if parity else ())):
+        h.update(f.read_bytes() if f.exists() else b"-")
+    return h.hexdigest()
+
+
+def report(pcb: Path, parity: bool = False) -> dict:
+    """KiCad's check of a board file, its pours filled for it (the file stays as it is). A board that was checked before, in this folder or
+    another, isn't checked again: on a large one that takes KiCad 5 to 10 seconds, and a run asks after the same board several times."""
+    pcb = Path(pcb)
+    key = _state(pcb, parity)
+    if key not in _REPORTS:
+        with tempfile.TemporaryDirectory(prefix="kmcp-drc-") as tmp:
+            rep = Path(tmp) / "drc.json"
+            r = env.run(["pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
+                         *(["--schematic-parity"] if parity else []), str(pcb)], timeout=600)
+            if not rep.exists():
+                raise ToolError(f"kicad-cli pcb drc failed: {(r.stderr or r.stdout).strip()[-600:]}")
+            _REPORTS[key] = rep.read_text(encoding="utf-8")
+        while len(_REPORTS) > 8:
+            _REPORTS.popitem(last=False)
+    _REPORTS.move_to_end(key)
+    return json.loads(_REPORTS[key])
+
+
+def filled(pcb: Path, fill) -> None:
+    """fill() fills the board's pours in its file. The check fills them for itself, so what it said of the board before holds after too."""
+    was = _REPORTS.get(_state(Path(pcb), False))
+    fill()
+    if was is not None:
+        _REPORTS[_state(Path(pcb), False)] = was
+
+
+def drc(pr, parity: bool = True, limit: int = 12) -> dict:
+    d = report(pr.pcb, parity and pr.sch.exists())
     viol, unc, par = d.get("violations", []), d.get("unconnected_items", []), d.get("schematic_parity", [])
     out = {"errors": sum(1 for v in viol if v.get("severity") == "error"),
            "warnings": sum(1 for v in viol if v.get("severity") == "warning"),
-           "unconnected": len(unc), "parity": len(par), "by_type": {}}
+           "unconnected": len(unc), **({"parity": len(par)} if parity else {}), "by_type": {}}
     for v in viol:
         k = f"{v.get('severity')}:{v.get('type')}"
         out["by_type"][k] = out["by_type"].get(k, 0) + 1

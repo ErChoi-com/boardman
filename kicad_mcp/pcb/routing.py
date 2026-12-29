@@ -173,13 +173,34 @@ def delete_tracks(board_path: str, net: str | None = None, layer: str | None = N
     return f"Deleted {n} tracks/vias"
 
 
+def _thermal_vias(b, net: str) -> list:
+    """The through pads of net that sit in a surface pad of the same number: they are there to lead heat into the planes, and
+    nobody solders them by hand, which is what a pour's thermal spokes are for."""
+    out = []
+    for f in b.GetFootprints():
+        pads = [p for p in f.Pads() if p.GetNetname() == net]
+        flat = [p for p in pads if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]
+        out += [p for p in pads if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and any(
+            q.GetNumber() == p.GetNumber() and q.HitTest(p.GetPosition()) for q in flat)]
+    return out
+
+
 @mcp.tool()
 def add_zone(board_path: str, net: str, layer: str = "B.Cu", polygon_mm: list[list[float]] | None = None,
-             clearance_mm: float = 0.3, min_width_mm: float = 0.25, priority: int = 0,
+             clearance_mm: float | None = None, min_width_mm: float | None = None, priority: int = 0,
              fill: bool = True) -> dict:
     """Add a copper pour (e.g. a GND plane). polygon_mm defaults to the board outline's bounding box.
-    Fills all zones afterwards when fill=True."""
+    clearance_mm, min_width_mm: 0.3 and 0.25 on an outer layer; on an inner one, where nothing is soldered, the default
+    net class's clearance and at most its track width, so that a plane isn't cut to pieces between the vias of a fine chip.
+    A chip's thermal vias (through pads under its exposed pad) join the net's pours solidly, not by thermal
+    spokes, unless the footprint says otherwise. Fills all zones afterwards when fill=True."""
     b = load(board_path)
+    cls = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
+    inner = b.GetCopperLayerCount() > 2 and layer_id(b, layer) not in (pcbnew.F_Cu, pcbnew.B_Cu)
+    if clearance_mm is None:
+        clearance_mm = min(0.3, mm(cls.GetClearance())) if inner else 0.3
+    if min_width_mm is None:
+        min_width_mm = min(0.25, mm(cls.GetTrackWidth())) if inner else 0.25
     if polygon_mm is None:
         bb = b.GetBoardEdgesBoundingBox()
         if bb.GetWidth() == 0:
@@ -200,10 +221,14 @@ def add_zone(board_path: str, net: str, layer: str = "B.Cu", polygon_mm: list[li
     for x, y in polygon_mm:
         ol.Append(iu(x), iu(y))
     b.Add(z)
+    for p in _thermal_vias(b, net):
+        if p.GetLocalZoneConnection() == pcbnew.ZONE_CONNECTION_INHERITED:
+            p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
     save(b, board_path)
     if fill:
         _fill(board_path)
-    return {"net": net, "layer": layer, "corners": len(polygon_mm), "filled": fill}
+    return {"net": net, "layer": layer, "corners": len(polygon_mm), "clearance_mm": clearance_mm, "min_width_mm": min_width_mm,
+            "filled": fill}
 
 
 @mcp.tool()

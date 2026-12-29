@@ -42,7 +42,8 @@ class ChipSim:
         lib.chip_run.restype = ctypes.c_longlong
         h, i, n, all_ = ctypes.c_void_p, ctypes.c_int, ctypes.c_longlong, ctypes.c_ulonglong
         lib.chip_all.restype = all_
-        for name, args in (("free", [h]), ("error", [h]), ("get", [h, i]), ("set", [h, i, i]), ("run", [h, n]), ("trace", [h, ctypes.c_char_p]), ("all", [h]), ("put", [h, all_, all_])):
+        for name, args in (("free", [h]), ("error", [h]), ("get", [h, i]), ("given", [h, i]), ("set", [h, i, i]), ("run", [h, n]), ("trace", [h, ctypes.c_char_p]),
+                           ("all", [h, i]), ("put", [h, i, all_, all_])):
             getattr(lib, f"chip_{name}").argtypes = args
         self._lib, self._h = lib, lib.chip_start(str(d.folder).encode(), seed, fault)
         if trace is not None:
@@ -101,17 +102,19 @@ class ChipSim:
         if not 0 <= level < 1 << len(on):
             raise ValueError(f"{pin} has {len(on)} bits: {level} doesn't fit")
         self._does(1)
-        self._did(self._lib.chip_put(self._h, sum(1 << i for i in on), sum((level >> k & 1) << i for k, i in enumerate(on))))
+        first = min(on)
+        self._did(self._lib.chip_put(self._h, first, sum(1 << i - first for i in on), sum((level >> k & 1) << i - first for k, i in enumerate(on))))
 
     def get(self, pin: str) -> int:
-        """The level of a pin, or the number that a port of several bits has."""
+        """The level of a pin, or the number that a port of several bits has. An inout's is the chip's own while it drives it, and otherwise what set
+        put there."""
         self._does(1)
         self.looked = True
         on = self._bits(pin)
         if len(on) == 1:
             return self._lib.chip_get(self._h, on[0])
-        v = self._lib.chip_all(self._h)
-        return sum((v >> i & 1) << k for k, i in enumerate(on))
+        v = self._lib.chip_all(self._h, first := min(on))
+        return sum((v >> i - first & 1) << k for k, i in enumerate(on))
 
     @property
     def registers(self) -> dict:
@@ -149,6 +152,17 @@ class ChipSim:
     def ms(self, much: float):
         """Run for so many milliseconds."""
         self.run(max(1, round(much * self.description.hz / 1000)))
+
+    def drives(self, pin: str) -> bool:
+        """Whether the chip drives an inout now: then the pin doesn't follow what is put there from outside."""
+        n = self.built.number(pin)
+        if not self.built.pins[n].inout:
+            raise ValueError(f"{pin} is no inout of {self.description.part}")
+        given, follows = self._lib.chip_given(self._h, n), []
+        for level in (1 - given, given):
+            self._put(n, level)
+            follows.append(self._lib.chip_get(self._h, n) == level)
+        return not all(follows)
 
     def run(self, clocks: int):
         self._does(clocks)

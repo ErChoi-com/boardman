@@ -463,7 +463,18 @@ def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> li
         body = [body[0]] + [re.sub(r"(?<=\s)GND(?=\s|$)", "0", ln) for ln in body[1:]]
     if not body or not body[0].lstrip().startswith((".title", "*")):
         body.insert(0, ".title kicad-mcp")
-    return body + [".end"]
+    return _expression_nodes(body) + [".end"]
+
+
+def _expression_nodes(body: list[str]) -> list[str]:
+    """V(OUT) in a behavioural source's expression is the net OUT, as in probes and measure: KiCad's netlist calls a net
+    with a label /OUT, and ngspice takes the V(OUT) of an expression for one more node, that nothing is on."""
+    nodes = {t.lower() for ln in body[1:] if ln[:1].isalpha() for t in ln.split("{")[0].split()[1:] if _NODE.fullmatch(t)}
+
+    def spelt(m):
+        return "V(" + ",".join(f"/{n}" if n.lower() not in nodes and f"/{n.lower()}" in nodes else n
+                               for n in (x.strip() for x in m[1].split(","))) + ")"
+    return [re.sub(r"(?i)(?<![\w.])v\(([^()=]+)\)", spelt, ln) if ln[:1].isalpha() and "=" in ln else ln for ln in body]
 
 
 def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: float, study: dict | None = None) -> dict:

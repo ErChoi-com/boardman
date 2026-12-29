@@ -37,6 +37,7 @@ from . import hierarchy as H
 from . import schematic as SC
 from ..kicad import sexpr as S
 from . import sch_router as R
+from .sch_power import ANCHOR_PREFIXES, CAP_SERVES, _serves, ref_prefix  # noqa: F401
 
 GRID = 1.27
 # a wire that seems to join what it only passes, a part hidden under another, a part joined to nothing, a pin that a wire can miss
@@ -126,6 +127,8 @@ def _seg_in_box(seg, box, e=0.1) -> bool:
     if l >= r or t >= b:
         return False
     (x1, y1), (x2, y2) = seg
+    if max(x1, x2) <= l or min(x1, x2) >= r or max(y1, y2) <= t or min(y1, y2) >= b:
+        return False
     n = max(2, int(math.dist(seg[0], seg[1]) / 0.1))
     return any(l < x1 + (x2 - x1) * i / n < r and t < y1 + (y2 - y1) * i / n < b for i in range(n + 1))
 
@@ -204,17 +207,6 @@ def _connectivity(s, segs, labels):
     return pins, parts, phys, full
 
 
-# Parts a capacitor is drawn beside, by reference prefix, besides any part with more than two pins:
-# crystals, connectors and two-pin loads (motor, relay, buzzer, speaker, battery, switch). The
-# schematic placer anchors its parts on the same list, so what it places a cap beside passes here.
-ANCHOR_PREFIXES = frozenset({"U", "IC", "A", "MOD", "J", "P", "CN", "X", "K", "SW", "M", "BT"})
-CAP_SERVES = ANCHOR_PREFIXES | {"Y", "XT", "XTAL", "JACK", "PS", "BZ", "LS", "SP"}
-
-
-def ref_prefix(ref: str) -> str:
-    return "".join(itertools.takewhile(str.isalpha, ref)).upper()
-
-
 def _rail_caps(conn):
     """(cap ref, its non-ground pin, its ground pin, the non-ground pin's net, {net: power names}) for each
     two-pin capacitor with one side on ground."""
@@ -239,12 +231,6 @@ def _rail_caps(conn):
         if ga != gb:
             sig, gnd = (b, a) if ga else (a, b)
             yield ref, sig, gnd, full.find(("P", sig)), comp_power
-
-
-def _serves(parts, ref) -> bool:
-    """What a cap is placed for: chips, crystals, connectors, loads (not solder jumpers)."""
-    pre = ref_prefix(ref)
-    return not ref.startswith("#") and pre != "JP" and (len(parts[ref]["pins"]) > 2 or pre in CAP_SERVES)
 
 
 def _served(conn, ref, net) -> list[tuple[str, tuple]]:

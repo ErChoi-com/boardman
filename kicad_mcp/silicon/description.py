@@ -17,7 +17,7 @@
   maker    optional: who makes the whole chip, and its size: "wafer.space", "Tiny Tapeout:1x2" (see makers.py)
   layout   optional settings for LibreLane, by its own names, such as {"FP_CORE_UTIL": 40}: see layout.py
   fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to (see fpga_families.py), and where its
-           pins go. fpga.py adds made_from to the one it writes
+           pins go (a number, or a ball's name such as "K9"). fpga.py adds made_from to the one it writes
 Pin names are compared as the symbol's are: case and punctuation don't count, so RST_N is rst_n.
 """
 from __future__ import annotations

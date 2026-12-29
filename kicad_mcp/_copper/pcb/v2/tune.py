@@ -1,5 +1,4 @@
-"""S7t length tuning: serpentines on the straight runs of nets that are too short for their length group
-(design §14.7).
+"""S7t length tuning: serpentines on the straight runs of nets that are too short for their length group.
 
     run(ctx, budget, only=None, cal=None) -> StageReport     tune every member of ``cons.tuned()`` groups
     untune(ctx, nets, avoid=None) -> int                     put the routed shape of these nets back
@@ -15,7 +14,7 @@ transaction, and is kept only when every connection of the net is still connecte
 **Shape.** All pieces are axial or at 45 degrees to the run, so the board's octilinear style holds on diagonal
 runs as well. A *U bump* leaves the run through a 45-degree chamfer ``c``, runs perpendicular to it, crosses a
 top and comes back the same way: it takes ``S + 2c`` of the run and adds ``2a - 4c(2 - sqrt 2)`` mm for the
-amplitude ``a`` (KiCad's own length figure agrees to 0.1 um: design §14.9). A *shallow bump* (45 degrees up by
+amplitude ``a`` (KiCad's own length figure agrees to 0.1 um). A *shallow bump* (45 degrees up by
 ``h``, a flat, 45 degrees down) adds ``2h(sqrt 2 - 1)``: the fine adjustment below one U bump.
 
     leg spacing S   max(project tuning spacing or 0.6, 3 x width, width + clearance)   (centre to centre)
@@ -41,12 +40,12 @@ runs cannot hold the missing length the record says how many mm are missing and 
 Deterministic: canonical orders, no clock, no randomness; coordinates through ``q()``. Budget: ``CHARGE_TRY``
 per candidate shape, ``CHARGE_EDIT`` per transaction.
 
-**Intra-pair skew** (design §14.8, step C). A differential pair with a skew limit whose two nets differ by more
+**Intra-pair skew**. A differential pair with a skew limit whose two nets differ by more
 is brought inside it on the SHORTER net with shallow bumps only (height at most ``SKEW_H``, and never so high
 that the bump's flat would leave a KiCad ``diff_pair_gap`` rule's window), on the runs nearest that net's pads
 first. Beside a coupled lane the oracle leaves only the outer side: the bump can never close on the partner.
 
-Not here (design §14.13): meanders on copper that was on the board before the run, on arcs, serpentines of a
+Not here: meanders on copper that was on the board before the run, on arcs, serpentines of a
 coupled pair as a pair (a pair that is too short for its length GROUP is reported, not tuned).
 """
 from __future__ import annotations
@@ -55,7 +54,7 @@ import math
 from dataclasses import dataclass
 
 from . import constraints
-from .types import Budget, Ctx, StageReport, q
+from ..core.types import Budget, Ctx, StageReport, q
 
 STAGE = "tune"
 SPACING = 0.6             # mm: KiCad's default tuning-pattern spacing (leg centre to leg centre)
@@ -70,7 +69,7 @@ STEP = 0.1                # mm: how far the survey slides along a run when a bum
 MAX_RUNS = 16             # candidate runs looked at per net (longest first)
 MAX_BUMPS = 400           # bumps on one run
 MAX_PASSES = 24           # runs used per net
-SKEW_H = 0.3              # mm: highest shallow bump of intra-pair skew compensation (design §14.8: min(3 x gap, 0.3))
+SKEW_H = 0.3              # mm: highest shallow bump of intra-pair skew compensation (at most three gaps)
 SKEW_BUMPS = 8            # shallow bumps on one run
 PAIR_GROUP = "pair:"      # record['group'] of a net tuned for its pair's skew: 'pair:<P net>'
 SKEW_LADDER = (1.0, 0.6, 0.0)   # skew-bump heights tried, as a share of the highest (0 = the lowest bump there is)
@@ -202,11 +201,6 @@ def _hist(ctx: Ctx) -> dict:
     if h is None:
         h = ctx.history["tune"] = {"edits": {}, "avoid": {}, "banned": {}, "nets": {}}
     return h
-
-
-def tuned_conns(ctx: Ctx) -> set:
-    """Connections that carry meanders: polish and the via pass leave them exactly as they are."""
-    return {p.conn for p in ctx.state.pieces() if p.stage == STAGE}
 
 
 class _Run:
@@ -624,7 +618,7 @@ class _Tuner:
     def _hop_width(self, R: _Run, lay: int) -> float:
         """The width of the run's net on ``lay``: a per-layer width rule's, else the run's own."""
         cons = getattr(self.ctx.x, "cons", None)
-        if cons is not None and hasattr(cons, "lay_width"):
+        if cons is not None:
             try:
                 full = self.state.conn(R.piece.conn).width
             except (KeyError, AttributeError):
@@ -697,14 +691,13 @@ class _Tuner:
     def _via_sites(self, R: _Run, size: float, drill: float) -> list:
         """Distances along the run (every HOP_STEP / 2) where it may be cut with a via: legal for the oracle on
         every layer, on no reserved site, with no copper of the via inside a forbidden area of the plan (the
-        oracle tests a via's centre: here its whole pad stays out of ``regions[].forbid``, ``nets[..].avoid``
-        and ``regions[].no_vias``), and not in or against a pad of its own net (the oracle has no same-net
+        oracle tests a via's centre: here its whole pad stays out of ``regions[].forbid`` and
+        ``nets[..].avoid``), and not in or against a pad of its own net (the oracle has no same-net
         rule; the clearance is kept from it)."""
         o, net, clr = self.oracle, R.net, R.P.clr
         nid, vr = o.net_id(net), size / 2.0
         k = vr * math.sqrt(0.5)
         spokes = ((vr, 0.0), (0.0, vr), (k, k), (k, -k))
-        no_vias = getattr(self.ctx.x, "no_vias", None)
         closed = self.h["avoid"].get(net, ())
         vk = max(R.P.keep, vr + MIN_STRAIGHT)       # the via centres stay this far from the run's ends
         out, t = [], vk
@@ -718,9 +711,6 @@ class _Tuner:
                 good = False                        # where KiCad rejected a meander of this net before
             if good and o.plan_on:
                 good = all(o.plan_hit(net, None, x - dx, y - dy, x + dx, y + dy) is None for dx, dy in spokes)
-            if good and callable(no_vias):
-                good = not any(no_vias(x + sx * dx, y + sx * dy, net) for dx, dy in spokes + ((0.0, 0.0),)
-                               for sx in (1.0, -1.0))
             if good:
                 for l in range(self.board.L):
                     if any(sh.cls == "cu" and sh.net == nid and hasattr(sh.tag, "name")
@@ -1101,7 +1091,7 @@ def forget(ctx: Ctx, nets) -> None:
 def _skew_pairs(ctx: Ctx, T: "_Tuner", h: dict, only, grouped: set, changed: set) -> None:
     """Bring every pair with a skew limit inside it (the shorter net gets the bumps)."""
     cons = getattr(ctx.x, "cons", None)
-    pairs = sorted(cons.skew_pairs(), key=lambda p: p.p) if cons is not None and hasattr(cons, "skew_pairs") else []
+    pairs = sorted(cons.skew_pairs(), key=lambda p: p.p) if cons is not None else []
     for pair in pairs:
         if any(n in grouped for n in (pair.p, pair.n)):
             continue                                # its nets belong to a tuned length group: their length is set there
@@ -1141,7 +1131,7 @@ def run(ctx: Ctx, budget: Budget, only=None, cal: dict | None = None) -> StageRe
     rep = StageReport(name=STAGE)
     used0 = budget.used
     cons = getattr(ctx.x, "cons", None)
-    groups = sorted(cons.tuned(), key=lambda g: g.name) if cons is not None and hasattr(cons, "tuned") else []
+    groups = sorted(cons.tuned(), key=lambda g: g.name) if cons is not None else []
     h = _hist(ctx)
     changed, gdata = set(), {}
     T = _Tuner(ctx, budget, cal)
@@ -1181,7 +1171,7 @@ def run(ctx: Ctx, budget: Budget, only=None, cal: dict | None = None) -> StageRe
             if n in h["banned"]:
                 h["nets"][n] = dict(base, why=h["banned"][n])
                 continue
-            pair = cons.pair_of(n) if hasattr(cons, "pair_of") else None
+            pair = cons.pair_of(n)
             if pair is not None and getattr(pair, "coupled", False):
                 h["nets"][n] = dict(base, why="one net of a coupled differential pair: a pair is not tuned net by "
                                               "net (meanders of a pair as a pair are not in this build)")
@@ -1239,6 +1229,6 @@ def capacity(ctx: Ctx, net: str) -> float:
     """mm the free straight runs of the net could add now, every slot at its largest amplitude (a report figure:
     nothing is changed)."""
     cons = getattr(ctx.x, "cons", None)
-    g = cons.group_of(net) if cons is not None and hasattr(cons, "group_of") else None
+    g = cons.group_of(net) if cons is not None else None
     T = _Tuner(ctx, Budget(10 ** 9))
     return sum(gain(a, R.P.c) for R in T.runs(net, getattr(g, "amp", None)) for _s, _d, a in T.slots(R))

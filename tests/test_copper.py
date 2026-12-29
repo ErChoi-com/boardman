@@ -20,6 +20,7 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
+from kicad_mcp.app import load
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.pcb.board import move_footprint, set_board_outline
 from kicad_mcp.design.project import create_project
@@ -409,6 +410,49 @@ def test_bad_copper_intent_is_refused(work):
         raise AssertionError(f"accepted a bad intent: {extra}")
 
 
+def test_what_a_power_switch_hands_on_does_not_come_back_at_its_own_ground_pin(work):
+    """J1 feeds U1, U1 feeds J2 with 1.5 A: J2's ground track brings it back. U1's own 0.2 mm one carries
+    what U1 takes less what it hands on: nothing for a switch, 1.9 A when U1 draws 2 and hands on 0.1."""
+    h3 = "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+    for v, into, on, back in ((5, 1.5, 1.5, 0.0), (5, 2.0, 0.1, 1.9), (3.3, 1.0, 1.5, -0.5), (5, 2.0, 0, 2.0)):
+        sch, pcb = _proj(work, [_hdr("J1"), ("U1", "Connector_Generic:Conn_01x03", h3, "SW", {"1": "+5V", "2": "VSW", "3": "GND"}),
+                                _hdr("J2", a="VSW")], {"J1": (110, 110), "U1": (125, 110), "J2": (140, 110)})
+        add_track(pcb, [[110, 110], [125, 110]], width_mm=2, layer="F.Cu", net="+5V")
+        add_track(pcb, [[125, 112.54], [130, 112.54], [132.54, 110], [140, 110]], width_mm=1, layer="F.Cu", net="VSW")
+        add_track(pcb, [[110, 112.54], [110, 125], [140, 125], [140, 112.54]], width_mm=3, layer="B.Cu", net="GND")
+        add_track(pcb, [[125, 115.08], [125, 125]], width_mm=0.2, layer="B.Cu", net="GND")
+        res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"U1": into}, **({"VSW": {"J2": on}} if on else {})},
+                                             feeds={"+5V": "J1", "VSW": "U1"}, rails={"+5V": 5, "VSW": v}))
+        gnd = _worst(res, "track_current", "GND")       # the worst for its width: the thin one as soon as it carries much
+        thin = [f for f in res["findings"] if f["check"] == "track_current" and f["net"] == "GND" and "0.2 mm" in f["formula"]]
+        assert abs(max((f["value"] for f in thin), default=0) - abs(back)) < 1e-6 and gnd, (v, thin, res["needs"])
+
+
+def test_a_power_switch_brings_its_ports_current_from_the_rail_before_it(work):
+    """J1 feeds U1, a USB port's switch, and that J2 with 0.5 A; only J2's load is stated. J2, alone on its net, was taken for where
+    that net is fed and the switch for its load, so the supply before the switch was laid and checked for nothing (0.87 A for 1.43)."""
+    sot = "Package_TO_SOT_SMD:SOT-23-5"
+    pins = {"1": "VSW", "2": "GND", "4": "+5V", "5": "+5V"}
+    sch, pcb = _proj(work, [_hdr("J1"), ("U1", "Power_Management:TPS2051CDBV", sot, "TPS2051C", pins), _hdr("J2", a="VSW")],
+                     {"J1": (110, 110), "U1": (125, 110), "J2": (140, 110)})
+    at = {n: [p.GetPosition().x / 1e6, p.GetPosition().y / 1e6] for p in load(pcb).FindFootprintByReference("U1").Pads() for n in [p.GetNumber()]}
+    add_track(pcb, [[110, 110], [110, 104], [at["5"][0], 104], at["5"]], width_mm=0.5, layer="F.Cu", net="+5V")
+    add_track(pcb, [at["1"], [at["1"][0], 102], [140, 102], [140, 110]], width_mm=0.5, layer="F.Cu", net="VSW")
+    add_track(pcb, [[110, 112.54], [110, 125], [140, 125], [140, 112.54]], width_mm=1, layer="B.Cu", net="GND")
+    five = {"nom": 5, "min": 4.75, "max": 5.25}
+    said = _intent({"drop_max": 0.05}, {"VSW": 0.5}, rails={"+5V": five, "VSW": five})
+    res = _C().check_copper(sch, said)
+    assert {n: _worst(res, "track_current", n)["value"] for n in ("+5V", "VSW", "GND")} == {"+5V": 0.5, "VSW": 0.5, "GND": 0.5}, res["findings"]
+    assert not [n for n in res["needs"] if n["check"] == "feed"], res["needs"]
+    from kicad_mcp.checks.stress import check_stress
+    said["parts"] = {"U1": {"i_max": 0.5}}
+    hot = [f for f in check_stress(sch, said)["findings"] if f["check"] == "link_current"]
+    assert [(f.get("part") or f.get("item"), f["value"], f["limit"], f["ok"]) for f in hot] == [("U1", 0.5, 0.5, True)], hot
+    said["loads"]["+5V"] = {"U1": 0.6}         # the chip's own figure on the rail before it stands: nothing is added to it
+    said["copper"]["feeds"] = {"VSW": "U1", "GND": "J1"}
+    assert _worst(_C().check_copper(sch, said), "track_current", "+5V")["value"] == 0.6
+
+
 def test_check_board_has_a_copper_section(work):
     from kicad_mcp.checks.design_check import _SECTIONS, check_board
     assert "copper" in _SECTIONS
@@ -633,3 +677,19 @@ def test_a_custom_rule_making_pads_solid_is_seen_in_the_fill(work):
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 3.0}}, feeds={"+5V": "J1"}))
     bad = [f for f in res["findings"] if not f["ok"] and f["net"] == "+5V"]
     assert not bad, bad   # 3 A on solid 4 mm copper is fine; 3 A on 0.25 mm spokes would fail
+
+
+def test_a_connector_that_takes_a_lower_rail_out_again_is_still_the_way_in(work):
+    """J1 brings +5V in and carries U1's +3V3 out: a load on one rail and the feed of another, but no power switch. The
+    2 A of J2 still go back by J1, through 0.2 mm of ground track that can't carry them."""
+    h3 = "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+    three = lambda ref, a, b: (ref, "Connector_Generic:Conn_01x03", h3, ref, {"1": a, "2": b, "3": "GND"})  # noqa: E731
+    sch, pcb = _proj(work, [three("J1", "+5V", "+3V3"), three("U1", "+5V", "+3V3"), _hdr("J2")],
+                     {"J1": (110, 110), "U1": (125, 110), "J2": (140, 110)})
+    add_track(pcb, [[110, 110], [140, 110]], width_mm=2, layer="F.Cu", net="+5V")
+    add_track(pcb, [[110, 112.54], [125, 112.54]], width_mm=1, layer="F.Cu", net="+3V3")
+    add_track(pcb, [[110, 115.08], [125, 115.08], [137, 115.08], [140, 112.54]], width_mm=0.2, layer="B.Cu", net="GND")
+    res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+3V3": {"J1": 0.3}, "+5V": {"J2": 2.0, "U1": 0.3}},
+                                         feeds={"+5V": "J1", "+3V3": "U1"}, rails={"+5V": 5, "+3V3": 3.3}))
+    worst = _worst(res, "track_current", "GND")
+    assert worst["value"] >= 2.0 - 1e-6 and not worst["ok"] and not res["needs"], (worst, res["needs"])

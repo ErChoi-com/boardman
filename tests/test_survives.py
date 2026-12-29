@@ -77,7 +77,7 @@ def test_every_design_file_is_written_by_the_one_writer(work):
            ("checks", "simulate"): "a job for its worker", ("design", "batch"): "a backup beside the sheet",
            ("design", "checkpoints"): "the copies of a checkpoint", ("explore", "explore_core"): "copies and jobs",
            ("kicad", "_fill_worker"): "KiCad's own save",
-           ("kicad", "files"): "the writer", ("kicad", "lib_config"): "a settings folder of our own",
+           ("kicad", "files"): "the writer", ("kicad", "workers"): "a job for a process of its own", ("kicad", "lib_config"): "a settings folder of our own",
            ("lib", "footprint_editor"): "KiCad's own save", ("lib", "pcm"): "an unpacked plugin",
            ("output", "cost"): "the price record, swapped in under its own lock",
            ("output", "exports"): "outputs and backups", ("output", "fab"): "the order package",

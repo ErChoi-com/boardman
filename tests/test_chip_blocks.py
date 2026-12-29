@@ -101,7 +101,7 @@ def test_what_is_refused_leaves_a_working_chip_as_it_was(work):
     _, chip = _made(work)
     before = {f.relative_to(chip).as_posix(): f.read_bytes() for f in chip.rglob("*") if f.is_file()}
     for parts in ({"value": {"use": "pwm"}}, {"k": {"use": "inputs"}, "k_state": {"use": "pwm"}}, {"guard": {"use": "guard", "MS": 1}},
-                  {f"m{i}": {"use": "pwm", "N": 8} for i in range(9)}):
+                  {"m": {"use": "pwm", "N": 65}}):
         with pytest.raises(ValueError):
             _made(work, blocks=parts)
         assert before == {f.relative_to(chip).as_posix(): f.read_bytes() for f in chip.rglob("*") if f.is_file()}, parts

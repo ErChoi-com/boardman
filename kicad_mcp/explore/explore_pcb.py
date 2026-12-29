@@ -35,6 +35,7 @@ from ..kicad.files import save_board, write_text
 from ..app import check_not_open, cli, forget, mcp
 from ..pcb.courtyard import courtyard_poly
 from ..pcb.fabs import DEFAULT, fabs
+from ..pcb.placer import SIDES
 
 SIDE = "pcb"
 GROUND = re.compile(r"^(GND|AGND|DGND|PGND|GNDA|GNDD|GNDPWR|VSS|VSSA|0V|EARTH|CHASSIS)\w*$", re.I)
@@ -116,8 +117,8 @@ for _n, _s in (("seed0", {"seed": 0, "effort": 1.0}), ("seed1", {"seed": 1, "eff
     E.variant(SIDE, "place", _n, _s)
 for _n, _s in (("default", {}), ("cheap_vias", {"via_cost": 2}), ("few_vias", {"via_cost": 12}),
                ("avoid_text", {"avoid_text": True}), ("straight", {"bend_cost": 1.0}),
-               ("thorough", {"ripup_rounds": 6, "effort": 2}),
-               ("cheap_vias_thorough", {"via_cost": 2, "ripup_rounds": 6, "effort": 2}),
+               ("thorough", {"effort": 2}),
+               ("cheap_vias_thorough", {"via_cost": 2, "effort": 2}),
                ("hv_layers", {"layer_directions": {"F.Cu": "h", "B.Cu": "v"}})):
     E.variant(SIDE, "route", _n, _s)
 
@@ -611,7 +612,7 @@ def m_keepouts(B: Board, P: dict) -> dict:
 
 
 def _pairs(B: Board) -> list:
-    from .._copper.pcb.v2.oracle import dp_complement
+    from .._copper.pcb.guided.model import dp_complement
     names = sorted({n for n, *_ in B.segs})
     seen, out = set(), []
     for n in names:
@@ -891,7 +892,7 @@ def _int(name, v, lo, hi):
 @mcp.tool()
 def explore_layouts(board_path: str, candidates: int = 8, place: bool = False, placements: int = 6,
                     keep: int = 2, constraints: dict | None = None, budget_s: int = 60, workers: int = 0,
-                    apply: bool = False, out_dir: str | None = None) -> dict:
+                    apply: bool = False, out_dir: str | None = None, sides: str = "top") -> dict:
     """Make many layout candidates with auto_place and route_board, score each against the layout
     constraints, keep the best. Nothing is written unless apply=True.
     candidates (1..32): routed candidates in all, spread over the kept placements, each routed from scratch
@@ -899,7 +900,8 @@ def explore_layouts(board_path: str, candidates: int = 8, place: bool = False, p
       thorough, ...); the constraints' keep-outs and mounting-hole clearances are passed to the router.
     place: also try new placements: `placements` (1..24) auto_place runs (different seeds / efforts, with the
       constraints' keep-outs, heat sources and decap / crystal limits) plus the current placement, ranked on
-      the placement terms and routability; the best `keep` (1..8) are routed.
+      the placement terms and routability; the best `keep` (1..8) are routed. sides: "both" lets them use the
+      bottom too, as auto_place does.
     constraints: overrides on top of the project's (get_layout_constraints shows them):
       {"weights": {term: w}, "hard": [term], "soft": [term], "params": {...}}.
     budget_s (5..600): router budget per candidate. workers: candidates run at once (0 = CPUs / 2).
@@ -916,6 +918,8 @@ def explore_layouts(board_path: str, candidates: int = 8, place: bool = False, p
     for name, v in (("place", place), ("apply", apply)):
         if not isinstance(v, bool):
             raise ValueError(f"{name} must be true or false")
+    if sides not in SIDES:
+        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
     cons, heat = with_part_heat(str(pcb), E.load(str(pcb), SIDE, constraints))
     t0 = time.time()
     work = Path(out_dir).resolve() if out_dir else Path(tempfile.mkdtemp(prefix="tw-explore-"))
@@ -935,7 +939,7 @@ def explore_layouts(board_path: str, candidates: int = 8, place: bool = False, p
         vs = E.variants(SIDE, "place")
         specs = [{"worker": "kicad_mcp.explore.explore_pcb:place_worker", "name": f"p{i + 1}-{vs[i % len(vs)][0]}",
                   "pcb": str(E.copy_design(str(pcb), work / f"p{i + 1}-{vs[i % len(vs)][0]}")), "cons": cons,
-                  "settings": {**vs[i % len(vs)][1], "seed": vs[i % len(vs)][1].get("seed", 0) + len(vs) * (i // len(vs))},
+                  "settings": {**vs[i % len(vs)][1], "sides": sides, "seed": vs[i % len(vs)][1].get("seed", 0) + len(vs) * (i // len(vs))},
                   "placer_constraints": pc, "placer_rules": rules} for i in range(placements)]
         rows = [{"name": "p0-current", "pcb": p0, "counts": measure(p0, cons, routed=False)}]
         for spec, r in zip(specs, E.run_all(specs, workers, work / "_runs")):

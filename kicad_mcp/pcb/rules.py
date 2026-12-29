@@ -8,6 +8,7 @@ in-memory settings and save. Net-name escaping follows mixelpixx/KiCAD-MCP-Serve
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pcbnew
@@ -141,12 +142,16 @@ def _other_class_first(b, name: str, nets, given: list[str]) -> dict:
     return {"other_class_first": out} if out else {}
 
 
-def nets_not_on_board(board, nets) -> dict:
+def nets_not_on_board(board, nets, wild: bool = False) -> dict:
     """{'not_on_board': [...]} for the net names given to a rule or class that the board doesn't have, so it does nothing for
-    them; {} when it has them all."""
-    out = []
+    them; {} when it has them all. wild: * and ? stand for other letters, as they do in the condition of a custom rule."""
+    out, have = [], [str(x) for x in board.GetNetsByName()] if wild else []
     for n in nets or []:
-        if not n or board.FindNet(n) is None:
+        if wild and n and set(n) & set("*?"):
+            rx = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in n), re.I)
+            if not any(rx.fullmatch(x) for x in have):
+                out.append(f"{n}: no net of the board has such a name")
+        elif not n or board.FindNet(n) is None:
             near = find_net(board, n)
             out.append(f"{n}: the board has no net of this name" + (f"; it has {near.GetNetname()}" if near else ""))
     return {"not_on_board": out} if out else {}
