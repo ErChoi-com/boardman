@@ -250,40 +250,51 @@ DEAREST = 8191          # one step counts for this many units at most (astar.c h
 
 def walls(win, net, sources, targets, via_cost, lis, cmul, hist, scget, moves, unit: float) -> list[int]:
     """``route_walls`` of astar.c: what the way from each state to a target costs, bends left out, in units; -1 = no way."""
-    G, cm = win.grid.G, win.cm
+    G, W, cm = win.grid.G, win.grid.W, win.cm
     occ, vocc, S, SV, owner, vowner = cm.occ, cm.vocc, cm.S, cm.SV, win.owner, win.vowner
     out = [-1] * win.grid.N
     done = bytearray(win.grid.N)
-    heap = [(0, s) for s in sorted(set(targets))]
-    for _w, s in heap:
-        out[s] = 0
+    units = lambda cost: DEAREST if cost >= DEAREST * unit else int(cost / unit)  # noqa: E731
+    xs, ys = [s % G % W for s in sources], [s % G // W for s in sources]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    straight, slant = (min(units(c) for m in moves if m for _delta, dx, dy, _d, c in m if bool(dx and dy) == two) for two in (False, True))
+    slant = min(slant, 2 * straight)
+    straight = min(straight, slant)
+
+    def ahead(i) -> int:            # units to the box round the sources at least
+        x, y = i % W, i // W
+        dx, dy = max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)
+        return abs(dx - dy) * straight + min(dx, dy) * slant
 
     def price(o, fixed, piece) -> float | None:
         if not o or o == net:
             return 0.0
         return None if o == MASKED or (fixed and fixed != net) or scget is None else scget(piece)
 
-    units = lambda cost: DEAREST if cost >= DEAREST * unit else int(cost / unit)  # noqa: E731
+    heap = [(ahead(s % G), s) for s in set(targets)]
+    heapify(heap)
+    for _f, s in heap:
+        out[s] = 0
     while heap:
-        at, s = heappop(heap)
+        f, s = heappop(heap)
         if done[s]:
             continue
         done[s] = 1
         if s in sources:
-            return [w if d else at for w, d in zip(out, done)]
+            return [w if d else max(0, f - ahead(k % G)) for k, (w, d) in enumerate(zip(out, done))]
         l, i = divmod(s, G)
         more = 1.0 if cmul is None else cmul[s]
         into = None if more < 0 else price(occ[s], S[s], owner[s])
         if into is None:
             continue
         here = into + (hist[s] if hist is not None else 0.0)
-        ways = [(s - delta, at + units(c * more + here)) for delta, _dx, _dy, _d, c in moves[l]]
+        ways = [(s - delta, out[s] + units(c * more + here)) for delta, _dx, _dy, _d, c in moves[l]]
         if via_cost is not None and (p := price(vocc[i], SV[i], vowner[i])) is not None:
-            ways += [(k * G + i, at + units(via_cost + max(into, p))) for k in lis if k != l]
+            ways += [(k * G + i, out[s] + units(via_cost + max(into, p))) for k in lis if k != l]
         for n, w in ways:
             if not done[n] and (out[n] < 0 or w < out[n]):
                 out[n] = w
-                heappush(heap, (w, n))
+                heappush(heap, (w + ahead(n % G), n))
     return out
 
 

@@ -244,32 +244,77 @@ static int put(list *l, int32_t v)
     return 1;
 }
 
-/* What the way from each state to a target costs, bends left out, in units of wall_unit: a flood back from the targets that ends when it meets a
-   source. A state it hasn't come to costs at least as much as the last one did; -1 = no way. With it the search goes straight along the best way,
+/* What the way from each state to a target costs, bends left out, in units of wall_unit: a search back from the targets that ends when it meets a
+   source, led by how far the sources are at least (ahead). A state it hasn't come to costs at least what the last one did with the way ahead of it,
+   less its own; -1 = no way. With it the search goes straight along the best way,
    where it would else look at all that is cheaper to reach than the first copper it has to cross. */
 #define DEAREST 8191                                                    /* one step counts for this many units at most */
+#define RING 16383                                                      /* and with the change of what is ahead, for no more than this */
 static int32_t units(double cost, double unit) { return cost >= DEAREST * unit ? DEAREST : (int32_t)(cost / unit); }
+
+typedef struct { int32_t W, x0, y0, x1, y1, straight, slant; } aim;       /* the box round the sources, and the least a step costs */
+
+static int32_t ahead(const aim *a, int32_t i)
+{
+    int32_t x = i % a->W, y = i / a->W;
+    int32_t dx = x < a->x0 ? a->x0 - x : x > a->x1 ? x - a->x1 : 0, dy = y < a->y0 ? a->y0 - y : y > a->y1 ? y - a->y1 : 0;
+    return dx > dy ? (dx - dy) * a->straight + dy * a->slant : (dy - dx) * a->straight + dx * a->slant;
+}
+
+/* the list a state is due in: this one at the earliest, the last one at the latest, where it is looked at again */
+static int32_t slot(int32_t f, int32_t at) { return (f < at ? at : f < at + RING ? f : at + RING) & RING; }
+
+static aim aim_of(const job *j)
+{
+    aim a = {j->W, INT32_MAX, INT32_MAX, -1, -1, DEAREST, DEAREST};
+    for (int32_t k = 0; k < j->n_src; k++) {
+        int32_t i = j->src[k] % j->G, x = i % j->W, y = i / j->W;
+        if (x < a.x0) a.x0 = x;
+        if (x > a.x1) a.x1 = x;
+        if (y < a.y0) a.y0 = y;
+        if (y > a.y1) a.y1 = y;
+    }
+    for (int32_t l = 0; l < j->n_layers; l++)
+        for (int32_t d = 0; d < 8; d++) {
+            if (!j->delta[8 * l + d]) continue;                         /* a layer the net may not use */
+            int32_t u = units(j->cost[8 * l + d], j->wall_unit), *least = d % 2 ? &a.slant : &a.straight;
+            if (u < *least) *least = u;
+        }
+    if (a.slant > 2 * a.straight) a.slant = 2 * a.straight;
+    if (a.straight > a.slant) a.straight = a.slant;
+    return a;
+}
 
 int route_walls(const job *j, int32_t *wall)
 {
     const int32_t G = j->G, N = G * j->n_layers, net = j->net;
-    list *due = calloc(DEAREST + 1, sizeof *due);
+    const aim to = aim_of(j);
+    list *due = calloc(RING + 1, sizeof *due);
     table prices = {0};
     uint8_t *done = calloc(N, 1), *goal = calloc(N, 1);
     int64_t left = 0;
-    int32_t at = 0, met = 0;
+    int32_t at = INT32_MAX, met = 0;
     int bad = !due || !done || !goal || (j->n_price && !table_make(&prices, j->price_key, j->price, j->n_price));
     for (int32_t s = 0; s < N; s++) wall[s] = -1;
     for (int32_t k = 0; k < j->n_src && !bad; k++) goal[j->src[k]] = 1;
     for (int32_t k = 0; k < j->n_tgt && !bad; k++)
-        if (wall[j->tgt[k]] < 0) { wall[j->tgt[k]] = 0; bad = !put(&due[0], j->tgt[k]); left++; }
+        if (wall[j->tgt[k]] < 0) {
+            int32_t f = ahead(&to, j->tgt[k] % G);
+            wall[j->tgt[k]] = 0;
+            if (f < at) at = f;
+        }
+    for (int32_t k = 0; k < j->n_tgt && !bad; k++) {
+        bad = !put(&due[slot(ahead(&to, j->tgt[k] % G), at)], j->tgt[k]); left++;
+    }
     for (; left && !bad; at++) {
-        list *now = &due[at & DEAREST];
+        list *now = &due[at & RING];
         while (now->n && !bad) {
-            int32_t s = now->at[--now->n], l = s / G, i = s - l * G, o = j->occ[s];
+            int32_t s = now->at[--now->n], l = s / G, i = s - l * G, o = j->occ[s], f;
             double in = 0.0, more = 1.0;
             left--;
-            if (done[s] || wall[s] != at) continue;                     /* it was reached for less */
+            if (done[s]) continue;                                      /* it was reached for less */
+            f = wall[s] + ahead(&to, i);
+            if (f > at) { bad = !put(&due[slot(f, at)], s); left++; continue; }         /* a target far behind the others */
             done[s] = 1;
             if (goal[s]) { met = 1; break; }
             if (j->cmul && (more = j->cmul[s]) < 0) continue;           /* nobody comes in here */
@@ -282,9 +327,9 @@ int route_walls(const job *j, int32_t *wall)
             for (int32_t d = 0; d < 8 && !bad; d++) {
                 int32_t n = s - j->delta[8 * l + d], w;
                 if (n == s || done[n]) continue;
-                w = at + units(j->cost[8 * l + d] * more + here, j->wall_unit);
+                w = wall[s] + units(j->cost[8 * l + d] * more + here, j->wall_unit);
                 if (wall[n] >= 0 && wall[n] <= w) continue;
-                wall[n] = w; bad = !put(&due[w & DEAREST], n); left++;
+                wall[n] = w; bad = !put(&due[slot(w + ahead(&to, n % G), at)], n); left++;
             }
             if (!j->vias) continue;
             o = j->vocc[i];
@@ -294,17 +339,22 @@ int route_walls(const job *j, int32_t *wall)
                 if (p < 0) continue;
                 if (p > in) in = p;
             }
-            int32_t w = at + units(j->via_cost + in, j->wall_unit);
+            int32_t w = wall[s] + units(j->via_cost + in, j->wall_unit);
+            f = w + ahead(&to, i);
             for (int32_t k = 0; k < j->n_ok && !bad; k++) {
                 int32_t n = j->layers_ok[k] * G + i;
                 if (n == s || done[n] || (wall[n] >= 0 && wall[n] <= w)) continue;
-                wall[n] = w; bad = !put(&due[w & DEAREST], n); left++;
+                wall[n] = w; bad = !put(&due[slot(f, at)], n); left++;
             }
         }
         if (met) break;
     }
-    for (int32_t s = 0; s < N && met; s++) if (!done[s]) wall[s] = at;
-    for (int k = 0; due && k <= DEAREST; k++) free(due[k].at);
+    for (int32_t s = 0; s < N && met; s++)
+        if (!done[s]) {
+            int32_t f = at - ahead(&to, s % G);
+            wall[s] = f > 0 ? f : 0;
+        }
+    for (int k = 0; due && k <= RING; k++) free(due[k].at);
     free(due); free(done); free(goal); free(prices.key); free(prices.val);
     return bad;
 }

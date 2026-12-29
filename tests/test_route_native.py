@@ -85,6 +85,25 @@ def test_the_window_search_is_the_same_and_much_faster(monkeypatch):
     assert 15 < ok < 55 and times[0] * 5 < times[1], (ok, times)
 
 
+def test_the_look_ahead_changes_no_price():
+    """What the rest of a way costs is asked back from the targets, toward the sources first: the way found is as cheap as without it, for less looking.
+    (Bends are free here: a cell keeps one way in, so what they add can hang on the order.)"""
+    rng, looked, found = random.Random(11), [0, 0], 0
+    for n in range(40):
+        win, cmul, hist, free, moves = _case(rng, side=8.0)
+        src = {s: 0.0 for s in rng.sample(free, 3)}
+        tgt = set(rng.sample(free, rng.choice((1, 4, 20))))
+        got = []
+        for k, wall in enumerate((0.0, 0.125)):
+            path, info = S2.search(win, 1, src, tgt, h=None, budget=Budget(10 ** 7), turn=S2.turn_table(0.0), via_cost=7.0, layers_ok=(0, 1, 2), cmul=cmul if n % 2 else None,
+                                   hist=hist if n % 5 else None, soft_cost=(6.0, {p: 0.5 * p for p in range(1, 60)})[n % 2], limit=10 ** 6, moves=moves, wall=wall)
+            got.append(path and round(win.grid.gs[path[-1]], 6))
+            looked[k] += info["expanded"]
+        assert got[0] == got[1], n
+        found += got[0] is not None
+    assert found > 15 and looked[1] * 5 < looked[0], (found, looked)
+
+
 def test_the_rows_of_cells_under_a_shape_are_the_same():
     """Tracks at any angle, vias, pads, grown or shrunk, also over the window's edge."""
     rng, g, seen = random.Random(7), Grid((100.03, 50.01, 108, 57), 0.05, 1), 0
