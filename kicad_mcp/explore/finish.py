@@ -241,6 +241,7 @@ def layout_worker(spec: dict) -> dict:
     if spec.get("until") == "place" or out.get("unplaced"):       # a board that lacks a part isn't worth minutes of routing
         out.update(_not_routed(pcb))
         return {**out, "seconds": round(time.time() - t0, 1)}
+    _other_grounds(pcb)
     _so_far(pcb).write_text(json.dumps(out), encoding="utf-8")
     route_board(pcb, plan={"global": {**spec["route"], "time_budget_s": spec["route_s"]}})
     out.update(_measure(pcb))
@@ -249,6 +250,45 @@ def layout_worker(spec: dict) -> dict:
     elif spec["place"]:
         out["room"] = T.trouble_of(pcb, spec.get("steer")).get("room") or {}
     return {**out, "seconds": round(time.time() - t0, 1)}
+
+
+OTHER_GROUND = "a second ground, by finish_board"
+MANY = 6                # pads from which on the router leaves a ground net to a pour
+
+
+def _other_grounds(pcb: str) -> list[str]:
+    """A ground of its own (a power stage's, an analog part's) that nobody has poured: an area round its pads on both outer layers, over the board-wide
+    pours. The router takes such a net for poured and would leave every pad of it open."""
+    from ..app import save
+    from ..design.netlist_design import GROUND
+    from ..output.gerber_view import _hull
+    from ..pcb.routing import add_zone
+    b = load(pcb)
+    poured, at = {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()}, {}
+    for p in b.GetPads():
+        if GROUND.match(p.GetNetname().rpartition("/")[2] or "") and p.GetNetname() not in poured:
+            box = p.GetBoundingBox()
+            at.setdefault(p.GetNetname(), []).append([(mm(x), mm(y)) for x in (box.GetLeft(), box.GetRight()) for y in (box.GetTop(), box.GetBottom())])
+    if not poured:          # there is no board-wide ground either: that is somebody's choice
+        return []
+    done = []
+    for net, pads in sorted(at.items()):
+        if len(pads) < MANY:
+            continue
+        xy = [(x + dx, y + dy) for pad in pads for x, y in pad for dx, dy in ((-ROUND_MM, 0), (ROUND_MM, 0), (0, -ROUND_MM), (0, ROUND_MM))]
+        for layer in ("F.Cu", "B.Cu"):
+            add_zone(pcb, net, layer=layer, polygon_mm=[list(p) for p in _hull(xy)], priority=1 + len(done), fill=False)
+        done.append(net)
+    if done:
+        b = load(pcb)
+        for z in b.Zones():
+            if z.GetNetname() in done:
+                z.SetZoneName(OTHER_GROUND)
+        save(b, pcb)
+    return done
+
+
+ROUND_MM = 0.5          # so much pour beyond a ground's outermost pads: a via's room
 
 
 def _so_far(pcb: str) -> Path:
@@ -273,7 +313,7 @@ def _bare(pcb: str) -> None:
     round them. The router then starts from what it had the first time; with the top poured already it takes longer and does worse."""
     from ..app import save
     b = load(pcb)
-    old = [t for t in b.GetTracks() if not t.IsLocked()] + [z for z in b.Zones() if z.GetZoneName() == OWN_POUR]
+    old = [t for t in b.GetTracks() if not t.IsLocked()] + [z for z in b.Zones() if z.GetZoneName() in (OWN_POUR, OTHER_GROUND)]
     for t in old:
         b.Delete(t)
     if old:

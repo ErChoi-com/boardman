@@ -537,3 +537,33 @@ def test_a_try_that_runs_out_of_time_keeps_what_it_had_routed(work, monkeypatch)
     first, second = F._rounds(base, work / "w", {}, True, 2, 999)
     assert first["error"]                                  # nothing was placed yet: there is nothing to keep
     assert "error" not in second and second["open"] == 2 and second["limits_missed"] == 1 and second["stopped"] == "timed out after 1800 s"
+
+
+def test_a_second_ground_gets_an_area_of_its_own(work):
+    """Catches: a power stage's own ground left wholly open: the router leaves a ground with many pads to a pour that nobody made."""
+    import pcbnew
+    from kicad_mcp.app import save
+    from kicad_mcp.pcb.board import place_footprint, set_board_outline
+    from kicad_mcp.pcb.routing import add_zone
+    pcb = str(_new(work))
+    set_board_outline(pcb, 100, 100, 60, 60)
+    for k in range(8):
+        place_footprint(pcb, "Resistor_SMD:R_0603_1608Metric", x_mm=110 + 5 * (k % 4), y_mm=110 + 6 * (k // 4), ref=f"R{90 + k}", value="1k")
+    b = load(pcb)
+    nets = {n: pcbnew.NETINFO_ITEM(b, n) for n in ("PGND", "GND")}
+    for n in nets.values():
+        b.Add(n)
+    for k in range(8):
+        p1, p2 = b.FindFootprintByReference(f"R{90 + k}").Pads()
+        p1.SetNet(nets["PGND"]), p2.SetNet(nets["GND"] if k < 3 else b.FindNet(""))
+    save(b, pcb)
+    assert F._other_grounds(pcb) == []                              # no pour at all: somebody's choice
+    add_zone(pcb, "GND", layer="B.Cu", fill=False)
+    assert F._other_grounds(pcb) == ["PGND"] and F._other_grounds(pcb) == []
+    zones = [z for z in load(pcb).Zones() if z.GetNetname() == "PGND"]
+    assert {z.GetFirstLayer() for z in zones} == {pcbnew.F_Cu, pcbnew.B_Cu} and all(z.GetAssignedPriority() > 0 for z in zones)
+    for f in load(pcb).GetFootprints():
+        for p in f.Pads():
+            assert p.GetNetname() != "PGND" or all(z.Outline().Contains(p.GetPosition()) for z in zones)
+    F._bare(pcb)
+    assert not [z for z in load(pcb).Zones() if z.GetNetname() == "PGND"]           # placed anew: the area follows
