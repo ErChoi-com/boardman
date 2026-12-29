@@ -44,10 +44,9 @@ ROOM_S = 60             # time_budget_s at most for laying again what made room 
 PLACES = 16             # thin power tracks beside which signals make room one by one, at most (_room_for_power)
 CLOSE = 5               # lanes (_lane): how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
 ASIDE = 10              # times the length: what a pair's middle line pays within a via of another net's pad (_delicate_first). At 3 it still went there
-ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
 MOVES = 4               # of going on with all of this run's copper movable, at most, before any is taken up (_give_way)
 GIVE_WAY = (5, 10, 7, 15)       # lanes: how far round what failed copper is taken up again, a round each (_give_way): first
-#                                          little, then more, and again with what those rounds left
+#                                          little, then more, and again with what those rounds left; twice through at most
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
 FINISH = 16             # times one look at the board (fill and DRC): what is kept back of time_limit_s to clean up and check what the search leaves
 DETOUR_LIMIT = 2.0      # a net this many times as long as its pads need is named in the answer (_long_ways)
@@ -96,7 +95,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     surface-mount pad of a poured net gets a via of its own down to the pour, in place of the tracks this run strung
     between such pads (pour_vias; false leaves them). What stays open is tried again with this run's copper round it
     taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
-    time_budget_s is one search's; a full board with something open takes several (six rounds, and as many again).
+    time_budget_s is one search's; a full board with something open takes several (up to eight rounds, and as many again).
     time_limit_s: seconds by the clock for all of it. When they are up the best board so far is cleaned up, checked and kept, and the answer says so
       (time_limit) and what is still open. A run that ends before is the same with and without a limit; without one a big, full board can take an hour.
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
@@ -490,38 +489,42 @@ def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict
 def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None) -> dict:
     """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
     crowded board it can take a pad's only way out. So, while something is open, the router first goes on with all that this run laid,
-    movable (MOVES), the nets with a stated current too: they keep their width. Then: this run's copper round the ends of
+    movable (MOVES, and so after each round below that closed something), the nets with a stated current too: they keep their width. Then: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
     more DRC errors. Not taken up: copper that was there before the run (had), the vias in a chip's exposed pad, and in the first round a crystal's or a
     pair's nets, unless one is open itself; later also those that stand right at an open end, and always whole: a pair
     laid first can wall in its own connector's other pads. Of the nets with a stated current (wide) only what stands right
     at an open end goes, and unless the round before gained nothing they are laid again first and at full width: a
-    supply taken up with the crowd came back thin. Over when nothing is open, after two rounds without a gain, or
-    after ROUNDS."""
+    supply taken up with the crowd came back thin. Over when nothing is open, or
+    once every distance of GIVE_WAY in turn brought no gain."""
     from .._copper.pcb.guided import session
     from .pour_vias import cooling
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
     got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
     opens, errors = _look(board_path, nets, out)
-    for _ in range(MOVES):                  # first all that this run laid may move, with prices begun anew
-        may = _movable(board_path, plan, nets, had)
-        if not opens or Budget.late() or not {t.GetNetname() for t in load(board_path).GetTracks()} & set(may):
-            break
-        was = Path(board_path).read_bytes()
-        new = _clean(session.route(_pr(board_path), plan=plan, ripup="move", nets=may))
-        forget(board_path)
-        now, bad = _look(board_path, nets, out)
-        rounds.append({"moved": True, "open_before": len(opens), "open_after": len(now)})
-        if not (new.get("written") and len(now) < len(opens) and bad <= errors):
-            Path(board_path).write_bytes(was)
+
+    def all_may_move() -> None:             # with prices begun anew: before a round takes any up, and again on the board that a round made better
+        nonlocal opens, errors, failed, got
+        for _ in range(MOVES):
+            may = _movable(board_path, plan, nets, had)
+            if not opens or Budget.late() or not {t.GetNetname() for t in load(board_path).GetTracks()} & set(may):
+                return
+            was = Path(board_path).read_bytes()
+            new = _clean(session.route(_pr(board_path), plan=plan, ripup="move", nets=may))
             forget(board_path)
-            break
-        opens, errors, failed = now, bad, new.get("failed") or []
-        got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens)}
+            now, bad = _look(board_path, nets, out)
+            rounds.append({"moved": True, "open_before": len(opens), "open_after": len(now)})
+            if not (new.get("written") and len(now) < len(opens) and bad <= errors):
+                Path(board_path).write_bytes(was)
+                forget(board_path)
+                return
+            opens, errors, failed = now, bad, new.get("failed") or []
+            got = {**got, "failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens)}
+    all_may_move()
     lane = _lane(load(board_path))
-    for mm in (n * lane for n in (GIVE_WAY * ROUNDS)[:ROUNDS]):
-        if not opens or idle == 2 or Budget.late():
+    for mm in (n * lane for n in GIVE_WAY * 2):
+        if not opens or idle == len(GIVE_WAY) or Budget.late():
             break
         was, b = Path(board_path).read_bytes(), load(board_path)
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
@@ -559,6 +562,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
             got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),
                    **({"diff_pairs": new["diff_pairs"]} if new.get("diff_pairs") and whole else {})}
+            all_may_move()
         else:
             idle += 1
             Path(board_path).write_bytes(was)

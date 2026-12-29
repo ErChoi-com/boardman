@@ -126,7 +126,7 @@ def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
     monkeypatch.setattr(session, "route", lambda *a, **kw: {"written": False, "routed": 0, "failed": [], "checkpoint": "x"})
     out = G._give_way(board, set(), None, None, {"failed": [{"from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 2})
     assert "failed" not in out and all(r["open_after"] >= r["open_before"] for r in out["gave_way"])
-    assert 1 <= sum("moved" not in r for r in out["gave_way"]) <= 2 and set(_tracks(board)) == mine       # two rounds with no gain are enough
+    assert 1 <= sum("moved" not in r for r in out["gave_way"]) <= 4 and set(_tracks(board)) == mine       # each distance once, with no gain
 
 
 def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
@@ -331,9 +331,9 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
     assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
-def test_two_rounds_without_a_gain_are_tried_whatever_the_first_ones_cost(board, monkeypatch):
+def test_every_distance_is_tried_before_it_stops(board, monkeypatch):
     """The search used to end once as much work as the run itself had gained nothing: one round, on a full board. An interface card kept three
-    connections open that way, which the next rounds close."""
+    connections open that way. Then it ended after two rounds: a USB hub's last ground pin and one of a rover's two came with the ones after."""
     from kicad_mcp._copper.pcb.guided import session
     _walled_in(board)
     ways = []
@@ -341,7 +341,7 @@ def test_two_rounds_without_a_gain_are_tried_whatever_the_first_ones_cost(board,
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2, "passes": [{"work": 1}]}
     before = _tracks(board)
     assert "unrouted_after" not in G._give_way(board, set(), None, None, failed)
-    assert ways.count("none") == 2 and _tracks(board) == before
+    assert ways.count("none") == len(G.GIVE_WAY) and _tracks(board) == before
 
 
 def test_a_supply_that_gives_way_keeps_its_width(board, monkeypatch):
