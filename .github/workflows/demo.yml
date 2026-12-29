@@ -14,19 +14,17 @@ jobs:
   look:
     name: a look at each page
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
+      # with its version, where it comes from and what it needs, it is in dependencies.json, as for the other workflows
       - name: Playwright, for the Chrome that is here
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q "playwright>=1.40"
-          "$RUNNER_TEMP/venv/bin/playwright" install ffmpeg
+        run: python3 install.py --yes browser
 
       - name: Work every page
         run: |
-          for f in docs/demo/*.html; do "$RUNNER_TEMP/venv/bin/python" tests/_demo_page.py "$f" "shots/$(basename "$f" .html)"; done
+          for f in docs/demo/*.html; do .venv/bin/python tests/_demo_page.py "$f" "shots/$(basename "$f" .html)"; done
 
       - uses: actions/upload-artifact@v4
         if: always()
