@@ -205,6 +205,53 @@ def test_a_clock_line_does_not_shut_in_the_pins_it_passes(board, monkeypatch):
     assert shut_in() >= 3
 
 
+def test_nets_routed_ahead_of_the_others_leave_their_pads_a_way_out(board, monkeypatch):
+    """An FPGA board's video and USB pairs are routed by a call of their own. The USB track ran 0.2 mm past the pins beside its own, a debug pin
+    found no way out in any later run, and nothing could move that track: it was there before."""
+    B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "cpu", 125, 120)
+    B.place_footprint(board, R0603, "R1", "1k", 130.6, 108)
+    R.assign_net(board, "D", ["U1.26", "R1.1"])
+    row = [str(k) for k in range(27, 37)]
+    for k in row:
+        R.assign_net(board, f"S{k}", [f"U1.{k}"])
+        B.place_footprint(board, R0603, f"R{k}", "1k", 145, 100 + int(k))
+        R.assign_net(board, f"S{k}", [f"R{k}.1"])
+    was = Path(board).read_bytes()
+
+    def nearest():
+        Path(board).write_bytes(was)
+        forget(board)
+        assert G.route_board(board, nets=["D"], plan={"global": {"time_budget_s": 10, "layers": ["F.Cu"]}})["failed"] == []
+        b = load(board)
+        pads = [b.FindFootprintByReference("U1").FindPadByNumber(k) for k in row]
+        return min(t.GetEffectiveShape(t.GetLayer()).GetClearance(p.GetEffectiveShape(pcbnew.F_Cu)) for t in b.GetTracks() for p in pads[1:]) / 1e6
+    of = load(board).GetDesignSettings().m_NetSettings.GetEffectiveNetClass("S27")
+    via = (of.GetViaDiameter() + of.GetClearance()) / 1e6
+    far = nearest()
+    monkeypatch.setattr(G, "ASIDE", 1)
+    near = nearest()
+    assert near < via - 0.1 <= far, (near, via, far)
+
+
+def test_what_the_room_for_others_costs_too_much_is_laid_again_without(board, monkeypatch):
+    """The four pairs of an FPGA board's video socket came apart among its pins, seven rule errors, to leave the pins of other nets room. Here that
+    room shuts in one half of a pair, and both are laid anew."""
+    from kicad_mcp._copper.pcb.guided import session
+    B.place_footprint(board, R0603, "R1", "x", 110, 120, rotation_deg=90)
+    B.place_footprint(board, R0603, "R2", "x", 140, 120, rotation_deg=90)
+    B.place_footprint(board, R0603, "R3", "x", 125, 130)
+    B.place_footprint(board, R0603, "R4", "x", 125, 135)
+    for net, pads in {"DP": ["R1.1", "R2.1"], "DN": ["R1.2", "R2.2"], "S": ["R3.1", "R4.1"]}.items():
+        R.assign_net(board, net, pads)
+    ran, route = [], session.route
+    monkeypatch.setattr(session, "route", lambda pr, **k: ran.append((k["ripup"], k["nets"])) or route(pr, **k))
+    monkeypatch.setattr(G, "_delicate_first", lambda *a, **k: {})
+    monkeypatch.setattr(G, "_leaving_ways_out", lambda b, plan, others, *a: {**plan, "regions": [{"rect": [138, 120.3, 142, 122], "forbid": True}]})
+    out = G.route_board(board, nets=["DP", "DN"], plan={"diff_pairs": [{"p": "DP", "n": "DN", "gap": 0.2, "width": 0.2}], "global": {"time_budget_s": 10}})
+    assert ran[:2] == [("none", ["DP", "DN"]), ("nets", ["DN", "DP"])]
+    assert out["failed"] == [] and out["routed"] == out["total"] == 2 and out["drc"]["errors"] == 0
+
+
 def test_an_oscillators_supply_is_no_delicate_net_and_a_pair_is(board):
     """The oscillator's footprint has "crystal" kin in its name; its supply runs to many parts and waits its turn."""
     B.place_footprint(board, "Oscillator:Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm", "Y1", "25MHz", 120, 120)
