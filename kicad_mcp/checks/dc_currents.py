@@ -49,7 +49,7 @@ def elements(lines: list[str]) -> list[tuple[str, str, list[str], str]]:
     """(name, letter, terminal nodes, rest) per top-level element line of a netlist (a .subckt body is
     skipped: its elements are not the circuit's own); E and G count only their output pair (their control
     pair draws no current), F and H likewise.  X: the nodes are the tokens before the subcircuit's name,
-    which is the last token that is not a 'name=value' parameter."""
+    which is the last token that is not a 'name=value' parameter; A (a code model) likewise, before its model."""
     vdmos = {ln.split()[1].lower() for ln in lines if len(ln.split()) > 2 and ln.split()[0].lower() == ".model"
              and ln.split()[2].lower().startswith("vdmos")}
     out, depth = [], 0
@@ -69,6 +69,9 @@ def elements(lines: list[str]) -> list[tuple[str, str, list[str], str]]:
         k = t[0][0].upper()
         if k == "X":
             pos = [x for x in t[1:] if "=" not in x]
+            out.append((t[0], k, pos[:-1], pos[-1] if pos else ""))
+        elif k == "A":          # a code model, as KiCad writes a potentiometer: '%vd(a b)' and '[a b]' only group its nodes
+            pos = re.sub(r"%\w+|[\[\](),~]", " ", " ".join(t[1:])).split()
             out.append((t[0], k, pos[:-1], pos[-1] if pos else ""))
         elif k in _PINS:
             n = 3 if k == "M" and len(t) > 4 and t[4].lower() in vdmos else _PINS[k]
@@ -93,7 +96,7 @@ def solve(elems, volts: dict, branch: dict) -> dict:
     ngspice names them (v1#branch -> 'v1'), positive into the element's first terminal.
 
     Kirchhoff is used two ways: at a node with one unknown current, and inside a part with one unknown
-    terminal (no charge builds up in it), but not inside a subcircuit (X), which may tie to ground inside
+    terminal (no charge builds up in it), but not inside a subcircuit (X) or code model (A), which may tie to ground inside
     (an op-amp macro-model's output stage does).  A part's terminals on one node count as one current there
     (a MOSFET's source tied to its bulk); a part with several terminals on one node gets a current per
     terminal only where each is known."""
@@ -145,7 +148,7 @@ def solve(elems, volts: dict, branch: dict) -> dict:
                 changed = True
         for name, (k, cur) in into.items():
             gaps = [n for n, c in cur.items() if c is None]
-            if k != "X" and len(gaps) == 1 and len(cur) > 1:
+            if k not in "XA" and len(gaps) == 1 and len(cur) > 1:
                 cur[gaps[0]] = -sum(c for c in cur.values() if c is not None)
                 how.setdefault(name, "kcl")
                 changed = True

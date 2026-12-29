@@ -249,13 +249,14 @@ def _netlist(schematic_path: str):
     return copy.deepcopy(_NL_CACHE[key])
 
 
-def load_intent(intent, schematic_path: str, missing: list | None = None) -> dict:
+def load_intent(intent, schematic_path: str, missing: list | None = None, known: tuple | None = None) -> dict:
     """Read and check an intent: a dict, a path to a JSON file, or None for <project>/intent.json
     (an empty intent when there is none). Refs and nets must exist in the schematic; with a
     `missing` list, one that no longer does (renamed or deleted by an edit) is left out and listed
-    there as (section, name, message) instead of raising KeyError."""
+    there as (section, name, message) instead of raising KeyError. known: the parts ({ref: {"pins": {number: {"name"}}}})
+    and nets to hold it against while there is no schematic yet."""
     from ..sch.hierarchy import project_root
-    if intent is None:
+    if intent is None and known is None:
         f = Path(project_root(schematic_path)).parent / "intent.json"
         intent = f if f.exists() else {}
     if isinstance(intent, (str, Path)):
@@ -268,7 +269,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
             raise ValueError(f"{f.name} is not valid JSON: {e}") from None
     it = _dict(intent, "intent")
     _only(it, _KEYS, "intent")
-    parts, knets = _netlist(schematic_path)
+    parts, knets = known or _netlist(schematic_path)
     nets = {n.lstrip("/") for n in knets}
 
     gone = []

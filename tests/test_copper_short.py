@@ -208,6 +208,22 @@ def test_a_thin_stretch_passes_while_its_ends_keep_it_cool_and_no_longer(work):
     assert not f["ok"] and not res["passed"], f
 
 
+def test_copper_drawn_over_itself_cools_nothing(work):
+    """The wide ends drawn six times more, whole and in part: the same copper, so the same verdict as once."""
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (140, 110)})
+    for x0, x1, w in ((110, 121, 0.7), (121, 129, 0.4), (129, 140, 0.7)):
+        add_track(pcb, [[x0, 110], [x1, 110]], width_mm=w, layer="F.Cu", net="+5V")
+    add_track(pcb, [[110, 112.54], [140, 112.54]], width_mm=2.0, layer="B.Cu", net="GND")
+    it = _intent({"drop_max": 0.05}, {"+5V": {"J2": 1.6}}, feeds={"+5V": "J1"})
+    once = _worst(_C().check_copper(pcb, it), "track_current", "+5V")
+    assert not once["ok"]
+    for _ in range(6):
+        for x0, x1 in ((110, 121), (129, 140), (110, 115), (118, 121)):
+            add_track(pcb, [[x0, 110], [x1, 110]], width_mm=0.7, layer="F.Cu", net="+5V")
+    for f in [x for x in _C().check_copper(pcb, it)["findings"] if x["net"] == "+5V" and x["check"] == "track_current"]:
+        assert not f["ok"] and _ap(f["value"], 1.6) and _ap(f["limit"], once["limit"]), f
+
+
 def test_a_via_is_judged_by_its_tracks_as_measured(work):
     """Brooks and Adam (Signal Integrity Journal, Nov 2019): one 10 mil via, 1 oz plated, in a 6 in track of 27 or 200 mil,
     half on each side of a 60 mil board, copper 2.1 and 2.9 mil. The sum must never put the via cooler than they

@@ -21,6 +21,7 @@ def net_currents(tree) -> dict[str, float]:
     """{net: amps} (names as the intent has them) for each net of a stress power tree whose current is known:
     a rail carries its loads and what the regulators on it draw, a net behind a fuse or bead what passes the
     link, a switch node its inductor's current, a driver's outputs what it draws."""
+    from .stress import driven_currents
     out: dict[str, float] = {}
 
     def add(net, amps):
@@ -33,46 +34,20 @@ def net_currents(tree) -> dict[str, float]:
     for ref, (a, c, _) in tree.links.items():
         try:
             amps = tree.link_current(ref)
-        except ValueError:          # no supply on either side: the intent doesn't say which way it flows
-            continue
+        except ValueError:          # the intent doesn't say which way it flows: wide enough for either
+            amps = tree.comp_demand(tree.comp_of[a])
         add(a, amps)
         add(c, amps)
     for ref, r in tree.regs.items():
         add(r["vout"], tree.iout(ref))
         if r["sw"]:
             add(r["sw"], tree.iout(ref))
-    for net, amps in _driven_currents(tree).items():
+    for net, x in tree.switched.items():
+        for n in (net, *x["sense"]):
+            add(n, tree.switched_amps(net))
+    for net, amps in driven_currents(tree).items():
         out.setdefault(net, amps)
     return out
-
-
-def _driven_currents(tree) -> dict[str, float]:
-    """{net: amps at most} for the nets a chip passes a rail's load on to, as a motor driver or a load switch does: each
-    power output of a part fed by the rail that is no regulator, and each of its pins with a sense resistor to ground,
-    may carry the rail's whole load (or the part's own share, where the intent gives loads per part)."""
-    b, out = tree.b, {}
-    for ref, info in b.parts.items():
-        pins = [p for p in (info.get("pins") or {}).values() if p.get("net") and not b.ground(p["net"].lstrip("/"))]
-        fed = {p["net"].lstrip("/") for p in pins if p["type"] == "power_in"}
-        shares = b.it.get("load_parts") or {}
-        amps = max((shares.get(n, {}).get(ref, tree.loads.get(n, 0.0)) for n in fed), default=0.0)
-        driven = {p["net"].lstrip("/") for p in pins if p["type"] == "power_out"} - fed
-        if not amps or not driven or ref in tree.regs:
-            continue
-        for net in driven | {p["net"].lstrip("/") for p in pins if _senses(b, p["net"].lstrip("/"))}:
-            out[net] = max(out.get(net, 0.0), amps)
-    return out
-
-
-def _senses(b, net: str) -> bool:
-    """A resistor of an ohm or less stands between net and ground."""
-    for r, other in b.on(net, "R"):
-        try:
-            if b.ground(other) and b.value(r) <= 1.0:
-                return True
-        except ValueError:
-            continue
-    return False
 
 
 def _narrowest_pin(board, net: str, wide_mm: float):

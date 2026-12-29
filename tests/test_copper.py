@@ -153,7 +153,11 @@ def test_track_drop_and_current_are_the_hand_formula(work):
 def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
     L, w = 30.0, 0.5
     sch, pcb = _pair(work, w, 2.0, L)
-    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")  # a second, same path
+    for _ in range(2):          # drawn again on itself, the track is no more copper
+        add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")
+    once = _C().check_copper(sch, _intent({"i": 1.0, "drop_max": 0.05}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert _ap(once["drops"]["J2"]["rail_v"], _R(L, w, _t(pcb), TA + 10)) and _ap(_worst(once, "track_current", "+5V")["value"], 1.0)
+    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="B.Cu", net="+5V")  # a second one, on the other side
     c = {"i": 1.0, "temp_rise_c": 10.0, "drop_max": 0.05}
     T = TA + c["temp_rise_c"]
     t5, tg = _t(pcb), _t(pcb, "B.Cu")
