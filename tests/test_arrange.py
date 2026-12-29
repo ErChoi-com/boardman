@@ -352,3 +352,11 @@ def test_only_small_parts_go_below_when_asked():
     snap = _snap([*_board(3), _two("R1", 9, 9, "S2", "S3", "10k", fp="Resistor_SMD:R_0402_1005Metric"), _two("C9", 9, 15, "S4", "GND", "100u", fp="Capacitor_SMD:CP_Elec_6.3x7.7")])
     sides = {b.name: b.sides for b in BC.problem(snap, both="small").bodies}
     assert sides["U1"] == sides["C9"] == (0,) and sides["R1"] == sides["C0"] == (0, 1)
+
+
+def test_parts_that_share_a_name_stay_where_they_are():
+    snap = _snap([*_board(2), *(_two("STITCH1", x, 30, "GND", "GND") for x in (5, 15, 25))])
+    pb = BC.problem(snap)
+    assert BC.Board(snap).alike == ["STITCH1"]
+    assert sorted(b.at[0] for b in pb.bodies if b.name == "STITCH1") == [5, 15, 25] and next(b for b in pb.bodies if b.name == "U1").at is None
+    assert set(arrange(pb)["left"]) == set()

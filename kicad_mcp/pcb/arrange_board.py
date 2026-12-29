@@ -9,7 +9,8 @@ import pcbnew
 
 from ..app import flip, iu, load, mcp, save
 from ..kicad.sexpr import NEAR
-from . import board_conditions, bounds, conditions as C
+from . import board_conditions, bounds, conditions as C, judgement
+from .arrange.layout import Layout
 from .layout_seeds import side_by_side
 
 
@@ -24,12 +25,13 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     many from `seed` on are tried side by side, and the best layout stays. Answers {ok, unplaced, missed: [...], conditions: each with its range, who set it, the value reached and the
     margin, wire_mm, crossings}. ok: every part has a place and every hard condition holds."""
     got = arranged(board_path, conditions, sides, keep, seed, grid_mm, edge_clearance_mm, apply, mend, effort, seeds)
-    return {k: v for k, v in got.items() if k != "at"}
+    return {**{k: v for k, v in got.items() if k != "at"}, **({"seeds": [{"seed": t["seed"], "rank": t["rank"]} for t in got["seeds"]]} if got.get("seeds") else {})}
 
 
 def arranged(board_path, conditions=None, sides="top", keep=None, seed=0, grid_mm=.5, edge_clearance_mm=.5, apply=True, mend=False, effort=50, seeds=1,
-             pins=None, **how) -> dict:
-    """arrange_board's work. pins: {ref: "U2.5"}, what a part is there for, kept with it; how: as asked()."""
+             pins=None, heads=(), **how) -> dict:
+    """arrange_board's work. pins: {ref: "U2.5"}, what a part is there for, kept with it; heads: the parts the placer's judgement is to speak of
+    (judgement.py); how: as asked()."""
     b, snap, pb = asked(board_path, conditions, sides, keep, grid_mm, edge_clearance_mm, pins, **how)
     here = {d["ref"]: (d["x"], d["y"], round(d.get("rot", 0) / 90) % 4, int(d.get("side") == "bottom")) for d in snap["footprints"]} if mend else None
     got, tried = side_by_side(pb, range(seed, seed + max(seeds, 1)), here, effort)
@@ -50,12 +52,14 @@ def arranged(board_path, conditions=None, sides="top", keep=None, seed=0, grid_m
         save(b, board_path)
     bd = board_conditions.Board(snap)
     rows = {}
+    alike = {"same_name_left_alone": bd.alike} if bd.alike else {}
     for r, v in got["values"]:          # one condition may stand for several rules: to the nearest of the edges
         if v is not None:
             rows[id(r.tag)] = min(rows.get(id(r.tag)), r.tag.row(bd, v), key=lambda x: x["margin"] if x else math.inf)
     rows = list(rows.values())
     missed = [r for r in rows if not r["ok"] and r["hard"]]
-    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "at": got["at"], "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **({"seeds": tried} if tried else {})}
+    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "at": got["at"], "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **alike,
+            **({"judgement": judgement.of(Layout(pb, [got["at"].get(i.name) for i in pb.bodies]), heads)} if heads else {}), **({"seeds": tried} if tried else {})}
 
 
 def asked(board_path, conditions=None, sides="top", keep=None, grid_mm=.5, edge_clearance_mm=.5, pins=None, shape=None, together=(), figures=None) -> tuple:

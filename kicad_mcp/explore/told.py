@@ -78,7 +78,7 @@ def trouble(pcb: str, now: dict, steer: dict | None = None) -> dict:
     out = {"cut_off_from_the_pour": loose[:SHOWN], "open": [{k: o[k] for k in keys if o.get(k)} for o in opens[:SHOWN]], "open_by_part": dict(at.most_common(SHOWN)),
            "limits_missed": [{k: m[k] for k in ("bound", "what", "parts", "wanted_mm", "reached_mm", "means", "between") if m.get(k)} for m in limits[:SHOWN]],
            "too_full": [{"parts": a["parts"], "full": a["full"]} for a in (t.get("over_full") or []) if a["full"] > 1][:3],
-           "room": t.get("room") or {}}
+           "room": t.get("room") or {}, "judgement": {k: v[:3] for k, v in (t.get("judgement") or {}).items()}}
     more = {k: len(v) - SHOWN for k, v in (("cut_off_from_the_pour", loose), ("open", opens), ("limits_missed", limits)) if len(v) > SHOWN}
     return {"trouble": {**{k: v for k, v in out.items() if v}, **({"not_shown": more} if more else {})}}
 

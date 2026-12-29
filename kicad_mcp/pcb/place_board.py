@@ -64,18 +64,22 @@ def place_board(board_path: str, constraints: dict | None = None, refs: list[str
       room {ref: mm}  kept clear round a part whose lines find no way out: `trouble.room` of finish_board and check(layout) has the figures
       keepouts [[x0,y0,x1,y1],...]  no part there; rule areas on the board count always
     rules: the formulas' inputs by name (get them with set(layout_rules)); every limit loosened shows in the answer.
-    What is wrong or can't be is refused, and the board stays as it was. ok: every part has a place and every limit is kept."""
+    What is wrong or can't be is refused, and the board stays as it was. ok: every part has a place and every limit is kept. judgement: what the placer
+    finds weak in its own layout, wants_room, lines_cross and far_apart; other_layouts: where its other seeds put the big parts, and what that cost."""
     r = CH.placed(board_path, constraints, rules, keep, refs, sides, seed, seeds, mend, apply)
     out = {"ok": r["ok"], "placed": r["placed"], "unplaced": r["unplaced"], "stands": r["stands"], "wires_mm": r["wire_mm"], "crossings": r["crossings"], "seed": r["seed"]}
     if apply:
-        missed = CH.limits_missed(board_path, constraints, rules)
+        told = CH.judged(board_path, constraints, rules)
+        missed = told["limits_missed"]
         out |= {"ok": not r["unplaced"] and not missed, "limits_missed": missed[:SHOWN], "not_shown": max(0, len(missed) - SHOWN),
+                "judgement": told["judgement"], "other_layouts": r["others"],
                 "next": "route(board=...) or finish_board(place=false) routes it; render(board=...) shows it", **CH.loosened(board_path, constraints, rules)}
     else:
-        out |= {"applied": False, "limits_missed": [{k: m[k] for k in ("quantity", "of", "upper", "lower", "value") if k in m} for m in r["missed"][:SHOWN]]}
+        out |= {"applied": False, "limits_missed": [{k: m[k] for k in ("quantity", "of", "upper", "lower", "value") if k in m} for m in r["missed"][:SHOWN]],
+                "judgement": r["judgement"], "other_layouts": r["others"]}
     if r["unplaced"]:
         out |= {"no_place": CH.no_place(board_path, r["unplaced"], constraints, rules, keep, sides)}
-    return {k: v for k, v in out.items() if k == "ok" or v not in (None, [], 0, {})}
+    return {k: v for k, v in out.items() if k in ("ok", "seed", "crossings") or v not in (None, [], 0, {})}
 
 
 @mcp.tool()
@@ -88,7 +92,8 @@ def placement_trouble(board_path: str, constraints: dict | None = None, rules: d
     from . import trouble
     from .pcb_more import _drc_json
     b = load(board_path)
-    missed = CH.limits_missed(board_path, constraints, rules)
+    told = CH.judged(board_path, constraints, rules)
+    missed = told["limits_missed"]
     rules = P.validate_rules({**project_rules(board_path), **{k: v for k, v in (rules or {}).items() if k != "start"}})
     snap, rep = _standing(b, board_path, rules, constraints)
     routed = any(t.GetClass() != "PCB_VIA" for t in b.GetTracks())
@@ -97,4 +102,4 @@ def placement_trouble(board_path: str, constraints: dict | None = None, rules: d
     for p in parts:
         p.placed = True
     P.classify(parts, [], rules)
-    return {"routed": routed, **trouble.report(parts, opens, missed, rep["track_room"], snap["tech"], rules)}
+    return {"routed": routed, **trouble.report(parts, opens, missed, rep["track_room"], snap["tech"], rules), "judgement": told["judgement"]}

@@ -68,9 +68,20 @@ What is worth deciding: the few big things that a list of connections doesn't sa
  H sides="both" with side {ref: "bottom"}: for a board that one side can't hold; sides="small" sends only small parts below, which is cheaper to solder. Tall parts stay on top.
  Fewer choices are better than many, and each has a reason that you could tell the board's owner.
 
+The placer goes first, you judge its proposal
+ It finds the exact spots better than any list of coordinates, and says itself what is weak in what it found. So start from its own layout:
+ place(board={board_path, apply: false}) makes several and changes nothing. In its answer
+   judgement.wants_room   parts that got less room than their lines ask for, and what stands there: another region for one of them (B), or G
+   judgement.lines_cross  the lines between which chips cross most: turn one of these chips (D), or let two of them change places (B)
+   judgement.far_apart    chips that share many lines and stand apart: regions side by side (B)
+   limits_missed          which limit, by how much, and what it is for: the list of limits below says what helps
+   other_layouts          where its other seeds put the big parts and what that cost: ideas to pick from, by `seed` or as regions
+ Your part is what it can't know: what each block is for, where cables and hands come from, what gets warm, which of two layouts an engineer would
+ rather build. Give it the one to three choices that follow, look at the judgement again, keep what got better, and only then route.
+
 The rounds: two or three calls
- 1 finish_board with the choices you are sure of, or with none. It takes minutes; it reports what it is at. until="place" shows in seconds
-   where the parts would go, to look at before the routing (check(layout=...) says how any board stands, render shows it).
+ 1 finish_board with the choices that held up in the placing. It takes minutes; it reports what it is at. check(layout=...) says how any board
+   stands, render shows it.
  2 ok: done. Else read `trouble` (what is open or missed, where, what stood in the way, how much room was missing) and `next`.
  3 Change one or two choices that answer the biggest trouble, keep the others, call again. A worse board is never written over a better one.
    Where the same place fails twice, change a big choice (B, C, D, H) and not only the room.

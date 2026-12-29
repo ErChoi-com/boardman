@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from . import board_conditions, bounds, conditions as C, place_anneal as PA
+from . import board_conditions, bounds, conditions as C, judgement, place_anneal as PA
 from .arrange.data import box_at, gap
 from .arrange.layout import Layout
 from .choices import TOUCH, pins
@@ -110,10 +110,13 @@ def placed(board_path: str, constraints: dict | None = None, rules: dict | None 
     """arrange_board, steered by the big choices. mend: from the layout as it stands."""
     from .arrange_board import arranged
     snap, stay, how = read(board_path, constraints, rules, keep, refs, sides)
-    r = arranged(board_path, seed=seed, seeds=seeds, mend=mend or (rules or {}).get("start") == "here", apply=apply, **how)
+    r = arranged(board_path, seed=seed, seeds=seeds, mend=mend or (rules or {}).get("start") == "here", apply=apply, heads=_heads(snap["footprints"]), **how)
     moved = {d["ref"]: d for d in snap["footprints"] if d["ref"] in r["at"] and d["ref"] not in stay and not d.get("locked")}
-    heads = [ref for ref, d in moved.items() if len({p.get("num") for p in d["pad_list"]}) >= HEAD_PINS]
-    return {**r, "placed": len(moved), "stands": {ref: [r["at"][ref][0], r["at"][ref][1], 90 * r["at"][ref][2], "bottom" if r["at"][ref][3] else "top"] for ref in heads}}
+    heads = _heads(moved.values())
+    where = lambda at: {ref: [at[ref][0], at[ref][1], 90 * at[ref][2], "bottom" if at[ref][3] else "top"] for ref in heads if ref in at}  # noqa: E731
+    others = [{"seed": t["seed"], "wires_mm": t["wire"], "crossings": t["crossings"], "limits_missed": t["off"], **({"unplaced": t["left"]} if t["left"] else {}), "stands": where(t["at"])}
+              for t in r.get("seeds") or () if t["seed"] != r["seed"]]
+    return {**{k: v for k, v in r.items() if k != "seeds"}, "placed": len(moved), "stands": where(r["at"]), "others": others}
 
 
 def no_place(board_path: str, refs: list[str], constraints: dict | None = None, rules: dict | None = None, keep: list[str] | None = None, sides: str = "top") -> list[str]:
@@ -152,16 +155,26 @@ def limits_missed(board_path: str, constraints: dict | None = None, rules: dict 
     """[{bound, what, parts, wanted_mm, reached_mm, means}] of every hard condition that the board misses as it stands, and of every gap that is
     smaller than the assembler or the volts between two parts ask for. bound: the limit's name in placement_guide. What only locked parts
     miss is their owner's."""
+    return judged(board_path, constraints, rules)["limits_missed"]
+
+
+def judged(board_path: str, constraints: dict | None = None, rules: dict | None = None) -> dict:
+    """{limits_missed, judgement} of the board as it stands: limits_missed(), and what the placer finds weak in it (judgement.py)."""
     from ..app import load
     from .layout import _tech, snapshot
     b = load(board_path)
     snap = snapshot(b, board_path)
     if not snap["outline"]:
         raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
-    return _missed(snap, _tech(b, board_path), bounds.facts_of(board_path), C.of_project(board_path), constraints or {}, _figures(board_path, rules))
+    lay, missed = _missed(snap, _tech(b, board_path), bounds.facts_of(board_path), C.of_project(board_path), constraints or {}, _figures(board_path, rules))
+    return {"limits_missed": missed, "judgement": judgement.of(lay, _heads(snap["footprints"]))}
 
 
-def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
+def _heads(footprints: list[dict]) -> list[str]:
+    return [d["ref"] for d in footprints if len({p.get("num") for p in d["pad_list"]}) >= HEAD_PINS]
+
+
+def _missed(snap, tech, facts, project, constraints, figures) -> tuple[Layout, list[dict]]:
     named = constraints.get("at_pin") or {}
     fps = [{**d, "near": named[d["ref"]]} if d["ref"] in named else d for d in snap["footprints"]]
     snap = {**snap, "tech": tech, "facts": facts, "footprints": fps}
@@ -186,7 +199,7 @@ def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
                 own_mm = skin.get(one.name, 0) + skin.get(two.name, 0)
                 out.append({"bound": "factory", "what": "gap", "parts": sorted((one.name, two.name)), "wanted_mm": round(float(pb.need[a, b]) + own_mm, 2), "reached_mm": round(got + own_mm, 2),
                             "means": "nearer than the assembler, or the volts between them, allow"})
-    return sorted(out, key=lambda m: (m["bound"], -abs(m["wanted_mm"] - m["reached_mm"]), m["parts"]))
+    return lay, sorted(out, key=lambda m: (m["bound"], -abs(m["wanted_mm"] - m["reached_mm"]), m["parts"]))
 
 
 def _alike(lay, kind: dict) -> None:
