@@ -112,7 +112,8 @@ def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
         say.append(f"{loose[0]['net']} at {', '.join(loose[0]['pads'])} has no way to the rest of its pour: a via beside it (add(via=...)) where the other side's pour runs, "
                    "or a short track to a pad that has one; where nothing fits, move the track or part next to it")
     if 0 < now["open"] <= FEW and not now["unplaced"]:
-        say.append("so few can be laid by hand: list(tracks={'net': [...], 'rect_mm': [x0, y0, x1, y1]}) shows the copper there, and pcb_apply(ops=[...], "
+        say.append("so few can be laid by hand: list(tracks={'net': [...], 'rect_mm': [x0, y0, x1, y1]}) shows the copper there; a part moved by 0.2 to 1 mm or a supply track led round is often enough: "
+                   "pcb_apply(ops=[{'op': 'delete.tracks', 'net': [...], 'rect_mm': [...]}, {'op': 'move', ...}, {'op': 'track', ...}], "
                    "undo_if_worse=True) tries a change, says what KiCad's check makes of it, and puts the board back if it's worse")
     if lim := t.get("limits_missed"):
         say.append(f"{lim[0]['what']} of {', '.join(lim[0]['parts'])}: placement_guide says under '{lim[0]['bound']}' what helps")
