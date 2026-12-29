@@ -119,7 +119,6 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             _look(board_path, nets, {})
             Budget.stop_at = begun_at + max(time_limit_s - FINISH * (time.monotonic() - begun_at), time_limit_s / 2)
         clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
-        ahead = nets is not None and ripup == "none" and not dry_run and _ways_out_first(board_path, plan, nets)
         cool = _heat_first(board_path, plan, nets) if pour_vias and ripup == "none" and not dry_run else {}
         old = {t.GetNetname() for t in load(board_path).GetTracks()} & set(wide.get("widths_for_current") or {})
         n_old = len(_look(board_path, sorted(old), {})[0]) if old and ripup == "none" and not dry_run else 0
@@ -133,10 +132,9 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             # what moves is counted again by the main run; a net with copper from before this call doesn't move
             first["closed"] = n_old - len(_look(board_path, sorted(old), {})[0]) if old else 0
             out = _clean(session.route(_pr(board_path), plan=plan, ripup="move", **way))
-        elif ahead:
-            out = ahead
         else:
-            out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
+            out = (_ways_out_first(board_path, plan, nets) if nets is not None and ripup == "none" and not dry_run else None) \
+                or _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
         if ripup == "move" and out.get("written"):
             opens, bad = _look(board_path, nets, out)
             if len(opens) > len(begun[0]) or bad > begun[1]:
