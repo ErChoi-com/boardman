@@ -291,3 +291,24 @@ def test_edges_regions_and_angles_hold_together(tmp_path):
         assert abs(at[side] - pb.box[side]) < .01, (want, at, pb.box)
         assert "rotation" not in want or turn == 1
         assert "regions" not in want or at[0] >= (whole[0] + whole[2]) / 2 - .01
+
+
+def test_no_part_is_set_down_on_words_drawn_in_copper(tmp_path):
+    """Catches: pads on a text in the copper layer, which KiCad's check finds as a short after minutes of routing."""
+    import pcbnew
+    from kicad_mcp.pcb.arrange_choices import placed
+    from kicad_mcp.pcb.layout import snapshot
+    pcb = _chip_board(tmp_path)
+    b = app.load(pcb)
+    x0, y0, x1, y1 = snapshot(b, pcb)["outline"]["bbox"]
+    t = pcbnew.PCB_TEXT(b)
+    t.SetText("REV A")
+    t.SetLayer(pcbnew.F_Cu)
+    t.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM((x0 + x1) / 2), pcbnew.FromMM((y0 + y1) / 2)))
+    t.SetTextSize(pcbnew.VECTOR2I(pcbnew.FromMM(3), pcbnew.FromMM(3)))
+    b.Add(t)
+    app.save(b, pcb)
+    placed(pcb)
+    b = app.load(pcb)
+    words = next(d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT").GetBoundingBox()
+    assert not [f.GetReference() for f in b.GetFootprints() if any(p.GetBoundingBox().Intersects(words) for p in f.Pads())]

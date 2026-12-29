@@ -183,9 +183,14 @@ def _natural(ref: str) -> list:
 
 
 def _footprint_keepouts(b) -> list[dict]:
-    """Rule areas that forbid footprints: [{name, bbox, side ('top', 'bottom', None: both), polygon?}] (mm). The
-    placer treats them as hard keep-outs of their side."""
-    out = []
+    """Where no part may stand: [{name, bbox, side ('top', 'bottom', None: both), polygon?}] (mm): rule areas that forbid footprints, and
+    words drawn in copper, which would join the pads set down on them."""
+    out, room = [], b.GetDesignSettings().m_NetSettings.GetDefaultNetclass().GetClearance()
+    for t in b.GetDrawings():
+        if t.GetClass() in ("PCB_TEXT", "PCB_TEXTBOX") and t.GetLayer() in (pcbnew.F_Cu, pcbnew.B_Cu):
+            box = t.GetBoundingBox()
+            box.Inflate(room)
+            out.append({"name": f"text {t.GetShownText(False)[:20]!r}", "bbox": _bbox_mm(box), "side": "top" if t.GetLayer() == pcbnew.F_Cu else "bottom"})
     for z in b.Zones():
         try:
             front, back = z.IsOnLayer(pcbnew.F_Cu), z.IsOnLayer(pcbnew.B_Cu)
