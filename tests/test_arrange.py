@@ -308,3 +308,29 @@ def test_a_resistor_in_a_line_stands_at_the_pin_that_sends():
     a, b = ({**u, "pad_list": [{**p, "net": n if k == 4 else None, "pt": pt if k == 4 else "passive"} for k, p in enumerate(u["pad_list"])]} for u, n, pt in ((a, "CLK", "input"), (b, "CLK_A", "output")))
     got, = BC.related(BC.Board(_snap([r, a, b])))
     assert got.of[1].startswith("U2") and got.of[0] == "R1.1"
+
+
+def test_protection_and_a_port_capacitor_stand_at_the_plug():
+    """Catches: a two-pin TVS that is taken for the chip's, and ports whose capacitors all went to the chips."""
+    pad = lambda n, x, net, pt="passive": {"num": n, "lx": x, "ly": 0.0, "w": .5, "h": .5, "type": "smd", "net": net, "pt": pt}      # noqa: E731
+    two = lambda ref, value, a, b: _fp(ref, 0, 0, [-1, -.5, 1, .5], [pad("1", -.7, a), pad("2", .7, b)], value=value)      # noqa: E731
+    chip = _fp("U1", 0, 0, [-3, -3, 3, 3], [pad("1", -2.7, "D+", "bidirectional"), pad("2", 2.7, "+5V", "power_in"), pad("3", 0, "GND", "power_in")])
+    plugs = [_fp(f"J{k}", 0, 0, [-3, -3, 3, 3], [pad("1", -2, "+5V"), pad("2", 0, "D+" if k == 1 else f"D{k}"), pad("3", 2, "GND")]) for k in (1, 2)]
+    snap = {"footprints": [chip, *plugs, two("D1", "TVS", "GND", "D+"), *(two(f"C{k}", "100n", "+5V", "GND") for k in range(1, 5))],
+            "outline": {"bbox": [0, 0, 40, 40]}, "tech": B.TECH, "facts": {}}
+    at = {c.of[0].split(".")[0]: c.of[1].split(".")[0] for c in BC.of_board(BC.Board(snap)) if c.quantity == "distance"}
+    assert at["D1"] == "J1"
+    assert sorted(at[f"C{k}"] for k in range(1, 5)) == ["J1", "J2", "U1", "U1"]
+    few = {**snap, "footprints": [f for f in snap["footprints"] if f["ref"] not in ("C3", "C4")]}
+    assert {at.of[1].split(".")[0] for at in BC.of_board(BC.Board(few)) if at.of[0][0] == "C" and at.quantity == "distance"} == {"U1"}     # not one for each: the chip keeps them
+
+
+def test_a_crystal_goes_to_its_chips_side_and_courtyards_count_unless_the_owner_ignores_them():
+    pad = lambda n, x, net: {"num": n, "lx": x, "ly": 0.0, "w": .5, "h": .5, "type": "smd", "net": net}      # noqa: E731
+    y = _fp("Y1", 0, 0, [-2, -2, 2, 2], [pad("1", -1, "XI"), pad("2", 1, "XO")], value="12MHz", lsolids=[[-1.5, -1.5, 1.5, 1.5]])
+    y["footprint"] = "Crystal:Crystal_SMD_3225"
+    snap = {"footprints": [y], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
+    body, = BC.problem(snap, both=True).bodies
+    assert body.sides == (0, 1) and body.box == (-2, -2, 2, 2)
+    body, = BC.problem({**snap, "courtyards": "ignore"}, both=True).bodies
+    assert body.box == (-1.5, -1.5, 1.5, 1.5)
