@@ -35,7 +35,8 @@ def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None
     with controls and displays chosen from what the board has and the program does: buttons, sticks, sensors' readings,
     gauges, displays, serial text, plots. The user arranges them there, you with bench(elements=...); they are kept in
     bench.json beside the board. On the page and with bench(mode='circuit') the same firmware runs with the board's real
-    circuit in ngspice instead of ideal inputs, much slower.
+    circuit instead of ideal inputs, somewhat slower. "Look inside" on the page shows step by step what a press sets off in the circuit,
+    the chip and the firmware's source (build it with -g).
     path: the board folder or its .kicad_sch; firmware: its pin file (default pins.json beside the ELF). chips: chip.json of
     the user's own chips on the board. usbip: a port (0: a free one, 3240 is the standard) that offers the board's USB device to this
     Linux PC in place of the simulated host: `usbip attach -r 127.0.0.1 -b 1-1` plugs it in.
@@ -95,8 +96,9 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
     'input:SENSE': {'wave': 'sine', 'hz': 2, 'low': 0, 'high': 3}; uart: {name: text} typed into a UART; usb: a HID output report from
     the simulated USB host, as hex bytes ('80'); run_s: seconds of board time to run first; pause: true stops the free run, false starts it;
     restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
-    mode: 'circuit' goes on with the board's real circuit in ngspice, from the firmware's reset with the inputs as they are (a
-    second takes about half a minute, many minutes while a PWM drives a motor); 'live' goes back.
+    mode: 'circuit' goes on with the board's real circuit, from the firmware's reset with the inputs as they are: compiled first (engine in the
+    answer says how far it was from ngspice in a trial), then a second takes a few; 'exact' does it with ngspice itself (a second takes about
+    half a minute, many minutes while a PWM drives a motor); 'live' goes back.
     elements: change the page, all steps or none: [{'add': {'kind': 'gauge', 'title': 'Speed', 'bind': {'value': 'print:usart1/rpm'},
     'props': {'max': 3000, 'unit': 'rpm'}}}, {'change': 'gauge1', 'at': [0, 0, 6, 4]}, {'remove': 'pins1'}, {'undo': true}]; at is
     [column of 24, row, columns, rows]. show: 'elements' (the page as it is), 'kinds' (what can be added, with settings), 'joins' (addresses).
@@ -154,11 +156,11 @@ def _circuit(desk: Desk, run_s: float | None, pause: bool | None) -> dict:
     elif pause:
         desk.pause()
     end = time.monotonic() + CIRCUIT_WALL_S
-    while time.monotonic() < end and (run.state == "starting" or run_s and run.state != "failed" and run.left >= run.cosim.slice / 2):
+    while time.monotonic() < end and (run.state in ("starting", "compiling") or run_s and run.state != "failed" and run.left >= run.cosim.slice / 2):
         time.sleep(0.05)
     if run.state == "failed":
         raise RuntimeError(f"the circuit can't run: {run.error}")
-    if run.state == "starting":
+    if run.state in ("starting", "compiling"):
         return {"mode": CIRCUIT, "starting": True, "next": "call again in a few seconds"}
     s, c = desk.signals[CIRCUIT], run.cosim
     b = c.bench
@@ -169,7 +171,8 @@ def _circuit(desk: Desk, run_s: float | None, pause: bool | None) -> dict:
     out = {"mode": CIRCUIT, "t": round(run.t, 6), "volts": {a.partition(":")[2]: v for a, v in volts.items()},
            "milliamps": {a[5:]: [round(x * 1e3, 4) for x in v] for a, v in amps.items()},
            "elements_show": {a: v for a, v in s.read(joined).items() if a not in volts and a not in amps},
-           "uart": new, "noticed": list(dict.fromkeys([*b.errors, *b.state().get("noticed", [])]))}
+           "uart": new, "engine": {k: v for k, v in run.engine.items() if v and k in ("engine", "why_exact", "error")},
+           "noticed": list(dict.fromkeys([*b.errors, *b.state().get("noticed", [])]))}
     if run.pace:
         out["wall_s_per_second"] = round(run.pace, 1)
     if run_s and run.left >= c.slice / 2:

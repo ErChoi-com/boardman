@@ -250,8 +250,17 @@ kicad_mcp/
     bench_flow.py        places elements in rows without holes, on the wide page and on a phone's
     bench_suggest.py     the first arrangement, from what the board has and the firmware does
     bench_signals.py     the addresses an element can be joined to, their units and ranges, and the numbers in printed text
-    bench_circuit.py     the co-simulation behind the page, in a thread of its own, a slice at a time
+    bench_circuit.py     the co-simulation behind the page, in a thread of its own, compiled (cosim_live.py) or exact (cosim.py)
     bench_web.py         serves the page (127.0.0.1 only): bench_ui/ and the board drawn from the PCB
+    inside/              the bench's inside view: what a press sets off in the circuit, the chip and the firmware. docs/bench.md
+      events.py          one thing that happened, whoever tells it: when, where, what it changed, what it goes back to
+      source.py          Source, what tells the events, and sources/: circuit.py (nets), outside.py (presses, lamps, reports, print),
+                         probe.py (registers, memory, interrupts and pins, the same for every simulator), with renode.py for Renode and
+                         worker.py for avr8js and rp2040js; the probes themselves are in data/inside/
+      recorder.py        joins the sources and finds what each event goes back to; steps.py tells a story as someone reads it
+      elf_code.py        an address of the firmware as a function, a source line or a variable, and the way back to its caller
+      pane.py            Pane, one way to look at it, and panes/: schematic.py, chip.py, firmware.py; drawn by bench_ui/panes/*.js
+      view.py            open while a page looks, and nothing at all when none does
     hid_report.py        HID report descriptor parser (fields, sizes, logical ranges) for fw_props
     cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
     renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
@@ -413,6 +422,8 @@ tests/
                        page draws the board and only takes same-origin JSON
   test_bench_page.py   the bench's page: its elements and arrangement, a display compared with the firmware's memory, an encoder on
                        a chip of one's own, a character display, the circuit behind the same page
+  test_inside.py       the inside view: a source and a pane made up by the test; a press followed to the USB report in Renode; a
+                       board whose pins and names are drawn by lot with its circuit; an interrupt from a pin on three kinds of chip
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
   test_install.py      install.py on made-up lists (a wrong hash, a failure, a second run), and that dependencies.json is whole and nothing disagrees with it
   setup_check.py       after an installation: the server as a client starts it, and a small job for each group

@@ -12,7 +12,6 @@ import time
 from collections import deque
 
 from .cosim import Cosim
-from .cosim_live import LiveCosim
 
 STRETCH_S = 0.02                # of circuit time in one call of the compiled engine: each call costs about as much as a millisecond of running
 PACE_OVER = 20                  # stretches over which the pace is taken
@@ -130,16 +129,22 @@ class CircuitRun:
         return max(1, round(self.longest / c.slice)) if getattr(c, "live", None) else 1
 
     def _compile(self, c: Cosim):
-        if isinstance(c, LiveCosim) and not c.live and not c.why_exact:
+        if not self.exact and not c.live and not c.why_exact:
             was, self.state = self.state, "compiling"
             c.prepare()
             self.state = was
+
+    def _kind(self) -> type[Cosim]:
+        if self.exact:
+            return Cosim
+        from .cosim_live import LiveCosim           # with all that compiles a circuit: only where it is wanted
+        return LiveCosim
 
     @property
     def engine(self) -> dict:
         """Which engine it runs on, and for the compiled one how far it was from ngspice: LiveCosim.live_info()."""
         c = self.cosim
-        return c.live_info() if isinstance(c, LiveCosim) else {"engine": "exact", "why_exact": [], "error": None}
+        return c.live_info() if c and not self.exact else {"engine": "exact", "why_exact": [], "error": None}
 
     def _begin(self, c: Cosim):
         if c.spice or c.trace:
@@ -154,7 +159,7 @@ class CircuitRun:
     def _work(self):
         b = self._bench
         try:
-            c = self.cosim = (Cosim if self.exact else LiveCosim)(b.schematic, b.elf, b.firmware, chips=b.chips)
+            c = self.cosim = self._kind()(b.schematic, b.elf, b.firmware, chips=b.chips)
             self._begin(c)
             self.state = "paused"
             while not self._stop.is_set():
