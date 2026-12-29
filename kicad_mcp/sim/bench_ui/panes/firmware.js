@@ -32,7 +32,8 @@ export default class {
     const mine = this.turn = {}, text = name ? await this.text(name) : null;
     if (mine !== this.turn) return;
     if (text == null) { this.shown = null; return this.code.replaceChildren(h("p", { text: name ? `${name}, line ${line}: its source isn't on this computer.` : "Its source line isn't known: the ELF has no debug information for it." })); }
-    if (this.shown !== name) {
+    const other = this.shown !== name;
+    if (other) {
       this.shown = name;
       this.code.replaceChildren(h("div", { class: "file", text: name }), ...text.split("\n").map((t, i) => { const at = t.search(/\/\/|\/\*|^\s*\*/); return h("div", { class: "line", "data-n": i + 1 }, at < 0 ? t || " " : [t.slice(0, at), h("i", { text: t.slice(at) })]); }));
     }
@@ -43,6 +44,6 @@ export default class {
     if (!here) return;
     here.classList.add("here"); here.classList.remove("also");
     here.after(h("div", { class: "did", text: step.say }));
-    this.code.scrollTo({ top: here.offsetTop - this.code.clientHeight * .42, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+    this.code.scrollTo({ top: here.offsetTop - this.code.clientHeight * .42, behavior: other || matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
   }
 }

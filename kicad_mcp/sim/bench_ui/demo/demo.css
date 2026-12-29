@@ -23,7 +23,7 @@ input[type=range] { accent-color:var(--hot); }
 /* little room: the board and what goes on in it stay together, what the computer sees comes after */
 @media (max-width:899px) {
   body { display:flex; height:auto; min-height:100dvh; } #board,#elements { display:contents; }
-  body>header { order:1; padding:2px 12px 6px; } body>header .name { flex-basis:120px; } body>header h1 { display:none; } #trouble,#tabs { order:1; } #panes { order:1; flex:none; height:40vh; height:40dvh; } #chain { order:1; }
+  body>header { order:1; padding:2px 12px 6px; } body>header .name { flex-basis:120px; } body>header h1 { display:none; } #trouble,#tabs { order:1; } #panes { order:1; flex:none; padding:0; height:40vh; height:40dvh; } #chain { order:1; }
   #board>h1 { margin:10px 12px 0; } #board>p { margin:4px 12px 8px; } .el { margin:0 12px 10px; } .el:not(.bare),#more,#board>details { order:2; margin-top:10px; } #more,#board>details { margin:0 12px 10px; } #limits { order:3; }
   #more button { min-height:44px; }
 }
