@@ -190,11 +190,6 @@ def _labels(*of) -> None:
     pcbnew.KIID.SeedGenerator(int.from_bytes(hashlib.sha256(repr(of).encode()).digest()[:4], "big"))
 
 
-def _work(answer: dict) -> int:
-    """The search work in a session.route answer: counted steps, no clock, so the same on every machine."""
-    return sum(p.get("work") or 0 for p in answer.get("passes") or [])
-
-
 def _lane(b) -> float:
     """mm from one track's centre to the next one's where they lie as close as the rules let them: the middle one of the board's
     nets. How near counts as near is measured in these (as the router does: repair.lane)."""
@@ -483,7 +478,6 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
     got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
-    most, since = _work(out) or float("inf"), 0     # as much work again as the run itself took, with nothing gained, is enough
     opens, errors = _look(board_path, nets, out)
     for _ in range(MOVES):                  # first all that this run laid may move, with prices begun anew
         may = _movable(board_path, plan, nets, had)
@@ -491,7 +485,6 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             break
         was = Path(board_path).read_bytes()
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="move", nets=may))
-        since += _work(new)
         forget(board_path)
         now, bad = _look(board_path, nets, out)
         rounds.append({"moved": True, "open_before": len(opens), "open_after": len(now)})
@@ -499,11 +492,11 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             Path(board_path).write_bytes(was)
             forget(board_path)
             break
-        opens, errors, failed, since = now, bad, new.get("failed") or [], 0
+        opens, errors, failed = now, bad, new.get("failed") or []
         got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens)}
     lane = _lane(load(board_path))
     for mm in (n * lane for n in (GIVE_WAY * ROUNDS)[:ROUNDS]):
-        if not opens or idle == 2 or since >= most:
+        if not opens or idle == 2:
             break
         was, b = Path(board_path).read_bytes(), load(board_path)
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
@@ -534,13 +527,11 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         if power and not idle:
             _power_first(board_path, plan, {n: wide[n] for n in power}, nets)
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
-        since += _work(new)
         forget(board_path)
         now, bad = _look(board_path, nets, out)
         rounds.append({"within_mm": round(mm, 2), "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
         if len(now) < len(opens) and bad <= errors:
             opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
-            since = 0
             got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),
                    **({"diff_pairs": new["diff_pairs"]} if new.get("diff_pairs") and whole else {})}
         else:
@@ -663,7 +654,7 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
         if way is across:
             r, now, bad = laid(across)
         if len(now) > len(opens):
-            left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0), "passes": out.get("passes")}
+            left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0)}
             _give_way(board_path, had, way, nets, left, wide)
             now, bad = _look(board_path, nets, out)
     if good():

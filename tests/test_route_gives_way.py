@@ -268,6 +268,19 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
     assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+def test_two_rounds_without_a_gain_are_tried_whatever_the_first_ones_cost(board, monkeypatch):
+    """The search used to end once as much work as the run itself had gained nothing: one round, on a full board. An interface card kept three
+    connections open that way, which the next rounds close."""
+    from kicad_mcp._copper.pcb.guided import session
+    _walled_in(board)
+    ways = []
+    monkeypatch.setattr(session, "route", lambda pr, ripup, **_: ways.append(ripup) or {"written": False, "failed": [], "passes": [{"work": 10**12}]})
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2, "passes": [{"work": 1}]}
+    before = _tracks(board)
+    assert "unrouted_after" not in G._give_way(board, set(), None, None, failed)
+    assert ways.count("none") == 2 and _tracks(board) == before
+
+
 def test_a_supply_that_gives_way_keeps_its_width(board, monkeypatch):
     """Up to three millimetres round an open end was taken up, wide supply tracks with it, and what came back was thin: a
     battery's 1.5 A over 0.13 mm. A net with a stated current may move, but comes back as wide as the plan holds it."""
