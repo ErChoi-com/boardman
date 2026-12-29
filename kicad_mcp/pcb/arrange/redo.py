@@ -2,8 +2,8 @@
 place, and that is kept if the layout got no worse (ruin and recreate, Schrimpf 2000). At first a little worse will do too, less and less
 as time goes on, so that it finds its way out of dead ends (annealing).
 
-A rule that is still missed when every body has had its turn twice weighs double from then on, until missing it by one step of the grid costs
-as much as an average body with all its wires. More than that and one rule that can't hold would drown out all the rest."""
+A rule that is still missed when every body has had its turn twice weighs double from then on, until what it misses, a step of the
+grid at most, costs as much as an average body with all its wires. More than that and one rule that can't hold would drown out the rest."""
 from __future__ import annotations
 
 import math
@@ -35,7 +35,7 @@ def redo(pb: Problem, places: Places, seed: int = 0, tries: int = 0) -> Places:
         if k % (2 * len(lay.falling)) == 2 * len(lay.falling) - 1:
             still, off = off, _off(lay)
             for r in still & off:
-                if lay.weight[r] * pb.step < best[2] / len(lay.falling):
+                if lay.weight[r] * min(lay.missed(r), pb.step) < best[2] / len(lay.falling):
                     lay.weight[r] *= 2
     return kept
 
