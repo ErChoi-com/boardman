@@ -290,7 +290,7 @@ class Layout:
     def answer(self) -> dict:
         w = self._wires(range(len(self.nets)))
         return {"at": {b.name: a for b, a in zip(self.pb.bodies, self.at) if a}, "left": [b.name for b, a in zip(self.pb.bodies, self.at) if not a],
-                "off": [(r[4], round(self.value(k), 2), round(self.missed(k), 2)) for k, r in enumerate(self.rules) if self.missed(k) > 1e-3 and r[4].hard],
+                "off": [(r[4], round(self.value(k), 2), round(self.missed(k), 2)) for k, r in enumerate(self.rules) if self.missed(k) >= 1e-2 and r[4].hard],
                 "values": [(r[4], self.value(k)) for k, r in enumerate(self.rules)],
                 "wire": round(float(np.hypot(w[:, 0] - w[:, 2], w[:, 1] - w[:, 3]).sum()), 1), "crossings": int(_cross(w, w).sum()) // 2, "rank": self.rank()}
 

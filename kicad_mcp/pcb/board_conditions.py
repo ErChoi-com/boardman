@@ -80,6 +80,7 @@ class Board:
         self.by = {i.ref: i for i in self.items}
         self.fig = {**{k: v[0] for k, v in RULES.items()}, **(figures or {})}
         self.tech, self.facts = snapshot.get("tech") or B.TECH, snapshot.get("facts") or {}
+        self.outline = (snapshot.get("outline") or {}).get("bbox")
         self.nets: dict = {}
         for i in self.items:
             for k, p in enumerate(i.pads):
@@ -105,7 +106,7 @@ class Board:
     def near(self, a, i, b, k, mm, why):
         self.served.setdefault(a.ref, (b, k))
         # never closer than the pads can come with a track between the two
-        least = B._apart(a, a.pads[i], b, b.pads[k], self.beside(a, b), grid=B.PART_GRID)
+        least = B._apart(a, a.pads[i], b, b.pads[k], self.closest(a, b), grid=B.PART_GRID)
         return C.Condition("distance", (self.name(a, i), self.name(b, k)), upper=round(max(mm, least), 2), why=why, by="formula")
 
     def gap(self, a, b) -> float:
@@ -119,6 +120,10 @@ class Board:
         """What has to fit between a part and the one it serves: a track, or a via where the pins stand too close for one between them."""
         fine = any(i.chip and i.pitch < self.tech["via"] + self.tech["clearance"] for i in (a, b))
         return max(self.gap(a, b), B.copper_room(fine, self.tech))
+
+    def closest(self, a, b) -> float:
+        """How near two bodies come that belong together: what has to fit between them, and no nearer than their courtyards touch."""
+        return max(self.beside(a, b), a.skin + b.skin)
 
     def drawn(self, a, b) -> float:
         """How far apart two parts are drawn; far more on different sheets."""
@@ -189,12 +194,12 @@ def crystals(bd):
                 continue
             for u, k in bd.nets[net]:
                 if u.chip:
-                    got = B.farthest(x, p, u, u.pads[k], f["crystal_max_mm"], f, bd.tech, bd.facts, bd.beside(x, u))
+                    got = B.farthest(x, p, u, u.pads[k], f["crystal_max_mm"], f, bd.tech, bd.facts, bd.closest(x, u))
                     yield bd.near(x, i, u, k, got["at_most_mm"], "the crystal's tracks add to its load")
                     break
             for c in _to_ground(bd, net):
                 c.role = "xtal_cap"
-                got = B.farthest(c, c.pads[c.on(net)[0]], x, p, f["xtal_cap_max_mm"], f, bd.tech, bd.facts, bd.beside(c, x))
+                got = B.farthest(c, c.pads[c.on(net)[0]], x, p, f["xtal_cap_max_mm"], f, bd.tech, bd.facts, bd.closest(c, x))
                 yield bd.near(c, c.on(net)[0], x, i, got["at_most_mm"], "a load capacitor's track adds to the load")
 
 
@@ -223,7 +228,7 @@ def supplies(bd):
             u, small = bd.by[u], 0.0
             for n, c in enumerate(sorted((bd.by[c] for c in cs), key=lambda c: (c.farad or 0, c.ref))):
                 big = (c.farad or 0) >= f["reservoir_uf"] * 1e-6
-                got = B.farthest(c, c.pads[c.on(net)[0]], u, u.pads[k], f["reservoir_max_mm"] if big else f["decap_max_mm"], f, bd.tech, bd.facts, bd.beside(c, u), small if big else 0.0)
+                got = B.farthest(c, c.pads[c.on(net)[0]], u, u.pads[k], f["reservoir_max_mm"] if big else f["decap_max_mm"], f, bd.tech, bd.facts, bd.closest(c, u), small if big else 0.0)
                 small += c.farad or f["unknown_cap_uf"] * 1e-6
                 # one behind the other, where a pin has several
                 yield bd.near(c, c.on(net)[0], u, k, got["at_most_mm"] + n * (c.slim + B.copper_room(False, bd.tech)), f"{u.ref}'s supply pin draws its current from there first")
@@ -302,7 +307,20 @@ def warmth(bd):
                 yield C.Condition("gap", (a.ref, b.ref), lower=round(mm, 2), by="formula", why=f"{b.ref} is away from {a.ref}'s heat or field")
 
 
-SOURCES = [switchers, crystals, supplies, guards, related, feeds, warmth]        # in this order: what one has taken the next leaves alone
+def bending(bd):
+    """A board bends most at its edges and screws, and a ceramic capacitor cracks: it stands where the strain has faded to what it is tested for."""
+    clear, out = B.bend_clear(bd.fig, bd.tech), bd.outline
+    for c in bd.items:
+        if G.CERAMIC.search(c.fpid) and not c.fixed and clear:
+            mm = clear - c.skin
+            if out and min(out[2] - out[0], out[3] - out[1]) > 2 * mm + c.wide:
+                yield C.Condition("area", (c.ref,), inside=(out[0] + mm, out[1] + mm, out[2] - mm, out[3] - mm), by="formula", why="near an edge the board bends and cracks it")
+            for h in bd.items:
+                if G.SCREW.search(h.fpid):
+                    yield C.Condition("gap", (c.ref, h.ref), lower=round(clear, 2), by="formula", why=f"the screw at {h.ref} bends the board there")
+
+
+SOURCES = [switchers, crystals, supplies, guards, related, feeds, warmth, bending]        # in this order: what one has taken the next leaves alone
 
 
 # ----------------------------------------------------------------------------- the bodies
@@ -363,7 +381,7 @@ def of_board(bd) -> list:
     for u, cs in crowd.items():         # what shares a pin stands side by side there: none can be asked to be nearer than that lets it
         for c in cs if len(cs) > 1 else ():
             (a, i), (b, k) = bd.pin(c.of[0]), bd.pin(u)
-            c.upper = max(c.upper, round(B._apart(a, a.pads[i], b, b.pads[k], bd.beside(a, b), len(cs) - 1, grid=B.PART_GRID), 2))
+            c.upper = max(c.upper, round(B._apart(a, a.pads[i], b, b.pads[k], bd.closest(a, b), len(cs) - 1, grid=B.PART_GRID), 2))
     return out
 
 
@@ -386,13 +404,19 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     """conditions: those besides the board's own; together: groups of parts to be drawn to each other; keep: parts that stay where they are."""
     bd = Board(snapshot, figures)
     for r in keep:
-        bd.pin(r + "#0")[0].fixed = True
+        if r not in bd.by:
+            raise ValueError(f"no part {r!r} on this board")
+        bd.by[r].fixed = True           # a logo has no pads and stays all the same
     ol = snapshot["outline"]
     out, tech = ol["bbox"], bd.tech
     box = (out[0] + edge, out[1] + edge, out[2] - edge, out[3] - edge)
     conditions = [*of_board(bd), *conditions]
     areas = [c for c in conditions if c.quantity == "area"]
-    regions = {c.of[0]: c.inside for c in areas if c.inside}
+    regions: dict = {}
+    for c in areas:
+        if c.inside:
+            a = regions.get(c.of[0], c.inside)
+            regions[c.of[0]] = (max(a[0], c.inside[0]), max(a[1], c.inside[1]), min(a[2], c.inside[2]), min(a[3], c.inside[3]))
     row, _ = rules(bd, conditions)
     # ground is poured, so it needs no wires; the like parts in the two lines of a pair are joined by one more
     joined: dict = {i.ref: [] for i in bd.items}

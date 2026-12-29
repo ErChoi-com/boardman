@@ -88,7 +88,7 @@ def test_nothing_stands_on_what_is_shut_on_either_side():
 
 def test_copper_text_on_the_board_is_no_place_for_a_part(work):
     import pcbnew
-    from kicad_mcp.pcb.layout import copper_drawings
+    from kicad_mcp.pcb.layout import _footprint_keepouts
     b = pcbnew.BOARD()
     for layer, at in ((pcbnew.F_Cu, 10), (pcbnew.B_Cu, 30), (pcbnew.F_SilkS, 50)):
         t = pcbnew.PCB_TEXT(b)
@@ -96,7 +96,7 @@ def test_copper_text_on_the_board_is_no_place_for_a_part(work):
         t.SetLayer(layer)
         t.SetPosition(pcbnew.VECTOR2I(at * 10 ** 6, 10 ** 7))
         b.Add(t)
-    top, bottom = sorted(copper_drawings(b), key=lambda k: k["bbox"])
+    top, bottom = sorted(_footprint_keepouts(b), key=lambda k: k["bbox"])
     assert top["side"] == "top" and top["bbox"][0] < 10 < top["bbox"][2] and bottom["side"] == "bottom" and bottom["bbox"][0] < 30 < bottom["bbox"][2]
 
 
@@ -150,7 +150,7 @@ def test_a_board_becomes_conditions_with_reasons():
     snap = _snap([*_board(4), _two("R1", 5, 5, "S2", "S14", "10k", "Resistor_SMD:R_0603_1608Metric")])
     own = BC.of_board(BC.Board(snap))
     assert sum("supply pin" in c.why for c in own) == 4 and any(c.of[0].startswith("R1.") and "belongs to U1" in c.why for c in own)
-    assert all(c.by == "formula" and c.upper for c in own)
+    assert all(c.by == "formula" and c.why and (c.upper or c.lower or c.inside) for c in own)
     got = arrange(BC.problem(snap))
     assert got["left"] == [] and got["off"] == []
 
@@ -175,6 +175,20 @@ def test_a_layout_can_be_worked_on_from_where_it_stands():
     pb = _boxes()
     got = arrange(pb)
     assert arrange(_boxes(), places=got["at"])["at"].keys() == got["at"].keys()
+
+
+def test_a_ceramic_capacitor_keeps_off_edges_and_screws_where_the_board_bends():
+    fps = [_two("C1", 20, 20, "A", "GND"), _two("R1", 10, 10, "A", "B", "10k", fp="Resistor_SMD:R_0603_1608Metric"),
+           {**_two("H1", 30, 30, None, None, "", fp="MountingHole:MountingHole_3.2mm_M3"), "pads": [], "locked": True}]
+    bd = BC.Board(_snap(fps))
+    got = list(BC.bending(bd))
+    clear = B.bend_clear(bd.fig, bd.tech)
+    area, = [c for c in got if c.quantity == "area"]
+    gap, = [c for c in got if c.quantity == "gap"]
+    assert area.of == ("C1",) and 0 < area.inside[0] <= clear and gap.of == ("C1", "H1") and gap.lower == round(clear, 2) > 1
+    pb = BC.problem(_snap(fps), C.read([{"quantity": "area", "of": ["C1"], "inside": [0, 5, 40, 40]}]))
+    inside = next(b.inside for b in pb.bodies if b.name == "C1")
+    assert inside == (area.inside[0], 5, area.inside[2], area.inside[3])       # both hold
 
 
 def test_an_area_too_small_for_its_parts_is_named_before_placing():
