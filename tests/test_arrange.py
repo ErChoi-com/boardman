@@ -218,3 +218,18 @@ def test_seeds_side_by_side_give_what_they_give_alone():
     alone = [arrange(pb, s, effort=5) for s in range(3)]
     assert [t["rank"] for t in tried] == [a["rank"] for a in alone]
     assert best["at"] == alone[best["seed"]]["at"] and best["rank"] == min(a["rank"] for a in alone)
+
+
+def test_two_pins_of_one_part_are_never_asked_nearer_than_both_can_come():
+    wide = _two("C1", 20, 20, "A", "GND")
+    chip = _two("U1", 10, 10, "A", "GND")
+    for p, x in zip(wide["pad_list"], (-6, 6)):
+        p["lx"] = x
+    wide["lbbox"], wide["lsolids"] = [-7, -3, 7, 3], [[-6.75, -2.75, 6.75, 2.75]]
+    bd = BC.Board(_snap([wide, chip]))
+    asked = [C.Condition("distance", (f"C1#{k}", f"U1#{k}"), upper=2.0) for k in (0, 1)]
+    more = BC._beyond(bd, "C1", "U1", asked)
+    assert more > 2                 # 12 mm between its own pins, and the chip's are far closer together
+    for c in asked:
+        c.upper += more
+    assert BC._beyond(bd, "C1", "U1", asked) == 0

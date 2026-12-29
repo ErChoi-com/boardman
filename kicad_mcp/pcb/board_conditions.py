@@ -19,7 +19,7 @@ from . import conditions as C
 from . import part as P
 from . import part_gaps as G
 from . import via_room as V
-from .arrange.data import Body, Problem, Rule, box_at
+from .arrange.data import Body, Problem, Rule, box_at, gap, moved, turned
 from .pairs import lines
 from .place_rules import RULES
 
@@ -371,6 +371,20 @@ def fair(sizes, area, share) -> float:
     return max(0.0, (math.sqrt(b * b - 4 * a * c) - b) / (2 * a)) if c < 0 and a else 0.0
 
 
+def _beyond(bd, a, b, conditions) -> float:
+    """How far these distances between the pins of two parts are missed where they stand best to each other."""
+    a, b, best = bd.by[a], bd.by[b], math.inf
+    reach = max(c.upper for c in conditions) + sum(math.hypot(i.box[2] - i.box[0], i.box[3] - i.box[1]) for i in (a, b))
+    x, y = np.meshgrid(*[np.arange(-math.ceil(reach / B.PART_GRID), math.ceil(reach / B.PART_GRID) + 1) * B.PART_GRID] * 2)
+    pins = [sorted((bd.pin(o) for o in c.of), key=lambda e: e[0] is not a) for c in conditions]
+    for t in range(4):
+        near = gap(moved(box_at(a.box, t), x, y), b.box)
+        free = (near > 0) & (near >= bd.gap(a, b) - a.skin - b.skin - 1e-6)
+        far = [np.hypot(*(np.stack([x, y]) + (turned(_xy(a.pads[i]), t) - _xy(b.pads[k]))[:, None, None])) - c.upper for c, ((_, i), (_, k)) in zip(conditions, pins)]
+        best = min(best, np.maximum.reduce(far)[free].min())
+    return max(float(best), 0.0)
+
+
 def of_board(bd) -> list:
     out = [c for f in SOURCES for c in f(bd)]
     crowd: dict = {}
@@ -381,6 +395,14 @@ def of_board(bd) -> list:
         for c in cs if len(cs) > 1 else ():
             (a, i), (b, k) = bd.pin(c.of[0]), bd.pin(u)
             c.upper = max(c.upper, round(B._apart(a, a.pads[i], b, b.pads[k], bd.closest(a, b), len(cs) - 1, grid=B.PART_GRID), 2))
+    pairs: dict = {}
+    for c in out:
+        if c.quantity == "distance" and c.upper is not None:
+            pairs.setdefault(frozenset(bd.pin(o)[0].ref for o in c.of), []).append(c)
+    for refs, cs in pairs.items():      # what holds two parts at two pins can't ask for more than the two together let it
+        more = _beyond(bd, *sorted(refs), cs) if len(refs) == 2 and len(cs) > 1 else 0
+        for c in cs:
+            c.upper = round(c.upper + more, 2)
     return out
 
 
