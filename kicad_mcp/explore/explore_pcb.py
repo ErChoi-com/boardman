@@ -114,8 +114,8 @@ for _n, _s in (("seed0", {"seed": 0, "effort": 1.0}), ("seed1", {"seed": 1, "eff
     E.variant(SIDE, "place", _n, _s)
 for _n, _s in (("default", {}), ("cheap_vias", {"via_cost": 2}), ("few_vias", {"via_cost": 12}),
                ("avoid_text", {"avoid_text": True}), ("straight", {"bend_cost": 1.0}),
-               ("thorough", {"ripup_rounds": 6, "effort": 2}),
-               ("cheap_vias_thorough", {"via_cost": 2, "ripup_rounds": 6, "effort": 2}),
+               ("thorough", {"effort": 2}),
+               ("cheap_vias_thorough", {"via_cost": 2, "effort": 2}),
                ("hv_layers", {"layer_directions": {"F.Cu": "h", "B.Cu": "v"}})):
     E.variant(SIDE, "route", _n, _s)
 

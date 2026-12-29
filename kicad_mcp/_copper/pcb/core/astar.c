@@ -1,11 +1,11 @@
-/* The two path searches of the router (astar.py: search, search.py: _run) in C. The Python functions are the
+/* The path search of the router (search.py: _run) in C. The Python function is the
    reference: same order of visits, same sums in double precision, so the same path and the same count of cells. native.py
    compiles this with the C compiler it finds; -ffp-contract=off, or a fused multiply-add would round otherwise. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { double f, g; int64_t q; int32_t s; } entry;          /* q: a sequence number (v2), or 0 (v1) */
+typedef struct { double f, g; int64_t q; int32_t s; } entry;          /* q: a sequence number */
 typedef struct { entry *at; int64_t n, room; } heap;
 
 static int before(const entry *a, const entry *b)
@@ -88,9 +88,8 @@ typedef struct {
     const int32_t *layers_ok;
     int32_t vias, soft, masked;
     double via_cost, soft_cost;                                         /* soft_cost < 0: a piece with no price stays hard */
-    const int32_t *price_key; const double *price; int32_t n_price;     /* v2: what crossing one piece costs */
-    double hweight; int32_t tx, ty;                                     /* v1's estimate: octile to one cell */
-    double *hc;                                                         /* v2's estimate, one per cell, < 0 = not known yet */
+    const int32_t *price_key; const double *price; int32_t n_price;     /* what crossing one piece costs */
+    double hweight; double *hc;                                         /* the estimate of the way left, one per cell, < 0 = not known yet */
     const int32_t *samples; int32_t n_samples;                          /* what fills it: x, y of target cells */
     const int32_t *wall; double wall_unit;                              /* what copper in the way costs from here on at least (route_walls), NULL = not asked */
     int64_t cap;
@@ -107,8 +106,6 @@ static double octile(int32_t ax, int32_t ay, double k)
 
 static double estimate(job *j, int32_t i)
 {
-    if (!j->hc)
-        return octile(i % j->W - j->tx, i / j->W - j->ty, 0.41421356) * j->hweight;
     if (j->hc[i] >= 0.0 || !j->samples)
         return j->hc[i];
     int32_t y = i / j->W, x = i - y * j->W;
@@ -128,7 +125,7 @@ static double price(const job *j, const table *t, int32_t piece)
     return i < 0 ? j->soft_cost : t->val[i];
 }
 
-static int32_t frontier(const heap *h, int32_t *out)                    /* v2: the seven open states nearest to the target */
+static int32_t frontier(const heap *h, int32_t *out)                    /* the seven open states nearest to the target */
 {
     entry near[7];
     int32_t n = 0;
@@ -153,14 +150,13 @@ int route_search(job *j)
     int64_t q = 0, n_exp = 0;
     double best_h = 1e18;
     int bad = !table_make(&targets, j->tgt, NULL, j->n_tgt) || (j->n_price && !table_make(&prices, j->price_key, j->price, j->n_price));
-    const int v2 = j->hc != NULL;
     j->goal = j->best = -1;
     j->touched = j->n_front = 0;
     for (int32_t k = 0; k < j->n_src && !bad; k++) {
         int32_t s = j->src[k];
         j->st[s] = j->sid; j->gs[s] = j->src_g[k]; j->par[s] = -1; j->pd[s] = 8;
         if (j->wall && j->wall[s] < 0) continue;
-        bad = !push(&h, j->src_g[k] + (j->wall ? j->wall[s] * j->wall_unit : estimate(j, s % G)), j->src_g[k], v2 ? ++q : 0, s);
+        bad = !push(&h, j->src_g[k] + (j->wall ? j->wall[s] * j->wall_unit : estimate(j, s % G)), j->src_g[k], ++q, s);
     }
     while (h.n && !bad) {
         entry e = pop(&h);
@@ -196,7 +192,7 @@ int route_search(job *j)
             if (j->st[n] == j->sid && j->gs[n] <= ng) continue;
             if (j->wall && j->wall[n] < 0) continue;
             j->st[n] = j->sid; j->gs[n] = ng; j->par[n] = s; j->pd[n] = d;
-            if (!push(&h, ng + (j->wall ? j->wall[n] * j->wall_unit : estimate(j, i + step)), ng, v2 ? ++q : 0, n)) { bad = 1; break; }
+            if (!push(&h, ng + (j->wall ? j->wall[n] * j->wall_unit : estimate(j, i + step)), ng, ++q, n)) { bad = 1; break; }
         }
         if (!j->vias || bad) continue;
         int32_t o = j->vocc[i];
@@ -226,10 +222,10 @@ int route_search(job *j)
             if (j->st[n] == j->sid && j->gs[n] <= ng) continue;
             if (j->wall && j->wall[n] < 0) continue;
             j->st[n] = j->sid; j->gs[n] = ng; j->par[n] = s; j->pd[n] = 8;
-            if (!push(&h, ng + (j->wall ? j->wall[n] * j->wall_unit : hh), ng, v2 ? ++q : 0, n)) { bad = 1; break; }
+            if (!push(&h, ng + (j->wall ? j->wall[n] * j->wall_unit : hh), ng, ++q, n)) { bad = 1; break; }
         }
     }
-    if (v2 && j->goal < 0 && !bad) j->n_front = frontier(&h, j->front);
+    if (j->goal < 0 && !bad) j->n_front = frontier(&h, j->front);
     j->expanded = n_exp;
     free(h.at); free(targets.key); free(prices.key); free(prices.val);
     return bad;

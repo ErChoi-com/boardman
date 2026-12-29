@@ -19,7 +19,7 @@ piece whose halo covers a cell (0 = none): hard in a normal search, priced in a 
 
 Inflation of a shape: ``need + half_width - TOL_MM + max(GUARD_MM, raster_guard(pitch, half_width + need))``
 — the guard is what makes a straight step between two free neighbouring cells legal past a convex corner
-(design Appendix A1; a fixed guard does not).
+(a fixed guard does not).
 """
 from __future__ import annotations
 
@@ -27,9 +27,10 @@ import math
 import weakref
 from array import array
 from collections import OrderedDict
+from typing import NamedTuple
 
 from . import native
-from .grid import ClassMap, Grid
+from .grid import Grid
 from .oracle import NO_NEED, PLAN_FIRST_AUTO, SOFT_PRICE, raster_guard
 from .types import GUARD_MM, HOLE_TO_PAD, TOL_MM, ConnV2, Ctx
 
@@ -45,6 +46,14 @@ LRU_SIZE = 8
 
 _NEG = array("i", [-1])
 _ZERO = array("i", [0])
+
+
+class Cells(NamedTuple):
+    """Who holds each cell of a window: what stands still (S for tracks, SV for vias), and that with the routed copper in it (occ, vocc)."""
+    S: array
+    SV: array
+    occ: array
+    vocc: array
 
 
 class Window:
@@ -331,31 +340,12 @@ class _Kept(OrderedDict):
     cells = 0                       # states in all of them
 
 
-class _Scratch(Grid):
-    """A grid whose search arrays are one set for every window: only the newest search's are ever read, and an array for each
-    window took longer to fill than the search in it."""
-    shared: list = [array("d"), array("I"), array("i"), bytearray(), 0]
-
-    def __init__(self, bbox, step, n_layers):
-        x0, y0, x1, y1 = bbox
-        self.step, self.x0, self.y0 = step, x0 - step, y0 - step
-        self.W, self.H = int(math.ceil((x1 - x0) / step)) + 3, int(math.ceil((y1 - y0) / step)) + 3
-        self.G, self.L = self.W * self.H, n_layers
-        self.N, self.classes = self.G * n_layers, {}
-        if len(self.shared[0]) < self.N:
-            n = max(self.N, 2 * len(self.shared[0]))
-            self.shared[:4] = array("d", [0.0]) * n, array("I", [0]) * n, array("i", [0]) * n, bytearray(n)
-
-    gs, st, par, pd = (property(lambda self, k=k: self.shared[k]) for k in range(4))
-    sid = property(lambda self: self.shared[4], lambda self, v: self.shared.__setitem__(4, v))
-
-
 def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late) -> _Still:
     board, orc, net = ctx.board, ctx.oracle, conn.net
     nid = orc.net_id(net)
     near = {l: orc.near_still(l, box, grow_max) for l in looked}
     softs = {l: [s for s in orc.near_soft(l, box, hw + p) if not late or s.tag[1] in orc.uneven] for l in lays}
-    g = _Scratch((gx0, gy0, box[2], box[3]), p, len(lays))
+    g = Grid((gx0, gy0, box[2], box[3]), p, len(lays))
     G, W, H = g.G, g.W, g.H
     nl = len(lays)
 
@@ -579,13 +569,8 @@ def build(ctx: Ctx, conn: ConnV2, box, *, width: float, pitch: float | None = No
     G, W, nl = g.G, g.W, len(lays)
 
     # ── routed copper: hard in occ / vocc, remembered by piece id ─────────
-    cm = ClassMap.__new__(ClassMap)
-    cm.key = (round(hw, 4), round(cl, 4), round(vr, 4), round(vdrill, 4))
-    cm.h, cm.c, cm.vr, cm.vd = cm.key
-    cm.S, cm.SV = S, SV
-    occ = array("i", S)
-    vocc = array("i", SV)
-    cm.occ, cm.vocc = occ, vocc
+    occ, vocc = array("i", S), array("i", SV)
+    cm = Cells(S, SV, occ, vocc)
     owner = array("i", [0]) * (nl * G)
     vowner = array("i", [0]) * G
     dyn_t, dyn_v, asked, n_dyn = [], [], None, 0

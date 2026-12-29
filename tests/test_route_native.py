@@ -10,14 +10,14 @@ from types import SimpleNamespace
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp._copper.pcb.core import astar, native
+from kicad_mcp._copper.pcb.core import native
 from kicad_mcp._copper.pcb.core.grid import Grid
 from kicad_mcp._copper.pcb.core import search as S2, window
 from kicad_mcp._copper.pcb.core.types import Budget
 from kicad_mcp._copper.pcb.core.window import MASKED
 
 pytestmark = pytest.mark.skipif(native.lib() is None, reason="no C compiler here")
-TURN = astar.turn_table(0.7)
+TURN = S2.turn_table(0.7)
 
 
 def _case(rng, layers=3, side=6.0):
@@ -50,7 +50,7 @@ def _case(rng, layers=3, side=6.0):
     cmul = array("f", [rng.choice((1.0, 1.0, 1.3, 3.0, -1.0 if rng.random() < 0.05 else 1.0)) for _ in range(n_t)])
     hist = array("f", [rng.choice((0.0, 0.0, 0.8)) for _ in range(n_t)])
     free = [s for s in range(n_t) if cm.S[s] == 0]
-    moves = tuple(astar.layer_moves(W, G, l, 1.0, 1.0 + 0.2 * l, 1.1) for l in range(layers))
+    moves = tuple(S2.layer_moves(W, G, l, 1.0, 1.0 + 0.2 * l, 1.1) for l in range(layers))
     win = SimpleNamespace(grid=g, cm=cm, layers=tuple(range(layers)), lidx={l: l for l in range(layers)}, owner=owner, vowner=vowner,
                           stamps=(), vstamps=(), pitch=0.1)
     return win, cmul, hist, free, moves
@@ -64,10 +64,10 @@ def _both(monkeypatch, do):
     return out
 
 
-def test_the_window_search_is_the_same(monkeypatch):
-    rng, ok = random.Random(3), 0
+def test_the_window_search_is_the_same_and_much_faster(monkeypatch):
+    rng, ok, times = random.Random(3), 0, [0.0, 0.0]
     for n in range(60):
-        win, cmul, hist, free, moves = _case(rng)
+        win, cmul, hist, free, moves = _case(rng, side=12.0 if n % 6 == 0 else 6.0)
         src = {s: rng.random() for s in rng.sample(free, 3)}
         tgt = set(rng.sample(free, rng.choice((1, 4, 20))))
         soft = (None, 6.0, {k: 0.5 * k for k in range(1, 60)}, {None: 9.0, 3: None, 4: 1.0})[n % 4]
@@ -76,33 +76,13 @@ def test_the_window_search_is_the_same(monkeypatch):
 
         def do():
             h = None if n % 7 == 0 else S2.heuristic(win, tgt, 1.05)
-            return S2.search(win, 1, src, tgt, h=h, budget=Budget(10 ** 7), **kw)
-        a, b = _both(monkeypatch, do)
-        assert a == b, n
-        ok += a[0] is not None
-    assert 15 < ok < 55
-
-
-def test_the_whole_board_search_is_the_same_and_much_faster(monkeypatch):
-    rng, times = random.Random(5), [0.0, 0.0]
-    for n in range(20):
-        win, cmul, hist, free, moves = _case(rng, side=12.0)
-        g, cm = win.grid, win.cm
-        src, tgt = {rng.choice(free): 0.0}, {rng.choice(free)}
-        t = next(iter(tgt)) % g.G
-
-        def do():
             t0 = time.perf_counter()
-            r = astar.search(g, cm, 1, src, tgt, t % g.W, t // g.W, moves=moves, turn=TURN, via_cost=9.0, layers_ok=(0, 1, 2),
-                             cmul=cmul if n % 2 else None, hist=hist if n % 3 else None, soft=bool(n % 4), hweight=0.9,
-                             limit=rng_limit)
-            return r, time.perf_counter() - t0
-        rng_limit = rng.choice((2000, 10 ** 6))
+            return S2.search(win, 1, src, tgt, h=h, budget=Budget(10 ** 7), **kw), time.perf_counter() - t0
         (a, ta), (b, tb) = _both(monkeypatch, do)
         assert a == b, n
-        times[0] += ta
-        times[1] += tb
-    assert times[0] * 5 < times[1], times
+        times = [times[0] + ta, times[1] + tb]
+        ok += a[0] is not None
+    assert 15 < ok < 55 and times[0] * 5 < times[1], (ok, times)
 
 
 def test_the_rows_of_cells_under_a_shape_are_the_same():

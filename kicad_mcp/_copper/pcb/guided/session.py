@@ -233,7 +233,6 @@ def _laid(pr, cfg, ex, before, *, ripup, rip_nets, ripped, dry_run, warnings, pr
             left = total - out["routed"] if dry_run else total      # plan-only: proposed (dry run) / nothing written
         left = max(0, min(total, left))
         fb = model.Board(exf, dru)
-        fb.make_grid(cfg.step)
         out.update({
             "routed": total - left, "total": total,
             "percent": round(100.0 * (total - left) / total, 1) if total else 100.0,
@@ -338,7 +337,6 @@ def analyze(pr, *, ripup: str = "none", nets: list[str] | None = None, heatmap_p
     from . import analysis as an
     b, ex, _before, ripped = load_board(pr, ripup)
     cfg = planmod.resolve(b, None)
-    b.make_grid(cfg.step)
     facts = planmod.classify(b)
     if nets:
         names = planmod._Names(b)
@@ -359,7 +357,7 @@ def analyze(pr, *, ripup: str = "none", nets: list[str] | None = None, heatmap_p
     out = {
         "board": {"size_mm": [round(x1 - x0, 2), round(y1 - y0, 2)], "origin": [round(x0, 2), round(y0, 2)],
                   "extent": [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)],
-                  "outline_closed": b.outline_closed, "layers": an.layer_stack(b), "auto_grid_mm": b.auto_step()},
+                  "outline_closed": b.outline_closed, "layers": an.layer_stack(b)},
         "rules": {"min_clearance": R["clearance"], "min_track": R["track_width"], "min_via": [R["via"], R["drill"]],
                   "edge_clearance": R["edge_clearance"], "hole_clearance": R["hole_clearance"],
                   "hole_to_hole": R["hole_to_hole"]},

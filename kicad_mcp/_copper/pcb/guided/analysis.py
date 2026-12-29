@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import math
 
+from ..core import geom
 from . import plan as planmod
 
+LOOKS = 8           # points looked at along each side of a cell of the picture of free space (congestion)
 
 
 def net_table(board, facts, limit=150):
@@ -163,8 +165,8 @@ def ratsnest(board, cfg=None):
 def congestion(board, cfg, cell=None):
     """Coarse demand / supply grid.
 
-    per cell: pads, lines (ratsnest lines crossing), free (fraction of routing-grid cells a default-width
-    track may use, averaged over the signal layers). score = lines * (1.15 - free) + pads / 10.
+    per cell: pads, lines (ratsnest lines crossing), free (the share of points where a default-width
+    track may run, averaged over the signal layers). score = lines * (1.15 - free) + pads / 10.
     """
     x0, y0, x1, y1 = board.bbox
     w, h = x1 - x0, y1 - y0
@@ -191,27 +193,28 @@ def congestion(board, cfg, cell=None):
             seen.add(ij(xa + (xb - xa) * t, ya + (yb - ya) * t))
         for i, j in seen:
             lines[j][i] += 1
-    # free space from the default-class occupancy map
-    df = board.rules["default"]
-    key = board.class_key(df.get("width") or 0.2, df.get("clearance") or 0.2, df.get("via") or 0.6, df.get("drill") or 0.3)
-    if board.grid is None:
-        board.make_grid(cfg.step)
-    g = board.grid
-    S = board.class_map(key).S
+    df, R = board.rules["default"], board.rules
+    half, clr = (df.get("width") or 0.2) / 2, max(df.get("clearance") or 0.2, R["clearance"])
+    most = max([clr, R["hole_clearance"], *(s.clr or 0.0 for s in board.shapes)])
+    edges = [(p, q) for o, holes in board.outline for ring in (o, *holes) for p, q in zip(ring, [*ring[1:], ring[0]])]
+
+    def taken(x, y, layer) -> bool:
+        """A track of the default class can't have its middle here, whatever net it is of."""
+        for s in board.index.near(layer, (x, y, x, y), half + most):
+            gap = {"cu": max(clr, s.clr), "hole": R["hole_clearance"], "kt": 0.0}.get(s.cls)
+            if gap is not None and s.dist_pt(x, y) < half + gap:
+                return True
+        return False
     sig_layers = sorted({l for nc in cfg.nets.values() for l in nc.layers_ok}) or list(range(board.L))
     free = [[0] * nx for _ in range(ny)]
     tot = [[0] * nx for _ in range(ny)]
-    G, W = g.G, g.W
-    for iy in range(1, g.H - 1, 2):
-        y = g.my(iy)
-        j = min(ny - 1, max(0, int((y - y0) / cell)))
-        for ix in range(1, g.W - 1, 2):
-            i = min(nx - 1, max(0, int((g.mx(ix) - x0) / cell)))
-            k = iy * W + ix
-            for l in sig_layers:
-                tot[j][i] += 1
-                if S[l * G + k] == 0:
-                    free[j][i] += 1
+    for j in range(ny):
+        for i in range(nx):
+            for k in range(LOOKS * LOOKS):
+                x, y = x0 + (i + (k % LOOKS + 0.5) / LOOKS) * cell, y0 + (j + (k // LOOKS + 0.5) / LOOKS) * cell
+                off = not board.inside(x, y) or any(geom.pt_seg_dist(x, y, *p, *q) < half + R["edge_clearance"] for p, q in edges)
+                tot[j][i] += len(sig_layers)
+                free[j][i] += 0 if off else sum(not taken(x, y, l) for l in sig_layers)
     cells = []
     for j in range(ny):
         for i in range(nx):

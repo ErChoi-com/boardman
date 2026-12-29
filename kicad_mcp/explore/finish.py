@@ -346,8 +346,8 @@ def _top_pour(pcb: str) -> dict:
     return {}
 
 
-ROUTES = ({}, {"via_cost": 2}, {"ripup_rounds": 6, "effort": 2}, {"bend_cost": 1.0}, {"via_cost": 12},
-          {"via_cost": 2, "ripup_rounds": 6, "effort": 2})      # ways to route a placement that stays as it is
+ROUTES = ({}, {"via_cost": 2}, {"effort": 2}, {"bend_cost": 1.0}, {"via_cost": 12},
+          {"via_cost": 2, "effort": 2})      # ways to route a placement that stays as it is
 
 
 @mcp.tool()

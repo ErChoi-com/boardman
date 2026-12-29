@@ -1,5 +1,5 @@
-"""The router's two path searches, and the drawing of copper into a search's window, compiled: astar.c, built once with the C compiler found on this computer (cc, gcc or
-clang) and kept in the user's cache folder. The path and the count of visited cells are those of the Python functions,
+"""The router's path search, and the drawing of copper into a search's window, compiled: astar.c, built once with the C compiler found on this computer (cc, gcc or
+clang) and kept in the user's cache folder. The path and the count of visited cells are those of the Python function,
 bit for bit, so a route is the same with and without it; it only takes a fraction of the time.
 
 Without a compiler, or with COPPER_NATIVE=0, ``lib()`` is None and the Python functions do the work."""
@@ -28,7 +28,7 @@ class Job(C.Structure):
                 + [(n, _ptr) for n in ("gs", "st", "par", "pd", "occ", "vocc", "S", "SV", "owner", "vowner", "cmul", "hist",
                                        "src", "src_g", "tgt", "turn", "delta", "cost", "layers_ok")]
                 + [(n, _i32) for n in ("vias", "soft", "masked")] + [("via_cost", _f64), ("soft_cost", _f64)]
-                + [("price_key", _ptr), ("price", _ptr), ("n_price", _i32), ("hweight", _f64), ("tx", _i32), ("ty", _i32)]
+                + [("price_key", _ptr), ("price", _ptr), ("n_price", _i32), ("hweight", _f64)]
                 + [("hc", _ptr), ("samples", _ptr), ("n_samples", _i32), ("wall", _ptr), ("wall_unit", _f64), ("cap", C.c_int64)]
                 + [("expanded", C.c_int64)] + [(n, _i32) for n in ("goal", "best", "touched", "n_front")] + [("front", _i32 * 8)])
 
@@ -215,9 +215,9 @@ def _at(a):
 
 
 def run(grid, cm, net, sources: dict, targets, *, moves, turn, vias, via_cost, layers_ok, cmul, hist, soft, soft_cost, cap,
-        owner=None, vowner=None, prices=None, masked=-(2 ** 31), hweight=1.0, tx=0, ty=0, estimate=None, wall_unit=0.0):
+        owner=None, vowner=None, prices=None, masked, estimate, wall_unit=0.0):
     """One search by astar.c, on the grid's own scratch arrays (par holds the way back). None when this search is not one it
-    can do; else the job, with goal (-1 = none), best, expanded, touched and front. estimate: v2's ``Estimate``."""
+    can do; else the job, with goal (-1 = none), best, expanded, touched and front. estimate: ``Estimate``."""
     so = lib()
     if so is None or any(a is not None and not isinstance(a, array) for a in (cm.occ, cm.vocc, cmul, hist)):
         return None
@@ -238,10 +238,9 @@ def run(grid, cm, net, sources: dict, targets, *, moves, turn, vias, via_cost, l
             n_tgt=len(keep["tgt"]), sid=grid.sid, gs=_at(grid.gs), st=_at(grid.st), par=_at(grid.par), pd=C.addressof(pd),
             occ=_at(cm.occ), vocc=_at(cm.vocc), S=_at(cm.S), SV=_at(cm.SV), owner=_at(owner), vowner=_at(vowner),
             cmul=_at(cmul), hist=_at(hist), vias=bool(vias), soft=bool(soft), masked=masked, via_cost=via_cost or 0.0,
-            soft_cost=-1.0 if soft_cost is None else soft_cost, n_price=len(prices or ()), wall_unit=wall_unit, hweight=hweight, tx=tx, ty=ty,
+            soft_cost=-1.0 if soft_cost is None else soft_cost, n_price=len(prices or ()), wall_unit=wall_unit,
             cap=cap, **{k: _at(a) for k, a in keep.items()})
-    if estimate is not None:
-        estimate.into(j)
+    estimate.into(j)
     if wall_unit:               # the least that crossing copper will cost from each state on is part of the estimate
         wall = array("i", bytes(4 * grid.N))
         if so.route_walls(C.byref(j), _at(wall)):
@@ -262,7 +261,7 @@ def path(grid, goal: int) -> list[int]:
 
 
 class Estimate:
-    """v2's estimate of the way left, one number per cell, worked out by astar.c where a search asks for it. Kept with the
+    """The estimate of the way left, one number per cell, worked out by astar.c where a search asks for it. Kept with the
     ``Heur`` it stands for, because several searches of one window share it."""
     def __init__(self, cells: int, samples, hweight: float):
         self.hc = array("d", [-1.0]) * cells

@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import time
 
-from . import astar, geom
+from . import geom
 from . import search as srch
 from . import window as wnd
 from .oracle import neck_split
@@ -362,7 +362,7 @@ def _term_cells(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, s
         if free(s) and (d < 1e-6 or legal(l, x, y)):
             out[s] = (d / p, anchor)
             continue
-        for dx, dy in astar.DIRS:
+        for dx, dy in srch.DIRS:
             k = 1.0 if (dx == 0 or dy == 0) else SQ
             t = p
             tries = 0
@@ -416,7 +416,7 @@ def _thin_starts(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, 
         if l not in lays or l not in win.lidx or _leaves(ctx, conn, term, l, width, pad):
             continue
         base = win.lidx[l] * g.G
-        for dx, dy in astar.DIRS:
+        for dx, dy in srch.DIRS:
             k = p * (1.0 if (dx == 0 or dy == 0) else SQ)
             at, last, mine = (px, py), None, set()
             for n in range(1, int((3 * pad + width) / p) + 1):
@@ -448,7 +448,7 @@ def _leaves(ctx: Ctx, conn: ConnV2, term, layer: int, width: float, pad: float) 
     orc.blind = True
     try:
         return any(orc.seg_legal(layer, term.x, term.y, term.x + dx * k * (pad + width), term.y + dy * k * (pad + width), width, conn.net, conn.clearance or None)
-                   for dx, dy in astar.DIRS for k in (1.0 if (dx == 0 or dy == 0) else SQ,))
+                   for dx, dy in srch.DIRS for k in (1.0 if (dx == 0 or dy == 0) else SQ,))
     finally:
         orc.blind = blind
 
@@ -952,7 +952,7 @@ def _moves(ctx: Ctx, conn: ConnV2, win: Window, lays) -> tuple:
         ch = mult * (1 + bias if d == "v" else 1.0)
         cv = mult * (1 + bias if d == "h" else 1.0)
         cd = mult * (1 + bias / 2 if d in ("h", "v") else 1.0)
-        mv = astar.layer_moves(g.W, g.G, li, ch, cv, cd)
+        mv = srch.layer_moves(g.W, g.G, li, ch, cv, cd)
         if _cfg(ctx, "style", "45") == "90":
             mv = tuple(m for m in mv if not (m[1] and m[2]))
         out.append(mv)
@@ -1032,7 +1032,7 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, box, width: float, 
         if got is not None:
             res.update(ok=True, pieces=got, expanded=0, vias=1)
             return res
-    turn = astar.turn_table(_cfg(ctx, "bend_cost", 0.3) / p)
+    turn = srch.turn_table(_cfg(ctx, "bend_cost", 0.3) / p)
     moves = _moves(ctx, conn, win, lays)
     sc = _soft_table(ctx, conn, win, soft_cost) if soft else None
     win.ends = (sanc, tgt)
@@ -1187,7 +1187,7 @@ def _stub_blockers(ctx: Ctx, conn: ConnV2, term, width: float, budget: Budget):
     checks = orc.checks
     by_id = None
     for l in term.layers:
-        for dx, dy in astar.DIRS:
+        for dx, dy in srch.DIRS:
             k = 1.0 if (dx == 0 or dy == 0) else SQ
             for b in orc.blockers(l, term.x, term.y, term.x + dx * k * reach, term.y + dy * k * reach, width,
                                   conn.net, limit=4, clearance=conn.clearance or None):

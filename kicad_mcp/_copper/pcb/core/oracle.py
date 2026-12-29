@@ -70,7 +70,7 @@ def raster_guard(pitch: float, reach: float) -> float:
     cell centres (axial or diagonal) keeps ``reach`` (= half width + need) to a point obstacle such as a pad
     corner: the sagitta ``sqrt(reach^2 + pitch^2 / 2) - reach``. A fixed 12 um is smaller than this
     whenever pitch^2 > ~0.05 x reach (0.15 mm grid, 0.25 mm track, 0.1 mm clearance: 23.7 um) — the measured
-    root cause of the one_air_max self-check failures (design Appendix A1). Grids stay accelerators: every
+    root cause of the one_air_max self-check failures. Grids stay accelerators: every
     emitted segment still goes through seg_ok."""
     return math.sqrt(reach * reach + pitch * pitch / 2.0) - reach
 

@@ -1,4 +1,4 @@
-"""v2-owned A* on a window grid; forked from ``astar.py``.
+"""The path search: A* on a window's grid (window.py). native.py runs it in C where there is a compiler; what is here is its reference and its stand-in.
 
 State = ``layer_index * G + cell`` (layer_index = position in ``win.layers``). Costs are in grid steps (1.0 = one
 orthogonal step on an unbiased layer): callers divide millimetre prices (via cost, rip prices, history) by
@@ -14,12 +14,44 @@ from collections import deque
 from heapq import heapify, heappop, heappush
 
 from . import native
-from .astar import DIRS, SQ2, layer_moves
 from .types import CHARGE_EXPANSION, CHARGE_SEARCH, Budget
 from .window import MASKED, Window, on_cells
 
+SQ2 = 1.4142135623730951
+# direction index -> (dx, dy); 8 = "no direction" (start / just changed layer)
+DIRS = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
 OCT = SQ2 - 1.0
 H_SAMPLES = 8
+
+
+def turn_table(bend: float):
+    """turn[d_prev][d_new] -> extra cost. 45° = bend, 90° = 3×, 135° = 12×, U-turn = 40×."""
+    t = []
+    for a in range(9):
+        row = []
+        for b in range(8):
+            if a == 8:
+                row.append(0.0)
+                continue
+            k = abs(a - b)
+            k = min(k, 8 - k)
+            row.append((0.0, bend, 3.0 * bend, 12.0 * bend, 40.0 * bend)[k])
+        t.append(tuple(row))
+    return tuple(t)
+
+
+def layer_moves(W, G, layer, ch, cv, cd):
+    """Move table for one layer: (delta, dx, dy, dir, cost)."""
+    out = []
+    for d, (dx, dy) in enumerate(DIRS):
+        if dx and dy:
+            c = cd * SQ2
+        elif dx:
+            c = ch
+        else:
+            c = cv
+        out.append((dy * W + dx, dx, dy, d, c))
+    return tuple(out)
 
 
 class Heur(list):
@@ -112,7 +144,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     sources    {state: initial cost in steps}
     targets    set / dict of states
     h          ``heuristic(...)`` result, or None for Dijkstra
-    turn       ``astar.turn_table(bend)``
+    turn       ``turn_table(bend)``
     via_cost   steps per through via; None = no layer changes
     layers_ok  board layers the path may use
     cmul       per-state cost multiplier (array, < 0 = forbidden) or None
@@ -120,7 +152,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     soft_cost  None = routed copper of other nets is hard. A number, or {piece id: cost} (key None = default,
                a piece without a price stays hard): cost in steps per cell entered inside that piece's halo;
                the pieces crossed by the returned path are reported in ``info['crossed']``.
-    moves      per-window-layer move tables (``astar.layer_moves``) for direction-biased layers.
+    moves      per-window-layer move tables (``layer_moves``) for direction-biased layers.
     wall       > 0 (steps): the estimate is what the rest of the way really costs, to this precision, with the copper to be crossed in it
                (``walls``). For a search that may cross: without it, it looks at all that is cheaper than the first crossing.
 

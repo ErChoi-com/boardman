@@ -5,7 +5,7 @@
     ripup.py     taking up and laying again: what a rip costs, what hangs on it, and the same over the whole board for the last few
     way.py       the way of one connection: straight shapes, then a search in a window
     window.py    the grid a search runs on, drawn from the copper round it
-    search.py, astar.py, native.py, astar.c    the search itself, in Python and in C
+    search.py, native.py, astar.c    the search itself, in Python and in C
     oracle.py    may this track or via lie here: the exact answer
     pieces.py    the copper laid so far, with undo
     board.py     the board from plain data; limits.py: what the tracks are held to; types.py: what they are made of; geom.py, grid.py

@@ -18,7 +18,6 @@ from ..v2.planx import TIME_BUDGET_MAX_S
 
 # ── schema (also the documentation a model sees) ──────────────────────────
 GLOBAL_FIELDS = {
-    "grid": "routing grid in mm, or 'auto' (0.1 mm on small boards, coarser on big ones)",
     "via_cost": "how many mm of extra track one via is worth (default 5; lower = more layer changes)",
     "bend_cost": "mm of extra track one 45° bend is worth (default 0.3; higher = straighter)",
     "style": "'45' (default) or '90' (orthogonal only)",
@@ -26,12 +25,12 @@ GLOBAL_FIELDS = {
     "direction_bias": "0..3: cost factor for running against a layer's direction (default 0.5)",
     "layer_cost": "{layer: multiplier >= 1} make a layer less attractive (e.g. keep a ground-plane layer clean)",
     "layers": "[layer, ...] copper layers signals may use (default: all; inner plane layers excluded)",
-    "ripup_rounds": "0..10 how often one connection may rip up others to get through (default 3)",
     "time_budget_s": f"5..{TIME_BUDGET_MAX_S} routing budget in seconds of a typical desktop CPU (counted as search work, so the "
                      "result does not depend on machine speed); what is left when it runs out is reported as failed "
                      "(default 90)",
     "effort": "0.2..5 multiplier on the per-connection search limit (default 1)",
 }
+GONE = ("grid", "ripup_rounds")        # plans written for an older router name these; nothing reads them any more
 NET_FIELDS = {
     "priority": "0..100, higher routes earlier (ignored for nets matched by 'order')",
     "width": "track width mm (default: the net class width)",
@@ -75,9 +74,9 @@ PLAN_FIELDS = {
 
 SCHEMA_TEXT = """plan = {
  order: ["/XTAL*", "/USB_D?", "*"],            // routing order (names/globs); unlisted nets: by priority, short first
- global: {grid:0.1|"auto", via_cost:5, bend_cost:0.3, style:"45"|"90",
+ global: {via_cost:5, bend_cost:0.3, style:"45"|"90",
           layer_directions:{"F.Cu":"h","B.Cu":"v"}, direction_bias:0.5, layer_cost:{"B.Cu":1.5},
-          layers:["F.Cu","B.Cu"], ripup_rounds:3, time_budget_s:90, effort:1},
+          layers:["F.Cu","B.Cu"], time_budget_s:90, effort:1},
  nets: {"<name|glob>": {priority:0..100, width, clearance, layers:[..], prefer:[..], layer_cost:{..},
           direction:{layer:"h"|"v"|"any"}, via_cost, max_vias, max_length, keep_short:true,
           avoid:[[x0,y0,x1,y1]], corridor:[[x,y],..], corridor_width:3, corridor_strict:false,
@@ -199,7 +198,7 @@ _PRIO = {"diff": 90, "clock": 85, "hs": 80, "analog": 60, "signal": 50, "power":
 def default_plan(board, facts=None) -> dict:
     """The built-in heuristics as an explicit plan a model can edit and send back."""
     facts = facts or classify(board)
-    plan = {"global": {"grid": board.auto_step(), "via_cost": 5, "bend_cost": 0.3, "ripup_rounds": 3}, "nets": {}}
+    plan = {"global": {"via_cost": 5, "bend_cost": 0.3}, "nets": {}}
     planes = plane_layers(board)
     outer = {0, board.L - 1}
     if board.L > 2:
@@ -242,7 +241,6 @@ class Config(Limits):
     def __init__(self):
         super().__init__()
         self.step = 0.1
-        self.ripup_rounds = 3
         self.ripup_cost = 4.0       # mm: price of crossing an already routed net when planning a rip-up
         self.history_cost = 0.3     # mm added to a cell each time a fight happens there
         self.time_budget = 90.0
@@ -389,28 +387,17 @@ def resolve(board, plan: dict | None) -> Config:
 
     # ── global ────────────────────────────────────────────────────────────
     gl = plan.get("global") or {}
+    gl = {k: v for k, v in gl.items() if k not in GONE} if isinstance(gl, dict) else gl
     _fields(gl, GLOBAL_FIELDS, "global")
     g = dict(base.get("global") or {})
     g.update(gl)
     used["global"].update(gl)
-    step = g.get("grid", "auto")
-    if step in ("auto", None):
-        step = board.auto_step()
-    step = _num(step, "global.grid", 0.02, 2.54)
-    w, h = board.bbox[2] - board.bbox[0], board.bbox[3] - board.bbox[1]
-    if (w / step + 3) * (h / step + 3) * board.L > 6_000_000:
-        _bad(f"global.grid={step} mm gives {int((w / step) * (h / step) * board.L):,} cells on this "
-             f"{w:.0f}×{h:.0f} mm {board.L}-layer board (limit 6,000,000)",
-             fix=f"use global.grid='auto' (= {board.auto_step()} mm here) or a coarser grid")
-    cfg.step = step
-    used["global"]["grid"] = step
     cfg.via_cost = _num(g.get("via_cost", 5), "global.via_cost", 0.0, 200.0)
     cfg.bend_cost = _num(g.get("bend_cost", 0.3), "global.bend_cost", 0.0, 20.0)
     cfg.style = str(g.get("style", "45"))
     if cfg.style not in ("45", "90"):
         _bad(f"plan.global.style must be '45' or '90', got {g.get('style')!r}")
     cfg.direction_bias = _num(g.get("direction_bias", 0.5), "global.direction_bias", 0.0, 3.0)
-    cfg.ripup_rounds = int(_num(g.get("ripup_rounds", 3), "global.ripup_rounds", 0, 10))
     cfg.time_budget = _num(g.get("time_budget_s", 90), "global.time_budget_s", 5, TIME_BUDGET_MAX_S)
     cfg.effort = _num(g.get("effort", 1.0), "global.effort", 0.2, 5.0)
     gdir = _dirs(board, g["layer_directions"], "global.layer_directions") if g.get("layer_directions") else {}

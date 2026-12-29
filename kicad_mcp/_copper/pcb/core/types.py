@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-# ── tolerances (calibrated against kicad-cli DRC in W0, see design Appendix A2) ──
+# ── tolerances (measured against kicad-cli DRC) ──
 TOL_MM = 0.0003       # legal iff dist >= need - TOL_MM. Measured (KiCad 10.0): DRC flags iff gap < need - 0.5 um;
 #                       0.4 um is the largest tolerance with zero false-legal on the seeded ladder, and the
 #                       worker's extract rounds static geometry to 0.1 um. Keep-outs and mask rules get none.

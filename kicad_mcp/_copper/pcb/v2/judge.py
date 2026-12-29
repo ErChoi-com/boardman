@@ -33,7 +33,7 @@ from .. import boardfile as kio
 from . import constraints
 from ..core.types import Budget, Ctx, Piece, Score, StageReport, q
 
-ROUNDS = 4                # local re-route rounds after the first check (design: for round in 0..4)
+ROUNDS = 4                # local re-route rounds after the first check
 REMOVE_ROUNDS = 3         # removal passes when the best round still has blamed errors
 POUR_ROUNDS = 4          # plain rounds while each one pays (a stub or stitch via opens the way for the next)
 POUR_CULPRITS = 3         # pours pass: removal rounds for stubs KiCad rejects, before the whole round is undone

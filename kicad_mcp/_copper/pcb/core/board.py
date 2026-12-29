@@ -1,11 +1,8 @@
 """The board as plain data (a dict of pads, tracks, vias, holes, areas, outline, layers, rules) turned into exact shapes with their nets."""
 from __future__ import annotations
 
-from array import array
-
 from . import geom
 from .geom import Shape, ShapeIndex
-from .grid import EPS, ClassMap, Grid
 
 
 class Net:
@@ -127,8 +124,6 @@ class Board:
                                  f"routed — place them on the board first (pcb_place)")
         for s in self.shapes:
             self.index.add(s)
-        self.grid = None
-        self.step = None
 
     # ── construction ──────────────────────────────────────────────────────
     def _add(self, s):
@@ -309,91 +304,3 @@ class Board:
             if geom.pt_in_poly(o, x, y) and not any(geom.pt_in_poly(h, x, y) for h in holes):
                 return True
         return False
-
-    # ── grid + class maps ─────────────────────────────────────────────────
-    def make_grid(self, step: float):
-        self.step = step
-        self.grid = Grid(self.bbox, step, self.L)
-        return self.grid
-
-    def auto_step(self, max_cells=1_600_000):
-        w, h = self.bbox[2] - self.bbox[0], self.bbox[3] - self.bbox[1]
-        for s in (0.1, 0.125, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5):
-            if (w / s + 3) * (h / s + 3) * self.L <= max_cells:
-                return s
-        return 0.5
-
-    def class_key(self, width, clearance, via, drill):
-        return (round(width / 2, 4), round(max(clearance, self.rules["clearance"]), 4), round(via / 2, 4),
-                round(drill, 4))
-
-    def class_map(self, key) -> ClassMap:
-        g = self.grid
-        cm = g.classes.get(key)
-        if cm is None:
-            cm = self._build_class(key)
-            g.classes[key] = cm
-        return cm
-
-    def _build_class(self, key):
-        g = self.grid
-        G, L, W, H = g.G, g.L, g.W, g.H
-        h, c, vr, vd = key
-        R = self.rules
-        cm = ClassMap(key, g.N, G)
-        # everything outside the outline is blocked
-        one = array("i", [-1]) * G
-        inside = array("i", one)
-        zero = array("i", [0]) * W
-        for o, holes in self.outline:
-            for iy, i0, i1 in g.poly_spans(o):
-                a = iy * W + i0
-                inside[a:a + i1 - i0 + 1] = zero[:i1 - i0 + 1]
-            for hp in holes:
-                for iy, i0, i1 in g.poly_spans(hp):
-                    a = iy * W + i0
-                    inside[a:a + i1 - i0 + 1] = one[:i1 - i0 + 1]
-        sv = array("i", inside)
-        et, ev = R["edge_clearance"] + h + EPS, R["edge_clearance"] + vr + EPS
-        for o, holes in self.outline:
-            for pts in [o] + holes:
-                n = len(pts)
-                for i in range(n):
-                    x1, y1 = pts[i]
-                    x2, y2 = pts[(i + 1) % n]
-                    g.stamp(inside, 0, g.capsule_spans(x1, y1, x2, y2, et), -1)
-                    g.stamp(sv, 0, g.capsule_spans(x1, y1, x2, y2, ev), -1)
-        S = cm.S
-        for l in range(L):
-            S[l * G:(l + 1) * G] = inside
-        SV = cm.SV
-        SV[0:G] = sv
-        hole_t = R["hole_clearance"] + h + EPS
-        hole_v = max(R["hole_clearance"] + vr, R["hole_to_hole"] + vd / 2) + EPS
-        for s in self.shapes:
-            cls = s.cls
-            if cls == "cu":
-                sep = c if c > s.clr else s.clr
-                own = s.net or -1
-                spans = list(g.shape_spans(s, h + sep + EPS))
-                for l in s.layers:
-                    g.stamp(S, l * G, spans, own)
-                g.stamp(SV, 0, g.shape_spans(s, vr + sep + EPS), own)
-            elif cls == "hole":
-                spans = list(g.shape_spans(s, hole_t))
-                own = s.net or -1
-                for l in range(L):
-                    g.stamp(S, l * G, spans, own)
-                g.stamp(SV, 0, g.shape_spans(s, hole_v), -1)
-            elif cls == "kt":
-                spans = list(g.shape_spans(s, h + EPS))
-                for l in s.layers:
-                    g.stamp(S, l * G, spans, -1)
-            elif cls == "kv":
-                g.stamp(SV, 0, g.shape_spans(s, vr + EPS), -1)
-        # no via-in-pad: a via may touch an SMD pad of its net but not sit on it
-        for s in self.smd_pad_shapes:
-            g.stamp(SV, 0, g.shape_spans(s, vr * 0.6), -1)
-        cm.freeze()
-        return cm
-
