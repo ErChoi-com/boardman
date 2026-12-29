@@ -22,7 +22,6 @@ re-raises instead: the tests set it); KiCad I/O errors (``ToolError``) always pr
 """
 from __future__ import annotations
 
-import copy
 import dataclasses
 import importlib
 import time
@@ -64,9 +63,6 @@ DIAG_MAX = 40                # failed[] records completed by a priced search whe
 DIAG_WORK = 80_000           # ... work units for each (not charged to the run's budget)
 TIDY_SHARE = 0.25            # share of a judge re-route's budget the tidy of its new copper may use
 REVIA_SHARE = 0.10           # before polish: connections with vias are re-laid via-frugally (polish.revia) with at most this share, when that much is left
-VIA_FRUGAL_LADDER = (3.0, 8.0)  # the multiples tried in turn while each ends complete and clean; fewest vias wins
-VIA_FRUGAL_FAILS = 0.03      # "easy": the frugal detail stage fails at most this share of the pad-to-pad connections
-VIA_FRUGAL_FAILS_MIN = 2     # ... or this many, and the frugal run ends complete and clean; else the normal run, fresh
 
 
 
@@ -112,10 +108,6 @@ def targeted(targets, unconnected) -> int:
 
 
 # ── the pipeline ──────────────────────────────────────────────────────────
-class _NotEasy(Exception):
-    """The via-frugal trial gave up: the board is routed by the normal run."""
-
-
 class _Run:
     """One engine run: the context, the budget and the stage loop."""
 
@@ -130,7 +122,6 @@ class _Run:
         self.passes: list[dict] = []
         self.failed_seen: dict = {}          # (net, from, to) -> failed dict reported by a stage
         self.judged = False
-        self.frugal = None                   # a trial with dear vias (_few_vias): True, then how many hard failures of the search it may have
         self.bridged = 0                     # pad-to-pour connections closed by a bridge (stitch via / island join)
         self.pour_rips = 0                   # bridge proposals that moved routed connections (handed to KiCad)
         self._diagnosed: set = set()         # connections whose failed[] record got a priced-search diagnosis
@@ -379,17 +370,6 @@ class _Run:
     # ── the stage loop ────────────────────────────────────────────────────
     def run(self):
         ctx = self.setup()
-        if self.frugal:
-            n_sig = sum(1 for c in ctx.conns if c.b.pad or c.b.cluster or c.b.layers)
-            self.frugal = max(VIA_FRUGAL_FAILS_MIN, int(VIA_FRUGAL_FAILS * n_sig))
-            if not n_sig:
-                # nothing but pads for the pours pass (a board that is routed already, run again after pcb_pour):
-                # there is no search a dearer via could change, and every trial costs KiCad round trips
-                raise _NotEasy("no pad-to-pad connection to route")
-            if self.plane_layers():
-                # a board with plane layers: its pads reach power through vias and its signal layers are the
-                # dense ones - not the kind of board a human keeps on one layer; no trial (it costs a detail stage)
-                raise _NotEasy("the board has plane layers")
         total = self.total
         state = ctx.state
         kept = getattr(self.x, "kept", None)
@@ -401,16 +381,7 @@ class _Run:
             mod = _module(name)
             self.stage(name, lambda b, m=mod: m.run(ctx, b), total.sub(STAGE_SHARE[name]), "legal")
         mod = _module("detail")
-        if self.frugal is not None:
-            rep = self.stage("detail", lambda b: mod.run(ctx, b, max_failed=self.frugal),
-                             total.sub(STAGE_SHARE["detail"]), "score")
-            hard = (rep.data or {}).get("hard_failed")
-            if hard is None:
-                raise _NotEasy("the detail stage did not report (it failed, or it is not the window search)")
-            if (rep.data or {}).get("aborted") or (rep.data or {}).get("undone") or hard > self.frugal:
-                raise _NotEasy(f"{hard} connection(s) found no way at the frugal via cost")
-        else:
-            self.stage("detail", lambda b: mod.run(ctx, b), total.sub(STAGE_SHARE["detail"]), "score")
+        self.stage("detail", lambda b: mod.run(ctx, b), total.sub(STAGE_SHARE["detail"]), "score")
         # what the search left open: supply pads their pour doesn't reach, then what is still failed, by taking others up (ripup.contest). Neither is capped at a fixed share: they get
         # what the search budget still holds, minus what polish and the judge's re-routes are promised
         reserve = STAGE_SHARE["polish"] + STAGE_SHARE["judge"]
@@ -1351,59 +1322,7 @@ def route(pr, cfg, x, ex: dict, *, scratch, baseline_raw, budget_units: int, pro
     the caller writes). Returns the dict shape session.route builds on (routed, total, percent, failed,
     skipped, nets, added, drc, passes, plan_used, _board, _cfg, _scratch) plus stages and auto and, for the session hook, ``_judged`` (scratch.pcb holds a committed and
     DRC-checked result), ``_unconnected`` and ``_stats`` of that result."""
-    if not x.kept:
-        out = _few_vias(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress)
-        if out is not None:
-            return out
     return _Run(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress).run()
-
-
-def _few_vias(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress) -> dict | None:
-    """An easy board is routed with dearer vias (``VIA_FRUGAL_LADDER`` x the plan's cost, in turn while each ends complete and clean): the
-    result with the fewest vias, then the shortest copper. None when the board is not easy (the search failed more than next to nothing, or
-    something is open or wrong at the end); ``cfg`` and the scratch board are then as they were."""
-    pcb = Path(scratch.pcb)
-    start, best = pcb.read_bytes(), None
-    regions, costs = list(cfg.regions), (cfg.via_cost, {n: nc.via_cost for n, nc in cfg.nets.items()})
-    for mult in VIA_FRUGAL_LADDER:
-        if best is not None and Budget.late():
-            break
-        cfg.via_cost = costs[0] * mult
-        for n, nc in cfg.nets.items():
-            nc.via_cost = costs[1][n] * mult
-        run = _Run(pr, cfg, copy.deepcopy(x), ex, scratch, baseline_raw, budget_units, progress)
-        run.frugal = True
-        try:
-            out = run.run()
-        except _NotEasy:
-            out = None
-        except ToolError:
-            raise
-        except Exception:  # noqa: BLE001
-            if STRICT:
-                raise
-            out = None
-        finally:
-            cfg.via_cost = costs[0]
-            for n, nc in cfg.nets.items():
-                nc.via_cost = costs[1][n]
-        cut = out is not None and out.get("_judged") and best is None and Budget.late()        # no time for another: what there is stands
-        if not cut and (out is None or not out.get("_judged") or _key(out) != (0, 0) or out.get("failed")):
-            pcb.write_bytes(start)
-            cfg.regions[:] = regions
-            break                       # not easy at this multiple: a dearer via will not make it easier
-        out.setdefault("notes", []).append(f"an easy board: routed at {mult:g} x the plan's via cost (fewer layer changes, longer detours)")
-        tot = out["_stats"]["totals"]       # KiCad's count of the judged board
-        key = (_misses(out), int(tot["vias"]), float(tot["track_length_mm"]), mult)
-        if best is None or key < best[0]:
-            best = (key, out, list(cfg.regions), pcb.read_bytes())
-        pcb.write_bytes(start)
-        cfg.regions[:] = regions
-    if best is None:
-        return None
-    pcb.write_bytes(best[3])
-    cfg.regions[:] = best[2]
-    return best[1]
 
 
 def pieces_is_open(t) -> bool:
@@ -1445,20 +1364,6 @@ def _is_open_conn(ctx, idx: int) -> bool:
     """A pad-to-pour connection (the refill / the pours pass closes those, not the search)."""
     c = ctx.state.conn(idx)
     return c is not None and not c.b.pad and not c.b.cluster and not c.b.layers
-
-
-def _key(out: dict) -> tuple:
-    """(new copper errors, open connections). KiCad's constraint markers (length, skew, pair gap ...) are not in
-    it: no other pipeline or via cost repairs those, they are reported per group."""
-    drc = out.get("drc") or {}
-    return (max(0, int(drc.get("new_errors") or 0) - int(drc.get("constraint_errors") or 0)),
-            int(out.get("total") or 0) - int(out.get("routed") or 0))
-
-
-def _misses(out: dict) -> int:
-    """Constraint rows of a result that miss their target (length groups, pairs, keep-short, widths): what
-    breaks a tie between two results KiCad judges equal in copper errors and open connections."""
-    return int((out.get("constraints") or {}).get("missed") or 0)
 
 
 def commit_list(out_or_ctx) -> tuple:

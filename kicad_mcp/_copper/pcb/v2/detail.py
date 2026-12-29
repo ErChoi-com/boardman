@@ -39,11 +39,9 @@ def order(ctx: Ctx, only=None) -> list:
     return sorted((c for c in ctx.conns if pick is None or c.idx in pick), key=lambda c: (c.rank[:1] if c.rank else (), c.rank, c.idx))
 
 
-def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int | None = None) -> StageReport:
+def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     """Route every connection between two pads that is not routed yet (``only``: these connection indexes). A pad's way to its pour comes after
-    them (engine.join_pads).
-    ``max_failed``: stop (``data['aborted']``) once more pad-to-pad connections than this have failed for a
-    reason other than budget — the engine's via-frugal trial gives up early on a board that is not easy."""
+    them (engine.join_pads)."""
     st = _stats(ctx)
     state = ctx.state
     snap = {k: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v) for k, v in st.items()}
@@ -54,8 +52,6 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
     how = {"pattern": 0, "window": 0, "already": 0}
     codes = {}
     failed = []
-    hard = 0
-    aborted = False
     pairs_n = [0, 0]
     pairs_work = 0
     pairs_tried = set()
@@ -84,15 +80,10 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
             codes[r["fail"]["code"]] = codes.get(r["fail"]["code"], 0) + 1
             state.set_status(conn.idx, "failed", r["fail"])
             f = r["fail"]
-            if f["code"] not in ("budget", "layer_pad", "outside"):
-                hard += 1
             failed.append({"conn": conn.idx, "net": conn.net, "from": conn.a.pad, "to": conn.b.pad,
                            "reason": f["reason"], "code": f["code"], "where": f["where"],
                            "blocked_by": f["blocked_by"], "static_share": f["static_share"], "tried": f["tried"],
                            "probe": f["probe"]})
-            if max_failed is not None and hard > max_failed:
-                aborted = True
-                break
         if ctx.progress is not None:
             try:
                 ctx.progress((k + 1) / len(todo), f"detail {k + 1}/{len(todo)}: {conn.net}")
@@ -114,9 +105,6 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
         d[k] = round(d[k], 3)
     d["joins"] = {k: v - snap["joins"].get(k, 0) for k, v in sorted(st["joins"].items())}
     d["failed"] = failed
-    d["hard_failed"] = hard
-    if aborted:
-        d["aborted"] = True
     d["how"] = how
     d["fail_codes"] = dict(sorted(codes.items()))
     rep.data = d
