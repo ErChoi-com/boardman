@@ -44,7 +44,7 @@ void Reset_Handler(void)
     R(0x40023830) |= 3; R(0x40023844) |= 1 << 4; R(0x40023840) |= 1 << 15;
     R(0x40020018) = 1u << 15; R(0x40020000) = (R(0x40020000) & ~(3u << 30 | 3u << 20)) | 1u << 30 | 2u << 20; R(0x40020024) |= 7 << 8;
     R(0x40020400) = (R(0x40020400) & ~(63u << 6)) | 42u << 6; R(0x40020420) |= 6u << 12 | 6u << 16 | 6u << 20;
-    R(0x40003C00) = 0x347; R(0x4001100C) = 1 << 13 | 1 << 3 | 1 << 2;
+    R(0x40003C00) = 0x347; R(0x40011008) = 139; R(0x4001100C) = 1 << 13 | 1 << 3 | 1 << 2;
     R(0x40020018) = 1u << 31; spi(0x9F);
     for (int k = 0; k < 3; k++) hex(spi(0));
     R(0x40020018) = 1u << 15;
@@ -79,7 +79,8 @@ def test_bytes_go_in_the_flash_answers_and_a_fault_is_named(work):
     assert out["errors"] == [] and out["uart"]["usart1"][-14:] == "20BB180FA300FF", out
     assert not [n for n in out["not_modelled"] if n.startswith("U3")], out["not_modelled"]
     dead = run(_built(work, C.replace("== 1)", "!= 1)")))
-    assert len(dead["errors"]) == 1 and "FPU instruction while it is off" in dead["errors"][0], dead["errors"]
+    # the fault first, once, by its cause; behind it only what the program had not come to: clocks still off, no baud rate
+    assert "FPU instruction while it is off" in dead["errors"][0] and all("the simulator doesn't mind" in e for e in dead["errors"][1:]), dead["errors"]
     for bad in ({"hex": "0G"}, {"hex": ""}, {"text": "a", "hex": "00"}, {"hex": 7}, {}):
         with pytest.raises(ValueError, match="hex"):
             run(str(work / "fw.elf"), inputs=[{"at": 0, "uart": "usart1", **bad}])

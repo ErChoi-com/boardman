@@ -7,6 +7,7 @@
 #if VM_TRACE
 #include "verilated_vcd_c.h"
 #endif
+#include <bitset>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -47,17 +48,26 @@ struct Chip {
 #if VM_TRACE
     std::unique_ptr<VerilatedVcdC> vcd;
 #endif
-    // Registers start at random values, the same in each run, so that one without a reset doesn't look right by luck. Inputs start at 0
-    void start() {
-        ctx.randReset(2); ctx.randSeed(1); ctx.traceEverOn(VM_TRACE);
+    // Registers start at random values, the same for the same seed, so that one without a reset doesn't look right by luck. Inputs start
+    // at 0. fault: which of the faults planted in the Verilog is there (planted.py), 0 for none
+    void start(int seed, int fault) {
+        ctx.randReset(2); ctx.randSeed(seed); ctx.traceEverOn(VM_TRACE);
         top.reset(new Vchip{&ctx, "chip"});
         for (int i = 0; i < @PINS@; i++) put(i, 0);
+        @FAULT@
+        (void)fault;
         top->eval();            // Verilator sees no edge in its first eval, and a reset not in step with the clock is an edge to it
     }
 
     int get(int pin) const {
         switch (pin) {
 @GET@
+        }
+        return 0;
+    }
+    int given(int pin) const {          // what was put on a pin, which on an inout can differ from its level
+        switch (pin) {
+@GIVEN@
         }
         return 0;
     }
@@ -79,7 +89,7 @@ struct Chip {
     }
     void half(unsigned level) { ctx.timeInc(@HALF_PS@ - moments); moments = 0; put(@CLOCK@, level); eval(); }
     void cycle() { half(1); half(0); }
-    uint64_t outputs() const { uint64_t v = 0; @OUTPUTS@ return v; }
+    std::bitset<@PINS@> outputs() const { std::bitset<@PINS@> v; @OUTPUTS@ return v; }
 };
 
 template <class F> long long guarded(void* h, F f) {
@@ -93,21 +103,38 @@ template <class F> long long guarded(void* h, F f) {
 }  // namespace
 
 // folder: the chip's, in UTF-8. The chip is there even if it stopped at once: chip_error says so.
-API void* chip_new(const char* folder) {
+API void* chip_start(const char* folder, int seed, int fault) {
     Chip* c = new Chip;
-    guarded(c, [&](Chip& chip) { InFolder there(folder); chip.start(); return 0; });
+    guarded(c, [&](Chip& chip) { InFolder there(folder); chip.start(seed, fault); return 0; });
     return c;
 }
+API void* chip_new(const char* folder) { return chip_start(folder, 1, 0); }
 API void chip_free(void* h) { delete static_cast<Chip*>(h); }
 API const char* chip_error(void* h) { return static_cast<Chip*>(h)->error.c_str(); }
 API int chip_get(void* h, int pin) { return static_cast<Chip*>(h)->top ? static_cast<Chip*>(h)->get(pin) : 0; }
+API int chip_given(void* h, int pin) { return static_cast<Chip*>(h)->top ? static_cast<Chip*>(h)->given(pin) : 0; }
 API int chip_set(void* h, int pin, int v) {
     return (int)guarded(h, [&](Chip& c) { c.change(pin, v != 0); return 0; });
+}
+// 64 pins at once from the first on, a bit for each: a port has no more; and those of mask set in one moment
+API unsigned long long chip_all(void* h, int first) {
+    Chip* c = static_cast<Chip*>(h);
+    unsigned long long v = 0;
+    if (c->top) for (int i = 0; i < 64 && first + i < @PINS@; i++) v |= (unsigned long long)c->get(first + i) << i;
+    return v;
+}
+API int chip_put(void* h, int first, unsigned long long mask, unsigned long long v) {
+    return (int)guarded(h, [&](Chip& c) {
+        if (c.moments + 1 < @HALF_PS@) { c.ctx.timeInc(1); c.moments++; }
+        for (int i = 0; i < 64 && first + i < @PINS@; i++) if (mask >> i & 1) c.put(first + i, v >> i & 1);
+        c.eval();
+        return 0;
+    });
 }
 // Runs n clocks, or fewer: it stops at the clock that changes an output. Returns how many are left.
 API long long chip_run(void* h, long long n) {
     return guarded(h, [&](Chip& c) {
-        for (const uint64_t was = c.outputs(); n > 0;) { c.cycle(); n--; if (c.outputs() != was) break; }
+        for (const auto was = c.outputs(); n > 0;) { c.cycle(); n--; if (c.outputs() != was) break; }
         return n;
     });
 }

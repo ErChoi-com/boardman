@@ -1,4 +1,4 @@
-"""S6 polish: pad entry, pull-tight, staircase / odd-angle removal, via removal, re-widen (design §4.10).
+"""S6 polish: pad entry, pull-tight, staircase / odd-angle removal, via removal, re-widen.
 
 Polish only ever *replaces* copper of one routed connection by other copper of the same connection:
 
@@ -34,7 +34,7 @@ Passes (``run(ctx, budget, passes)``, each to a fixed point or until the budget 
              shorter than 1.3x; the vias it frees are removed
     widen    a piece with w < target_w gets the widest legal width (0.01 mm steps); axial / 45-degree
              segments are split so only the tight span stays necked
-    spread   an interior segment that runs closer to foreign copper than ``SPREAD_TARGET`` x its clearance is slid
+    spread   an interior segment that runs closer to foreign copper than ``room.gap`` asks for is slid
              sideways, its two neighbours keeping their directions (so no angle changes, no bends added). Only
              candidates that are legal at a raised clearance are generated; the best is the one with the highest
              clearance level (ladder of ``SPREAD_STEP``), then the least added length. Kept only when the moved
@@ -45,12 +45,12 @@ Passes (``run(ctx, budget, passes)``, each to a fixed point or until the budget 
              the terminal of a connection that is still open (the pours pass and the judge need that room)
 
 Every geometry pass first tidies the connection: dead ends and loops that lead nowhere are removed, collinear
-neighbours merged. Connections that are only joined by KiCad's rule (an end inside other copper, v1's legacy
+neighbours merged. Connections that are only joined by KiCad's rule (an end inside other copper, tracks from before this
 output: ``RouteState.connected(conn, loose=True)``) are polished too and judged by that rule.
 
 Not done here (see docs/internal/v2-interface-notes.md, W8): window search for via removal (patterns only),
-differential pairs (role 'pair' is left exactly as routed), protected pieces (escape stubs, dog-bones),
-connections that carry length-tuning meanders (pieces of stage 'tune', design §14.7: left exactly as tuned).
+differential pairs (role 'pair' is left exactly as routed), protected pieces (dog-bones),
+connections that carry length-tuning meanders (pieces of stage 'tune': left exactly as tuned).
 
 Deterministic: connections by index, pieces by id, candidates in generation order; no clock, no randomness.
 Budget: ``CHARGE_BUILD`` per connection view, ``CHARGE_TRY`` per candidate that reaches the oracle,
@@ -61,9 +61,10 @@ from __future__ import annotations
 import inspect
 import math
 
-from ..guided import geom
-from .oracle import NO_NEED
-from .types import ORACLE_CHECKS_PER_UNIT, Budget, Ctx, Piece, StageReport, q
+from ..core import geom
+from . import room
+from ..core.oracle import NO_NEED
+from ..core.types import ORACLE_CHECKS_PER_UNIT, SUM_NOISE, Budget, Ctx, Piece, StageReport, q
 
 PASSES = ("entry", "tight", "stairs", "vias", "widen", "spread")
 
@@ -78,7 +79,6 @@ ENTRY_SPAN = 4        # pad entry: how many segments from the pad may be replace
 CLEANUP_SLACK_MM = 0.0   # mm the stage's total length may GROW for clean-up edits (odd angles, stubs, pad centres).
 #                          0 = the design's rule (Score never worse). ``ctx.x.polish_slack_mm`` overrides it.
 GROW_CAP = 0.01       # clean-up paid for by removed vias / re-widened length may add at most 1 % of the routed length
-SPREAD_TARGET = 2.0   # spread: aim for this many times the net's clearance to foreign copper
 SPREAD_STEP = 0.05    # mm: clearance ladder and sideways step of the spread pass
 SPREAD_SHIFT = 1.0    # mm: furthest a segment is slid sideways
 SPREAD_GROW = 0.02    # spread may add at most this share of the routed length (the whole stage)
@@ -277,15 +277,6 @@ def _conn_parts(pieces):
     return segs, vias
 
 
-def polylines(state, conn: int) -> list[list[Piece]]:
-    """The segments of one connection as polylines: maximal runs of segments joined end to end on one layer,
-    in path order, broken at vias, at junctions (three or more segments at a point) and at open ends.
-    Closed loops without such a node are not returned. Deterministic."""
-    segs, vias = _conn_parts(state.pieces(conn=conn))
-    chains, _adj = _walk(segs, lambda layer, key, lst: len(lst) != 2 or key in vias)
-    return [pieces for _layer, _keys, pieces in chains]
-
-
 # ── per-net attachment index ──────────────────────────────────────────────
 class _NetIndex:
     """Where copper of one net attaches to other copper of that net: end points of every piece (with the
@@ -361,7 +352,6 @@ class _Polisher:
         self.vias_removed = 0
         self.widened_mm = 0.0
         sp = getattr(ctx.x, "spread", True)
-        self.spread_gap = None if isinstance(sp, bool) else float(sp)
         self.spread_on = sp is not False
         self.spread_cap = 0.0                 # mm the spread pass may add (set in run from the routed length)
         self.spread_mm = 0.0                  # mm it added so far
@@ -581,7 +571,7 @@ class _Polisher:
                 for px, py, m, oc, pid in pb.get(c, ()):
                     if pid == p.id or not (m & bit):
                         continue
-                    # joins are on centre lines; on a net with loosely joined (v1) copper an end of another
+                    # joins are on centre lines; on a net with loosely joined copper an end of another
                     # connection also attaches wherever it lies inside this copper, unless a pad holds it anyway
                     tol = hw if (cx.tolerant and oc >= 0 and oc != me and hw > EPS) else EPS
                     d = geom.pt_seg_dist(px, py, x1, y1, x2, y2)
@@ -1156,14 +1146,14 @@ class _Polisher:
                 k += 1
         return n
 
-    def _ladder(self, cx: _Cx) -> list:
+    def _ladder(self, cx: _Cx, layer: int, w: float) -> list:
         """Clearance levels the spread pass measures with, from the net's own up to the target ([] or one level:
         nothing to aim for, e.g. a plan gap below the net's clearance)."""
         n = self.board.nets.get(cx.net)
         base = cx.clr or (n.clearance if n is not None else 0.0)
         if not base or base <= 0:
             return []
-        top = self.spread_gap if self.spread_gap is not None else SPREAD_TARGET * base
+        top = room.gap(self.ctx, layer, w)
         return [round(base + i * SPREAD_STEP, 6) for i in range(int((top - base) / SPREAD_STEP + 1e-9) + 1)] \
             if top > base else []
 
@@ -1203,7 +1193,7 @@ class _Polisher:
         lb = math.hypot(pb[0] - b[0], pb[1] - b[1])
         if L < MIN_SEG or la < EPS or lb < EPS:
             return False
-        lad = self._ladder(cx)
+        lad = self._ladder(cx, layer, w)
         if len(lad) < 2:
             return False
         lo_mid = self._level(cx, lad, layer, a, b, w)
@@ -1392,16 +1382,10 @@ class _Polisher:
         return total
 
     def _worse(self, a, b) -> bool:
-        """Score a worse than b, floats compared at 1 nm (sums of lengths carry float noise); with a clean-up
-        slack, up to that much more length is not worse."""
-        ka = (a.new_errors, a.opens, round(a.necked_mm, 6), a.vias)
-        kb = (b.new_errors, b.opens, round(b.necked_mm, 6), b.vias)
-        if ka != kb:
-            return ka > kb
-        la, lb = round(a.length_mm, 6), round(b.length_mm, 6)
-        if la != lb:
-            return la > lb + self.slack + max(0.0, self.spread_mm)
-        return a.bends > b.bends
+        """Score a worse than b; with a clean-up slack, up to that much more length is not worse. (Compared to the nanometre, a sum
+        that had come out 1 nm longer took a whole pass back: 261 needless bends on one board.)"""
+        same = abs(a.length_mm - b.length_mm) < SUM_NOISE and b.longer_only(a, SUM_NOISE)
+        return not a.longer_only(b, self.slack + max(0.0, self.spread_mm)) or (same and a.bends > b.bends)
 
     def run(self, passes) -> StageReport:
         st = self.state
@@ -1418,7 +1402,7 @@ class _Polisher:
                 continue
             if st.connected(c.idx):
                 self.ok.add(c.idx)
-            elif has_loose and st.connected(c.idx, True):   # v1 copper: ends inside pads / tracks, not on centre lines
+            elif has_loose and st.connected(c.idx, True):   # tracks from before this run: ends inside pads / tracks, not on centre lines
                 self.ok.add(c.idx)
                 self.loose.add(c.idx)
         self.open_pts = [(t.x, t.y, t.layers) for c in self.conns if st.status(c.idx) != "routed" for t in (c.a, c.b)]
@@ -1506,15 +1490,13 @@ REVIA_ROUNDS = 2         # sweeps (a connection re-laid without vias frees room 
 
 def revia(ctx: Ctx, budget: Budget, only=None) -> StageReport:
     """Re-lay routed connections that carry vias with the window search at ``REVIA_SCALE`` x the via cost and a
-    hard limit of one via fewer than they have now (design §4.10 pass 4 asks for a window search at
-    ``max_vias = 0`` per span; this is the same idea for the whole connection, with every count from 0 up to
-    n - 1 allowed). One transaction per connection, kept only when
+    hard limit of one via fewer than they have now (every count from 0 up to n - 1 is allowed). One transaction per connection, kept only when
 
     * the connection is routed again with fewer vias, at most ``REVIA_GROW`` x / ``REVIA_MM_PER_VIA`` longer,
     * every connection of the net that was joined before is joined afterwards (other connections tee onto it),
     * ``state.score()`` is better than before (so nothing got necked or lost).
 
-    Not touched: differential pairs, protected pieces (escapes, dog-bones stay where they are; only the
+    Not touched: differential pairs, protected pieces (dog-bones stay where they are; only the
     connection's own copper is re-laid), nets the plan protects. Deterministic: most vias first, then idx."""
     from . import detail
     state = ctx.state
@@ -1549,7 +1531,7 @@ def revia(ctx: Ctx, budget: Budget, only=None) -> StageReport:
             ps = state.pieces(conn=c.idx)
             nv = sum(1 for p in ps if p.kind == "via" and not p.protected)
             if any(p.stage == "tune" for p in ps):
-                continue                    # length-tuned (design §14.6): re-laying it would throw the meanders away
+                continue                    # length-tuned: re-laying it would throw the meanders away
             if nv and not protected_net(c.net):
                 cands.append((-nv, c.idx, c))
         cands.sort(key=lambda e: e[:2])

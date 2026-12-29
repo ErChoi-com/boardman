@@ -131,3 +131,11 @@ def _fresh_board_cache():
     app._CACHE.clear()
     yield
     app._CACHE.clear()
+
+
+def unconnected(brd: str) -> int:
+    """How many connections the board still lacks, by KiCad's count."""
+    from kicad_mcp.app import load
+    b = load(brd)
+    b.BuildConnectivity()
+    return b.GetConnectivity().GetUnconnectedCount(False)

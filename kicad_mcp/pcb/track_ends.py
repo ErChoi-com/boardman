@@ -6,22 +6,19 @@ touch of a few thousandths of a millimetre: joined for KiCad, and open on a boar
 """
 from __future__ import annotations
 
-import json
-import tempfile
 from pathlib import Path
 
 import pcbnew
 
-from ..app import cli, forget, load, save
+from .._copper.pcb.board import report
+from ..app import forget, load, save
+from ..kicad.files import write_bytes
 
 STEP = 25000    # nm: how finely a pad's edge is looked for
 
 
 def _drc_json(board_path: str) -> dict:
-    rep = Path(tempfile.mkdtemp(prefix="kmcp-dangle-")) / "drc.json"
-    cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
-        board_path, timeout=600)
-    return json.loads(rep.read_text(encoding="utf-8"))
+    return report(Path(board_path))
 
 
 def _errors(board_path: str) -> tuple[int, set]:
@@ -175,7 +172,7 @@ def seat_ends(board_path: str, had: set) -> int:
         forget(board_path)
         new -= bad
         if not bad or _errors(board_path)[0] > before:
-            Path(board_path).write_bytes(was)
+            write_bytes(board_path, was)
             forget(board_path)
             return 0
     return len(new)
@@ -213,7 +210,7 @@ def trim_tails(board_path: str, had: set) -> int:
     save(b, board_path)
     forget(board_path)
     if _errors(board_path)[0] > before:
-        Path(board_path).write_bytes(was)
+        write_bytes(board_path, was)
         forget(board_path)
         return 0
     return cut

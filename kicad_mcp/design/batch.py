@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..sch import schematic as sc
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import check_not_open, mcp
 
 _OPS = {
@@ -146,11 +147,11 @@ def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verif
             report["erc_violations"] = erc["violations"]
             report["erc_details"] = erc["details"]
         if dry_run:
-            Path(path).write_text(original, encoding="utf-8")
+            write_text(path, original)
             report["dry_run"] = "changes discarded"
         return report
     except Exception:
-        Path(path).write_text(original, encoding="utf-8")
+        write_text(path, original)
         raise
 
 
@@ -218,7 +219,7 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
                 raise RuntimeError(f"op #{i} {name} {op} failed: {e}. Nothing was saved.") from e
         dirty = _app._BATCH["dirty"]
     except BaseException:
-        _app.forget(path)
+        _app.undo(path)
         raise
     finally:
         _app._BATCH.update(key=None, board=None, dirty=False)

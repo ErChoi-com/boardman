@@ -10,10 +10,11 @@ import json
 
 import pcbnew
 
-from kicad_mcp.app import forget, load
+from conftest import unconnected
+from kicad_mcp.app import forget, load, save
 from kicad_mcp.pcb.guided_route import _with_current_widths
 from kicad_mcp.design.netlist_design import design_from_netlist
-from kicad_mcp.checks.power_widths import needed_widths
+from kicad_mcp.checks.power_widths import needed_widths, width_beside_pin
 
 NET = """J1 Connector_Generic:Conn_01x02 IN Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical
 J2 Connector_Generic:Conn_01x04 MOTORS Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
@@ -57,8 +58,28 @@ def test_the_supply_the_outputs_and_the_sense_line_get_the_loads_width(work):
     # a width the caller gives stands, by name or by pattern; the rest are added beside it
     plan, said = _with_current_widths(pcb, {"nets": {"*MA?": {"width": 0.3}, "/SENSE": {"priority": 2}}})
     named = {n.lstrip("/"): f for n, f in plan["nets"].items()}
-    assert named["*MA?"] == {"width": 0.3} and "MA1" not in named and named["SENSE"]["priority"] == 2
+    assert named["*MA?"] == {"width": 0.3} and "width" not in named["MA1"] and named["SENSE"]["priority"] == 2
     assert named["SENSE"]["width"] == w["SENSE"]["width_mm"] and "/MB1" in said["widths_for_current"]
+
+
+def test_a_net_that_ends_at_a_thinner_pin_gets_enough_copper_to_keep_the_pins_stretch_cool(work):
+    """The driver's pads are 0.45 mm. At 2 A the 0.82 mm of a long track leaves the stretch at the pad too warm, so the
+    track is wider; what the check makes of such a track is the measure. A net with no thin pin keeps its 0.82 mm, and
+    what no copper beside it can cool gets no more either."""
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 2.0}})
+    w = {n.lstrip("/"): v for n, v in needed_widths(pcb).items()}
+    assert w["VMOT"]["for_pin"] == "U1.12" and 0.9 < w["VMOT"]["width_mm"] < 1.3, w["VMOT"]
+    how = {"pin_mm": 0.45, "neck_mm": 1.5, "copper_mm": 0.035, "rise": 10.0, "rho": 2.1e-8}
+    widths = [width_beside_pin(a, 0.45, **how) for a in (0.5, 1.4, 1.8, 2.2, 2.6)]
+    assert widths[0] == 0.45 and widths == sorted(widths), widths
+    assert width_beside_pin(2.7, 1.2, **how) is None        # over twice what IPC-2221 gives 0.45 mm
+    assert width_beside_pin(2.0, 0.8, **{**how, "neck_mm": 40.0}) is None
+    b = load(pcb)
+    for p in b.FindFootprintByReference("U1").Pads():
+        p.SetSize(pcbnew.VECTOR2I(1_000_000, 1_000_000))
+    save(b, pcb)
+    plain = {n.lstrip("/"): v for n, v in needed_widths(pcb).items()}["VMOT"]
+    assert "for_pin" not in plain and 0.78 <= plain["width_mm"] <= 0.84, plain
 
 
 def test_a_width_or_priority_the_caller_gave_stands_however_the_net_was_named(work):
@@ -66,7 +87,7 @@ def test_a_width_or_priority_the_caller_gave_stands_however_the_net_was_named(wo
     pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
     for name in ("SENSE", "/SENSE", "SEN*", "/SEN*"):
         plan, _ = _with_current_widths(pcb, {"nets": {name: {"width": 0.4}}})
-        assert not any(n != name and "SENSE" in n for n in plan["nets"]), name
+        assert not any("width" in f for n, f in plan["nets"].items() if n != name and "SENSE" in n), name
     plan, _ = _with_current_widths(pcb, {"nets": {"*": {"priority": 90}}})
     assert "priority" not in plan["nets"]["/MA1"] and plan["nets"]["/MA1"]["width"] > 0.5
     plan, _ = _with_current_widths(pcb, None)
@@ -171,9 +192,9 @@ def test_a_regulators_output_is_not_taken_for_its_inputs_load(work):
 
 
 def test_power_is_routed_first_at_full_width(work, monkeypatch):
-    """While the board is empty, at its width or not at all; signals and ground vias come after. What doesn't go at full
-    width is still routed, thinner, by the main run. Before, the vias and the router's fallback left a buck's 1.8 A
-    thin in places on most layouts."""
+    """While the board is empty, at its width or not at all; signals and ground vias come after, and in the main run it may
+    not go thinner either, but where it leaves a pin. Before, the vias and the router's fallback left a buck's 1.8 A
+    thin in places on most layouts, and a drone's 5 V at 0.18 mm where it asks for 0.35."""
     from kicad_mcp.pcb import guided_route as G
     from kicad_mcp._copper.pcb.guided import session
     from kicad_mcp.pcb.layout import auto_place
@@ -189,9 +210,10 @@ def test_power_is_routed_first_at_full_width(work, monkeypatch):
     monkeypatch.setattr(session, "route", route)
     out = G.route_board(pcb)
     names = {n.lstrip("/") for n in calls[0]["nets"]}
-    assert names == {"VMOT", "MA1", "MA2", "MB1", "MB2", "SENSE"} and calls[1]["nets"] is None
+    assert names == {"VMOT", "MA1", "MA2", "MB1", "MB2", "SENSE"}
+    assert calls[1]["ripup"] == "move" and set(calls[0]["nets"]) <= set(calls[1]["nets"])       # then it is copper among other copper
     assert all(calls[0]["plan"]["nets"][n]["neck"] is False for n in calls[0]["nets"])
-    assert not any("neck" in f for f in calls[1]["plan"]["nets"].values())
+    assert all(calls[1]["plan"]["nets"][n]["neck"] is False and calls[1]["plan"]["nets"][n]["neck_at_pins"] for n in calls[0]["nets"])
     assert out["routed"] == out["total"] and out["written"], out.get("failed")
     calls.clear()
     G.route_board(pcb, nets=["IN1"], ripup="nets")        # a run of one signal: no power step
@@ -242,7 +264,7 @@ def test_signals_make_room_for_a_supply_that_stands_too_thin(board):
     before = thin()
     assert before > 15 and G._room_for_power(board, old, plan, None, {}, wide) == 0 and thin() == before
     assert G._room_for_power(board, set(), plan, None, {}, wide) >= 1
-    assert thin() < 2 and G._open(board) == 0
+    assert thin() < 2 and unconnected(board) == 0
     assert not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error" and v["type"] == "clearance"]
 
 
@@ -264,5 +286,261 @@ def test_a_pours_via_makes_room_for_a_supply_too(board):
     thin = lambda: sum(t.GetLength() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetWidth() < 900000) / 1e6  # noqa: E731
     G._widened(board, set(), wide)
     assert thin() > 0.5 and G._room_for_power(board, set(), plan, None, {}, wide) == 1
-    assert thin() == 0 and G._open(board) == 0
+    assert thin() == 0 and unconnected(board) == 0
     assert not [v for v in G._drc_json(board)["violations"] if v["type"] in ("clearance", "track_dangling", "via_dangling")]
+
+
+def test_a_net_wider_than_its_current_asks_goes_no_thinner_than_that(work):
+    """A class of 1 mm for a net that needs 0.54: nothing was said of it, and where 1 mm didn't fit it went down to the
+    board's ordinary 0.2. A caller who says what the net may do is heard."""
+    from kicad_mcp.app import iu, save
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
+    b = load(pcb)
+    wide = pcbnew.NETCLASS("Wide")
+    wide.SetTrackWidth(iu(1.0))
+    b.GetDesignSettings().m_NetSettings.SetNetclass("Wide", wide)
+    b.GetDesignSettings().m_NetSettings.SetNetclassPatternAssignment("*VMOT", "Wide")
+    save(b, pcb)
+    forget(pcb)
+    plan, said = _with_current_widths(pcb, None)
+    f = next(v for n, v in plan["nets"].items() if n.lstrip("/") == "VMOT")
+    assert "VMOT" not in {n.lstrip("/") for n in said["widths_for_current"]}
+    assert "width" not in f and 0.5 <= f["neck"] <= 0.6 and f["neck_at_pins"], f
+    plan, _ = _with_current_widths(pcb, {"nets": {"*VMOT": {"neck": True}, "SENSE": {"neck": False}}})
+    assert plan["nets"]["*VMOT"] == {"neck": True} and not any(n.lstrip("/") == "VMOT" for n in plan["nets"])
+
+
+def test_what_is_too_thin_is_named_with_its_place_and_what_it_takes(work):
+    """The router answered "all routed" over a 5 V track half as wide as its current asks, and a converter's switch node at 0.12 mm
+    for 0.21 no check saw. Judged by the current in the piece itself: a branch to a small part may be thin."""
+    from kicad_mcp.checks.copper_check import check_copper
+    from kicad_mcp.checks.power_widths import too_thin
+    from kicad_mcp.pcb import routing as R
+    net = ("J1-J3 Connector_Generic:Conn_01x02 x Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\n"
+           "+5V: J1.1 J2.1 J3.1\nGND: J1.2 J2.2 J3.2\nintent " + json.dumps({
+               "rails": {"+5V": {"nom": 5}}, "loads": {"+5V": {"J2": 2.0, "J3": 0.05}}, "copper": {"feeds": {"+5V": "J1", "GND": "J1"}}}) + "\n")
+    design_from_netlist(str(work / "t"), "t", net)
+    pcb = str(work / "t" / "t.kicad_pcb")
+    from kicad_mcp.app import iu, save
+    b = load(pcb)
+    for ref, x in (("J1", 110), ("J2", 140), ("J3", 125)):
+        b.FindFootprintByReference(ref).SetPosition(pcbnew.VECTOR2I(iu(x), iu(120)))
+    save(b, pcb)
+    forget(pcb)
+    name = next(str(n) for n in load(pcb).GetNetsByName().keys() if str(n).lstrip("/") == "+5V")
+    R.add_track(pcb, [[110, 120], [110, 115], [120, 115]], width_mm=1.0, net=name)
+    R.add_track(pcb, [[120, 115], [123, 115]], width_mm=0.3, net=name)
+    R.add_track(pcb, [[123, 115], [140, 115], [140, 120]], width_mm=1.0, net=name)
+    R.add_track(pcb, [[125, 115], [125, 120]], width_mm=0.2, net=name)
+    forget(pcb)
+    thin = too_thin(pcb)
+    assert [(t["at"], t["width_mm"], t["length_mm"]) for t in thin] == [([121.5, 115.0], 0.3, 3.0)], thin
+    assert 2.0 <= thin[0]["amps"] <= 2.1 and 0.7 <= thin[0]["needs_mm"] <= 0.9
+    over = [f for f in check_copper(pcb)["findings"] if f["check"] == "track_current" and not f["ok"]]
+    assert [f["at"] for f in over] == [[121.5, 115.0]]            # the same verdict as the check's
+    assert too_thin(pcb, mine=set()) == []
+
+
+def _row_of_pins(board, pitch: float, pins: int):
+    """A part with one row of 0.3 mm wide pads along y at x = 120, and a big pad 15 mm to its left for the middle one, on net P;
+    the others on nets of their own."""
+    from kicad_mcp.app import iu, save
+    b = load(board)
+    code = {}
+    for n in ("P", *(f"N{i}" for i in range(pins))):
+        item = pcbnew.NETINFO_ITEM(b, n)
+        b.Add(item)
+        code[n] = item
+    for ref, pads in (("U1", [(str(i + 1), 120, 120 + (i - pins // 2) * pitch, 1.2, 0.3, "P" if i == pins // 2 else f"N{i}") for i in range(pins)]),
+                      ("J1", [("1", 105, 120, 3, 3, "P")])):
+        f = pcbnew.FOOTPRINT(b)
+        f.SetReference(ref)
+        for num, x, y, w, h, net in pads:
+            p = pcbnew.PAD(f)
+            p.SetNumber(num)
+            p.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+            p.SetShape(pcbnew.PAD_SHAPE_RECT)
+            p.SetLayerSet(pcbnew.PAD.SMDMask())
+            p.SetSize(pcbnew.VECTOR2I(iu(w), iu(h)))
+            p.SetPosition(pcbnew.VECTOR2I(iu(x), iu(y)))
+            p.SetNet(code[net])
+            f.Add(p)
+        b.Add(f)
+    save(b, board)
+    forget(board)
+
+
+def test_a_track_is_thin_only_where_it_leaves_a_pin_too_close_to_the_next(board):
+    """1 mm wide, from a pin whose neighbours stand 0.5 mm away: no such track gets out between them, so the whole
+    connection went over at 0.2 mm, or, held at 1 mm, stayed open. Now it is thin past the pins and 1 mm from there."""
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.pcb import guided_route as G
+    _row_of_pins(board, 0.5, 9)
+    run = lambda f: session.route(G._pr(board), plan={"nets": {"P": {"width": 1.0, "layers": ["F.Cu"], **f}}, "global": {"time_budget_s": 10}},  # noqa: E731
+                                  ripup="nets", nets=["P"])
+    assert run({"neck": False})["failed"]           # not at all
+    forget(board)
+    assert not run({"neck": False, "neck_at_pins": True})["failed"]
+    forget(board)
+    ts = [t for t in load(board).GetTracks() if t.GetNetname() == "P"]
+    thin = [t for t in ts if t.GetWidth() < 990000]
+    assert thin and sum(t.GetLength() for t in thin) < 2.2e6 and sum(t.GetLength() for t in ts) > 13e6
+    assert all(max(abs(p.x - 120e6), abs(p.y - 120e6)) < 2.2e6 for t in thin for p in (t.GetStart(), t.GetEnd()))
+    assert unconnected(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["type"] == "clearance"]
+
+
+def test_a_net_class_too_wide_for_the_pins_starts_as_thin_as_the_board_allows(board):
+    """Every net 0.4 mm wide, pins 0.5 mm apart, 0.2 mm allowed: "no way out for a 0.4 mm track", and a USB socket kept six
+    connections open. The track now leaves the pin thinner and is 0.4 mm past the pins; a plan that says no thinner is obeyed."""
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.pcb import guided_route as G, rules
+    _row_of_pins(board, 0.5, 9)
+    rules.set_net_class(board, "Default", track_width_mm=0.4, clearance_mm=0.2)
+    rules.set_design_rules(board, min_track_width_mm=0.2)
+    run = lambda f: session.route(G._pr(board), plan={"nets": {"P": f}, "global": {"time_budget_s": 10}}, ripup="nets", nets=["P"])  # noqa: E731
+    assert run({"neck": False})["failed"]
+    forget(board)
+    assert not run({})["failed"]
+    forget(board)
+    ts = [t for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetClass() != "PCB_VIA"]
+    thin = [t for t in ts if t.GetWidth() < 390000]
+    assert thin and min(t.GetWidth() for t in thin) >= 200000 and sum(t.GetLength() for t in thin) < 2.2e6
+    assert unconnected(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["type"] in ("clearance", "track_width")]
+
+
+def test_a_track_that_only_other_tracks_hem_in_is_no_reason_to_go_thin(board):
+    """Those can go somewhere else: thin would hide that."""
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.pcb import board as B, guided_route as G, routing as R
+    for ref, x in (("R1", 105), ("R2", 125)):
+        B.place_footprint(board, "Resistor_SMD:R_1206_3216Metric", ref, "1", x, 120)
+    R.assign_net(board, "P", ["R1.2", "R2.1"])
+    R.assign_net(board, "S", ["R1.1"])
+    x = load(board).FindFootprintByReference("R1").FindPadByNumber("2").GetPosition().x / 1e6
+    R.add_track(board, [[x - 1.0, 118.6], [x + 1.4, 118.6], [x + 1.4, 121.4], [x - 1.0, 121.4]], width_mm=0.2, net="S")
+    r = session.route(G._pr(board), plan={"nets": {"P": {"width": 1.0, "layers": ["F.Cu"], "neck": False, "neck_at_pins": True}},
+                                          "global": {"time_budget_s": 10}}, ripup="none", nets=["P"])
+    assert r["failed"]
+
+
+def test_a_supply_with_no_way_at_its_width_is_joined_thinner_and_named(board, monkeypatch):
+    """Fixed copper leaves one gap of 0.7 mm for a track that should be 1 mm: it is joined, as wide as goes, and the answer says
+    where it is too thin. Not where the caller said it may not go thinner."""
+    from kicad_mcp.pcb import board as B, guided_route as G, routing as R
+    from kicad_mcp.checks import power_widths as W
+    for ref, x in (("R1", 110), ("R2", 130)):
+        B.place_footprint(board, "Resistor_SMD:R_1206_3216Metric", ref, "1", x, 120)
+    R.assign_net(board, "P", ["R1.2", "R2.1"])
+    R.assign_net(board, "X", ["R1.1", "R2.2"])
+    bb = load(board).GetBoardEdgesBoundingBox()
+    for a, z in ((bb.GetTop() / 1e6 - 1, 119.55), (120.45, bb.GetBottom() / 1e6 + 1)):
+        R.add_track(board, [[120, a], [120, z]], width_mm=0.2, net="X")
+    monkeypatch.setattr(W, "needed_widths", lambda p: {"P": {"amps": 2, "width_mm": 1.0}})
+    monkeypatch.setattr(W, "least_widths", lambda p: {"P": 1.0})
+    monkeypatch.setattr(W, "too_thin", lambda p, mine: [t.GetWidth() / 1e6 for t in load(p).GetTracks() if t.m_Uuid.AsString() in mine and t.GetWidth() < 1e6])
+    plan = {"global": {"time_budget_s": 10, "layers": ["F.Cu"]}}
+    held = G.route_board(board, plan={**plan, "nets": {"P": {"neck": False}}}, nets=["P"])
+    assert held["failed"] and "P" in str(G._drc_json(board)["unconnected_items"])
+    r = G.route_board(board, plan=plan, nets=["P"])
+    assert not r["failed"] and r["routed"] == r["total"] == 1 and r["power_too_thin"], r
+    assert r["percent"] == 100.0 and r["added"]["tracks"] and "P" in r["nets"] and r["drc"], r
+    ts = [t for t in load(board).GetTracks() if t.GetNetname() == "P"]
+    assert sum(t.GetLength() for t in ts if t.GetWidth() >= 1e6) > 0.6 * sum(t.GetLength() for t in ts)
+
+
+def test_joining_thinner_at_last_leaves_older_copper_alone(board):
+    """The supply that found no way had a track of the user's own on it. The second try, with the others of its kind movable,
+    lifted that track too and laid it anew."""
+    from kicad_mcp.pcb import board as B, guided_route as G, pcb_extra, routing as R
+    for ref, x, y in (("R1", 110, 120), ("R2", 130, 120), ("R3", 110, 112), ("R4", 113, 126), ("R5", 127, 126)):
+        B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", ref, "1", x, y)
+    R.assign_net(board, "P", ["R1.2", "R2.1", "R3.2"])
+    R.assign_net(board, "Q", ["R4.2", "R5.1"])
+    pos = lambda r, n: tuple(c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition())  # noqa: E731
+    p1, p3, q4, q5 = pos("R1", "2"), pos("R3", "2"), pos("R4", "2"), pos("R5", "1")
+    R.add_track(board, [p1, (p1[0] + 3, p1[1]), (p1[0] + 3, p3[1]), p3], width_mm=0.5, net="P")
+    bb = load(board).GetBoardEdgesBoundingBox()
+    for y0, y1 in ((bb.GetTop() / 1e6 - 1, 119.45), (120.55, bb.GetBottom() / 1e6 + 1)):       # one gap of 1.1 mm for both
+        pcb_extra.add_keepout(board, [[119.8, y0], [120.2, y0], [120.2, y1], [119.8, y1]], layers=["F.Cu", "B.Cu"])
+    had = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    R.add_track(board, [q4, (118, 120), (122, 120), q5], width_mm=0.2, net="Q")
+    forget(board)
+    plan = {"global": {"time_budget_s": 10, "layers": ["F.Cu"]}, "nets": {n: {"width": 1.2, "neck": False, "neck_at_pins": True} for n in "PQ"}}
+    out = G._thin_at_last(board, had, plan, None, None, {"failed": [{"net": "P"}], "unrouted_after": 1, "total": 2, "routed": 1})
+    assert had <= {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    assert out["unrouted_after"] == 0, out
+
+
+def test_a_supply_with_a_pour_still_reaches_it_from_a_tight_pin(board):
+    """A pin 0.5 mm from the next, its supply poured on the other side: the way to the pour's via was searched at the full
+    1 mm only, and the pin stayed cut off."""
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.app import save
+    from kicad_mcp.pcb import guided_route as G
+    _row_of_pins(board, 0.5, 9)
+    b = load(board)
+    bb, z = b.GetBoardEdgesBoundingBox(), pcbnew.ZONE(b)
+    z.SetLayer(pcbnew.B_Cu)
+    z.SetNet(b.FindNet("P"))
+    z.Outline().NewOutline()
+    for x, y in ((bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetRight(), bb.GetBottom()), (bb.GetLeft(), bb.GetBottom())):
+        z.Outline().Append(x, y)
+    b.Add(z)
+    save(b, board)
+    G._look(board, None, {})
+    r = session.route(G._pr(board), plan={"nets": {"P": {"width": 1.0, "neck": False, "neck_at_pins": True}}, "global": {"time_budget_s": 10}},
+                      ripup="none", nets=["P"])
+    assert r["routed"] == r["total"] and not r["failed"], r["failed"]
+
+
+def test_a_width_for_each_layer_holds_at_the_pins_too(board, monkeypatch):
+    from kicad_mcp.checks import power_widths as W
+    _row_of_pins(board, 0.5, 9)
+    monkeypatch.setattr(W, "needed_widths", lambda p: {"P": {"amps": 2, "width_mm": 0.8}})
+    monkeypatch.setattr(W, "least_widths", lambda p: {"P": 0.8})
+    user = {"nets": {"P": {"widths": {"F.Cu": 1.0}}}}
+    f = _with_current_widths(board, user)[0]["nets"]["P"]
+    assert "neck" not in f and "neck_at_pins" not in f, f
+
+
+def test_a_current_the_ordinary_width_carries_lowers_no_floor(work):
+    """0.6 A asks 0.16 mm; the router went no thinner than the 0.25 mm of the class, and did once that number stood in its place."""
+    from kicad_mcp.app import iu, save
+    from kicad_mcp.checks.power_widths import least_widths
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 0.6}})
+    b = load(pcb)
+    b.GetDesignSettings().m_TrackMinWidth = iu(0.127)
+    b.GetDesignSettings().m_NetSettings.GetDefaultNetclass().SetTrackWidth(iu(0.25))
+    save(b, pcb)
+    forget(pcb)
+    assert least_widths(pcb) == {} and _with_current_widths(pcb, None) == (None, {})
+
+
+def test_a_plans_wide_net_gets_its_width_back_at_the_pin_too(board, monkeypatch):
+    """Laid at 1 mm because the plan says so, for a current that asks as much: its stub out of a tight pin stayed 0.2 mm along
+    all of its 2 mm, where one laid for the current was widened."""
+    from kicad_mcp.checks import power_widths as W
+    from kicad_mcp.pcb import guided_route as G
+    _row_of_pins(board, 0.5, 9)
+    monkeypatch.setattr(W, "needed_widths", lambda p: {})
+    monkeypatch.setattr(W, "least_widths", lambda p: {"P": 1.0})
+    monkeypatch.setattr(W, "too_thin", lambda p, mine: [])
+    r = G.route_board(board, plan={"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}, nets=["P"])
+    assert not r["failed"]
+    assert sum(t.GetLength() for t in load(board).GetTracks() if t.GetWidth() <= 200000) < 0.5e6
+
+
+def test_a_switch_node_inside_a_board_is_judged_by_the_copper_there(work, monkeypatch):
+    """A net the copper check doesn't follow, inside: half the copper, and nothing carries the heat off, so it takes 2.6 times
+    the width at least, but it was held against the width outside."""
+    from kicad_mcp.checks import copper_check as C, power_widths as W
+    from kicad_mcp.pcb import routing as R
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
+    R.set_copper_layers(pcb, 6)
+    name = next(str(n) for n in load(pcb).GetNetsByName().keys() if str(n).lstrip("/") == "MA1")
+    R.add_track(pcb, [[100, 100], [110, 100]], width_mm=0.6, net=name, layer="F.Cu")
+    R.add_track(pcb, [[100, 100], [110, 100]], width_mm=0.6, net=name, layer="In2.Cu")
+    forget(pcb)
+    monkeypatch.setattr(C, "check_copper_board", lambda *a, **k: {"nets": {}, "findings": []})
+    thin = W.too_thin(pcb)
+    assert [t["layer"] for t in thin] == ["In2.Cu"] and thin[0]["needs_mm"] > 1.2, thin

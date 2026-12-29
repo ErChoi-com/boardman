@@ -1,0 +1,520 @@
+"""The path search: A* on a window's grid (window.py). native.py runs it in C where there is a compiler; what is here is its reference and its stand-in.
+
+State = ``layer_index * G + cell`` (layer_index = position in ``win.layers``). Costs are in grid steps (1.0 = one
+orthogonal step on an unbiased layer): callers divide millimetre prices (via cost, rip prices, history) by
+``win.pitch``. Eight directions, through vias, any number of sources and targets.
+
+Deterministic: heap entries are ``(f, g, seq, state)`` with a per-search sequence number; nothing depends on
+hashing, time or randomness. Work is charged to the ``Budget``: ``CHARGE_SEARCH`` per search started plus one
+unit per expansion; a search never runs past ``min(limit, budget.left())``.
+"""
+from __future__ import annotations
+
+from collections import deque
+from heapq import heapify, heappop, heappush
+
+from . import native
+from .types import CHARGE_EXPANSION, CHARGE_SEARCH, Budget
+from .window import MASKED, Window, on_cells
+
+SQ2 = 1.4142135623730951
+# direction index -> (dx, dy); 8 = "no direction" (start / just changed layer)
+DIRS = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
+OCT = SQ2 - 1.0
+H_SAMPLES = 8
+
+
+def turn_table(bend: float):
+    """turn[d_prev][d_new] -> extra cost. 45° = bend, 90° = 3×, 135° = 12×, U-turn = 40×."""
+    t = []
+    for a in range(9):
+        row = []
+        for b in range(8):
+            if a == 8:
+                row.append(0.0)
+                continue
+            k = abs(a - b)
+            k = min(k, 8 - k)
+            row.append((0.0, bend, 3.0 * bend, 12.0 * bend, 40.0 * bend)[k])
+        t.append(tuple(row))
+    return tuple(t)
+
+
+def layer_moves(W, G, layer, ch, cv, cd):
+    """Move table for one layer: (delta, dx, dy, dir, cost)."""
+    out = []
+    for d, (dx, dy) in enumerate(DIRS):
+        if dx and dy:
+            c = cd * SQ2
+        elif dx:
+            c = ch
+        else:
+            c = cv
+        out.append((dy * W + dx, dx, dy, d, c))
+    return tuple(out)
+
+
+class Heur(list):
+    """Per-cell heuristic (grid steps, already times hweight), filled lazily: an entry < 0 is not computed yet
+    and ``fill(cell)`` computes, stores and returns it. A plain list of floats >= 0 works in its place."""
+    __slots__ = ("fill", "samples", "weight", "compiled")
+
+    def estimate(self):
+        """The same numbers for the compiled search (native.Estimate), made once."""
+        if callable(self.compiled):
+            self.compiled = self.compiled()
+        return self.compiled
+
+
+def heuristic(win: Window, targets, hweight: float = 1.0) -> list[float]:
+    """Heuristic for ``search``: ``hweight`` x the octile distance to the nearest of <= 8 sampled target cells, per 2-D cell, in grid steps.
+
+    targets    search states (any layer); sampled evenly in sorted order.
+    """
+    g = win.grid
+    G, W = g.G, g.W
+    cells = sorted({t % G for t in targets})
+    if len(cells) > H_SAMPLES:
+        n = len(cells)
+        cells = [cells[(k * (n - 1)) // (H_SAMPLES - 1)] for k in range(H_SAMPLES)]
+    samples = tuple((c % W, c // W) for c in cells)
+    h = Heur([-1.0])
+    h *= G
+    h.samples, h.weight = samples, hweight
+    one = samples[0] if len(samples) == 1 else None
+    h.compiled = lambda: native.Estimate(G, samples, hweight)
+
+    def fill(i):
+        y = i // W
+        x = i - y * W
+        if one is not None:
+            ax = x - one[0]
+            ay = y - one[1]
+            if ax < 0:
+                ax = -ax
+            if ay < 0:
+                ay = -ay
+            best = (ax + OCT * ay) if ax > ay else (ay + OCT * ax)
+        else:
+            best = 1e18
+            for tx, ty in samples:
+                ax = x - tx
+                ay = y - ty
+                if ax < 0:
+                    ax = -ax
+                if ay < 0:
+                    ay = -ay
+                d = (ax + OCT * ay) if ax > ay else (ay + OCT * ax)
+                if d < best:
+                    best = d
+            if best > 1e17:
+                best = 0.0
+        best *= hweight
+        h[i] = best
+        return best
+    h.fill = fill
+    return h
+
+
+def default_moves(win: Window, layers_ok) -> tuple:
+    """Uniform move tables, one per window layer (None for a layer not in ``layers_ok``)."""
+    g = win.grid
+    ok = {win.lidx[l] for l in layers_ok if l in win.lidx}
+    return tuple(layer_moves(g.W, g.G, li, 1.0, 1.0, 1.0) if li in ok else None for li in range(len(win.layers)))
+
+
+def _soft_get(soft_cost):
+    if soft_cost is None:
+        return None
+    if isinstance(soft_cost, dict):
+        default = soft_cost.get(None)
+        get = soft_cost.get
+        if default is None:
+            return get
+        return lambda pid: get(pid, default)
+    c = float(soft_cost)
+    return lambda pid: c
+
+
+def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, turn, via_cost: float | None,
+           layers_ok, cmul=None, hist=None, soft_cost=None, limit: int, budget: Budget,
+           moves=None, wall: float = 0.0) -> tuple[list | None, dict]:
+    """Cheapest path from any source state to any target state.
+
+    sources    {state: initial cost in steps}
+    targets    set / dict of states
+    h          ``heuristic(...)`` result, or None for Dijkstra
+    turn       ``turn_table(bend)``
+    via_cost   steps per through via; None = no layer changes
+    layers_ok  board layers the path may use
+    cmul       per-state cost multiplier (array, < 0 = forbidden) or None
+    hist       per-state additive cost or None
+    soft_cost  None = routed copper of other nets is hard. A number, or {piece id: cost} (key None = default,
+               a piece without a price stays hard): cost in steps per cell entered inside that piece's halo;
+               the pieces crossed by the returned path are reported in ``info['crossed']``.
+    moves      per-window-layer move tables (``layer_moves``) for direction-biased layers.
+    wall       > 0 (steps): the estimate is what the rest of the way really costs, to this precision, with the copper to be crossed in it
+               (``walls``). For a search that may cross: without it, it looks at all that is cheaper than the first crossing.
+
+    -> (path states | None, info) with info = {expanded, reason: 'ok'|'limit'|'budget'|'exhausted',
+       crossed: {piece id: cells}, frontier: [states nearest to the target], best: state | -1,
+       open: True when the search touched a MASKED cell (a wider window could go on)}.
+    """
+    info = {"expanded": 0, "reason": "exhausted", "crossed": {}, "frontier": [], "best": -1, "open": False}
+    avail = budget.left() - CHARGE_SEARCH
+    if avail <= 0:
+        info["reason"] = "budget"
+        return None, info
+    cap = int(limit)
+    by_budget = False
+    if avail < cap:
+        cap, by_budget = avail, True
+    g = win.grid
+    G = g.G
+    if moves is None:
+        moves = default_moves(win, layers_ok)
+    lis = tuple(li for li in range(len(win.layers)) if moves[li] is not None)
+    vias = via_cost is not None and len(lis) > 1
+    scget = _soft_get(soft_cost)
+    if h is None:
+        h = [0.0] * G
+    fill = getattr(h, "fill", None)
+    done = _compiled(win, net_id, sources, targets, h, turn, via_cost if vias else None, lis, cmul, hist,
+                                             soft_cost, cap, moves, wall)
+    if done is not None:
+        goal, n_exp, best_s, touched, par = done.goal if done.goal >= 0 else None, done.expanded, done.best, bool(done.touched), g.par
+        nearest = done.front[:done.n_front]
+    else:
+        args = (win, net_id, sources, targets, h, fill, turn, via_cost if vias else None, lis, cmul, hist, scget, cap, moves)
+        ahead = walls(win, net_id, sources, targets, via_cost if vias else None, lis, cmul, hist, scget, moves, wall) if wall else None
+        goal, n_exp, best_s, touched, par, heap = _run(*args, ahead, wall)
+        nearest = [] if goal is not None else [
+            s for _h, _q, s in sorted((e[0] - e[1], e[2], e[3]) for e in heap)[:H_SAMPLES - 1]]
+    budget.charge(CHARGE_SEARCH + CHARGE_EXPANSION * min(n_exp, cap))
+    info["expanded"] = min(n_exp, cap)
+    info["best"] = best_s
+    info["open"] = touched
+    if goal is None:
+        if n_exp > cap:
+            info["reason"] = "budget" if by_budget else "limit"
+        info["frontier"] = ([best_s] if best_s >= 0 else []) + nearest
+        return None, info
+    path = [goal]
+    s = goal
+    while par[s] >= 0:
+        s = par[s]
+        path.append(s)
+    path.reverse()
+    info["reason"] = "ok"
+    if scget is not None:
+        info["crossed"] = crossed(win, net_id, path)
+    return path, info
+
+
+def _compiled(win, net, sources, targets, hc, turn, via_cost, lis, cmul, hist, soft_cost, cap, moves, wall=0.0):
+    """``_run`` by astar.c; None where there is no compiler."""
+    if native.lib() is None:
+        return None
+    each = isinstance(soft_cost, dict)
+    est = hc.estimate() if getattr(hc, "compiled", None) else native.Estimate.given(hc)
+    return native.run(win.grid, win.cm, net, {s: sources[s] for s in sorted(sources)}, targets, moves=moves, turn=turn,
+                      vias=via_cost is not None, via_cost=via_cost, layers_ok=lis, cmul=cmul, hist=hist,
+                      soft=soft_cost is not None, soft_cost=soft_cost.get(None) if each else soft_cost, cap=cap,
+                      owner=win.owner, vowner=win.vowner,
+                      prices={k: v for k, v in soft_cost.items() if k is not None} if each else None, masked=MASKED,
+                      estimate=est, wall_unit=wall)
+
+
+def crossed(win: Window, net_id: int, path) -> dict:
+    """{piece id: cells} of the routed foreign pieces whose halo a path runs through (tracks and via sites)."""
+    out = {}
+    occ, owner, vowner = win.cm.occ, win.owner, win.vowner
+    G = win.grid.G
+    tracks = [s for s in path if occ[s] and occ[s] != net_id and owner[s]]
+    vias = [s % G for prev, s in zip(path, path[1:]) if prev // G != s // G and vowner[s % G]]
+    asked = getattr(win, "asked", None)
+    for cells, stamps, one, via in ((tracks, win.stamps, owner, False), (vias, win.vstamps, vowner, True)):
+        if asked and cells:
+            job, _keep = asked[0].table.asked(win.grid, win.layers, **asked[1])
+            on = native.on(job, cells, via)
+        else:
+            on = on_cells(stamps, win.grid.W, cells) if stamps else {}
+        for s in cells:
+            for q in on.get(s) or (one[s],):
+                out[q] = out.get(q, 0) + 1
+    return dict(sorted(out.items()))
+
+
+DEAREST = 8191          # one step counts for this many units at most (astar.c has the same)
+
+
+def walls(win, net, sources, targets, via_cost, lis, cmul, hist, scget, moves, unit: float) -> list[int]:
+    """``route_walls`` of astar.c: what the way from each state to a target costs, bends left out, in units; -1 = no way."""
+    G, W, cm = win.grid.G, win.grid.W, win.cm
+    occ, vocc, S, SV, owner, vowner = cm.occ, cm.vocc, cm.S, cm.SV, win.owner, win.vowner
+    out = [-1] * win.grid.N
+    done = bytearray(win.grid.N)
+    units = lambda cost: DEAREST if cost >= DEAREST * unit else int(cost / unit)  # noqa: E731
+    xs, ys = [s % G % W for s in sources], [s % G // W for s in sources]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    straight, slant = (min(units(c) for m in moves if m for _delta, dx, dy, _d, c in m if bool(dx and dy) == two) for two in (False, True))
+    slant = min(slant, 2 * straight)
+    straight = min(straight, slant)
+
+    def ahead(i) -> int:            # units to the box round the sources at least
+        x, y = i % W, i // W
+        dx, dy = max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)
+        return abs(dx - dy) * straight + min(dx, dy) * slant
+
+    def price(o, fixed, piece) -> float | None:
+        if not o or o == net:
+            return 0.0
+        return None if o == MASKED or (fixed and fixed != net) or scget is None else scget(piece)
+
+    heap = [(ahead(s % G), s) for s in set(targets)]
+    heapify(heap)
+    for _f, s in heap:
+        out[s] = 0
+    while heap:
+        f, s = heappop(heap)
+        if done[s]:
+            continue
+        done[s] = 1
+        if s in sources:
+            return [w if d else max(0, f - ahead(k % G)) for k, (w, d) in enumerate(zip(out, done))]
+        l, i = divmod(s, G)
+        more = 1.0 if cmul is None else cmul[s]
+        into = None if more < 0 else price(occ[s], S[s], owner[s])
+        if into is None:
+            continue
+        here = into + (hist[s] if hist is not None else 0.0)
+        ways = [(s - delta, out[s] + units(c * more + here)) for delta, _dx, _dy, _d, c in moves[l]]
+        if via_cost is not None and (p := price(vocc[i], SV[i], vowner[i])) is not None:
+            ways += [(k * G + i, out[s] + units(via_cost + max(into, p))) for k in lis if k != l]
+        for n, w in ways:
+            if not done[n] and (out[n] < 0 or w < out[n]):
+                out[n] = w
+                heappush(heap, (w + ahead(n % G), n))
+    return out
+
+
+def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, scget, cap, moves, ahead=None, unit=0.0):
+    """-> (goal | None, expansions, state nearest to the target, touched a MASKED cell, way back, open states)."""
+    g = win.grid
+    cm = win.cm
+    G = g.G
+    gs, st, par, pd = g.gs, g.st, g.par, g.pd
+    g.sid += 1
+    sid = g.sid
+    occ, vocc, S, SV = cm.occ, cm.vocc, cm.S, cm.SV
+    owner, vowner = win.owner, win.vowner
+    soft = scget is not None
+    heap = []
+    seq = 0
+    for s in sorted(sources):
+        g0 = sources[s]
+        st[s] = sid
+        gs[s] = g0
+        par[s] = -1
+        pd[s] = 8
+        i = s % G
+        hv = hc[i] if ahead is None else ahead[s] * unit
+        if hv < 0.0:
+            if ahead is not None:
+                continue
+            hv = fill(i)
+        seq += 1
+        heap.append((g0 + hv, g0, seq, s))
+    heapify(heap)
+    n_exp = 0
+    best_s, best_h = -1, 1e18
+    goal = None
+    touched = False
+    while heap:
+        f, gc, _q, s = heappop(heap)
+        if gc > gs[s]:
+            continue
+        if s in targets:
+            goal = s
+            break
+        n_exp += 1
+        if n_exp > cap:
+            break
+        l = s // G
+        i = s - l * G
+        hh = f - gc
+        if hh < best_h:
+            best_h, best_s = hh, s
+        tc = turn[pd[s]]
+        for delta, _dx, _dy, d, c in moves[l]:
+            n = s + delta
+            o = occ[n]
+            extra = 0.0
+            if o and o != net:
+                if o == MASKED:
+                    touched = True
+                    continue
+                if not soft:
+                    continue
+                o = S[n]
+                if o and o != net:
+                    if o == MASKED:
+                        touched = True
+                    continue
+                extra = scget(owner[n])
+                if extra is None:
+                    continue
+            if cmul is not None:
+                m = cmul[n]
+                if m < 0:
+                    continue
+                c = c * m
+            ng = gc + c + tc[d] + extra
+            if hist is not None:
+                ng += hist[n]
+            if st[n] == sid and gs[n] <= ng:
+                continue
+            ni = i + delta
+            hv = hc[ni] if ahead is None else ahead[n] * unit
+            if hv < 0.0:
+                if ahead is not None:
+                    continue
+                hv = fill(ni)
+            st[n] = sid
+            gs[n] = ng
+            par[n] = s
+            pd[n] = d
+            seq += 1
+            heappush(heap, (ng + hv, ng, seq, n))
+        if via_cost is not None:
+            o = vocc[i]
+            extra = 0.0
+            if o and o != net:
+                if not soft:
+                    continue
+                o = SV[i]
+                if o and o != net:
+                    continue
+                extra = scget(vowner[i])
+                if extra is None:
+                    continue
+            for l2 in lis:
+                if l2 == l:
+                    continue
+                n = l2 * G + i
+                o = occ[n]
+                e2 = extra
+                if o and o != net:
+                    if not soft:
+                        continue
+                    o = S[n]
+                    if o and o != net:
+                        continue
+                    x = scget(owner[n])
+                    if x is None:
+                        continue
+                    if x > e2:
+                        e2 = x
+                if cmul is not None and cmul[n] < 0:
+                    continue
+                ng = gc + via_cost + e2
+                if st[n] == sid and gs[n] <= ng:
+                    continue
+                if ahead is not None:
+                    if ahead[n] < 0:
+                        continue
+                    hh = ahead[n] * unit
+                st[n] = sid
+                gs[n] = ng
+                par[n] = s
+                pd[n] = 8
+                seq += 1
+                heappush(heap, (ng + hh, ng, seq, n))
+    return goal, n_exp, best_s, touched, par, heap
+
+
+def probe(win: Window, net_id: int, sources: dict, limit: int, budget: Budget, *, layers_ok=None,
+          vias: bool = True) -> dict:
+    """Flood from ``sources`` over free cells (all allowed layers, through vias), at most ``limit`` expansions.
+
+    -> {enclosed, reached, frontier_blockers: [(piece id | 'static', cells)], static_share, open, frontier}
+       enclosed   the flood ran dry before ``limit`` without touching a MASKED cell: these sources are walled
+                  in by copper / keep-outs / the board edge, whatever the window
+       reached    cells flooded
+       frontier_blockers  distinct blocked cells next to the flood, per routed piece (dynamic copper, by piece
+                  id) and for everything static together, most cells first
+       static_share  static blocked cells / all blocked cells on the frontier (1.0 = no rip-up can help)
+       open       the flood touched a MASKED cell (the window border)
+       frontier   [(free state, blocked neighbour state)] samples, at most 16, in flood order
+    Charges one unit per expansion.
+    """
+    g = win.grid
+    cm = win.cm
+    G = g.G
+    occ, vocc, S = cm.occ, cm.vocc, cm.S
+    owner = win.owner
+    st = g.st
+    g.sid += 1
+    sid = g.sid
+    lis = tuple(win.lidx[l] for l in sorted(layers_ok if layers_ok is not None else win.layers) if l in win.lidx)
+    deltas = tuple(dy * g.W + dx for dx, dy in DIRS)
+    cap = max(0, min(int(limit), budget.left()))
+    dq = deque()
+    for s in sorted(sources):
+        if st[s] != sid:
+            st[s] = sid
+            dq.append(s)
+    n_exp = 0
+    touched = False
+    static_n = 0
+    tally = {}
+    frontier = []
+    vias = vias and len(lis) > 1
+    while dq and n_exp < cap:
+        s = dq.popleft()
+        n_exp += 1
+        l = s // G
+        if l not in lis:
+            continue
+        for delta in deltas:
+            n = s + delta
+            if st[n] == sid:
+                continue
+            o = occ[n]
+            if o and o != net_id:
+                st[n] = sid                         # count each blocked cell once
+                if o == MASKED or S[n] == MASKED:
+                    touched = True
+                    continue
+                o = S[n]
+                if o and o != net_id:
+                    static_n += 1
+                else:
+                    pid = owner[n]
+                    tally[pid] = tally.get(pid, 0) + 1
+                if len(frontier) < 16:
+                    frontier.append((s, n))
+                continue
+            st[n] = sid
+            dq.append(n)
+        if vias:
+            i = s - l * G
+            o = vocc[i]
+            if o and o != net_id:
+                continue
+            for l2 in lis:
+                n = l2 * G + i
+                if l2 != l and st[n] != sid:
+                    o = occ[n]
+                    if not (o and o != net_id):
+                        st[n] = sid
+                        dq.append(n)
+    budget.charge(CHARGE_EXPANSION * n_exp)
+    blocked = static_n + sum(tally.values())
+    fb = sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))
+    if static_n:
+        fb.append(("static", static_n))
+        fb.sort(key=lambda kv: (-kv[1], str(kv[0])))
+    return {"enclosed": (not dq) and not touched and cap > 0, "reached": n_exp,
+            "frontier_blockers": fb, "static_share": round(static_n / blocked, 3) if blocked else 1.0,
+            "open": touched, "frontier": frontier}

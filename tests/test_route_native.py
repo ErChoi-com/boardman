@@ -1,4 +1,4 @@
-"""The router's compiled search (guided/astar.c) is the Python search, only faster: the same path, the same count of visited
+"""The router's compiled search (core/astar.c) is the Python search, only faster: the same path, the same count of visited
 cells, the same answer where there is no way. A difference would make a board depend on whether its computer has a C compiler."""
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from types import SimpleNamespace
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp._copper.pcb.guided import astar, native
-from kicad_mcp._copper.pcb.guided.grid import Grid
-from kicad_mcp._copper.pcb.v2 import search as S2
-from kicad_mcp._copper.pcb.v2.types import Budget
-from kicad_mcp._copper.pcb.v2.window import MASKED
+from kicad_mcp._copper.pcb.core import native
+from kicad_mcp._copper.pcb.core.grid import Grid
+from kicad_mcp._copper.pcb.core import search as S2, window
+from kicad_mcp._copper.pcb.core.types import Budget
+from kicad_mcp._copper.pcb.core.window import MASKED
 
 pytestmark = pytest.mark.skipif(native.lib() is None, reason="no C compiler here")
-TURN = astar.turn_table(0.7)
+TURN = S2.turn_table(0.7)
 
 
 def _case(rng, layers=3, side=6.0):
@@ -50,10 +50,9 @@ def _case(rng, layers=3, side=6.0):
     cmul = array("f", [rng.choice((1.0, 1.0, 1.3, 3.0, -1.0 if rng.random() < 0.05 else 1.0)) for _ in range(n_t)])
     hist = array("f", [rng.choice((0.0, 0.0, 0.8)) for _ in range(n_t)])
     free = [s for s in range(n_t) if cm.S[s] == 0]
-    moves = tuple(astar.layer_moves(W, G, l, 1.0, 1.0 + 0.2 * l, 1.1) for l in range(layers))
+    moves = tuple(S2.layer_moves(W, G, l, 1.0, 1.0 + 0.2 * l, 1.1) for l in range(layers))
     win = SimpleNamespace(grid=g, cm=cm, layers=tuple(range(layers)), lidx={l: l for l in range(layers)}, owner=owner, vowner=vowner,
-                          multi={}, vmulti={}, pitch=0.1, tile_t=1.0,
-                          col_tile=[x // 10 for x in range(W)], row_tile=[y // 10 for y in range(H)])
+                          stamps=(), vstamps=(), pitch=0.1)
     return win, cmul, hist, free, moves
 
 
@@ -65,46 +64,44 @@ def _both(monkeypatch, do):
     return out
 
 
-def test_the_window_search_is_the_same(monkeypatch):
-    rng, ok = random.Random(3), 0
+def test_the_window_search_is_the_same_and_much_faster(monkeypatch):
+    rng, ok, times = random.Random(3), 0, [0.0, 0.0]
     for n in range(60):
-        win, cmul, hist, free, moves = _case(rng)
+        win, cmul, hist, free, moves = _case(rng, side=12.0 if n % 6 == 0 else 6.0)
         src = {s: rng.random() for s in rng.sample(free, 3)}
         tgt = set(rng.sample(free, rng.choice((1, 4, 20))))
-        dist = {(x, y): 0.3 * (x + y) for x in range(8) for y in range(8) if rng.random() < 0.9} if n % 3 == 0 else None
         soft = (None, 6.0, {k: 0.5 * k for k in range(1, 60)}, {None: 9.0, 3: None, 4: 1.0})[n % 4]
         kw = dict(turn=TURN, via_cost=None if n % 10 == 0 else 7.0, layers_ok=(0, 1, 2), cmul=cmul if n % 2 else None,
-                  hist=hist if n % 5 else None, soft_cost=soft, limit=rng.choice((300, 10 ** 6)), moves=moves)
+                  hist=hist if n % 5 else None, soft_cost=soft, limit=rng.choice((300, 10 ** 6)), moves=moves, wall=0.125 if n % 3 == 1 else 0.0)
 
         def do():
-            h = None if n % 7 == 0 else S2.heuristic(win, tgt, dist, 1.05)
-            return S2.search(win, 1, src, tgt, h=h, budget=Budget(10 ** 7), **kw)
-        a, b = _both(monkeypatch, do)
-        assert a == b, n
-        ok += a[0] is not None
-    assert 15 < ok < 55
-
-
-def test_the_whole_board_search_is_the_same_and_much_faster(monkeypatch):
-    rng, times = random.Random(5), [0.0, 0.0]
-    for n in range(20):
-        win, cmul, hist, free, moves = _case(rng, side=12.0)
-        g, cm = win.grid, win.cm
-        src, tgt = {rng.choice(free): 0.0}, {rng.choice(free)}
-        t = next(iter(tgt)) % g.G
-
-        def do():
+            h = None if n % 7 == 0 else S2.heuristic(win, tgt, 1.05)
             t0 = time.perf_counter()
-            r = astar.search(g, cm, 1, src, tgt, t % g.W, t // g.W, moves=moves, turn=TURN, via_cost=9.0, layers_ok=(0, 1, 2),
-                             cmul=cmul if n % 2 else None, hist=hist if n % 3 else None, soft=bool(n % 4), hweight=0.9,
-                             limit=rng_limit)
-            return r, time.perf_counter() - t0
-        rng_limit = rng.choice((2000, 10 ** 6))
+            return S2.search(win, 1, src, tgt, h=h, budget=Budget(10 ** 7), **kw), time.perf_counter() - t0
         (a, ta), (b, tb) = _both(monkeypatch, do)
         assert a == b, n
-        times[0] += ta
-        times[1] += tb
-    assert times[0] * 5 < times[1], times
+        times = [times[0] + ta, times[1] + tb]
+        ok += a[0] is not None
+    assert 15 < ok < 55 and times[0] * 5 < times[1], (ok, times)
+
+
+def test_the_look_ahead_changes_no_price():
+    """What the rest of a way costs is asked back from the targets, toward the sources first: the way found is as cheap as without it, for less looking.
+    (Bends are free here: a cell keeps one way in, so what they add can hang on the order.)"""
+    rng, looked, found = random.Random(11), [0, 0], 0
+    for n in range(40):
+        win, cmul, hist, free, moves = _case(rng, side=8.0)
+        src = {s: 0.0 for s in rng.sample(free, 3)}
+        tgt = set(rng.sample(free, rng.choice((1, 4, 20))))
+        got = []
+        for k, wall in enumerate((0.0, 0.125)):
+            path, info = S2.search(win, 1, src, tgt, h=None, budget=Budget(10 ** 7), turn=S2.turn_table(0.0), via_cost=7.0, layers_ok=(0, 1, 2), cmul=cmul if n % 2 else None,
+                                   hist=hist if n % 5 else None, soft_cost=(6.0, {p: 0.5 * p for p in range(1, 60)})[n % 2], limit=10 ** 6, moves=moves, wall=wall)
+            got.append(path and round(win.grid.gs[path[-1]], 6))
+            looked[k] += info["expanded"]
+        assert got[0] == got[1], n
+        found += got[0] is not None
+    assert found > 15 and looked[1] * 5 < looked[0], (found, looked)
 
 
 def test_the_rows_of_cells_under_a_shape_are_the_same():
@@ -128,6 +125,24 @@ def test_marking_closes_the_rows_cells_and_names_the_piece():
     cells, owner = array("i", [0]) * 100, array("i", [0]) * 100
     native.mark(cells, 0, 10, array("i", [2, 3, 5, 3, 4, 4]), owner=owner, piece=9)
     assert [i for i, v in enumerate(cells) if v == -1] == [i for i, v in enumerate(owner) if v == 9] == [23, 24, 25, 34]
+
+
+def test_cells_shared_by_two_pieces_are_the_same():
+    """Where copper may be crossed, a cell belongs to the first piece on it, and ``on_cells`` names every one of them."""
+    rng, W, G = random.Random(5), 60, 3600
+    maps, stamps, on = [(array("i", bytes(4 * G)), array("i", bytes(4 * G))) for _ in range(2)], [], {}
+    for piece in range(1, 40):
+        y0, x = rng.randrange(50), rng.randrange(40)
+        flat = array("i", [v for y in range(y0, y0 + rng.randrange(1, 9)) for v in (y, x, x + rng.randrange(19))])
+        rows = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+        for (occ, owner), spans in zip(maps, (flat, rows)):
+            window._stamp_owner(occ, owner, True, 0, W, spans, piece, array("i", [-1]) * W)
+        stamps.append((0, flat, piece))
+        for y, a, b in rows:
+            for i in range(y * W + a, y * W + b + 1):
+                on.setdefault(i, []).append(piece)
+    assert maps[0] == maps[1] and {i: v[0] for i, v in on.items()} == {i: v for i, v in enumerate(maps[0][1]) if v}
+    assert window.on_cells(stamps, W, range(G)) == on and any(len(v) > 2 for v in on.values())
 
 
 def test_a_route_is_the_same_with_and_without_a_compiler(board, monkeypatch):

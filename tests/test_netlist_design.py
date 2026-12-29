@@ -35,7 +35,7 @@ DIV: R1.2 R2.1 U2.3
 OUT: U2.1 U2.2
 LED_A: R3.2 D1.A
 NC: U2.5 U2.6 U2.7
-intent {"rails": {"+3V3": {"nom": 3.3, "max_a": 0.8}}}
+intent {"rails": {"+3V3": {"nom": 3.3, "max": 3.4}}}
 """
 
 
@@ -136,6 +136,8 @@ def test_bad_netlist_refused_with_every_error_and_no_files(work):
         assert msg is not None, "accepted a broken netlist"
         assert not wrote, "files written before validation failed"
         for i in case["picks"]:
+            if i == 2 and 3 in case["picks"]:       # the pins of a symbol that isn't there are not known
+                continue
             for w in BREAKS[i][1]:
                 assert w in msg, f"error for break {i} lacks {w!r}: {msg}"
 

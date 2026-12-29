@@ -81,3 +81,23 @@ def read_pairs(tsv: str | Path, cpus: Path) -> list[tuple[Path, Path]]:
             r, s = line.split("\t")[:2]
             out.append((cpus / r, local_path(s)))
     return out
+
+
+# where the inputs under dl/ come from, by the start of their path (README.md, Inputs)
+SOURCES = {
+    "dl/cmsis-svd-data/": "git clone https://github.com/cmsis-svd/cmsis-svd-data into dl/",
+    "dl/cmsis-svd-stm32/": "git clone https://github.com/modm-io/cmsis-svd-stm32 into dl/",
+    "dl/svd/": "the line of urls.txt with this name (https://dl.antmicro.com/projects/renode/...), unpacked if it ends in .gz",
+}
+
+
+def missing_inputs(paths) -> str | None:
+    """What to fetch when some of these input files aren't there, each with its source; None when all are."""
+    gone = [p for p in dict.fromkeys(map(Path, paths)) if not p.is_file()]
+    if not gone:
+        return None
+    lines = []
+    for p in gone:
+        name = p.relative_to(MODELGEN).as_posix() if p.is_relative_to(MODELGEN) else str(p)
+        lines.append(f"  {name}: " + next((how for start, how in SOURCES.items() if name.startswith(start)), "not one of the listed sources"))
+    return f"{len(gone)} input file(s) are missing in {MODELGEN}:\n" + "\n".join(lines)

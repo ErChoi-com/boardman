@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..app import check_not_open, mcp
+from ..kicad.files import write_bytes
 
 
 def read_sheet(path: str, netlist: list | None = None) -> dict:
@@ -136,7 +137,7 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
             raise ValueError(f"the redrawn sheets join pins differently: {odd}")
     except BaseException:
         for f, data in before.items():
-            Path(f).write_bytes(data)
+            write_bytes(f, data)
         raise
     from ..sch.sch_autoplace import keep_longer
     longer = keep_longer(str(root))

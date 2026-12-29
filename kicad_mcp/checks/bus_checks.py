@@ -30,7 +30,7 @@ corner of its parts' tolerances, into the same findings / needs lists.
       USB 2.0 §7.1.5, table 7-7. No pull-up on either line is listed in needs, unless the intent says why:
       usb.pullup "internal" (the chip has its own), "host" (a host has none) or "charger" (a charging port: no
       pull-up, and data lines that go to no chip). A pull-up that is there is checked all the same; "device" (it is on
-      this board) has it checked even where the lines reach no chip.
+      this board) has it checked even where the lines reach no chip. Ports of different kinds: {"J1": "internal", "J5": "host"}.
 A line of signals.pulled_internally needs no I2C pull-up on the board either. What the intent settles this way is a
 finding with stated: true, whose formula says it was not checked.
 Nothing is passed over in silence: what can't be worked out is in needs, with the reason.
@@ -79,9 +79,12 @@ def parse_intent(it: dict, net, ref, num, dictv, only, tol) -> dict:
     u = dictv(it.get("usb", {}), "usb")
     only(u, ("rd_tol", "pullup"), "usb")
     if "pullup" in u:
-        if u["pullup"] not in USB_PULLUP_WORDS:
-            raise ValueError(f"usb.pullup: one of {list(USB_PULLUP_WORDS)}, got {u['pullup']!r}")
-        out["usb"]["pullup"] = u["pullup"]
+        each = u["pullup"] if isinstance(u["pullup"], dict) else {None: u["pullup"]}
+        for word in each.values():
+            if word not in USB_PULLUP_WORDS:
+                raise ValueError(f"usb.pullup: one of {list(USB_PULLUP_WORDS)}, or one for each port "
+                                 f"({{'J1': 'internal', 'J5': 'host'}}), got {word!r}")
+        out["usb"]["pullup"] = {ref(c, "usb.pullup"): w for c, w in each.items()} if None not in each else u["pullup"]
     if "rd_tol" in u:
         out["usb"]["rd_tol"] = tol(u["rd_tol"], "usb.rd_tol")
     return out
@@ -350,6 +353,72 @@ def i2c_order(b, findings, needs, corners, finding):
                                     ok, "", (ok, ok), (1, 1)))
 
 
+# a pin that says which address a chip takes, by the names makers give it
+_ADDRESS_PIN = re.compile(r"A\d|AD\d?|AD(D|R|DR|DRESS)?_?(SEL)?\d?|ADDR\w*|SA\d|AS\d?|SDO|CAD\d?")
+_WAKE_PIN = re.compile(r"X?SHUTD?N?|XSHUT|N?RE?SE?T|EN|ENABLE|CE|N?CS|CSB|SHDN|LDAC|POR|SDWN")
+
+
+def _held_by(b, ref: str, net: str):
+    """What sets a pin's level, so that two pins on nets of their own can be told alike or not: the rail it is on, else the two-pin parts there (a
+    resistor of this value to that net); the net itself when any other chip or connector is on it."""
+    if b.ground(net) or b.rail(net) is not None:
+        return net
+    far = []
+    for r, _ in b.nets.get(net, []):
+        ends = b.two_pin(r)
+        if r != ref and not (ends and re.match(r"(R|C|L|FB)\d", r)):
+            return net
+        if r != ref and ends[0] != ends[1]:
+            end = ends[ends[0] == net]
+            own = sorted(p for x, p in b.nets.get(end, []) if x == ref) if not (b.ground(end) or b.rail(end) is not None) else []
+            far.append((re.match(r"[A-Z]+", r)[0], str(b.parts[r].get("value", "")).strip().upper(), str(own) if own else end))      # own: a charge pump's capacitor
+    return tuple(sorted(far)) or net
+
+
+def i2c_addresses(b, findings, needs, corners, finding):
+    """Two parts of the same Value on the same two I2C lines, held alike in every pin that could tell them apart, answer to one address. Only what is
+    certain fails: not chips one can be kept asleep of (a pin like XSHUT or EN on a net of its own), nor two processors, nor parts of different Values,
+    whose addresses their datasheets say. Where a chip has no address pin by name and some other pin differs (ASEL, ADCIN, CONFIG: makers' names for address pins have no end) it is not checked."""
+    at: dict = {}
+    for r, info in sorted(b.parts.items()):
+        lib = str(info.get("lib", ""))
+        if not re.match(r"(U|IC)\d", r) or not _fitted(b, r) or re.match(r"(MCU|CPU|DSP|FPGA|RF_Module|Interface_Expansion:TCA9548|Isolator|Logic_)", lib):
+            continue
+        line, held, wake, rest, tied = {}, [], [], {}, {}
+        for p, d in sorted(info.get("pins", {}).items()):
+            name, net = str(d.get("name", "")).replace("~{", "").replace("}", ""), str(d.get("net", ""))
+            role, sure = _i2c_role(name)
+            words = _tokens(name)
+            loose = _unwired(net)
+            if role and sure in ("pure", "serial", "spi") and not loose:
+                line.setdefault(role, set()).add(net)
+            elif any(_ADDRESS_PIN.fullmatch(w) for w in words):
+                held.append((p, "open" if loose else _held_by(b, r, net.lstrip("/"))))
+            elif any(_WAKE_PIN.fullmatch(w) for w in words):
+                wake.append((p, "open" if loose else net))
+            elif d.get("type") not in ("output", "open_collector", "open_emitter", "power_out", "no_connect"):
+                rest[p] = "open" if loose else _held_by(b, r, net.lstrip("/"))
+                if not loose and (b.ground(net) or b.rail(net) is not None):
+                    tied[p] = net
+        if line.keys() == {"SCL", "SDA"} and all(len(v) == 1 for v in line.values()):
+            at.setdefault((lib, str(info.get("value", "")).upper(), line["SCL"].pop(), line["SDA"].pop(), str(held), str(wake)), []).append((r, held, rest, tied))
+    for (_, value, _, sda, *_), chips in sorted(at.items()):
+        alike: dict = {}
+        for r, held, rest, tied in chips:       # a chip with address pins by name has its address from these: its inputs differ as they may, only a strap counts
+            alike.setdefault(str(tied if held else rest), []).append(r)
+        for refs in alike.values():
+            if len(refs) > 1:
+                held = chips[0][1]
+                pins = f"with pin{'s' if len(held) > 1 else ''} {', '.join(p for p, _ in held)} held alike" if held else "and this part has one address"
+                findings.append(finding("i2c_address", sda, refs, f"{' and '.join(refs)} ({value}) share the bus on {sda} {pins}: they answer to one address",
+                                        0, "", (0, 0), (1, 1)))
+        if len(alike) > 1:
+            other = [f"{p} ({name})" if (name := b.parts[chips[0][0]]["pins"][p].get("name")) else p for p in chips[0][2] if len({str(c[2].get(p)) for c in chips}) > 1]
+            needs.append({"check": "i2c_address", "part": sda, "why": f"{' and '.join(refs[0] for refs in alike.values())} ({value}) share the bus on {sda}, and differ only "
+                          f"in how pin{'s' if len(other) > 1 else ''} {', '.join(other[:4])}{' ...' if len(other) > 4 else ''} {'are' if len(other) > 1 else 'is'} held: whether "
+                          "that sets the address is for the datasheet (not checked)"})
+
+
 def usb_side(name) -> str | None:
     """'D+' or 'D−' for a pin or function named so: D+, DP, DM, DN1, USB_DP, USB_OTG_FS_DM, UD+, GPIO19/USB_D-."""
     sides = set()
@@ -486,7 +555,7 @@ def _supply(b, net) -> bool:
 
 def _data_order(b, conn, lines, findings, needs, finding):
     """lines {net: 'D+' or 'D−'}: does each reach the chip pin of the same side?"""
-    from ..sim.renode_parts import _alternates
+    from ..sch.netlist import pin_alternates
     functions: dict = {}
     for net, side in sorted(lines.items(), key=lambda kv: kv[1]):
         ends, stops, _ = _follow(b, net, conn)
@@ -498,7 +567,7 @@ def _data_order(b, conn, lines, findings, needs, finding):
             got = usb_side(pin)
             if got is None:
                 if lib not in functions:
-                    functions[lib] = _alternates(b.path, lib)
+                    functions[lib] = pin_alternates(b.path, lib)
                 sides = {x for f in functions[lib].get(p, ()) if (x := usb_side(f))}
                 got = sides.pop() if len(sides) == 1 else None
             own = {n for q, d in info.get("pins", {}).items() if usb_side(d.get("name", "")) for n in [d.get("net")]}
@@ -540,7 +609,7 @@ def usb(b, findings, needs, corners, finding):
         chip = any(_follow(b, net, conn)[0] for net in lines)
         lines = {net: next(iter(sides)) for net, sides in lines.items() if len(sides) == 1}
         if not chip:          # a charging port joins D+ and D−, or holds them at a level with resistors
-            said = b.it["usb"].get("pullup")
+            said = _pullup_said(b, conn)
             if said == "device":
                 _pullup(b, conn, lines, findings, needs, finding)
             if said == "charger":
@@ -558,6 +627,12 @@ def usb(b, findings, needs, corners, finding):
         if len(set(lines.values())) == 2:      # with one side missing the port has failed above already
             _data_order(b, conn, lines, findings, needs, finding)
         _pullup(b, conn, lines, findings, needs, finding)
+
+
+def _pullup_said(b, conn):
+    """What the intent says of a port's pull-up: one word for every port, or one for each by its connector."""
+    said = b.it["usb"].get("pullup")
+    return said.get(conn) if isinstance(said, dict) else said
 
 
 def _pullup(b, conn, lines, findings, needs, finding):
@@ -579,7 +654,7 @@ def _pullup(b, conn, lines, findings, needs, finding):
                                         b.value(r), "Ω", (lo, hi), USB_PULLUP))
                 findings.append(finding("usb_pullup_rail", rail, [r], f"{rail}, the rail {r} pulls {line} to",
                                         v[0], "V", (v[1], v[2]), USB_PULLUP_RAIL))
-    said = b.it["usb"].get("pullup")
+    said = _pullup_said(b, conn)
     if not found and said in USB_NO_PULLUP and said != "charger":      # this port reaches a chip
         findings.append(_stated("usb_pullup", conn, [conn], f"{USB_NO_PULLUP[said]} (usb.pullup)"))
     elif not found:

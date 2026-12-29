@@ -214,3 +214,22 @@ def test_ngspice_found_when_not_beside_kicad_cli(work, monkeypatch):
     sch = _divider(work, 99, "10", "1k", "1k")
     res = M.simulate(sch, "op", probes=["OUT"])
     assert abs(res["nodes"]["OUT"] - 5.0) < 0.05, res
+
+
+def test_an_expression_names_a_net_as_probes_do(tmp_path):
+    """V(CTRL) in a behavioural source is the net CTRL, which KiCad's netlist calls /CTRL; ngspice took it for a node of its
+    own and the run ended in a singular matrix. A rail (+5V, without a slash) and a difference are read as well."""
+    from kicad_mcp.design.netlist_design import design_from_netlist
+    from kicad_mcp.checks.simulate import simulate
+    text = """V1 Simulation_SPICE:VDC 2 R_0402
+V2 Simulation_SPICE:VDC 5 R_0402
+R1 R 1k 0402
+B1 Simulation_SPICE:BSOURCE x R_0402 "Sim.Params=type=\\"B\\" model=\\"V = 3*V(CTRL) + V(+5V, ctrl)\\" lib=\\"\\""
+CTRL: V1.1 R1.1
++5V: V2.1 R2.1
+R2 R 1k 0402
+OUT: B1.1 R3.1
+R3 R 1k 0402
+GND: V1.2 V2.2 R1.2 R2.2 R3.2 B1.2""".replace("R_0402", "Resistor_SMD:R_0402_1005Metric")
+    d = design_from_netlist(str(tmp_path / "d"), "d", text, pcb=False)
+    assert abs(simulate(d["sch"], "op")["nodes"]["OUT"] - 9) < 1e-6

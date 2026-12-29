@@ -44,6 +44,7 @@ namespace Antmicro.Renode.Peripherals.SPI
             free = Function<FreeFunction>(library, "chip_free");
             error = Function<ErrorFunction>(library, "chip_error");
             get = Function<GetFunction>(library, "chip_get");
+            given = Function<GetFunction>(library, "chip_given");
             set = Function<SetFunction>(library, "chip_set");
             run = Function<RunFunction>(library, "chip_run");
             chip = Function<NewFunction>(library, "chip_new")(Folder);
@@ -102,7 +103,7 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private void Input(int pin, bool level)
         {
-            if((get(chip, pin) != 0) == level) { return; }
+            if((given(chip, pin) != 0) == level) { return; }
             CatchUp();
             if(fresh)
             {
@@ -186,7 +187,7 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private readonly FreeFunction free;
         private readonly ErrorFunction error;
-        private readonly GetFunction get;
+        private readonly GetFunction get, given;
         private readonly SetFunction set;
         private readonly RunFunction run;
         private readonly IMachine machine;

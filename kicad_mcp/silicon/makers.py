@@ -91,6 +91,11 @@ class Maker:
     def top(self, desc) -> str:
         raise NotImplementedError
 
+    def outer(self, desc) -> dict:
+        """{clock, reset, active}: how the maker's top module calls the two, and the level that resets the chip there."""
+        clock, reset = (re.search(rf"\.(\w+)\(\{{{k}\}}\)", self.instance)[1] for k in ("clock", "reset"))
+        return {"clock": clock, "reset": reset if desc.reset else None, "active": 0 if self.reset_low else desc.reset_active}
+
     def banks(self, job: Job) -> list[tuple[Bank, int]]:
         raise NotImplementedError
 
@@ -165,6 +170,14 @@ def wrap(maker: Maker, job: Job) -> tuple[str, str, dict]:
     chip = ", ".join(f".{k}({f'out_{k}' if v[0].output else '{' + ', '.join(reads[p.name] for p in reversed(v)) + '}'})" for k, v in ports.items())
     wrapper = "\n".join([maker.header.replace("TOP", maker.top(desc)), *joined, f"    {desc.top} chip({chip});", *(f"    {ln}" for ln in inside if ln), "endmodule", "`default_nettype wire", ""])
     return wrapper, _shell(maker, job, ports, count, at), at
+
+
+def ports(maker: Maker, pad: str, output: bool) -> list[str]:
+    """The finished chip's own ports of a pad that wrap() gave a pin, inputs[3], as its maker calls them: input_PAD[3]. First the one that the
+    pin's level is on."""
+    bank, _, i = pad.partition("[")
+    nets = {maker.clock: ["{clock}"], maker.reset: ["{reset}"]}.get(pad) or [f"pads_{bank}{end}" for end in (("_o", "", "_d") if output else ("", "_o", "_d"))]
+    return [m[1] + _ + i for n in nets if (m := re.search(rf"\.(\w+)\({re.escape(n)}\)", maker.instance))]
 
 
 def _shell(maker: Maker, job: Job, ports: dict, count: dict, at: dict) -> str:

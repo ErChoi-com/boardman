@@ -12,7 +12,6 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import cli
-from kicad_mcp.checks.check_voltages import _kicad_netlist
 from kicad_mcp.checks.cli_tools import run_erc
 from kicad_mcp.design.netlist_design import design_from_netlist
 from kicad_mcp.design.project import create_project
@@ -25,8 +24,8 @@ from kicad_mcp.sch import sch_compose as C
 from kicad_mcp.sch import symbol_stretch as L
 from kicad_mcp.sch import text_size as T
 from kicad_mcp.sch.sch_drawing_check import _sheet
+from kicad_mcp.sch.netlist import parts_and_nets, pin_alternates
 from kicad_mcp.sch.style import FIELDS
-from kicad_mcp.sim.renode_parts import _alternates
 
 
 def _new(work, name="t"):
@@ -203,8 +202,8 @@ def test_a_crowded_chip_is_drawn_longer_and_kicad_agrees(work):
     chip = next(c for c in get_netlist(sch)["components"] if c["ref"] == "U1")
     assert chip["footprint"] == "Package_QFP:LQFP-48_7x7mm_P0.5mm"
     # the other checks still know it for the chip it is
-    parts, _ = _kicad_netlist(sch, Path(work))
-    assert parts["U1"]["lib"] == CHIP and _alternates(sch, CHIP), parts["U1"]["lib"]
+    parts, _ = parts_and_nets(sch)
+    assert parts["U1"]["lib"] == CHIP and pin_alternates(sch, CHIP), parts["U1"]["lib"]
 
 
 @pytest.mark.parametrize("crystal", ["Device:Crystal", "Device:Crystal_GND2", "Device:Crystal_GND24"])

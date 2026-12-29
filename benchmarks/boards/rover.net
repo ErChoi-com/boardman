@@ -1,4 +1,6 @@
 # two-motor robot controller: RP2040, flash, DRV8833, USB-C, LDO, IMU
+# VMOT 2 A: the DRV8833 stops each motor at 0.2 V over its sense resistor (R10, R11: 0.2 ohm, so 1 A a motor) and has one
+# supply pin for both (TI, SLVSAR1E, 7.3.3)
 U1 MCU_RaspberryPi:RP2040 RP2040 Package_DFN_QFN:QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm
 U2 Memory_Flash:W25Q16JVSS W25Q16JVSS Package_SO:SOIC-8_5.3x5.3mm_P1.27mm
 U3 Regulator_Linear:AP2112K-3.3 AP2112K-3.3 SOT23-5
@@ -83,4 +85,4 @@ MA2: U4.AOUT2 J3.2
 MB1: U4.BOUT1 J4.1
 MB2: U4.BOUT2 J4.2
 NC: J1.SBU1 J1.SBU2 U3.NC U1.2 U1.3 U1.4 U1.5 U1.8 U1.9 U1.11 U1.12 U1.27 U1.28 U1.29 U1.30 U1.31 U1.32 U1.34 U1.35 U1.36 U1.38 U1.39 U1.40 U1.41
-intent {"sources":["VBUS","VMOT"],"rails":{"VBUS":{"nom":5,"min":4.75,"max":5.25},"+3V3":{"nom":3.3,"min":3.2,"max":3.4},"+1V1":{"nom":1.1,"min":1.05,"max":1.15},"VMOT":{"nom":6,"min":5,"max":9}},"loads":{"+3V3":0.15,"VMOT":1.5}}
+intent {"sources":["VBUS","VMOT"],"rails":{"VBUS":{"nom":5,"min":4.75,"max":5.25},"+3V3":{"nom":3.3,"min":3.2,"max":3.4},"+1V1":{"nom":1.1,"min":1.05,"max":1.15},"VMOT":{"nom":6,"min":5,"max":9}},"loads":{"+3V3":0.15,"VMOT":2.0}}

@@ -4,10 +4,13 @@
 
 ```
 server.py              entry point (stdio); keeps pcbnew's C++ prints off the MCP channel
+install.py             installs what dependencies.json lists; any Python, nothing else (docs/setup.md)
 kicad_mcp/
+  installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
   app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
-  _copper/             copper-kicad-mcp's guided/v2 router, vendored unchanged, plus small shims
+  _copper/             the router, grown out of copper-kicad-mcp's guided/v2: pcb/core/ is the algorithm on plain data (no KiCad, no
+                       part kinds), pcb/v2/ its stages, pcb/guided/ the plan, pcb/boardfile.py reads and writes the board
   _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
   compact.py           the short forms of an answer's rows and texts
@@ -15,18 +18,31 @@ kicad_mcp/
   recipes.py           MCP prompts: the tool chains for common edits, with the checks between them
   kicad/               KiCad itself: where it is, running kicad-cli, reading and splicing its files
     cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started
+    workers.py           jobs side by side, each in a Python process of its own: a search's candidates, a schematic's sheets
     lib_config.py        a settings folder with only the libraries a design uses, so that DRC and ERC start faster
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
+    files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
     workers.py           work done side by side, each piece in a Python process of its own: the searches' candidates, a design's sheets
+  bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
+    equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
+    bake.py              one block, then cuts and coarser times, each tried by running it and kept only if faster and close enough
+    logic.py             gates -> the smallest state machine that behaves the same, with its delays, glitches and power-up states;
+                         no board uses it yet
+    known.py             optional shortcuts for bake.py: which cuts to try on a board
+    to_js.py             BakedCircuit.cs as JavaScript, for avr8js and rp2040js
   calc/                engineering calculators
     copper_heat.py       how warm a net's tracks and vias get, each cooled by the copper it is joined to
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
+    copper_heat.py       how warm a net's tracks and vias get once the copper they join is counted
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
+    copper_heat.py       how warm a track or via gets with the heat its copper leads away (check_copper judges vias by it)
+    choices.py           what a tool decides by itself as a table of defaults, each changed by name
+                         (finish_board options, route_board pour_vias)
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
     sch_compose.py       how auto-layout draws: each many-pinned part with all that hangs on its pins as one block, every
@@ -35,6 +51,7 @@ kicad_mcp/
                          the project's own library
     text_size.py         how much room text takes, letter by letter, and where labels, names and pin numbers lie
     sch_scene.py         everything drawn on a sheet with its box, for the drawing check
+    nets_kept.py         reads a new drawing's nets back (KiCad's netlist) before it is written
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
     style.py             the project's drawing choices (kicad_mcp_style.json), which every drawing tool follows
     sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
@@ -57,6 +74,9 @@ kicad_mcp/
     sch_graphics_variants.py  schematic rectangles / circles / arcs / polylines, assembly variants (KiCad 10 native,
                          per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
                          bulk field edits
+    netlist.py           the netlist as kicad-cli exports it, read in one place: as KiCad lists it, or by part and net
+                         (kept until a sheet changes) for the checks and the simulation
+    sheets.py            which sheets a project has: its root, the tree of sheet files, the references on them; reading only
     hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
     sch_project_more.py  library tables (list / create / register / remove / re-point), library symbols and
                          footprints (list, inspect, copy, rename, delete, fields, validate, duplicates);
@@ -78,6 +98,7 @@ kicad_mcp/
                          track and via sizes default to the net class
     specctra.py          export_dsn, import_ses: hand a board to an external autorouter and read its session back
     guided_route.py      route_board, route_analyze: built-in autorouter; removes dangling stubs afterwards
+    route_conditions.py  route_board: the conditions a board is routed under, quantities with a lower and an upper bound as data
     pcb_extra.py         keep-outs, list/delete zones, stitching vias, net at point, items in region, via report,
                          bulk track edits, duplicate / array / replace footprints, groups, origins, stackup,
                          board thickness, library footprint info (feature list after mixelpixx)
@@ -96,7 +117,10 @@ kicad_mcp/
     place_anneal.py      auto_place's optimiser: greedy start, then seeded simulated annealing (moves, swaps,
                          rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                          the board's footprint rule areas) and per-part regions are never violated
+    fabs.py              the board fabs as data (data/fabs.json): limits, preset, order formats; a project's own
+                         boardman_fabs.json beside the board adds one or changes one name by name
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
+    track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it, tails cut off
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
     live.py              the live tool: drive a running PCB editor over KiCad's IPC API
@@ -139,7 +163,7 @@ kicad_mcp/
                          protection does across an input sweep, every chip pin during power-up; parts with
                          no model on the path make an item unchecked, never passed
     stress.py            check_stress: the power tree from the netlist (regulators, buck inductor and catch diode,
-                         series fuses / beads / FETs / diodes) with the intent's loads, then every power-path part
+                         series fuses / beads / FETs / diodes) with the intent's loads, diodes the wrong way round, then every power-path part
                          against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
                          ripple current, FET Vgs / Vds, TVS standoff), caps and resistors by ngspice at the rail
                          corners (a part on a net ngspice can't solve is named as unchecked); unknown power-path
@@ -168,8 +192,8 @@ kicad_mcp/
     renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                          Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
   silicon/             chips of your own, in Verilog: described, compiled, tested, laid out
-    own_chips.py         the tools for them: create(own_chip) starts one from examples/chips/, check(own_chip) compiles
-                         it with Verilator and runs its tests, and run_firmware / export_renode take it as `chips`:
+    own_chips.py         the tools for them: create(own_chip) makes one from what it must do and ready blocks, check(own_chip) compiles
+                         it with Verilator, runs its tests and tests those with planted faults, and run_firmware / export_renode take it as `chips`:
                          a part on the board, on SPI and plain pins, in step with the firmware. Its stage 'layout'
                          makes gates and a layout of it with LibreLane, checks both, and tests the gates; its stage 'chip' makes the
                          whole chip as a maker takes it, with pads and the maker's own check, and its module for a board. Kit
@@ -178,7 +202,10 @@ kicad_mcp/
     description.py       reads and checks a chip.json: the part, the top module, the clock and the pins
     build.py             the Verilog to a shared library, by Verilator; the same chip is compiled once
     sim.py               ChipSim, a chip driven pin by pin from Python: what a chip's test.py is written with
+    blocks.py            the ready blocks (data/silicon/blocks) and the joining of them: registers over SPI, events, a C header
     check.py             runs a chip's own tests, each in a fresh chip, in a process of its own
+    planted.py           plants small faults in a chip's Verilog to see which of them its tests notice
+    same.py              proves with Yosys that the laid out gates equal the Verilog, clocks and resets included
     layout.py            the Verilog as gates of an open chip kit, placed, wired and checked by LibreLane
     makers.py            who makes the chip, and what each takes: wafer.space, Tiny Tapeout; adding one is adding an entry
     later.py             the check of a whole chip, which runs on by itself for up to hours, and where it stands
@@ -189,6 +216,8 @@ kicad_mcp/
     backend_renode.py    Renode as that backend, through its monitor
     cosim.py             the whole board in step: the circuit in ngspice, the firmware in its simulator
     cosim_spice.py       ngspice stepped a slice at a time, for cosim
+    cosim_live.py        LiveCosim: cosim with its circuit baked, compared with ngspice; cosim.py knows nothing of it
+    cosim_live_chips.py  that circuit beside the chip, in Renode and in the JavaScript simulators
     firmware.py          check_firmware_pins: firmware pin map (CubeMX .ioc, Zephyr .overlay / .dts pinctrl and gpios,
                          pins.json) against the schematic: wrong chip, missing / unwired pins, swapped labels, bus
                          roles (SCL on SDA, TX on TX), output contention, floating inputs, unused wired GPIOs;
@@ -204,6 +233,9 @@ kicad_mcp/
     cortex_fault.py      a Cortex-M's fault registers in words, for a run that ended in a fault
     fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
                          finds the compilers; fw_run.py: run_firmware on a folder
+    fw_pin_rules.py      check(firmware_pins)'s: a function the chip hasn't got on a pin, direction, pull and clock against the board
+    stm32_clocks.py      what clock an STM32's timers have, from the pin file's core clock and APB prescalers
+    stm32_setup.py       after a run on an STM32: clock enables, pin modes, alternate functions and baud rates against the pin file
     usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                          (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                          On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
@@ -213,15 +245,24 @@ kicad_mcp/
                          (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
                          rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
                          run_firmware, the bench and the co-simulation
-    bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
+    bench.py             the interactive test bench's board: the firmware running live in
                          Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
                          type into a UART, and watch pins, LEDs, PWM duty, a motor behind its transistor and serial
-                         output; Renode's missing pull-ups put in by a read hook. bench_web.py serves its page
-                         (127.0.0.1 only): the board drawn from the PCB with the controls on the parts
+                         output; Renode's missing pull-ups put in by a read hook. docs/bench.md
+    bench_tools.py       bench_open / bench / bench_close, and `python -m kicad_mcp.bench`
+    bench_desk.py        one bench as its page sees it: the elements, the inputs given, what each address did, live or in the circuit
+    bench_elements.py    the kinds of element (bench_ui/elements/, and the user's own beside the board) and their settings
+    bench_layout.py      the arrangement: add, change, move, remove, undo; kept in bench.json beside the board
+    bench_flow.py        places elements in rows without holes, on the wide page and on a phone's
+    bench_suggest.py     the first arrangement, from what the board has and the firmware does
+    bench_signals.py     the addresses an element can be joined to, their units and ranges, and the numbers in printed text
+    bench_circuit.py     the co-simulation behind the page, in a thread of its own, a slice at a time
+    bench_web.py         serves the page (127.0.0.1 only): bench_ui/ and the board drawn from the PCB
     hid_report.py        HID report descriptor parser (fields, sizes, logical ranges) for fw_props
     cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
     renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
                          records and sums up, gdb_stub.py answers the toolchain's gdb (127.0.0.1 only), elf_info.py reads the ELF
+    cortex_fault.py      what a Cortex-M's fault registers say, for a run that ended in one
   generated_tests/     the tests the tools write for a design
     circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
     property_tests.py    property_tests: generated property tests in three layers, each row naming its template
@@ -288,14 +329,21 @@ tests/
   quality/failures.py, quality/threads.py  what must hold when a save is cut off, one item fails or a call is made
                        again and again, and with several threads at once; both from ErChoi-com/agent-harness, like the
                        current versions of the other two. test_quality_failures.py, test_quality_threads.py check them
-  test_survives.py     a drawing sheet's assignment and the price record survive a kill, a full disk and two servers
+  test_bom_lines.py    one part is one line of the order, and a thermistor of value 10k is no resistor
+  test_move_symbol.py  a schematic part goes where it is told and its connections with it; no unit is placed twice
+  test_planted_small.py  a sign, a limit or a net wrong in made footprints, copied parts, vias, tracks, pairs and figures: one test each
+  test_sync_again.py   a changed schematic brought to a board whose parts are placed: flags, nets, footprints, places
+  test_survives.py     every design file and the price record survive a kill, a full disk and two servers
+  test_planted_circuit_faults.py  one mistake put into a sound circuit (a diode the wrong way round) fails the check it belongs to
   test_store_structures.py  library tables, schematic / board / library-symbol fields and net colours answer as a
                        dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
                        into the repo" check + fresh board cache
   ci_parts.py          CI's parallel parts: deals the test files out by their time (ci_times.json; a file not in it
                        still runs) and checks that the parts together ran every test once. `ci_parts.py plan
-                       ubuntu-24.04 5` shows them, `times` renews the times from a run's records
+                       ubuntu-24.04 5` shows them, `times` renews the times from a run's records.
+                       Weekly .github/workflows/new-cases.yml runs the random tests on cases of a new number, printed
+                       first; repeat one with PROPERTY_SEED_OFFSET=<number> python -m pytest <test>, or by hand on GitHub
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error, also
                        when raised in a destructor);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
@@ -304,7 +352,9 @@ tests/
                        constraints layer in order, a term named both hard and soft is refused, and only a better
                        candidate with no hard limit worse than the design has now is written
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
-                       symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
+                       symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly; every
+                       pattern pad by pad (number, place, size) against KiCad's own footprint and the numbering rule
+  test_arrange_parts.py  parts moved, turned, lined up, spread and set in a grid stand where the arithmetic says
   test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
                        keep holes, dimensions measure in mm, hostile input refused
   test_highspeed.py    routed USB pair coupled with small skew, bus length group within tolerance, DRC clean
@@ -347,6 +397,9 @@ tests/
   test_usbip.py        the same two drivers over USB/IP: a client written here, and a stock Linux kernel in QEMU whose own HID,
                        input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel);
                        TinyUSB's serial port, disk and composite HID on an RP2040, the same way
+  test_nodex.py        examples/NodeX-F407 as saved: schematic, board and the copper of its order files hold the nets its script
+                       asks for, pin by pin; the comparison finds a joined, a split and a moved net
+  test_chip_blocks.py  a chip made of ready blocks; tests that notice little don't pass; gates with a fault are never called equal
   test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
   test_chip_makers.py  the whole chip for each maker: every pin works from pad to pad, the packaged chip on a board with firmware
   test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)
@@ -355,11 +408,22 @@ tests/
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
                        flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
+  test_firmware_pin_rules.py each of 19 wrong pin setups fails by its own check, right ones spelled otherwise pass, what no data knows is named
+  test_stm32_clocks.py an STM32's PWM and timer interrupts against (PSC+1)(ARR+1)/f, on six families, on the bench and in the co-simulation
+  test_bme280.py       boardman's BME280 against Bosch's compensation, over its whole range
+  test_stm32_setup.py  firmware that works in Renode only is told: a clock never on, a wrong pin mode or function, a fault, a stray interrupt
+  test_bake.py         baked circuits against ngspice and formulas, baked logic (a JK flip-flop and counters from gates) against its gates
+  test_cosim_live.py   a co-simulation with its circuit baked against the same one in ngspice
+  test_example_play.py  the README's example prints what the README shows
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
                        page draws the board and only takes same-origin JSON
+  test_bench_page.py   the bench's page: its elements and arrangement, a display compared with the firmware's memory, an encoder on
+                       a chip of one's own, a character display, the circuit behind the same page
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
+  test_install.py      install.py on made-up lists (a wrong hash, a failure, a second run), and that dependencies.json is whole and nothing disagrees with it
+  setup_check.py       after an installation: the server as a client starts it, and a small job for each group
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
   e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render
   pin_transform_test.py  pin positions under all 12 rotation x mirror cases, checked against KiCad's netlist

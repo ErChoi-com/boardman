@@ -25,6 +25,7 @@ from kicad_mcp.silicon import layout as L
 from kicad_mcp.silicon import makers as M
 from kicad_mcp.silicon.build import build
 from kicad_mcp.silicon.description import load
+from kicad_mcp.silicon.same import same
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
 EXAMPLES = sorted(p.parent.name for p in CHIPS.glob("*/chip.json"))
@@ -393,3 +394,21 @@ def test_a_chips_own_settings_count_where_the_maker_leaves_them(work, monkeypatc
         monkeypatch.setattr(type(maker), "config", lambda *_: {"PL_TARGET_DENSITY_PCT": 35, "DIE_AREA": [0, 0, 1936, 2531]})
         config = L._whole(job.built, maker, job)[0]
         assert config["PL_TARGET_DENSITY_PCT"] == 80 and config["DIE_AREA"] == [0, 0, 1936, 2531], config
+
+
+@pytest.mark.parametrize("name", ["btn8", "servo4"])
+def test_start_values_are_kept_by_the_reset_as_the_maker_calls_it(work, name):
+    """The top module of a whole chip has the maker's names for clock and reset, and maybe the other level."""
+    maker = M.MAKERS["Tiny Tapeout"]
+    job = _job(work, _copy(work, name), maker)
+    d, (wrapper, _, _) = job.desc, M.wrap(maker, job)
+    inner = "\n".join(f.read_text(encoding="utf-8") for f in d.sources)
+    inner, many = re.subn(r"(?m)^(\s*reg\b[^;=,]*?)(\w+)\s*;", r"\1\2 = 0;", inner)
+    whole = work / "whole.sv"
+    whole.write_text(inner + "\n" + wrapper, encoding="utf-8")
+    reads = [f'read_verilog -sv "{whole.as_posix()}"']
+    r = same(reads, list(reads), maker.top(d), work, **maker.outer(d))
+    assert many and r["passed"] is True, r
+    r = same(reads, list(reads), maker.top(d), work, **maker.outer(d) | {"reset": "another"})
+    assert r["passed"] is None and "start value" in r["why"], r
+    assert M.MAKERS["wafer.space"].outer(d) == {"clock": "clk_PAD", "reset": "rst_n_PAD", "active": d.reset_active if not M.MAKERS["wafer.space"].reset_low else 0}

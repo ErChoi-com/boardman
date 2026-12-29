@@ -282,6 +282,24 @@ def test_a_missing_compiler_says_how_to_install_it(monkeypatch):
         run_firmware(elf=str(d), build={"only": True})
 
 
+def test_what_a_pico_project_lacks_is_told(monkeypatch, tmp_path):
+    """No Pico SDK, and then an ARM compiler without its C++ library, as Ubuntu installs it. Catches: CMake's "PICO_SDK_PATH does not name the
+    Pico SDK" or "cstdlib: No such file" with nothing said of where to get them; create silent; a project with an SDK of its own refused."""
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(fw_tools, "need", lambda name: sys.executable)
+    monkeypatch.delenv("PICO_SDK_PATH", raising=False)
+    (tmp_path / "CMakeLists.txt").write_text("include(pico_sdk_import.cmake)\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="git clone .*pico-sdk.*PICO_SDK_PATH"):
+        fw_build.build(str(tmp_path))
+    assert not fw_build.build(str(tmp_path), {"args": ["-DPICO_SDK_PATH=elsewhere"]})["ok"]     # it is tried, and here fails
+    made = create_firmware(B.board("MCU_RaspberryPi:RP2040", "RP2040", {"LED_R": "GPIO25"}), str(tmp_path / "p"))
+    assert any("git clone" in m for m in made["to_install"]), made
+    say = "arm-none-eabi-g++ -c a.cpp\\na.cpp:1:10: fatal error: {}: No such file or directory\\ncompilation terminated."
+    for header, package in (("cstdlib", "libstdc++-arm-none-eabi-newlib"), ("stdlib.h", "libnewlib-arm-none-eabi"), ("lvgl.h", None)):
+        out = fw_build.build(str(tmp_path), {"command": [sys.executable, "-c", f"print('{say.format(header)}'); raise SystemExit(1)"]})
+        assert not out["ok"] and (package in out["why"] if package else "apt install" not in out["why"]), out
+
+
 def test_a_compiler_that_is_not_on_path_is_found_where_its_installer_put_it(monkeypatch):
     """Arduino's folder of tools, the newest version first. Catches: version 7 taken before 14 by the letters of its name."""
     home = Path(tempfile.mkdtemp(dir=B.DIR))

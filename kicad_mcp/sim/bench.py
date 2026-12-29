@@ -29,21 +29,18 @@ python -m kicad_mcp.bench <board folder or .kicad_sch> <firmware.elf> [--firmwar
 from __future__ import annotations
 
 import contextlib
-import itertools
 import re
-import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
 
-from ..app import mcp
 from .backend import Backend, Snapshot
 from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty  # noqa: F401  (used from here too)
 from .fwsim import chip_for
 from .usb_overlay import Summary, output_report
 from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode, p_channel,
-                       pin_name, read_firmware, renode_exe)
+                       pin_name, read_firmware, renode_root)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
 SLICE_S = 0.02                  # virtual seconds per step of the run loop (inputs apply between steps)
@@ -71,19 +68,16 @@ NOT_SIMULATED_USB = ("USB: Renode has no working USB device for this chip (only 
                      "on a UART instead")
 
 _BENCHES: dict = {}
-_IDS = itertools.count(1)
 
 
 # ----------------------------------------------------------------------------- Renode's CPU files
 def renode_platform_dir() -> Path:
-    exe = renode_exe()
-    for base in (exe.parent, exe.parent.parent, exe.parent / "share" / "renode", Path("/opt/renode")):
-        if (base / "platforms" / "cpus").is_dir():
-            return base / "platforms" / "cpus"
-    raise FileNotFoundError(f"Renode's platforms/cpus folder not found next to {exe}")
+    return renode_root() / "platforms" / "cpus"
 
 
 _PERIPH = re.compile(r"^(\w+):\s*([\w.]+)\s*@\s*sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
+_PERIPH_AT = re.compile(r"^(\w+):\s*([\w.]+)\s*@\s*\{\s*$")            # its addresses on lines of their own, as the H7's
+_AT = re.compile(r"^\s+sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
 _EXTEND = re.compile(r"^(\w+):\s*$")
 _PROP = re.compile(r"^\s+(\w+):\s*(.+?)\s*(?://.*)?$")
 _CONN = re.compile(r"^\s+(\d+)\s*->\s*(.+)$")
@@ -100,7 +94,7 @@ def repl_info(cpu: str, folder: Path | None = None) -> dict:
         if path in seen or not path.is_file():
             return
         seen.add(path)
-        cur = None
+        cur = kind = None
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             m = re.match(r'^using\s+"(.+)"', line)
             if m:
@@ -112,9 +106,18 @@ def repl_info(cpu: str, folder: Path | None = None) -> dict:
                 cur = m.group(1)
                 info["periph"][cur] = {"type": m.group(2), "addr": int(m.group(3), 0), "props": {}}
                 continue
+            m = _PERIPH_AT.match(line)
+            if m:
+                cur, kind = m.groups()
+                continue
+            m = kind and _AT.match(line)
+            if m:
+                info["periph"][cur] = {"type": kind, "addr": int(m.group(1), 0), "props": {}}
+                kind = None
+                continue
             m = _EXTEND.match(line)
             if m:
-                cur = m.group(1)
+                cur, kind = m.group(1), None
                 continue
             if not line.strip() or not line[:1].isspace():
                 cur = None if line.strip() else cur
@@ -235,12 +238,12 @@ def _switched_loads(S: _Sch, pin: str, net: str) -> list:
     return out
 
 
-def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: str | None = None) -> dict:
+def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: str | None = None, chips=None) -> dict:
     """The bench's view of a board: its Renode machine (written to out_dir) and every input and
     output the bench offers. No Renode needed."""
     S = _Sch(schematic, mcu, fitted=True)
     fw = read_firmware(firmware) if firmware else {"mcu": None, "pins": {}}
-    ex = export_renode(schematic, out_dir, firmware, None, mcu)
+    ex = export_renode(schematic, out_dir, firmware, None, mcu, None, chips)
     info = repl_info(ex["cpu"])
     periph = info["periph"]
     gpio_layout = None
@@ -255,13 +258,21 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
     board = board_plan(S, fw, ex["leds"], ex["buttons"], _renode_port, lambda pin: (
         STM32_ADC_CH.get(pin) if ex["cpu"] in ADC_TABLE_CPUS else None) if adc else None, bool(adc))
 
+    # pins that a simulated part drives (an interrupt line, a chip's output): their level is that part's, no pull's
+    wired, of = {}, ""                  # (port, line) -> (the part, its output)
+    for line in Path(ex["repl"]).read_text(encoding="utf-8").splitlines():
+        if m := re.match(r"(\w+):", line):
+            of = m[1]
+        elif "->" in line:
+            out, _, to = line.partition("->")
+            wired.update({(m[0], int(m[1])): (of, out.strip()) for m in re.findall(r"(gpioPort\w)@(\d+)", to)})
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
-    not_simulated = list(ex["not_modelled"])
+    not_simulated = [*ex["not_modelled"], *ex["clock"]]
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(board['usb_parts'])})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
     return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0],
-            "repl": ex["repl"], "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
+            "repl": ex["repl"], "driven": {d["pin"]: wired[_renode_port(d["pin"])] for d in board["digital"] if _renode_port(d["pin"]) in wired}, "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
             "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
@@ -269,9 +280,62 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             "timer_n_af": sorted(f"{port}#{pin}@{int(af)}" for port in ports for pin, *afs in
                                  (re.findall(r"\d+", x) for x in re.findall(r"\[([\d,\s]+)\]", periph[port]["props"].get("invertedAFPins", "")))
                                  for af in afs),
+            "timer_could": _f1_timers(S, board["pins"], set(periph)) if gpio_layout == "f1" else {},
             "uarts": uarts + ([ex["usb"]] if ex["usb"] else []),
             "firmware_uarts": ex["uarts"] + ([ex["usb"]] if ex["uarts"] and ex["usb"] else []),
-            "not_simulated": not_simulated, **board}
+            "not_simulated": not_simulated, "clock_hz": fw.get("sysclk_hz") or ex["systick_hz"], **(own := _board_parts(S, ex["attached"])),
+            **around(S, board, own["parts"]), **board}
+
+
+def _board_parts(S: _Sch, attached: list) -> dict:
+    """The simulated parts and displays, for plan["parts"] and plan["screens"]. fixed: what the board itself drives on one, so
+    that nobody else should: a chip's input on a net that the MCU is on too."""
+    parts, screens = [], []
+    for d in attached:
+        info = S.parts[d["ref"]]
+        if d.get("screen"):
+            screens.append({"ref": d["ref"], "path": d["path"], "value": info.get("value", ""), **d["screen"]})
+            continue
+        fixed = [re.sub(r"[\W_]", "", str(q.get("name", ""))).upper() for q in info.get("pins", {}).values()
+                 if any(r == S.mcu for n, _ in S.through_r(q.get("net", "")) for r, _ in S.nets.get(n, []))] if d.get("chip") else []
+        parts.append({"ref": d["ref"], "path": d["path"], "value": info.get("value", ""), "fixed": fixed, "chip": bool(d.get("chip"))})
+    return {"parts": parts, "screens": screens}
+
+
+def around(S: _Sch, board: dict, parts: list = ()) -> dict:
+    """What an arrangement of the bench's page goes by besides the pins: each part's library name and value, and the rotary
+    encoders: a part, or two inputs A and B of a chip of the user's own that nothing on the board drives."""
+    on_net = {q["net"]: pin for pin, q in board["pins"].items()}
+
+    def pin_at(info: dict, name: str):
+        net = next((q.get("net", "").lstrip("/") for q in info.get("pins", {}).values() if str(q.get("name", "")).upper() == name), "")
+        return next((on_net[n.lstrip("/")] for n, _ in S.through_r(net) if n.lstrip("/") in on_net), None) if net else None
+    encoders = []
+    for ref, info in sorted(S.parts.items()):
+        if "ENCODER" not in str(info.get("lib", "")).upper():
+            continue
+        a, b = pin_at(info, "A"), pin_at(info, "B")
+        if a and b:
+            push = next((x["id"] for x in board["buttons"] if x["ref"] == ref), None)
+            encoders.append({"id": ref, "title": str(info.get("value") or ref), "part": None, "a": a, "b": b, "press": push})
+    for d in parts:
+        loose = {str(q.get("name", "")).upper() for q in S.parts[d["ref"]].get("pins", {}).values()} - set(d["fixed"])
+        if d["chip"] and {"A", "B"} <= loose:
+            encoders.append({"id": d["ref"], "title": f"{d['value']} encoder", "part": d["ref"], "a": "A", "b": "B", "press": None})
+    return {"encoders": encoders, "kinds": {r: f"{i.get('lib', '')} {i.get('value', '')}" for r, i in S.parts.items() if not r.startswith("#")}}
+
+
+def _f1_timers(S: _Sch, pins: dict, has: set) -> dict:
+    """{pin: [(timer, channel, complementary)]} that an STM32F1's pin may carry, for those whose function the pin file doesn't say: its
+    registers have no alternate function number to tell it by. By the symbol's alternate functions."""
+    from ..sch.netlist import pin_alternates
+    alts = pin_alternates(S.schematic, str(S.parts[S.mcu].get("lib", "")))
+    out = {}
+    for pin, q in pins.items():
+        got = [m for f in sorted(alts.get(S.gpio[pin][0], ())) if (m := re.fullmatch(r"TIM(\d+)_CH(\d)(N?)", f)) and f"timer{m[1]}" in has]
+        if got and not q["timer"]:
+            out[pin] = [(f"timer{m[1]}", int(m[2]) - 1, bool(m[3])) for m in got]
+    return out
 
 
 def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_channel, has_adc: bool) -> dict:
@@ -312,8 +376,8 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
     for pin, p in pins.items():
         if p["adc_channel"] is None or p["button"] or p["led"] or p["usb"] or p["timer"]:
             continue
-        if fw["pins"] and not re.search(r"ADC", p["function"] or "", re.I):
-            continue                    # a pin file says what each pin is: only its ADC pins get a voltage
+        if fw["pins"] and not re.search(r"ADC|ANALOG", p["function"] or "", re.I):
+            continue                    # a pin file says what each pin is: only its analog ones (ADC1_IN0, GPIO_Analog) get a voltage
         if not fw["pins"] and DIGITAL_NET.search(p["net"]):
             continue                    # no pin file: a net named as a switch, PWM, bus or LED line is digital
         owner = p["parts"][0] if p["parts"] else None
@@ -347,21 +411,22 @@ class Bench:
 
     The chip runs in a backend.Backend, the one that has it (backend_for). mips only counts in Renode."""
     uart_keep, led_keep = UART_KEEP, LED_EVENTS_KEEP
+    screens: dict = {}                      # what each display shows: set for the whole at once, never changed in place
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
-                 mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None):
+                 mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None, chips=None):
         if not Path(elf).is_file():
             raise FileNotFoundError(f"No firmware ELF at {elf}")
         if not MIN_MIPS <= mips <= MAX_MIPS:
             raise ValueError(f"mips must be in [{MIN_MIPS}, {MAX_MIPS}]")
         self.schematic, self.elf, self.firmware, self.mcu = str(schematic), str(elf), firmware, mcu
-        self.pcb = pcb
+        self.pcb, self.chips = pcb, chips
         self.mips = float(mips)
         self._own_dir = not work_dir
         self.dir = Path(work_dir or tempfile.mkdtemp(prefix="boardman-bench-"))
         self.dir.mkdir(parents=True, exist_ok=True)
         try:
-            self.plan, self.backend = backend_for(self.schematic, self.elf, self.firmware, self.mcu, self.dir, self.mips)
+            self.plan, self.backend = backend_for(self.schematic, self.elf, self.firmware, self.mcu, self.dir, self.mips, chips)
             self.plan["not_simulated"] += [why for why in self.backend.cannot.values() if why not in self.plan["not_simulated"]]
             self._planned = len(self.plan["not_simulated"])        # what comes after these was noticed while running
         except BaseException:
@@ -374,6 +439,11 @@ class Bench:
         self._thread: threading.Thread | None = None
         self.speed = 1.0                # free run: virtual seconds per wall second (0 = as fast as it goes)
         self.errors: list = []
+        self.slice_s = SLICE_S          # virtual seconds of a step of the free run
+        self.before_step: list = []     # called with (this bench, the seconds to come) and, after it, with (this bench)
+        self.after_step: list = []
+        self._part_values: dict | None = None
+        self._given: dict = {}          # (part, value's name) -> what someone set it to
         self._closed = False
         self._ulock = threading.Lock()  # serial text and its counts change together
         self._reset_inputs()
@@ -410,6 +480,8 @@ class Bench:
         with self._lock:
             self.backend.start()
             try:
+                for (ref, name), v in self._given.items():
+                    self.backend.set_part(self._part(ref)["path"], name, v)
                 self._push()
                 self._take(self.backend.snapshot())
             except BaseException:
@@ -460,6 +532,7 @@ class Bench:
                 d["held"] = "high" if self.held[pin] else "low"
             if pin in self.volts and (d.get("mode") == "analog" or "oe" in d):
                 d["volts"] = self.volts[pin]
+        self.screens = {**self.screens, **s.screens}
         self.last = self._board_state(s.pins, s.leds)
 
     def _uart_add(self, name: str, text: str):
@@ -500,7 +573,7 @@ class Bench:
             loads[ld["ref"]] = {"kind": ld["kind"], "drive": round(drive, 4), "pin": ld["pin"], "via": ld["via"]}
         buttons = {b["id"]: {"pressed": self.pressed[b["id"]], "pin": b["pin"],
                              "level": pins.get(b["pin"], {}).get("level")} for b in p["buttons"]}
-        return {"t": round(self.t, 6), "pins": pins, "leds": leds, "loads": loads, "buttons": buttons,
+        return {**({"screens": self.screens} if self.screens else {}), "t": round(self.t, 6), "pins": pins, "leds": leds, "loads": loads, "buttons": buttons,
                 "analog": {a["net"]: self.volts[a["pin"]] for a in p["analog"]},
                 "noticed": list(p["not_simulated"][self._planned:])}
 
@@ -522,10 +595,18 @@ class Bench:
         finally:
             self._lock.release()
 
+    def hold(self):
+        """The machine for the caller alone, between two steps: `with bench.hold():`. Who also takes a lock of its own takes this one first."""
+        return self._turn()
+
     def _step(self, seconds: float):
         with self._lock:
+            for told in self.before_step:
+                told(self, seconds)
             self._push()
             self._take(self.backend.advance(seconds))
+            for told in self.after_step:
+                told(self)
 
     # -- public
     def run(self, seconds: float) -> dict:
@@ -642,6 +723,44 @@ class Bench:
         with self._turn():
             return self.backend.read_memory(int(address), n)
 
+    def peek_all(self, places: list) -> list:
+        """The bytes at each (address, n) of the machine's memory, in one go."""
+        with self._turn():
+            return self.backend.read_many(places)
+
+    def pwm_hz(self, timer: str | None) -> float | None:
+        """A timer's PWM frequency from its registers, with the firmware's clock taken as the timer's; None where neither is known."""
+        r = self.regs.get((timer or "").split(" ")[0], {})
+        clock = self.plan.get("clock_hz")
+        return clock / ((r["PSC"] + 1) * (r["ARR"] + 1)) if clock and "ARR" in r else None
+
+    def _part(self, ref: str) -> dict:
+        for d in self.plan.get("parts", ()):
+            if d["ref"] == ref:
+                return d
+        raise KeyError(f"no simulated part {ref!r}; there are {', '.join(d['ref'] for d in self.plan.get('parts', ())) or 'none'}")
+
+    def parts(self) -> dict:
+        """{ref: {value, values: {name: number}}} of the simulated parts one can set something on."""
+        if self._part_values is None:
+            with self._turn():
+                self._part_values = {}
+                for d in self.plan.get("parts", ()):
+                    got = {k: v for k, v in self.backend.part_values(d["path"]).items() if re.sub(r"[\W_]", "", k).upper() not in d["fixed"]}
+                    if got:
+                        self._part_values[d["ref"]] = {"value": d["value"], "chip": d["chip"], "values": got}
+        return self._part_values
+
+    def set_part(self, ref: str, name: str, value: float):
+        """A sensor's reading, or an input of a chip of the user's own that the board leaves to the outside."""
+        d = self._part(ref)
+        if name not in self.parts().get(ref, {}).get("values", {}):
+            raise KeyError(f"{ref} has no {name!r} to set; it has {', '.join(self.parts().get(ref, {}).get('values', {})) or 'nothing'}")
+        with self._turn():
+            self.backend.set_part(d["path"], name, float(value))
+            self._given[ref, name] = float(value)
+            self._part_values[ref]["values"][name] = float(value)
+
     def set_supply(self, vcc: float, avcc: float | None = None, aref: float | None = None):
         with self._turn():
             self.backend.set_supply(vcc, avcc, aref)
@@ -721,7 +840,7 @@ class Bench:
             while self._waiting and not self._stop.is_set():
                 time.sleep(0.001)       # let a press, a set or a restart in first
             try:
-                self._step(SLICE_S)
+                self._step(self.slice_s)
             except Exception as e:      # noqa: BLE001  (shown on the page, the loop stops)
                 self.add_error(f"run stopped: {e}")
                 self._running.clear()
@@ -759,20 +878,22 @@ class Bench:
         self._remove_dir()
 
 
-def backend_for(schematic: str, elf: str, firmware: str | None, mcu: str | None, folder: Path, mips: float) -> tuple[dict, Backend]:
+def backend_for(schematic: str, elf: str, firmware: str | None, mcu: str | None, folder: Path, mips: float, chips=None) -> tuple[dict, Backend]:
     """The plan of the board and the backend that has its chip, not started yet."""
     if any(chip_for(n) for n in _Sch(schematic, mcu).part_names):
         from .bench_worker import WorkerBackend, plan_worker
+        if chips:
+            raise ValueError("chips of your own run only beside a microcontroller that Renode has, not beside this one")
         plan = plan_worker(schematic, elf, firmware, mcu)
         return plan, WorkerBackend(plan, elf)
-    plan = plan_bench(schematic, str(folder), firmware, mcu)
+    plan = plan_bench(schematic, str(folder), firmware, mcu, chips)
     return plan, RenodeBackend(plan, elf, folder, mips)
 
 
 def make_bench(schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
-               mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None) -> Bench:
+               mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None, chips=None) -> Bench:
     """A running bench on the simulator that has the board's chip."""
-    return Bench(schematic, elf, firmware, pcb, mcu, mips, work_dir)
+    return Bench(schematic, elf, firmware, pcb, mcu, mips, work_dir, chips)
 
 
 def _truthy(v) -> bool:
@@ -781,8 +902,7 @@ def _truthy(v) -> bool:
     return bool(v)
 
 
-# ----------------------------------------------------------------------------- tools
-def _find_files(path: str, elf: str | None, firmware: str | None, pcb: str | None):
+def find_files(path: str, elf: str | None, firmware: str | None, pcb: str | None):
     """A board folder or .kicad_sch -> (schematic, pcb); a pins.json beside the ELF's folder is taken."""
     p = Path(path)
     if p.is_dir():
@@ -801,151 +921,3 @@ def _find_files(path: str, elf: str | None, firmware: str | None, pcb: str | Non
                 firmware = str(d / "pins.json")
                 break
     return str(p), pcb, firmware
-
-
-def controls(b: Bench) -> dict:
-    p = b.plan
-    return {"buttons": [f"{x['id']} ({x['label']}, {x['pin']})" for x in p["buttons"]],
-            "analog": [f"{a['net']} ({a['pin']}, 0..{p['vref']} V)" for a in p["analog"]],
-            "sticks": [f"{s['part']}: x={s['x']} y={s['y']}" + (f" press={s['press']}" if s["press"] else "")
-                       for s in p["sticks"]],
-            "pins": [f"{d['net']} ({d['pin']})" for d in p["digital"]],
-            "uarts": p["firmware_uarts"] or p["uarts"]}
-
-
-@mcp.tool()
-def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None = None, mcu: str | None = None,
-               run: bool = True, open_browser: bool = True, port: int = 0, mips: float = DEFAULT_MIPS,
-               usbip: int | None = None) -> dict:
-    """Start an interactive test bench: the firmware ELF running live in Renode on this board, and a
-    page (url) that draws the board with its controls on the parts: press buttons, move a stick or set
-    an ADC voltage, hold a pin high or low, type into a UART; watch LEDs, PWM, motors and serial output.
-    path: the board folder or its .kicad_sch; firmware: its pin file (default pins.json beside the ELF).
-    usbip: a port (0: a free one, 3240 is the standard) that offers the board's USB device to this Linux PC in
-    place of the simulated host: `usbip attach -r 127.0.0.1 -b 1-1` plugs it in, the PC's own drivers take it.
-    Returns id (for bench / bench_close), url, the controls and what the simulator can't show."""
-    sch, pcb, firmware = _find_files(path, elf, firmware, pcb)
-    b = make_bench(sch, elf, firmware, pcb, mcu, mips)
-    bid = f"b{next(_IDS)}"
-    _BENCHES[bid] = b
-    from .bench_web import serve
-    try:
-        url = serve(b, port=port)
-        if usbip is not None:
-            b.usbip(usbip)
-    except Exception:
-        b.close()
-        _BENCHES.pop(bid, None)
-        raise
-    if run:
-        b.resume()
-    if open_browser:
-        _open_browser(url)
-    return {"id": bid, "url": url, "mcu": f"{b.plan['mcu']} ({b.plan['mcu_part']})", "controls": controls(b),
-            "outputs": {"leds": [d["id"] for d in b.plan["leds"]] + [d["ref"] for d in b.plan["rail_leds"]],
-                        "loads": [f"{d['ref']} ({d['kind']}, from {d['pin']} via {d['via']})" for d in b.plan["loads"]],
-                        "uarts": b.plan["firmware_uarts"] or b.plan["uarts"]},
-            "not_simulated": b.plan["not_simulated"], "running": run, "dir": str(b.dir),
-            **({"usbip_port": b.usbip_port} if b.usbip_port else {})}
-
-
-def _open_browser(url: str):
-    """Open the page in the user's browser, in a child process whose output goes nowhere: a browser
-    started from here would otherwise print into the MCP server's stdout, which is the protocol."""
-    import sys
-    try:
-        subprocess.Popen([sys.executable, "-c", "import sys, webbrowser; webbrowser.open(sys.argv[1])", url],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except OSError:                     # no browser to open: the url is returned
-        pass
-
-
-def _bench(bid: str) -> Bench:
-    if bid not in _BENCHES:
-        raise KeyError(f"no open bench {bid!r}; open: {', '.join(_BENCHES) or 'none'}")
-    return _BENCHES[bid]
-
-
-@mcp.tool()
-def bench(id: str, press: list[str] | None = None, release: list[str] | None = None, set: dict | None = None,
-          uart: dict | None = None, usb: str | None = None, run_s: float | None = None, pause: bool | None = None,
-          restart: bool = False, close: bool = False) -> dict:
-    """Drive an open bench and read it back. press / release: buttons (ref, net or label: 'SW5', 'A') or
-    switch pins; set: {input: value}, an analog net to volts, a pin to 'high' / 'low' / 'auto', a
-    button to true / false; uart: {name: text} typed into a UART; usb: a HID output report from
-    the simulated USB host, as hex bytes ('80'), on a chip that has one; run_s: virtual seconds to run first
-    (also while it free-runs); pause: true stops the free run (the page's Run), false starts it;
-    restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
-    Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, usb
-    (configured, device, the last report), noticed (what the firmware used since the bench opened that isn't
-    simulated), and the UART output since the last bench call. close: stop the bench, its Renode and its page."""
-    if close:
-        return bench_close(id)
-    b = _bench(id)
-    if restart:
-        b.restart()
-    for n in press or []:
-        b.press(n, True)
-    for n in release or []:
-        b.press(n, False)
-    for k, v in (set or {}).items():
-        b.set(k, v)
-    for u, text in (uart or {}).items():
-        b.uart_write(u, str(text))
-    if usb is not None:
-        b.usb_report(usb)
-    if pause is True:
-        b.pause()
-    elif pause is False:
-        b.resume()
-    s = b.run(run_s) if run_s else b.state()
-    new, b._tool_cursor = b.uart_since(getattr(b, "_tool_cursor", {}))
-    s = dict(s)
-    s.pop("uart_total", None)
-    s["uart"] = new
-    return s
-
-
-@mcp.tool()
-def bench_close(id: str) -> dict:
-    """Stop a bench: its Renode and its page."""
-    b = _BENCHES.pop(id, None)
-    if b is None:
-        raise KeyError(f"no open bench {id!r}")
-    from .bench_web import stop
-    stop(b)
-    b.close()
-    return {"closed": id}
-
-
-def main(argv=None) -> int:
-    import argparse
-    ap = argparse.ArgumentParser(prog="python -m kicad_mcp.bench", description=__doc__.split("\n\n")[0])
-    ap.add_argument("board", help="board folder or .kicad_sch")
-    ap.add_argument("elf", help="firmware .elf")
-    ap.add_argument("--firmware", help="pin file (pins.json / .ioc / .overlay); default pins.json beside the ELF")
-    ap.add_argument("--pcb", help=".kicad_pcb (default: beside the schematic)")
-    ap.add_argument("--mcu", help="the MCU's reference, if it can't be told")
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--mips", type=float, default=DEFAULT_MIPS)
-    ap.add_argument("--usbip", type=int, metavar="PORT", help="offer the board's USB device to this Linux PC over USB/IP (3240)")
-    ap.add_argument("--no-browser", action="store_true")
-    a = ap.parse_args(argv)
-    r = bench_open(a.board, a.elf, a.firmware, a.pcb, a.mcu, True, not a.no_browser, a.port, a.mips, a.usbip)
-    print(f"Test bench for {r['mcu']} at {r['url']}  (Ctrl+C to stop)")
-    for item in r["not_simulated"]:
-        print("not simulated:", item)
-    try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        bench_close(r["id"])
-    return 0
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(main())

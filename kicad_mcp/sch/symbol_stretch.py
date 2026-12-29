@@ -12,9 +12,10 @@ from pathlib import Path
 
 from . import schematic as SC
 from ..kicad import sexpr as S
+from ..kicad.files import read_text, write_text
+from .sheets import MADE_FROM
 
 LIBRARY = "stretched"
-MADE_FROM = "Stretched from"
 _XY = re.compile(r"\((start|end|mid|center|xy|at) (-?[\d.]+) (-?[\d.]+)")
 _HEAD = '(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "kicad_mcp")\n\t(generator_version "10.0")\n'
 
@@ -54,7 +55,7 @@ def keep(folder: Path, sheets) -> list[str]:
     table. Returns their names; with none, the library goes if it is there."""
     found: dict = {}
     for f in sheets:
-        text = Path(f).read_text(encoding="utf-8")
+        text = read_text(f)
         at = text.find("(lib_symbols")
         if at < 0:
             continue
@@ -67,7 +68,7 @@ def keep(folder: Path, sheets) -> list[str]:
     lib = Path(folder) / f"{LIBRARY}.kicad_sym"
     if not found:
         return []
-    lib.write_text(_HEAD + "".join(f"\t{b}\n" for _, b in sorted(found.items())) + ")\n", encoding="utf-8")
+    write_text(lib, _HEAD + "".join(f"\t{b}\n" for _, b in sorted(found.items())) + ")\n")
     SC._lib_text.cache_clear()
     if not _entry_span(_table_text(Path(folder), "sym"), LIBRARY):
         _add_entry(Path(folder), "sym", LIBRARY, _uri_for(Path(folder).resolve(), lib), "This design's chips with more room between their pins")

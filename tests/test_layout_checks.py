@@ -218,6 +218,35 @@ def test_only_a_parallel_neighbour_alongside_sets_the_gap():
     assert abs(L._gap(s, w, [((0.0, 2.0, 10.0, 2.0), 0.2), (side, 0.2)]) - 0.3) < 1e-9   # the nearest one
 
 
+def test_the_gap_beside_a_track_is_the_narrowest_along_their_common_stretch():
+    """Two straight tracks that draw together: what counts is the copper to copper distance where they are nearest, only
+    where they run side by side. The reference walks both lines in small steps, whatever way each is drawn.
+    Catches: the gap taken at its widest, in the middle or past the shared stretch, half a width forgotten."""
+    def gen(rng):
+        a, off, tilt = rng.uniform(0, 2 * math.pi), rng.uniform(0.5, 1.5) * rng.choice([1, -1]), math.radians(rng.uniform(-3, 3))
+        t0, ln = rng.uniform(-3, 6), rng.uniform(4, 12)
+        at = lambda t, u: (3 + t * math.cos(a) - u * math.sin(a), 5 + t * math.sin(a) + u * math.cos(a))    # noqa: E731
+        s, o = [at(0, 0), at(10, 0)], [at(t0, off), at(t0 + ln, off + ln * math.tan(tilt))]
+        if off * (off + ln * math.tan(tilt)) <= 0 or min(10, t0 + ln) - max(0, t0) < 1.2:       # they cross, or hardly meet
+            return P.SKIP
+        rng.shuffle(s), rng.shuffle(o)
+        return {"s": (*s[0], *s[1]), "o": (*o[0], *o[1]), "w": rng.choice([0.2, 0.6]), "wo": rng.choice([0.2, 1.0])}
+
+    def check(c):
+        s, o, n = c["s"], c["o"], 20000
+        L = math.hypot(s[2] - s[0], s[3] - s[1])
+        ux, uy = (s[2] - s[0]) / L, (s[3] - s[1]) / L
+        best = math.inf
+        for k in range(n + 1):
+            x, y = o[0] + (o[2] - o[0]) * k / n - s[0], o[1] + (o[3] - o[1]) * k / n - s[1]
+            if 0 <= x * ux + y * uy <= L:
+                best = min(best, abs(y * ux - x * uy))
+        got = L_alongside(s, c["w"], o, c["wo"])
+        assert got is not None and abs(got - (best - (c["w"] + c["wo"]) / 2)) < 1e-3, (got, best)
+    L_alongside = L._alongside
+    P.for_all(gen, check, seeds=range(60), min_cases=30)
+
+
 # ----------------------------------------------------------------------------- part heat
 def test_part_heat_is_the_hand_formula_and_hot_is_cut_at_hot_w(work):
     """Mistake caught: the wrong power (input current for output, no quiescent term), the junction temperature

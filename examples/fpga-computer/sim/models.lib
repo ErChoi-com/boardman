@@ -1,0 +1,38 @@
+* Behavioural models for the supply simulations. Every figure is the datasheet's (../../ds/*.txt) unless it says ASSUMED.
+
+* TLV62569, power stage only, open loop: fSW 1.5 MHz, high side 100 mohm, low side 60 mohm (6.5, typical).
+* The chip's control loop is NOT modelled: the duty is the one that gives VSET at IOUT through an inductor of DCR ohm.
+.subckt TLV62569_OPEN EN GND SW VIN FB VSET=3.3 IOUT=0.6 DCR=0.1
+Vsaw saw GND PULSE(0 1 0 664.667n 1n 1n 666.667n)
+Bduty duty GND V = (VSET + IOUT*(DCR + 0.06)) / (V(VIN,GND) - IOUT*0.04)
+Bhs hs GND V = V(EN,GND) > 1.2 && V(saw,GND) < V(duty,GND) ? 1 : 0
+Bls ls GND V = 1 - V(hs,GND)
+Shs VIN SW hs GND HS
+Sls SW GND ls GND LS
+Rfb FB GND 100Meg
+.model HS SW(vt=0.5 vh=0.01 ron=0.1 roff=10Meg)
+.model LS SW(vt=0.5 vh=0.01 ron=0.06 roff=10Meg)
+.ends
+
+* TPS2051C: an output that ramps to the input (rise 10-90 % in TR), through RON, never more than ILIM (flat limit, 7.3.4).
+* FLT goes low once the limit has held for TFLT (deglitch 6/9/12 ms). Thermal shutdown is NOT modelled.
+.subckt TPS2051C OUT GND FLT EN IN ILIM=0.85 TR=0.55m RON=0.097 TFLT=9m
+Bup GND gate I = V(EN,GND) > 1.45 && V(gate,GND) < 6 ? 1n*4/TR : 0
+Cgate gate GND 1n
+Rgate gate GND 100Meg
+Bsw IN OUT I = min(ILIM, max(0, (min(V(IN,GND), V(gate,GND)) - V(OUT,GND))/RON))
+Blim lim GND V = (min(V(IN,GND), V(gate,GND)) - V(OUT,GND))/RON > ILIM ? 1 : 0
+Btim GND t I = V(lim,GND) > 0.5 ? 1n*1/TFLT : -1u*V(t,GND)
+Ctim t GND 1n
+Rtim t GND 1G
+Sflt FLT GND t GND FL
+.model FL SW(vt=1 vh=0.01 ron=200 roff=100Meg)
+.ends
+
+* Ferrite bead "120R 1A": |Z| = 120 ohm at 100 MHz, there half resistive, half reactive (ASSUMED; the way
+* check(analog)'s bead model reads it). RDC ASSUMED: the bead has no part number.
+.subckt BEAD120 A B RDC=0.1
+Rdc A x {RDC}
+Lb x B 0.27u
+Rb x B 170
+.ends

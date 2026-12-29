@@ -623,14 +623,22 @@ class Sheet:
             out.append((d, (0, 1) if down else (0, -1), 0 if side > 0 else 1, root))
         if not out:
             raise NoRoom(f"no room for the sign of {part.ref}")
-        # a part drawn past its own pin's end (an LED's arrows) stands off the line on a short wire
-        for d, way, c, _ in list(out) if any(k == BODY and (b[1] < 0.5 if down else b[3] > -0.5) for b, k in
-                                             zip(out[0][0].box, out[0][0].kind)) else ():
+        # a part drawn past its own pin's end (an LED's arrows), or with its names too near the line for the gap asked for,
+        # stands off it on a short wire
+        def near(d, kind):
+            return min(((b[1] if down else -b[3]) for b, k in zip(d.box, d.kind) if k == kind), default=1e9)
+        for d, way, c, root in list(out):
+            short = self.sp.text_clearance - near(d, TEXT)
+            past = near(d, BODY) < 0.5
+            if short < 1e-6 and not past:
+                continue
             o = Drawing()
-            k = 2 * G if down else -2 * G
+            k = max(2, math.ceil(short / G - 1e-6)) * (G if down else -G)
             net = self.on.get(f"{part.ref}.{pin}") or self.rail.get(f"{part.ref}.{pin}")
             i = o.wire((0.0, 0.0), (0.0, k), net)
             o.add(d, 0.0, k)
+            if short >= 1e-6:
+                out.remove((d, way, c, root))
             out.append((o, way, c, [i]))
         return out
 

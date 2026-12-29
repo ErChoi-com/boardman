@@ -1,0 +1,55 @@
+# install.py on computers that start empty, as a new user has them, then the server started and a small job done with each group.
+# The full tests (tests.yml) install with it too, on runners that already have a good part of it.
+name: setup
+
+on:
+  pull_request:
+    paths: [install.py, dependencies.json, kicad_mcp/installed.py, tests/setup_check.py, .github/workflows/setup.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  empty-ubuntu:
+    name: Ubuntu ${{ matrix.version }}, empty
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["24.04", "26.04"]
+    runs-on: ubuntu-24.04
+    container: ubuntu:${{ matrix.version }}
+    timeout-minutes: 45
+    steps:
+      - name: What a desktop Ubuntu has and this image lacks
+        run: apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates sudo
+      - uses: actions/checkout@v4
+      - name: Install
+        run: python3 install.py --yes boards simulation firmware projects chips fpga
+      - name: A second time changes nothing
+        run: python3 install.py --yes boards simulation firmware projects chips fpga | grep "Nothing to install"
+      - name: The server and a job for each group
+        run: .venv/bin/python tests/setup_check.py boards simulation firmware projects chips fpga
+
+  windows:
+    name: Windows, with winget
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: python install.py --yes boards simulation firmware projects chips fpga
+      - name: How large each is
+        if: always()
+        run: Select-String " took " "$HOME\.boardman\tools\install.log" | ForEach-Object Line
+      - name: A second time changes nothing
+        run: python install.py --yes boards simulation firmware projects chips fpga | Select-String -CaseSensitive "Nothing to install" | ForEach-Object { $found = $true }; if (-not $found) { exit 1 }
+      - name: The server and a job for each group
+        run: .venv\Scripts\python.exe tests/setup_check.py boards simulation firmware projects chips fpga

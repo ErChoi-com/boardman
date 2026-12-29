@@ -153,7 +153,9 @@ def add_stitching_vias(board_path: str, net: str = "GND", pitch_mm: float = 5.0,
     ps = pcbnew.SHAPE_POLY_SET()
     has_poly = b.GetBoardPolygonOutlines(ps, False) and ps.OutlineCount() > 0
 
-    # obstacles: (bbox inflated, net) for pads, tracks, vias, courtyards; keep-outs forbidding vias
+    # obstacles: (bbox inflated, net) for pads, tracks, vias, courtyards; keep-outs forbidding vias. Copper of the net
+    # itself is none, but a via of it is: two holes too close break the web between them
+    webs = b.GetDesignSettings().m_HoleToHoleMin
     obst = []
     for fp in b.GetFootprints():
         l, t, r, btm = (iu(v) for v in courtyard_bbox_mm(fp)[0])
@@ -162,8 +164,11 @@ def add_stitching_vias(board_path: str, net: str = "GND", pitch_mm: float = 5.0,
             pb = p.GetBoundingBox()
             obst.append((pb.GetLeft(), pb.GetTop(), pb.GetRight(), pb.GetBottom(), -2))
     for t in b.GetTracks():
-        tb = t.GetBoundingBox()
-        obst.append((tb.GetLeft(), tb.GetTop(), tb.GetRight(), tb.GetBottom(), t.GetNetCode()))
+        tb, code = t.GetBoundingBox(), t.GetNetCode()
+        if t.Type() == pcbnew.PCB_VIA_T:
+            code = -5
+            tb.Inflate(max(0, webs - clr - (tb.GetWidth() - t.GetDrillValue() + size - drill) // 2))
+        obst.append((tb.GetLeft(), tb.GetTop(), tb.GetRight(), tb.GetBottom(), code))
     silk = {pcbnew.F_SilkS, pcbnew.B_SilkS}
     for fp in b.GetFootprints():
         for it in [fp.Reference(), fp.Value(), *fp.GraphicalItems()]:

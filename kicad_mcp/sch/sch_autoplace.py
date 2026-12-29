@@ -7,7 +7,7 @@
    pins stand too close for that, on a longer copy of its symbol (symbol_stretch).
 3. The blocks are placed where their nets come out shortest and run the flow's way, on the smallest page that holds them
    (sch_compose.Packing), and names that stand near one another become wires (sch_compose.Joiner).
-4. The drawing is read back before it is written: a net that differs from what was asked stops it.
+4. The drawing is read back (nets_kept) before it is written: a net that differs from what was asked stops it.
 
 It owns the drawing of the sheet: wires, junctions, local labels, no-connects and power symbols
 that were there are removed first, so running it again gives the same sheet.
@@ -19,13 +19,16 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import nets_kept
 from . import schematic as SC
 from ..kicad import sexpr as S
+from ..kicad.files import held_back
 from . import sch_router as R
 from .symbol_stretch import name_of, origin, stretched
 from ..app import mcp
 from ..kicad.sexpr import NEAR
-from .sch_drawing_check import ANCHOR_PREFIXES, _DRIVES, _connectivity, _wires_and_labels, ref_prefix
+from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND
+from .sch_power import ANCHOR_PREFIXES, ref_prefix
 
 G = SC.GRID
 
@@ -185,6 +188,11 @@ def _check(schematic_path, nets, power, no_connect, anchors, seed):
 
 
 # ----------------------------------------------------------------------------- placement
+def _ground_net(hit) -> bool:
+    """(net, is a rail) of a pin: a ground, by its symbol or, for one without (GNDPLL0), by what the drawing check goes by."""
+    return bool(hit) and bool(_GROUND.search(hit[0]) if hit[1] else any(g in hit[0].upper() for g in _CHECK_GROUND))
+
+
 def _is_conn(part) -> bool:
     return bool(re.match(r"(J|P|CN)\d", part.ref))
 
@@ -207,7 +215,7 @@ def _near(s, by_ref, pin_net):
     if q is None or own is None or len(q.numbers) < 2:       # a lone pad is no part to serve
         return None
     rest = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != own]
-    shunt = len(rest) == 1 and rest[0] and rest[0][1] and _GROUND.search(rest[0][0])
+    shunt = len(rest) == 1 and _ground_net(rest[0]) and not _ground_net(hit)
     return ("decap" if shunt else "series"), q.key, num, own
 
 
@@ -258,11 +266,14 @@ def _attach(parts, nets, power):
                     if by_key[k].anchor:
                         # most shared nets, then an IC over a connector (feedback and input parts
                         # belong to the chip), then sheet order
-                        c = (ref_prefix(s.ref) == "C" and ref_prefix(k[0]) not in _CRYSTALS, -len(shared[k]),
+                        others = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != n]
+                        two = len(s.numbers) == 2 and others[0]
+                        # (a part to ground hangs by its other end)
+                        c = (bool(two and _ground_net(hit) and not _ground_net(others[0])),
+                             ref_prefix(s.ref) == "C" and ref_prefix(k[0]) not in _CRYSTALS, -len(shared[k]),
                              _is_conn(by_key[k]), parts.index(by_key[k]), an)
                         if best is None or c < best[0]:
-                            others = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != n]
-                            shunt = len(s.numbers) == 2 and others and others[0] and others[0][1]                                 and _GROUND.search(others[0][0])
+                            shunt = two and _ground_net(others[0]) and not _ground_net(hit)
                             best = (c, ("decap" if shunt else "series", k, an, n))
         if best is None:
             rails = [(pin_net[f"{s.ref}.{n}"][0], n) for n in s.numbers if pin_net.get(f"{s.ref}.{n}", (0, False))[1]]
@@ -567,8 +578,11 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     stand too close together for that is drawn longer: a copy of its symbol with more room between the pins and nothing else
     changed, kept in the project's library "stretched" (`stretched` lists them). No wire crosses another net's: a net with no
     clear way of at most max_bends turns per end gets a name at each end. Wires, local labels, no-connects and power symbols
-    already on the sheet are replaced; global/hierarchical labels stay on their pins. The nets are read back before the sheet
-    is written: one that differs from what was asked stops it. Same input, same sheet.
+    already on the sheet are replaced; global/hierarchical labels stay on their pins. The new sheet's nets are read back
+    (KiCad's netlist) before it is written: if one differs from what was asked, nothing is written and the error names the
+    pin and both nets. The same when a port label lies where pins of different nets meet, as with parts still piled on one
+    point. Same input, same sheet. The looks can't always be held on a crowded sheet: not_ideal lists what the drawing check
+    still finds; another spacing, explore_schematic or a move by hand mends it.
     ground_symbol: how GND is drawn: 'earth' (stem and three bars), 'gnd', 'gndref', 'chassis' or a
     power lib_id; the net stays GND. Every spacing and the ground symbol default to the project's
     style (get_schematic_style / set_schematic_style); an argument given here wins for this call.
@@ -583,9 +597,13 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     sp = Spacing(**{k: (st[k] if v is None else v) for k, v in given.items()})
     if ground_symbol is None:
         ground_symbol = st["ground_symbol"]
-    out = lay_out(schematic_path, nets, power, no_connect, anchors, seed, sp, ground_symbol)
-    keep_longer(schematic_path)
-    return out
+    with held_back():       # the sheet and the library its longer symbols go to: both or neither
+        out = lay_out(schematic_path, nets, power, no_connect, anchors, seed, sp, ground_symbol)
+        keep_longer(schematic_path)
+        from .sch_drawing_check import check_drawing
+        here = Path(schematic_path).name
+        left = [f"{i['kind']}: {i['what']}" for i in check_drawing(str(schematic_path))["issues"] if i["sheet"] == here]
+    return {**out, **({"not_ideal": left[:20], **({"not_ideal_more": len(left) - 20} if len(left) > 20 else {})} if left else {})}
 
 
 def keep_longer(schematic_path) -> list[str]:
@@ -621,6 +639,18 @@ def lay_out(schematic_path, nets, power=None, no_connect=None, anchors=None, see
         sch.ensure_lib_symbol("power:PWR_FLAG")
         signs[FED] = (sch.lib_symbol_tree("power:PWR_FLAG"), "PWR_FLAG", False, "power:PWR_FLAG")
     d, paper, count, wired = _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, st, flags)
+    _put(sch, d, paper, parts, signs)
+    asked = {**nets, **{name: [pin] for name, pin in (lone or {}).items()}}
+    nets_kept.check(sch.path, sch.text, asked, {signs[r][1]: ps for r, ps in power.items()},
+                    [(kind, name, shape, pin) for pin, (kind, name, shape) in ports.items() if kind != "local"])
+    sch.save()
+    return {"placed": len(parts), "blocks": count, "paper": paper, "anchors": sorted({p.ref for p in parts if p.anchor}),
+            "wired": sum(wired.values()), "labelled": len(wired) - sum(wired.values()), "power_symbols": len(d.signs), "port_labels": len(ports),
+            **({"stretched": longer} if (longer := sorted(p.ref for p in parts if p.cuts)) else {})}
+
+
+def _put(sch, d, paper, parts, signs) -> None:
+    """The drawing into the sheet's text, in place of the one it held."""
     by_key = {p.key: p for p in parts}
     text, _ = strip(sch.text, WIRING)
     for s, e, t in reversed([(s, e, S.parse(text[s:e])) for s, e in S.top_level_blocks(text, "symbol")]):
@@ -656,39 +686,6 @@ def lay_out(schematic_path, nets, power=None, no_connect=None, anchors=None, see
         out.append(blk.replace("(shape bidirectional)", f"(shape {shape})") if shape else blk)
     out += SC.power_blocks(sch, [(signs[r][3], signs[r][1], x, y) for r, x, y in d.signs])
     sch.insert("\n\t".join(b.strip() for b in out))
-    _as_asked(sch, nets, {signs[r][1]: ps for r, ps in power.items()}, ports)
-    sch.save()
-    return {"placed": len(parts), "blocks": count, "paper": paper, "anchors": sorted({p.ref for p in parts if p.anchor}),
-            "wired": sum(wired.values()), "labelled": len(wired) - sum(wired.values()), "power_symbols": len(d.signs), "port_labels": len(ports),
-            **({"stretched": longer} if (longer := sorted(p.ref for p in parts if p.cuts)) else {})}
-
-
-def _as_asked(sch, nets, rails, ports) -> None:
-    """Raise unless the drawing, read back, joins the pins as asked and no others: nothing is written then."""
-    segs, labels = _wires_and_labels(sch.tree)
-    pins, _, _, full = _connectivity(sch, segs, labels)
-    want: dict = {}
-    for groups in (nets, rails):
-        for name, ps in groups.items():
-            want.setdefault(name, []).extend(ps)
-    for q, (_, name, _) in ports.items():       # a label to another sheet names its pin's net too, and joins those it names
-        on = [n for n, ps in want.items() if q in ps or n == name]
-        merged = [p for n in on for p in want.pop(n)]
-        want[on[0] if on else name] = list(dict.fromkeys([*merged, q]))
-    asked = {q: name for name, ps in want.items() for q in ps}
-    spot = {pin: pt for _, pin, pt, value, _, _ in pins if value is None}
-    here = {spot[q]: name for q, name in asked.items() if q in spot}        # a part's pins on one spot are one
-    got: dict = {}
-    for q, pt in spot.items():
-        name = asked.get(q) or here.get(pt) or f"pin {q}, which is on no net given"
-        first = got.setdefault(full.find(("P", q)), (q, name))
-        if first[1] != name:
-            raise RuntimeError(f"the drawing would join {q} ({name}) to {first[0]} ({first[1]}); nothing was written. "
-                               "This is a fault of the layout: other spacings (block_gap, pin_lane) may avoid it")
-    for name, ps in want.items():
-        if len({full.find(("P", q)) for q in ps}) > 1:
-            raise RuntimeError(f"the drawing would leave the pins of {name} apart; nothing was written. "
-                               "This is a fault of the layout: other spacings (block_gap, pin_lane) may avoid it")
 
 
 def _runs(d) -> tuple[list, list]:

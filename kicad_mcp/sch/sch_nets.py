@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from . import schematic as SC
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import mcp
 from .sch_drawing_check import label_claimer
 from .sch_project_more import _Conn, _blocks, _cut_line, _is_power, _key, _on_segment, _sch, _text, _wire_pts
@@ -120,8 +121,8 @@ def _pin_number(sch: SC.Sch, pin: str) -> str:
 
 
 def _nets(path: str) -> dict:
-    from ..design.sync import _read_netlist
-    return {n["name"]: frozenset(n["nodes"]) for n in _read_netlist(path)[1]}
+    from .netlist import read
+    return {n["name"]: frozenset(n["nodes"]) for n in read(path)[1]}
 
 
 def _base(name: str) -> str:
@@ -339,7 +340,7 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
             raise RuntimeError(f"moving {pin} to {net} changed other nets "
                                f"(now with {sorted(joined)}); the schematic is unchanged")
     except Exception:
-        sch.path.write_text(original, encoding="utf-8")
+        write_text(sch.path, original)
         raise
     new = next(n for n, ns in after.items() if node in ns)
     return {"pin": pin, "from": old, "to": new, "changed": True, "items_removed": removed,

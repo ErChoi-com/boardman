@@ -1,0 +1,32 @@
+{
+ "part": "BLOCKHOSTSPI",
+ "top": "host_spi",
+ "sources": [
+  "host_spi.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 1000000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "spi": {
+  "sck": "sck",
+  "mosi": "mosi",
+  "miso": "miso",
+  "cs": "cs_n",
+  "mode": 0,
+  "hz": 100000
+ },
+ "must": {
+  "R1": "A transfer that begins with 0x80 + an address sends the values of that address and of those after it, highest bit first.",
+  "R2": "A transfer that begins with an address writes the bytes that follow to that address and to those after it.",
+  "R3": "What reading a byte changes, changes only when the byte is really sent.",
+  "R4": "With CS_N high nothing on SCK or MOSI does anything, and a broken-off byte is forgotten."
+ },
+ "block": {
+  "says": "the chip's registers over SPI mode 0"
+ }
+}

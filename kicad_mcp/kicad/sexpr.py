@@ -11,6 +11,10 @@ from functools import lru_cache
 NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
 
 
+NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
+GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)     # a ground net, by its name
+
+
 class Sym(str):
     """A bare (unquoted) atom."""
 
@@ -148,3 +152,14 @@ def top_level_blocks(text: str, head: str, container_start: int = 0):
 def fmt(v: float) -> str:
     v = round(float(v), 4)
     return f"{v:g}" if v != 0 else "0"
+
+
+def one_by_one(number: str) -> list[str]:
+    """The pads behind a pin number: KiCad 10 writes pins that stand in one place as one, [1,15,38-39]."""
+    if not re.fullmatch(r"\[.+\]", number):
+        return [number]
+    out = []
+    for x in number[1:-1].split(","):
+        m = re.fullmatch(r"\s*([A-Za-z]*)(\d+)-\1?(\d+)\s*", x)
+        out += [f"{m[1]}{k}" for k in range(int(m[2]), int(m[3]) + 1)] if m else [x.strip()]
+    return out

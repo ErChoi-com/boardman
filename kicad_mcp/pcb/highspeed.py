@@ -1,7 +1,7 @@
 """High-speed helpers around the built-in router: net length / skew / coupling report and KiCad
 length, skew and diff-pair rules. The routing itself (coupled differential pairs, serpentine length
-tuning, buses) is copper-kicad-mcp's v2 engine (vendored in _copper, MIT), driven by route_board's
-plan: {"diff_pairs":[{"p","n","gap","width","skew"}], "groups":[{"nets":[..],"tol":..}], "buses":[..]}.
+tuning) is copper-kicad-mcp's v2 engine (vendored in _copper, MIT), driven by route_board's
+plan: {"diff_pairs":[{"p","n","gap","width","skew"}], "groups":[{"nets":[..],"tol":..}]}.
 Pairs named like USB_D+/USB_D- or LVDS_P/LVDS_N are found by name without a plan (KiCad's rule)."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import math
 import pcbnew
 
 from .._copper.pcb.v2.constraints import coupled_stats
-from .._copper.pcb.v2.oracle import dp_complement
+from .._copper.pcb.guided.model import dp_complement
 from ..answer import near
 from ..app import load, mcp, mm
 from .rules import nets_not_on_board, set_custom_rules
@@ -90,7 +90,8 @@ def add_length_rule(board_path: str, name: str, nets: list[str], min_mm: float |
                     diff_pair_gap_mm: float | None = None, max_uncoupled_mm: float | None = None) -> dict:
     """Add a KiCad custom rule for a set of nets: total length window (min/max), skew between them,
     and for pairs the gap and allowed uncoupled length. DRC reports violations, and route_board reads
-    the same rules to couple pairs and tune lengths with serpentines (no plan needed). not_on_board lists the
+    the same rules to couple pairs and tune lengths with serpentines (no plan needed). In a name * and ? stand for other
+    letters (SD_DQ*: a whole bus). not_on_board lists the
     nets the board doesn't have: the rule does nothing for them."""
     if not name or not name.replace("_", "").replace("-", "").isalnum():
         raise ValueError("name: letters, digits, - and _ only")
@@ -113,4 +114,4 @@ def add_length_rule(board_path: str, name: str, nets: list[str], min_mm: float |
             raise ValueError("lengths must be between 0 and 100000 mm")
     rule = f'(rule "{name}"\n\t(condition "{_cond(nets)}")\n\t' + "\n\t".join(cons) + ")"
     path = set_custom_rules(board_path, rule, append=True)
-    return {"rule": name, "file": path, "constraints": cons} | nets_not_on_board(load(board_path), nets)
+    return {"rule": name, "file": path, "constraints": cons} | nets_not_on_board(load(board_path), nets, wild=True)

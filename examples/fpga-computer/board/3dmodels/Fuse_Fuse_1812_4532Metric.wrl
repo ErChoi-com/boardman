@@ -1,0 +1,8 @@
+#VRML V2.0 utf8
+# simple body for Fuse_Fuse_1812_4532Metric, made by create_3d_model
+Shape {
+  appearance Appearance { material Material {
+    diffuseColor 0.100 0.550 0.200 specularColor 0.2 0.2 0.2 shininess 0.3 } }
+  geometry IndexedFaceSet { solid TRUE
+    coord Coordinate { point [ -0.88583 -0.62992 0.00000, 0.88583 -0.62992 0.00000, 0.88583 0.62992 0.00000, -0.88583 0.62992 0.00000, -0.88583 -0.62992 0.39370, 0.88583 -0.62992 0.39370, 0.88583 0.62992 0.39370, -0.88583 0.62992 0.39370 ] }
+    coordIndex [ 3 2 1 0 -1 4 5 6 7 -1 0 1 5 4 -1 1 2 6 5 -1 2 3 7 6 -1 3 0 4 7 -1 ] } }

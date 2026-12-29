@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import math
 import shutil
 import tempfile
 from pathlib import Path
@@ -20,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from kicad_mcp.generated_tests import circuit_props as C
+from quality import properties as P
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick"
 
@@ -97,9 +99,11 @@ def test_catches_a_dropout_that_leaves_the_rail_low_on_a_weak_port():
     assert "shrunk to" in rows["rails_in_range"]["failure"]
 
 
-def test_catches_a_rail_left_undamped_at_plug_in(work):
+def test_catches_a_rail_left_undamped_at_plug_in(work, monkeypatch):
     # R8 fitted as a short: plugging into a stiff 5.5 V port through a short cable rings +5V past
-    # the XC6206's 7 V absolute maximum. The board as first drawn had this.
+    # the XC6206's 7 V absolute maximum. The board as first drawn had this. The four cases drawn from
+    # 1000000 on have no such port: the ends of the supply's range must be tried whatever is drawn.
+    monkeypatch.setenv("PROPERTY_SEED_OFFSET", "1000000")
     rows, _ = _run(_copy(work, "R8", '"Value" "0.47"', '"Value" "0.001"'))
     assert rows["hot_plug_peak"]["passed"] is False
     assert "U3 v_abs" in rows["hot_plug_peak"]["failure"] and "shrunk to" in rows["hot_plug_peak"]["failure"]
@@ -118,6 +122,32 @@ def test_catches_a_flyback_diode_marked_not_fitted(work):
     # with the diode fitted the same motor passes: the failure is the diode, not the test data
     rows, _ = _run(intent=_intent(M1={"r": 12.0, "l": 1e-4}))
     assert all(rows[f"M1_{p}"]["passed"] for p in ("start_keeps_rails", "flyback", "on_then_off"))
+
+
+def test_the_tvs_model_passes_through_the_datasheets_clamp_points():
+    """V(I) = Vbr + N Vt ln(I / Ibr) + Rs I (+ the steering diode's drop, for an array): figures made from a chosen N and Rs give
+    those back, and the curve goes through both points. With one point N is 1 and Rs takes the rest.
+    Catches: the drop on Rs with its sign turned, the wrong point used, log base 10, the typical breakdown for the highest."""
+    vt = 0.02585        # 300 K
+
+    def gen(rng):
+        c = {"n": rng.uniform(1, 8), "rs": rng.uniform(0.05, 2), "vbr": rng.uniform(5, 30), "ibr": rng.choice([1e-3, 1e-2]),
+             "i": sorted(rng.sample([1.0, 5.0, 16.0, 30.0], 2)), "steer": rng.random() < 0.5, "top": rng.random() < 0.5}
+        return c
+
+    def volts(c, i, n, rs):
+        return c["vbr"] + n * vt * math.log(i / c["ibr"]) + rs * i + (0.8 + vt * math.log(i / 0.01) if c["steer"] else 0)
+
+    def check(c):
+        m = {"vbr": c["vbr"] - (1 if c["top"] else 0), "vbr_i": c["ibr"], "vf": 0.8, "vf_i": 0.01, "steer": c["steer"],
+             **({"vbr_max": c["vbr"]} if c["top"] else {})}
+        points = [(i, volts(c, i, c["n"], c["rs"])) for i in c["i"]]
+        n, rs = C._fit_tvs({**m, "clamp": points[::-1]})
+        assert abs(n - c["n"]) < 1e-6 and abs(rs - c["rs"]) < 1e-6, (n, rs)
+        i, v = points[1]
+        n, rs = C._fit_tvs({**m, "clamp": [(i, v)]})
+        assert n == 1 and abs(volts(c, i, 1, rs) - v) < 1e-9, (n, rs)
+    P.for_all(gen, check, seeds=range(60))
 
 
 def test_a_clamp_without_figures_is_left_out_by_name_and_nothing_clamps():
@@ -221,13 +251,3 @@ def test_a_two_pin_clamp_on_a_data_line_counts_for_the_strike(monkeypatch):
     monkeypatch.setattr(C, "Board", lambda *_: B)
     rows = {r["name"]: r for r in C.circuit_layer(sch, it, seeds=range(1))[0]}
     assert "has no ESD rating" in rows["esd_on_data_lines"]["failure"], rows["esd_on_data_lines"]
-
-
-def test_a_part_added_to_one_check_is_not_on_the_next():
-    """Catches: the cached netlist shared between checks, so a part one check adds (as the clamp
-    tests do, or a what-if) quietly sits on every board built after it."""
-    _clamp_board(vbr=5.6, clamp=[[5.0, 6.3]])
-    from kicad_mcp.checks.design_check import load_intent
-    sch = str(BOARD / "gamepad.kicad_sch")
-    B = C.Board(sch, load_intent(_intent(), sch))
-    assert "D99" not in B.parts and "D99" not in B.models

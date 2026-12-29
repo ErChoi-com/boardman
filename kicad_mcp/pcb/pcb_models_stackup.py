@@ -22,6 +22,7 @@ import pcbnew
 
 from .. import app
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import KICAD_SHARE, check_not_open, find_fp, load, mcp, save
 from ..calc.calculators import stacked_er, sublayers
 
@@ -560,7 +561,7 @@ def set_stackup(board_path: str, copper_layers: int | None = None, dielectrics: 
     if not k:
         raise ValueError("board file has no (general (thickness ...)) entry")
     check_not_open(board_path)
-    path.write_text(text, encoding="utf-8")
+    write_text(path, text)
     app.forget(board_path)
     b2 = load(board_path)  # pcbnew must read it back
     if b2.GetCopperLayerCount() != n:

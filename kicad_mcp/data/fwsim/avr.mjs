@@ -527,7 +527,7 @@ class Avr {
     return Array.from({ length: n }, (_, i) => (this.usart && addr + i === 0xc6 ? this.usart.rxByte : this.cpu.readData(addr + i)));
   }
 
-  snapshot() {
+  pinStates() {
     const { cpu } = this, pud = cpu.data[this.spec.MCUCR] & this.spec.PUD, pins = {};
     for (const pin of this.cfg.pins) {
       const io = this.ports[pin[1]], i = Number(pin.slice(2));
@@ -543,6 +543,11 @@ class Avr {
       const w = q.oe && tr.wave(cpu.cycles);
       if (w) { q.hz = this.hz / w.period; q.duty = w.duty; }
     }
+    return pins;
+  }
+
+  snapshot() {
+    const pins = this.pinStates();
     if (this.lost) this.note('more pin changes in one step than are listed: LED times and decoded data can have gaps');
     const out = { t: this.now(), hz: this.hz, pins, edges: this.edges, uart: this.uartOut, notes: this.notes, faults: this.faults };
     if (this.asleep !== null) out.asleep = this.asleep;

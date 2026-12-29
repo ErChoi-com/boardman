@@ -81,10 +81,23 @@ not modelled and what does not work, such as U5's I2C). `adc/build.py` is a step
 generated model has the ADC class Renode's own files suggest.
 Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
+### What a generated model is good for, and what not
+
+- It runs in Renode by hand (`mach create`, `machine LoadPlatformDescription @<chip>.repl`, `sysbus LoadELF ...`). boardman's `create(firmware=...)`,
+  `run_firmware` and the bench know only the chips that Renode ships, and refuse a board with another.
+- `LOADS` means that Renode takes the file, no more. `newchip.json` has for each chip what was `left_out` and, first in `notes`, what is there and can't
+  work: a block on a Renode class of another register layout (an STM32U5's I2C, where no part answers), SysTick without this chip's clock (Renode
+  then counts at 419 MHz, so HAL_Delay is far too short), timers at the 10 MHz of the chip they were taken from.
+- Not checked, and in no note: a timer's width and the number of interrupt priority bits. They are the SVD's or the nearest shipped chip's, and
+  both can be wrong: an STM32F373's TIM2 came out 16 bits wide (the manual: 32), with 3 priority bits (ST's header: 4).
+
 ## Inputs (not in the repo)
 
 - Renode 1.17.1 portable: https://github.com/renode/renode/releases (set `RENODE`, or unpack to `modelgen/renode/`).
-- SVDs: https://github.com/cmsis-svd/cmsis-svd-data and vendor packs, under `modelgen/dl/`.
+- SVDs, under `modelgen/dl/`. Any chip needs all of those that `gen/pairs.tsv` names, as Renode's own chips are what a new one is compared with:
+  `git clone https://github.com/cmsis-svd/cmsis-svd-data` and `git clone https://github.com/modm-io/cmsis-svd-stm32` there (about 1.4 GB), and
+  as `dl/svd/<name>` the six of Antmicro's (FE310, MAX32650, NRF52840, STM32F103, STM32L552, S32K118) from their lines in `urls.txt`, unpacked if they end in
+  `.gz`. `gen/newchip.py` lists what is missing with its source.
 - ST's interrupt tables (optional; used by `gen/stdata.py` when present): https://github.com/embassy-rs/stm32-data-generated
   at commit e299a0ed4cdbf3577948f2332fa239c990e21a24, as `modelgen/dl/stm32-data-generated/`. Without it, or with
   `MODELGEN_VENDOR_TABLES=0`, the generator uses the SVD's interrupts alone; `evaluate.py` then scores against ST's
