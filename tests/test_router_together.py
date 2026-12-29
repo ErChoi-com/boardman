@@ -370,3 +370,12 @@ def test_a_board_is_checked_once_in_each_state(board, monkeypatch):
     B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R1", "1k", 110, 110)
     B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R2", "1k", 110, 110)
     assert len(kicads.report(pcb)["violations"]) > len(first["violations"]) and asked == ["drc", "drc"]
+
+
+def test_a_way_round_a_long_forbidden_area_is_found(board):
+    """A search looks as far to the side as a via is worth, 5 mm, and nothing could be taken up here: the clock line stayed open."""
+    for ref, x in (("R1", 110), ("R2", 125)):
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, 120)
+    R.assign_net(board, "S", ["R1.2", "R2.1"])
+    out = route_board(board, plan={"global": {"time_budget_s": 10}, "regions": [{"rect": [116, 108, 118, 134], "forbid": True}]})
+    assert not out["failed"] and out["nets"]["S"][0] > 25 and not out["drc"]["errors"], out

@@ -225,7 +225,8 @@ def contest(ctx: Ctx, budget: Budget, only=None) -> StageReport:
 
     queue = missing()
     out = rep.data = {"before": len(queue), "after": len(queue), "turns": 0, "moved": 0, "restarts": 0}
-    how = {"lateral": via_worth(ctx)}
+    reach, far = {}, max(ctx.board.bbox[2] - ctx.board.bbox[0], ctx.board.bbox[3] - ctx.board.bbox[1])
+    how = lambda i: {"lateral": reach.get(i, via_worth(ctx))}       # noqa: E731  (how far to the side of the direct way a search looks)
     spot, dearer = SPOT * lane(ctx), HEAT * via_worth(ctx)
     price: dict = {}                    # connection -> factor on its rip price
     idle = last = 0
@@ -247,7 +248,9 @@ def contest(ctx: Ctx, budget: Budget, only=None) -> StageReport:
             save(ctx, [idx], saved)
             soft = {pid: v * price.get(state.piece(pid).conn, CONTEST_PRICE)
                     for pid, v in soft_table(ctx, c).items() if pid not in walls}
-            rs = route(ctx, c, budget, soft_cost=pricer(soft), **how)
+            while not (rs := route(ctx, c, budget, soft_cost=pricer(soft), **how(idx)))["ok"] and not rs["crossed"] \
+                    and how(idx)["lateral"] < far and not budget.spent_out():
+                reach[idx] = 2 * how(idx)["lateral"]        # nothing to take up either: the way round something fixed is further out
             crossed = sorted(i for i in rs["crossed"] if i >= 0 and mem.conn(ctx, i) is not None)
             if not rs["ok"] and not rs["crossed"]:
                 queue.append(idx)
@@ -265,7 +268,7 @@ def contest(ctx: Ctx, budget: Budget, only=None) -> StageReport:
                 for v in crossed:
                     rip(ctx, v)
                 aside = crossed + cascade(ctx, crossed, before)
-                laid = pads is not None and route(ctx, c, budget, **how)["ok"] and \
+                laid = pads is not None and route(ctx, c, budget, **how(idx))["ok"] and \
                     all(ctx.others.put(ctx, pad, exclude=sites) for pad, sites in pads) and \
                     all(state.connected(i) for i in hung if state.status(i) == "routed")       # what teed onto a via that moved
                 if not laid and (pads is None or pads):         # a supply pad finds no other place for its via: it keeps this one
@@ -283,7 +286,7 @@ def contest(ctx: Ctx, budget: Budget, only=None) -> StageReport:
                     price[v] = min(price.get(v, CONTEST_PRICE) * CONTEST_STEP, CONTEST_PRICE * 200)
                 out["moved"] += len(aside)
                 for v in sorted(aside, key=lambda i: rank(mem.conn(ctx, i))):      # at once, while the room it left is still there
-                    route(ctx, mem.conn(ctx, v), budget, **how)
+                    route(ctx, mem.conn(ctx, v), budget, **how(v))
                 aside = [v for v in aside if state.status(v) != "routed"]
                 queue += [v for v in sorted([*aside, *(() if laid else (idx,))], key=lambda i: rank(mem.conn(ctx, i))) if v not in queue]
             now = state.score()

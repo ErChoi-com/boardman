@@ -81,7 +81,7 @@ def _world(allowed: dict, placed: dict, *, cost: int = 10):
         for slot in (w if isinstance(w, tuple) else (w,)):
             state.add(c, f"N{c}", slot)
     ctx = SimpleNamespace(conns=conns, history={}, state=state, x=None, others=Others(),
-                          board=SimpleNamespace())
+                          board=SimpleNamespace(bbox=(0, 0, 0, 0)))
 
     def route_conn(ctx, conn, budget, soft_cost=None, **kw):
         budget.charge(cost)

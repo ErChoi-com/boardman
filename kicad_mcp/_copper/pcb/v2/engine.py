@@ -48,7 +48,6 @@ TUNE_SHARE = 0.05            # length tuning (v2/tune.py, judged by judge.tune_p
 POLISH_SLACK = 0.02          # polish may add this share of the routed length for clean-up edits (odd angles, stubs)
 POLISH_SLACK_MIN = 1.0       # ... and at least this many mm
 PLANE_COST = 2.5             # plane rescue: cost multiplier of a plane layer for a connection that failed without it
-RETREE_SHARE = 0.15          # connections that all end on one unreachable pad are re-aimed at each other's far ends, with this share of the budget (a floor)
 PLANE_LADDER_SHARE = 0.10    # ... then the repair ladder for what is still open, planes open to every unpoured net, with this share of the budget (a floor as well)
 CONTEST_MIN = 3              # all connections planned at once (together.py) when at least this many are open; fewer are the ladder's work
 CONTEST_SHARE = 0.3          # ... and rip-up over the whole board for what that leaves: its share of the budget, a floor
@@ -413,7 +412,6 @@ class _Run:
 
         for step in (together, joins, ladder):
             step()
-        self.retree()
         self.plane_ladder()
         if state.pieces():
             mod = _module("polish")
@@ -605,91 +603,6 @@ class _Run:
         finally:
             for nc, ok0, lc0 in saved:
                 nc.layers_ok, nc.layer_cost = ok0, lc0
-
-    # ── a net whose tree hangs on a pad nobody can reach ──────────────────
-    def retree(self) -> None:
-        """S0 fixes which pad pairs a net's connections join. When a pad cannot be reached (boxed in at a fine-pitch
-        row), every connection that ends on it fails — although the net's other pads could be joined to each
-        other, leaving one open connection instead of several (KiCad counts groups, not pairs). For each pad
-        that ends two or more failed connections of a net: one of them stays as it is (it stands for the pad),
-        the others are re-aimed at one another's far ends and searched again (window search, box corridor,
-        planes open where the board has them). A re-aimed connection that still finds no way gets its pads back."""
-        ctx, st = self.ctx, self.ctx.state
-        detail = _module("detail")
-        groups: dict = {}
-        for c in sorted(ctx.conns, key=lambda c: (c.rank, c.idx)):
-            if st.status(c.idx) == "routed" or _is_open_conn(ctx, c.idx) or not c.a.pad or not c.b.pad:
-                continue
-            groups.setdefault(c.net, []).append(c)
-        jobs = []
-        for net in sorted(groups):
-            cs = groups[net]
-            if len(cs) < 2:
-                continue
-            count: dict = {}
-            for c in cs:
-                for t in (c.a, c.b):
-                    count[t.pad] = count.get(t.pad, 0) + 1
-            taken = set()
-            for hub in sorted((p for p, n in count.items() if n >= 2), key=lambda p: (-count[p], p)):
-                grp = [c for c in cs if c.idx not in taken and hub in (c.a.pad, c.b.pad)]
-                if len(grp) < 2:
-                    continue
-                grp.sort(key=lambda c: (c.est, c.idx))          # the shortest one keeps the pad
-                taken.update(c.idx for c in grp)
-                jobs.append((hub, grp))
-        if not jobs:
-            return
-        planes = self.plane_layers() if self.x.plane_rescue else []
-        total = self.total
-
-        def run(budget):
-            rep = StageReport(name="retree")
-            done = []
-            for hub, grp in jobs:
-                def far(c):
-                    return c.b if c.a.pad == hub else c.a
-                tree = [far(grp[0])]
-                for c in grp[1:]:
-                    if budget.spent_out():
-                        break
-                    t = far(c)
-                    cand = [u for u in tree if u.pad != t.pad]
-                    if not cand:
-                        continue
-                    u = min(cand, key=lambda u: (abs(u.x - t.x) + abs(u.y - t.y), u.pad))
-                    a0, b0, est0 = c.a, c.b, c.est
-                    fail0 = st.fail(c.idx)
-                    dx, dy = abs(u.x - t.x), abs(u.y - t.y)
-                    c.a, c.b, c.est = t, u, max(dx, dy) + 0.41421356 * min(dx, dy)
-                    nc = self.cfg.net(c.net)
-                    ok0, lc0 = nc.layers_ok, nc.layer_cost
-                    extra = [] if ctx.board.nets[c.net].has_pour else [l for l in self._within(c.net, planes) if l not in (ok0 or ())]
-                    if extra:
-                        nc.layers_ok = tuple(sorted(set(ok0 or range(ctx.board.L)) | set(extra)))
-                        nc.layer_cost = dict(lc0 or {})
-                        for l in extra:
-                            nc.layer_cost[l] = max(nc.layer_cost.get(l, 1.0), PLANE_COST)
-                    try:
-                        r = detail.route_conn(ctx, c, budget, extra_vias=2 if extra else 0)
-                    finally:
-                        nc.layers_ok, nc.layer_cost = ok0, lc0
-                    if r.get("ok"):
-                        rep.routed += 1
-                        tree.append(t)
-                        done.append((c.net, t.pad, u.pad, hub))
-                    else:
-                        rep.failed += 1
-                        c.a, c.b, c.est = a0, b0, est0
-                        st.set_status(c.idx, "failed", fail0 or r.get("fail"))
-            if done:
-                pads = sorted({h for _n, _a, _b, h in done})
-                rep.notes.append(f"{len(done)} connection(s) re-aimed past a pad that could not be reached "
-                                 f"({', '.join(pads[:8])}{' ...' if len(pads) > 8 else ''}): the rest of each net is "
-                                 "joined, the pad itself stays open and is reported")
-            rep.data = {"retree": [list(d) for d in done]}
-            return rep
-        self.stage("retree", run, Budget(int(RETREE_SHARE * total.total), parent=total), "score")
 
     def join_pads(self, ctx, ids, budget: Budget, done=None) -> StageReport:
         """Pads of a poured net that the pour doesn't reach, nearest first: the shortest way from any copper on the pad's side (its pads, tracks,
