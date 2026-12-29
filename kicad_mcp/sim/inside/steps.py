@@ -41,7 +41,7 @@ def steps(story: Story) -> list[Step]:
     ids = {e.id: e for e in story.events}
     for g in groups:
         first, cause = g[0], None
-        head = max(g, key=lambda e: (WEIGHT.get(e.kind, 1), e.kind == STORE and bool(e.name), e.id))
+        head = max(g, key=lambda e: (WEIGHT.get(e.kind, 1), e.kind == STORE and bool(e.what), e.id))
         step = Step(first.t, g[-1].t, head.kind, _say(g, head), list(dict.fromkeys(p for e in (head, *g) for p in (e.at, *e.gives, e.via) if p and e.kind != USE)), {}, head.code, how=first.how,
                     events=[[e.say, e.t, list(e.code.chain[0][1:]) if e.code else None] for e in g])
         # the cause may be an event that no step tells (a value only looked at): what that goes back to, then
@@ -60,14 +60,13 @@ def steps(story: Story) -> list[Step]:
 
 def _say(g: list[Event], head: Event) -> str:
     """The headline's own words, or, where one place got several values in a row, all of them."""
-    register = head.say.rpartition(" = ")[0]
-    same = [e for e in g if e.kind == head.kind and e.at == head.at and (head.kind == STORE or e.say.rpartition(" = ")[0] == register)]
-    if head.kind not in (STORE, WRITE) or len(same) < 2:
+    same = [e for e in g if (e.kind, e.at, e.what) == (head.kind, head.at, head.what)]
+    if head.kind not in WEIGHT or len(same) < 2:
         return head.say
-    values = [number(v) for v in ([] if same[0].was is None or head.kind == WRITE else [same[0].was]) + [e.value for e in same]]
+    values = [number(v) for v in ([] if same[0].was is None or head.kind != STORE else [same[0].was]) + [e.value for e in same]]
     if len(values) > MOST_VALUES:
         values = [*values[:2], "…", *values[-2:]]
-    return f"{register} = {', '.join(values)}" if head.kind == WRITE else f"{head.name or 'a value'}: {' → '.join(values)}"
+    return f"{head.what or 'a value'}: {' → '.join(values)}" if head.kind == STORE else f"{head.what}: {', '.join(values)}"
 
 
 def told(step: Step) -> dict:

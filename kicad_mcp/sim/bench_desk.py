@@ -240,9 +240,9 @@ class Desk:
                 self._give_circuit(a, v)
             else:
                 with self.bench.hold():     # no step between what is told of it and what it does
-                    self.inside.given(a, v)
                     if not isinstance(v, dict):
                         self.signals[LIVE].write(a, v)
+                    self.inside.given(a, v)
             self._note(a, v, mode)
         if self.mode != mode:
             self._carry(self.mode)
@@ -340,8 +340,8 @@ class Desk:
             run.put_sources([net])          # waits until the circuit is up, when it is starting
 
         def job(c):
-            self.inside.given(a, v)
             self._apply(self.signals[CIRCUIT], c, a, v)
+            self.inside.given(a, v)
         run.do(job)
 
     def _net(self, a: str) -> str | None:

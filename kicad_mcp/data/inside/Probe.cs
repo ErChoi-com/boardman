@@ -152,7 +152,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     if(place.Value == (on ? 1u : 0u)) return;
                     place.Value = on ? 1u : 0u;
-                    if(place.Rests(Clock(), window, most)) pinMoved = true;
+                    if(place.Changes.Rests(Clock(), window, most)) pinMoved = true;
                     if(pinMoved) Tell(LINE, 0, at, (uint)c.Key, place.Value, 1 - place.Value);
                 };
                 line.AddStateChangedHook(hook);
@@ -205,7 +205,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 way[key] = new Seen { Value = value, Count = 1, Block = block };
                 if(!codes.TryGetValue(pc, out var c)) codes[pc] = c = new Seen();
-                if(c.Rests(Clock(), window, 2 * most)) Changed(kind, pc, at, width, value, null);
+                if(c.Changes.Rests(Clock(), window, 2 * most)) Changed(kind, pc, at, width, value, null);
                 return;
             }
             s.Count++;
@@ -215,7 +215,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             if(was == value && !moved) return;
             var t = Clock();
             if(!codes.TryGetValue(pc, out var code)) codes[pc] = code = new Seen();
-            if(!s.Rests(t, window, most) | !code.Rests(t, window, 2 * most)) { fresh.Remove(at); return; }
+            var had = s.Had(value, t);
+            var tell = s.Changes.Rests(t, window, most) & code.Changes.Rests(t, window, 2 * most);
+            if(!tell && !had) tell = s.News.Rests(t, window, most) & code.News.Rests(t, window, 2 * most);
+            if(!tell) { fresh.Remove(at); return; }
             Changed(kind, pc, at, width, value, was);
         }
 
@@ -318,13 +321,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private double Clock() => machine.ElapsedVirtualTime.TimeElapsed.TotalSeconds;
 
-        private class Seen
+        // how often something came lately
+        private class Pace
         {
-            public ulong Value;
-            public long Count;
-            public bool Busy, Block;
-
-            // one more change: whether it is one of few. A place that had many in the last window is told of again after a calm one
+            // once more: whether it is one of few. What came often in the last window is told of again after a calm one
             public bool Rests(double t, double window, int most)
             {
                 if(t - since > window)
@@ -333,13 +333,36 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     since = t;
                     changes = 0;
                 }
-                Busy = ++changes > most || restless;
-                return !Busy;
+                return ++changes <= most && !restless;
             }
 
             private double since;
             private int changes;
             private bool restless;
+        }
+
+        // an instruction, or what one instruction does with one address
+        private class Seen
+        {
+            public ulong Value;
+            public long Count;
+            public bool Block;
+            public readonly Pace Changes = new Pace(), News = new Pace();
+
+            // whether it had this value a moment ago: one that goes through the inputs of a converter in turn always reads another
+            public bool Had(ulong value, double t)
+            {
+                var i = Array.IndexOf(values, value);
+                var had = i >= 0 && t - times[i] < LATELY;
+                if(i < 0) { i = next; next = (next + 1) % values.Length; }
+                values[i] = value;
+                times[i] = t;
+                return had;
+            }
+
+            private readonly ulong[] values = new ulong[8];
+            private readonly double[] times = Enumerable.Repeat(-1.0, 8).ToArray();
+            private int next;
         }
         private class Fresh { public ulong? Was; public ulong Value; public readonly HashSet<ulong> Users = new HashSet<ulong>(); }
         private class Path_ { public int Id; public bool Told; }
@@ -347,6 +370,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private const int READ = 0, WRITE = 1, USE = 2, STORE = 3, BEGIN = 4, LINE = 5;
         private const int MOST_EVENTS = 20000;          // between two drains
         private const int MOST_CALLERS = 24;
+        private const double LATELY = 0.05;
         private const long NONE = 1L << 40, EXCEPTION = 0xFFFFFFE0;
         private const ulong ICSR = 0xE000ED04;      // of an Arm M: the interrupt it is in
         private readonly IMachine machine;

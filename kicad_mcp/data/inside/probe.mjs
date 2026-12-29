@@ -3,7 +3,7 @@
 // module beside this one that says what blocks there are and tells of every access.
 const READ = 0, WRITE = 1, USE = 2, STORE = 3, BEGIN = 4, LINE = 5;
 const MOST_EVENTS = 20000;                      // between two drains
-const MOST_CALLERS = 24, NONE = 2 ** 40;
+const MOST_CALLERS = 24, NONE = 2 ** 40, LATELY_S = 0.05;
 
 const CHIPS = { atmega328p: './avr.mjs', attiny85: './avr.mjs', rp2040: './rp2040.mjs' };
 let probe = null;
@@ -20,14 +20,28 @@ export async function answer(chip, m) {
   return {};
 }
 
-// how often a place or an instruction changed something lately
+// how often something came lately
 class Pace {
-  constructor(value) { this.value = value; this.count = 0; this.since = -Infinity; this.changes = 0; this.restless = false; }
+  constructor() { this.since = -Infinity; this.changes = 0; this.restless = false; }
 
-  // one more change: whether it is one of few. A place that had many in the last window is told of again after a calm one
+  // once more: whether it is one of few. What came often in the last window is told of again after a calm one
   rests(t, window, most) {
     if (t - this.since > window) { this.restless = this.changes > most && t - this.since < 2 * window; this.since = t; this.changes = 0; }
-    return !(++this.changes > most || this.restless);
+    return ++this.changes <= most && !this.restless;
+  }
+}
+
+// an instruction, or what one instruction does with one address
+class Seen {
+  constructor(value) { this.value = value; this.count = 0; this.changes = new Pace(); this.news = new Pace(); this.values = new Map(); }
+
+  // whether it had this value a moment ago: one that goes through the inputs of a converter in turn always reads another
+  had(value, t) {
+    const at = this.values.get(value);
+    this.values.delete(value);
+    this.values.set(value, t);
+    if (this.values.size > 8) this.values.delete(this.values.keys().next().value);
+    return t - at < LATELY_S;
   }
 }
 
@@ -84,10 +98,10 @@ class Probe {
   line(at, number, level) {
     const key = `${at} ${number}`, was = this.lines.get(key);
     if (was?.value === level) return;
-    const p = was ?? new Pace(level);
+    const p = was ?? new Seen(level);
     this.lines.set(key, p);
     p.value = level;
-    if (!was || !p.rests(this.on.now(), this.window, this.most)) return;
+    if (!was || !p.changes.rests(this.on.now(), this.window, this.most)) return;
     this.moved = true;                          // the write that is told of next did it, even one of the same value
     this.tell(LINE, 0, at, number, level, 1 - level);
   }
@@ -95,7 +109,7 @@ class Probe {
   // ---- what is worth telling
   code(pc) {
     let c = this.codes.get(pc);
-    if (!c) this.codes.set(pc, c = new Pace());
+    if (!c) this.codes.set(pc, c = new Seen());
     return c;
   }
 
@@ -103,17 +117,19 @@ class Probe {
     const key = pc * 0x100000000 + at, t = this.on.now();
     let s = way.get(key);
     if (!s) {
-      way.set(key, s = new Pace(value));
+      way.set(key, s = new Seen(value));
       Object.assign(s, { pc, at, block, count: 1 });
-      if (this.code(pc).rests(t, this.window, 2 * this.most)) this.change(kind, pc, at, width, value, null);
+      if (this.code(pc).changes.rests(t, this.window, 2 * this.most)) this.change(kind, pc, at, width, value, null);
       return;
     }
     s.count++;
     const was = kind === STORE && this.fresh.has(at) ? this.fresh.get(at).value : s.value;      // what another instruction put there since
     s.value = value;
     if (was === value && !(moved && block)) return;
-    const calm = s.rests(t, this.window, this.most), code = this.code(pc).rests(t, this.window, 2 * this.most);
-    if (calm && code) this.change(kind, pc, at, width, value, was); else this.fresh.delete(at);
+    const code = this.code(pc), had = s.had(value, t), calm = p => p.rests(t, this.window, this.most), fast = p => p.rests(t, this.window, 2 * this.most);
+    let tell = calm(s.changes) & fast(code.changes);
+    if (!tell && !had) tell = calm(s.news) & fast(code.news);
+    if (tell) this.change(kind, pc, at, width, value, was); else this.fresh.delete(at);
   }
 
   change(kind, pc, at, width, value, was) {

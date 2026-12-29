@@ -36,7 +36,7 @@ class OutsideSource(Source):
             f"{name} is let go" if value is None else f"{name} gets a wave" if isinstance(value, dict) else f"{name} is held {'high' if value else 'low'}" if pin
             else f"{name} is set to {value:g}{' V' if head in ('input', 'supply') else ''}")
         place = f"net:{name}" if pin else f"{GIVES[head]}:{what}" if head in GIVES else address
-        self.new.append(Event(GIVEN, place, self.run.bench.t, 0, say, value if not isinstance(value, dict) else None, gives=(place,)))
+        self.new.append(Event(GIVEN, place, self.run.bench.t, say, value=None if isinstance(value, dict) else value, gives=(place, f"put:{place}")))
 
     def _loads(self) -> dict:
         return {ref: d["drive"] for ref, d in self.run.bench.last.get("loads", {}).items()}
@@ -49,24 +49,25 @@ class OutsideSource(Source):
             now = {k: v for k, v in (fields or {}).items() if isinstance(v, (int, float))}
             moved = {k: v for k, v in now.items() if self.line.get("usb", {}).get(k, 0) != v}
             self.line["usb"] = now
-            out.events.append(Event(SHOWN, "out:usb", d["t"], CLOCK_S, "The computer gets a USB report: " + (", ".join(f"{k} = {v:g}" for k, v in moved.items()) or d["data"]),
-                                    d["data"], needs=("out:usb",)))
+            what = ", ".join(f"{k} = {v:g}" for k, v in moved.items()) or d["data"]
+            out.events.append(Event(SHOWN, "out:usb", d["t"], f"The computer gets a USB report: {what}", value=d["data"], needs=("out:usb",), late=CLOCK_S))
         i = next((k + 1 for k in range(len(b.led_events) - 1, -1, -1) if self.lamps and b.led_events[k] is self.lamps[0]), 0)
         for d in b.led_events[i:]:
             pin = next((x["pin"] for x in self.plan["leds"] if x["id"] == d["led"]), None)
-            out.events.append(Event(SHOWN, f"part:{d['led']}", d["t"], CLOCK_S, f"{d['led']} goes {'on' if d['on'] else 'off'}", bool(d["on"]), needs=(f"pin:{pin}",), gives=(f"part:{d['led']}",)))
+            out.events.append(Event(SHOWN, f"part:{d['led']}", d["t"], f"{d['led']} goes {'on' if d['on'] else 'off'}", value=bool(d["on"]), late=CLOCK_S,
+                                    needs=(f"pin:{pin}",), gives=(f"part:{d['led']}",)))
         self.lamps = b.led_events[-1:]
         loads = self._loads()
         for ref, drive in loads.items():
             if abs(drive - self.loads.get(ref, 0)) > 0.01:
                 pin = b.last["loads"][ref]["pin"]
-                out.events.append(Event(SHOWN, f"part:{ref}", None, 0, f"{ref} is driven at {drive:.0%}", drive, needs=(f"pin:{pin}", *self._drivers(pin)), gives=(f"part:{ref}",)))
+                out.events.append(Event(SHOWN, f"part:{ref}", None, f"{ref} is driven at {drive:.0%}", value=drive, needs=(f"pin:{pin}", *self._drivers(pin)), gives=(f"part:{ref}",)))
         self.loads = loads
         text, self.uart = b.uart_since(self.uart)
         for uart, new in text.items():
             *whole, self.line[uart] = (self.line.get(uart, "") + new).split("\n")
             for ln in filter(str.strip, whole):
-                out.events.append(Event(SHOWN, f"out:{uart}", None, 0, f"{uart} prints {ln.strip()[:LONGEST]}", ln.strip(), needs=(f"out:{uart}",)))
+                out.events.append(Event(SHOWN, f"out:{uart}", None, f"{uart} prints {ln.strip()[:LONGEST]}", value=ln.strip(), needs=(f"out:{uart}",)))
         out.now = {**{f"part:{k}": float(d.get("duty", d.get("on") or 0)) for k, d in b.last.get("leds", {}).items()}, **{f"part:{k}": v for k, v in loads.items()},
                    **{f"part:{k}": float(v) for k, v in b.pressed.items()}}
         return out

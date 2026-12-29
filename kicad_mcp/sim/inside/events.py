@@ -6,7 +6,7 @@ reason: the recorder joins the two and knows nothing more. Events of one `flow` 
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
 GIVEN, VOLTS, AMPS, LEVEL, READ, WRITE, USE, STORE, INTERRUPT, SHOWN = (
     "given", "volts", "amps", "level", "read", "write", "use", "store", "interrupt", "shown")
@@ -35,32 +35,25 @@ class Code:
 class Event:
     kind: str
     at: str
-    t: float | None = None      # seconds since the board started; None: right after what caused it, which is all that is known
-    late: float = 0.0           # it may really have been up to so much later than t: some of a simulator's clocks go in steps
-    say: str = ""               # what happened, as a sentence without its doer: "reads STICK_X: 1.65 V"
+    t: float | None             # seconds since the board started; None: right after what caused it, which is all that is known
+    say: str                    # what happened, as a sentence without its doer: "reads STICK_X: 1.65 V"
+    what: str = ""              # what of it stays when several values come in a row: "reads STICK_X"; of a STORE the variable's name
     value: object = None
     was: object = None
     code: Code | None = None
     needs: tuple = ()
     gives: tuple = ()
     flow: str = ""
+    late: float = 0.0           # it may really have been up to so much later than t: some of a simulator's clocks go in steps
     id: int = 0                 # these four are the recorder's
     cause: int | None = None
     how: str = ""
     via: str = ""               # BY: the place the two have in common
 
     @property
-    def name(self) -> str:
-        """Of the variable, for a STORE to one that has a name."""
-        return self.say.partition(":")[0].partition(" = ")[0] if self.kind == STORE and not self.say.startswith("a value") else ""
-
-    @property
     def sort(self) -> tuple:
         """The same for events that differ only in when, and in the value."""
         return self.kind, self.at, self.code.chain[0] if self.code else None
-
-    def told(self) -> dict:
-        return {k: v for k, v in asdict(self).items() if v not in (None, "", ()) and k != "late"}
 
 
 @dataclass(slots=True)

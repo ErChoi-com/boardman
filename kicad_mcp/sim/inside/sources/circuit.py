@@ -28,7 +28,7 @@ class CircuitSource(Source):
         pins = {}
         for pin, q in c.plan["pins"].items():
             pins.setdefault(q["net"].lstrip("/"), []).append(f"pin:{pin}")
-        self.needs = {n: (*(f"part:{r}" for r in sorted(refs)), *pins.get(n, ()), *(f"net:{m}" for m, others in small.items() if m != n and refs & others))
+        self.needs = {n: (f"put:net:{n}", *(f"part:{r}" for r in sorted(refs)), *pins.get(n, ()), *(f"net:{m}" for m, others in small.items() if m != n and refs & others))
                       for n, refs in parts.items()}
         self.gives = {n: (f"net:{n}", *pins.get(n, ())) for n in parts}
         self.told, self.before, self.moving, self.most = {}, {}, set(), {}
@@ -70,7 +70,8 @@ class CircuitSource(Source):
                     if was is None or abs(amps - was) > MOVED_A * most:
                         self.told[src] = amps
                         if was is not None:
-                            out.events.append(Event(AMPS, f"amps:{label}", t, 0, f"{label}: {was * 1e3:.3g} → {amps * 1e3:.3g} mA", amps, was, needs=tuple(f"net:{n}" for n, x in self.needs.items() if f"part:{label.split(' ')[0]}" in x)))
+                            out.events.append(Event(AMPS, f"amps:{label}", t, f"{label}: {was * 1e3:.3g} → {amps * 1e3:.3g} mA", value=amps, was=was,
+                                                    needs=tuple(f"net:{n}" for n, x in self.needs.items() if f"part:{label.split(' ')[0]}" in x)))
         if last:
             out.now = {f"net:{n}": [round(q[k], 4) for k in ("last", "min", "max")] for n, v in self.nets.items() if (q := last.get(v))}
         return out
@@ -90,7 +91,7 @@ class CircuitSource(Source):
             return
         self.told[net] = v
         (self.moving.discard if rests else self.moving.add)(net)
-        events.append(Event(VOLTS, f"net:{net}", t, 0, f"{net}: {told:.2f} → {v:.2f} V", round(v, 4), round(told, 4), needs=needs, gives=self.gives[net]))
+        events.append(Event(VOLTS, f"net:{net}", t, f"{net}: {told:.2f} → {v:.2f} V", value=round(v, 4), was=round(told, 4), needs=needs, gives=self.gives[net]))
 
 
 class LevelSource(Source):

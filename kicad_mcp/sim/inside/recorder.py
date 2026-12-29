@@ -1,8 +1,8 @@
 """Joins what the sources tell into one line of events, says what each goes back to, and sorts them into stories.
 
-An event's cause is the latest one before it that changed a place it needs, or what the same doer did just before, whichever belongs to the
-newer story: who has just seen a button go down and counts on from an old number does it for the button. What goes on all the time is no
-consequence of what was done just before it. What has no cause begins a story of its own. So a story is everything that one thing set off: a press, or the
+An event's cause is the latest one before it that changed a place it needs, or what the same doer did just before, whichever belongs to
+the newer story, the user's before the board's own: who has just seen a button go down and counts on from an old number does it for the button. What goes on all the time is no
+consequence of what was done just before it, nor is an interrupt. What has no cause begins a story of its own. So a story is everything that one thing set off: a press, or the
 tick of a timer. Those the user set off are kept each; of the others the last of each kind, and how often it came.
 """
 from __future__ import annotations
@@ -11,15 +11,18 @@ from collections import deque
 from dataclasses import dataclass, field
 from itertools import groupby
 
-from .events import BY, GIVEN, THEN, Event
+from .events import BY, GIVEN, INTERRUPT, THEN, Event
 from .source import Run, Source, classes
 
 JUST_BEFORE_S = 0.5e-3          # an act further back than this isn't what a doer went on from
 STANDS = ("net:", "part:")       # places whose state a story starts from
-GOES_ON_S = 20e-3               # unless it is the same instruction again: a loop that waits between two bytes
-USUAL = 3                       # times
+GOES_ON_S = 20e-3               # unless the same instruction did it: a loop that waits between two bytes
+ONE_TURN_S = 0.5                # between two values of one knob
+USUAL, LATELY_S = 3, 0.1        # times in so many seconds
+MOST_AGAIN = 2                  # times that the same change is news in one story
 MOST_EVENTS = 600               # of a story
 MOST_STORIES = 40               # of the user's
+MOST_CHANGES = 20000
 KINDS_OF_STORY = 60             # of the board's own
 
 
@@ -33,6 +36,14 @@ class Story:
     more: int = 0               # events not kept
     before: dict = field(default_factory=dict)      # how things stood when it began
     changed: int = 0            # the recorder's count when it last grew
+
+    _seen: dict = field(default_factory=dict)
+
+    def again(self, e: Event) -> bool:
+        """Whether this is only the same once more: what the story began goes on by itself from here."""
+        what = e.sort, e.was, e.value
+        self._seen[what] = self._seen.get(what, 0) + 1
+        return self._seen[what] > MOST_AGAIN
 
     @property
     def root(self) -> Event:
@@ -53,11 +64,13 @@ class Recorder:
         self.used: dict = {}                # in the last take()
         self.count = 0                      # of events: also what a page has seen up to
         self._gave: dict[str, Event] = {}
-        self._doer: dict[str, Event] = {}
+        self._doer: dict[str, Event] = {}       # flow -> what it did last
+        self._did: dict[tuple, Event] = {}      # and with each instruction
         self._of: dict[int, int] = {}       # event -> story
         self._kept: deque = deque()
         self._kinds: dict[tuple, int] = {}
-        self._habits: dict[tuple, int] = {}
+        self._habits: dict[tuple, deque] = {}            # when each sort of event came lately
+        self._changes: dict[tuple, int] = {}            # how often each change came
         self._open: list[Source] = []
 
     def open(self):
@@ -98,11 +111,17 @@ class Recorder:
     def _add(self, e: Event):
         self.count += 1
         e.id = self.count
+        if e.kind == GIVEN and not isinstance(e.value, bool):
+            return self._turned(e)
         causes = [(c, BY, p) for p in e.needs if (c := self._gave.get(p))]
-        before = self._doer.get(e.flow) if e.flow else None
-        if before and e.t is not None and e.t - before.t < (GOES_ON_S if e.sort == before.sort else JUST_BEFORE_S) and not self._usual(e):
-            causes.append((before, THEN, ""))
-        cause, e.how, e.via = max(causes, key=lambda c: (self._of.get(c[0].id, 0), c[1] == BY, c[0].id), default=(None, "", ""))
+        if e.flow and e.kind != INTERRUPT and e.t is not None and not self._usual(e):
+            for before, most in ((self._doer.get(e.flow), JUST_BEFORE_S), (self._did.get((e.flow, e.sort)), GOES_ON_S)):
+                if before and e.t - before.t < most:
+                    causes.append((before, THEN, ""))
+        cause, e.how, e.via = max(causes, key=self._nearest, default=(None, "", ""))
+        story = self.stories.get(self._of.get(cause.id, 0)) if cause else None
+        if story and story.given and story.again(e):
+            cause, story, e.how, e.via = None, None, "", ""
         if e.t is None:
             e.t = cause.t if cause else self.run.bench.t
         elif cause and e.t < cause.t:
@@ -111,12 +130,33 @@ class Recorder:
         for p in e.gives:
             self._gave[p] = e
         if e.flow:
-            self._doer[e.flow] = e
-        self._tell(e, self.stories.get(self._of.get(e.cause, 0)))
+            self._doer[e.flow] = self._did[e.flow, e.sort] = e
+        self._tell(e, story)
+
+    def _turned(self, e: Event):
+        """A knob on its way is one story, however many values it gives."""
+        last = self._gave.get(e.at)
+        story = self.stories.get(self._of.get(last.id, 0)) if last and last.kind == GIVEN and e.t - last.t < ONE_TURN_S else None
+        self._gave.update({p: e for p in e.gives})
+        self._tell(e, story)
+
+    def _nearest(self, found: tuple) -> tuple:
+        """Of several causes the greatest of these is the one."""
+        cause, how, _ = found
+        story = self.stories.get(self._of.get(cause.id, 0))
+        return bool(story and story.given), story.id if story else 0, how == BY, cause.id
 
     def _usual(self, e: Event) -> bool:
-        """Whether it goes on like this anyway: told more than now and then outside of what the user set off."""
-        return self._habits.get(e.sort, 0) >= USUAL
+        """Whether it goes on like this anyway: it came several times just now, or this very change did before, and not from what the user set off."""
+        had = self._habits.get(e.sort, ())
+        return len(had) == USUAL and e.t - had[0] < LATELY_S or self._changes.get((e.sort, e.was, e.value), 0) >= USUAL
+
+    def _habit(self, e: Event):
+        self._habits.setdefault(e.sort, deque(maxlen=USUAL)).append(e.t)
+        if len(self._changes) > MOST_CHANGES:
+            self._changes.clear()
+        what = e.sort, e.was, e.value
+        self._changes[what] = self._changes.get(what, 0) + 1
 
     def _tell(self, e: Event, story: Story | None):
         if story is None:
@@ -127,7 +167,7 @@ class Recorder:
             story.more += 1
         story.changed = self.count
         if not story.given and e.was is not None:      # the first sight of a place says nothing of how often it changes
-            self._habits[e.sort] = self._habits.get(e.sort, 0) + 1
+            self._habit(e)
         self._of[e.id] = story.id
         self._kept.append(e.id)
         while len(self._kept) > 50 * MOST_EVENTS:

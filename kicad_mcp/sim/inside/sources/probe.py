@@ -13,7 +13,8 @@ A probe answers in numbers, the same in every simulator (data/inside/Probe.cs, p
     kinds: 0 a register read that gave another value than before to this instruction, 1 one written so, 2 the first use of a
     value that 3 changed, 3 memory written with another value, 4 an interrupt taken, 5 a pin's level (address: the port's, width: its line)
 
-A place that changes all the time (a counter, a pointer in a loop) is told of a few times, then only counted. Here the numbers become
+A place that changes all the time (a counter, a pointer in a loop) is told of a few times, then only counted, and told of again when it gets a
+value that it didn't have a moment before. Here the numbers become
 events with the names of the firmware, the chip and the board.
 """
 from __future__ import annotations
@@ -158,20 +159,21 @@ class ProbeSource(Source):
             net, q = self._net(pin), self.plan["pins"][pin]
             level = "high" if value else "low"
             self.levels[pin] = value
-            return Event(LEVEL, f"pin:{pin}", t, 0, f"{net} ({pin}) goes {level}", value, was, None,
-                         (f"out:{port['name']}", f"net:{net}", *(f"part:{r}" for r in {q["button"], *q["parts"]} - {None})), (f"pin:{pin}", f"net:{net}"))
+            parts = tuple(f"part:{r}" for r in {q["button"], *q["parts"]} - {None})
+            return Event(LEVEL, f"pin:{pin}", t, f"{net} ({pin}) goes {level}", value=value, was=was,
+                         needs=(f"out:{port['name']}", f"net:{net}", *parts), gives=(f"pin:{pin}", f"net:{net}"))
         if kind == INTERRUPT:
             name, blocks = self._interrupt(at), self.irqs.get(at, [])
-            return Event(INTERRUPT, f"interrupt:{at}", t, 0, f"The chip breaks off for {name}", at, None, None,
-                         tuple(f"line:{b}" for b in blocks) + tuple(f"pin:{p}" for b in blocks for p in self.pins_of(b)), (), doer)
+            return Event(INTERRUPT, f"interrupt:{at}", t, f"The chip breaks off for {name}", value=at, flow=doer,
+                         needs=tuple(f"line:{b}" for b in blocks) + tuple(f"pin:{p}" for b in blocks for p in self.pins_of(b)))
         code = self.code.at(pc, self._callers(path), interrupt)
         if kind in (USE, STORE):
-            name = self.code.variable(at)
-            place = f"memory:{at:#x}"
+            name, place = self.code.variable(at) or "", f"memory:{at:#x}"
+            what = name or "a value"
             if kind == USE:
-                return Event(USE, place, t, 0, f"uses {name or 'a value'}: {number(value)}", value, was, code, (place,), (), doer)
-            return Event(STORE, place, t, 0, f"{name or 'a value'}: {number(was)} → {number(value)}" if was is not None else f"{name or 'a value'} = {number(value)}",
-                         value, was, code, (), (place,), doer)
+                return Event(USE, place, t, f"uses {what}: {number(value)}", name, value, was, code, needs=(place,), flow=doer)
+            say = f"{what} = {number(value)}" if was is None else f"{what}: {number(was)} → {number(value)}"
+            return Event(STORE, place, t, say, name, value, was, code, gives=(place,), flow=doer)
         b = self.block(at)
         if b is None:
             return None
@@ -179,11 +181,12 @@ class ProbeSource(Source):
         pins = self._moved(name, value, was)
         if kind == READ and pins and all(self._driven(p) for p in pins):
             return None                         # it only sees what it put out itself
-        place = f"block:{name}"
-        if kind == READ:
-            say = f"reads {name}.{register}: " + (", ".join(f"{self._net(p)} is {'high' if value >> self.plan['pins'][p]['line'] & 1 else 'low'}" for p in pins) or number(value))
-            return Event(READ, place, t, 0, say, value, was, code, tuple(f"pin:{p}" for p in pins or self.pins_of(name)) + (place,), (), doer)
-        return Event(WRITE, place, t, 0, f"writes {name}.{register} = {number(value)}", value, was, code, (), self._ways(b), doer)
+        place, what = f"block:{name}", f"{'reads' if kind == READ else 'writes'} {name}.{register}"
+        if kind == WRITE:
+            return Event(WRITE, place, t, f"{what}: {number(value)}", what, value, was, code, gives=self._ways(b), flow=doer)
+        seen = ", ".join(f"{self._net(p)} is {'high' if value >> self.plan['pins'][p]['line'] & 1 else 'low'}" for p in pins)
+        return Event(READ, place, t, f"{what}: {seen or number(value)}", what, value, was, code, flow=doer,
+                     needs=(*(f"pin:{p}" for p in pins or self.pins_of(name)), place))
 
     @staticmethod
     def _ways(b: dict) -> tuple:
