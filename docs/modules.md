@@ -102,6 +102,7 @@ kicad_mcp/
     via_room.py          the via places under ball-grid chips, and which pads are left without one
     trouble.py           what is wrong with a board as it stands: what is open or missed, what is in the way, how much room is missing
     arrange_board.py     arrange_board: a board placed by the small core to a list of conditions; layout_conditions: that list
+    layout_seeds.py      one layout problem from several seeds side by side, and the best answer
     arrange_route.py     arrange_and_route: the loop round it and the router: make room where the router got stuck, then the next seed
     conditions.py        the list itself: quantities, bounds, reading and checking, ranges that only narrow
     board_conditions.py  a board as that list and as bodies: which capacitor serves which pin, what belongs where, by the formulas in bounds.py
@@ -286,7 +287,6 @@ kicad_mcp/
                          flow direction, caps away from their chip's pins, labels and wire length; a candidate that
                          changes the netlist is never kept, nor one with more unwired parts or decaps joined only by
                          name than the sheet has now
-    layout_seeds.py      one layout problem from several seeds side by side, and the best answer
     layout_checks.py     check_impedance (routed tracks and the planes along them against impedance targets),
                          check_part_heat (each part's dissipation and junction temperature, hot parts passed to the
                          search)

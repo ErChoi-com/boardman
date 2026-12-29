@@ -7,8 +7,8 @@ from pathlib import Path
 import pcbnew
 
 from ..app import iu, load, mcp, save
-from ..explore.layout_seeds import side_by_side
 from . import board_conditions, bounds, conditions as C
+from .layout_seeds import side_by_side
 
 
 @mcp.tool()

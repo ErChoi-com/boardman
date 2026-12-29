@@ -164,7 +164,7 @@ def test_an_area_too_small_for_its_parts_is_named_before_placing():
 
 
 def test_seeds_side_by_side_give_what_they_give_alone():
-    from kicad_mcp.explore.layout_seeds import side_by_side
+    from kicad_mcp.pcb.layout_seeds import side_by_side
     pb = _boxes()
     best, tried = side_by_side(pb, range(0, 3), None, 5)
     alone = [arrange(pb, s, effort=5) for s in range(3)]
