@@ -79,7 +79,7 @@ once if the contacts bounce for 3 ms and USB gives only 4.4 V?"
   [docs/usb-real-drivers.md](docs/usb-real-drivers.md).
 - **It is slower than real time.** A second with a motor running takes many minutes.
 - **Neither example board has been ordered.** For the gamepad, [three things](examples/gamepad-two-stick/build-and-measure.md) want a person's
-  eye first, and [NodeX-F407](examples/NodeX-F407/DO_NOT_ORDER.txt) joins connections that should be separate.
+  eye first. [NodeX-F407](examples/NodeX-F407/README.md) says what was checked on it, and what wasn't.
 - **Known gaps are written down:** [limits](docs/limits.md) and [faults](docs/known-faults.md).
 
 ## Setup

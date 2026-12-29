@@ -10,6 +10,7 @@ test_drawing_conventions' sheets and the planted mistakes it already checks by h
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from quality import properties as P
@@ -18,6 +19,7 @@ import kicad_mcp  # noqa: F401
 import test_drawing_conventions as TD
 from kicad_mcp.explore import explore_core as E
 from kicad_mcp.explore import explore_sch as XS
+from kicad_mcp.sch import sch_drawing_check as DR
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.kicad import sexpr as S
 
@@ -98,6 +100,16 @@ def test_decap_distance_follows_the_parameter(work):
     assert _counts(sch)["cap_far_from_pin"] == 0
     tight = E.load(sch, "schematic", {"params": {"decap_max_mm": 1.0}})
     assert _counts(sch, tight)["cap_far_from_pin"] == 1
+
+
+def test_every_drawing_rule_is_a_term(work):
+    """Mistake caught: a rule added to the drawing check that the search doesn't know. power_entry_late was one: a
+    sheet that broke it couldn't be scored at all (KeyError, seen on examples/NodeX-F407)."""
+    rules = set(re.findall(r'\badd\("(\w+)"', Path(DR.__file__).read_text(encoding="utf-8")))
+    assert "wires_cross" in rules and rules == set(XS.CHECK_KINDS)
+    late = TD._entry_case(work, 203.2, 50.8)
+    assert _counts(late)["power_entry_late"] == 1
+    assert _counts(TD._entry_case(work, 50.8, 203.2))["power_entry_late"] == 0
 
 
 def test_explore_writes_only_a_cleaner_sheet(work):

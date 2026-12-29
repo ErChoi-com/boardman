@@ -336,6 +336,18 @@ def test_a_lin_transceivers_lines_are_a_serial_port():
         assert checked["passed"] is right, checked
 
 
+def test_an_led_on_a_line_that_another_chip_drives_is_not_the_programs():
+    """A CAN transceiver's receive line with an LED on it that shows the traffic. Mistake caught: the LED taken for the
+    microcontroller's own, so the first program drove the line against the transceiver (seen on examples/NodeX-F407)."""
+    can = {"U3": ("Interface_CAN_LIN:SN65HVD230", "SN65HVD230"), "R9": ("Device:R", "330"), "D9": ("Device:LED", "red")}
+    sch = B.board("MCU_ST_STM32F4:STM32F407VGTx", "STM32F407VGT6", {"CAN_RX": "PD0", "LED_R": "PA5"}, can,
+                  {"CAN_RX": "U3.4 D9.1", "LED_CAN": "D9.2 R9.1", "+3V3": "R9.2 U3.3", "GND": "U3.2"})
+    made = create_firmware(sch)
+    driven = {p["pin"] for p in made["pins"] if p["function"] == "GPIO_Output"}
+    assert driven == {"PA5"}, made
+    assert check_firmware_pins(sch, str(Path(made["dir"]) / "pins.json"))["passed"], made
+
+
 def test_a_watch_crystal_is_not_the_programs_clock():
     """32.768 kHz on an ATmega328P is Timer 2's (datasheet, Asynchronous Operation). Catches: a program timed for 32 kHz, and a fuse
     setting with which the chip stops answering."""

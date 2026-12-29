@@ -89,7 +89,11 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
 
 ## Drawings (branch kicad-polish)
-- NodeX has 17 overlaps at 3705a66 (mcu 12, analog 2, motor 2, usb_can 1). Likely cause: the placer estimates text width, the check measures it.
+- the placer estimates text width, the check measures it: NodeX's sheets needed spacings tried by hand to have no overlaps
+- NodeX: C6 and C9 are joined to their chips by name only, C19, C20 and C46 are drawn 2 to 8 mm further from their pin than
+  the style allows, C7, C52 and C53 lie on their side
+- power_entry_late looks at one sheet: a header that takes +3V3 from another sheet is told off for bringing it
+  (NodeX J2, J9, JP1), and so is a test point on a rail (TP1)
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so

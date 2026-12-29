@@ -33,6 +33,7 @@ T(SIDE, "too_close", 2, False, "pairs of parts closer than the style's min_clear
 T(SIDE, "power_upside_down", 2, False, "ground symbols pointing up or supply symbols pointing down")
 T(SIDE, "power_sideways", 2, False, "power symbols turned sideways")
 T(SIDE, "flow_backwards", 2, False, "signals flowing against the style's flow (inputs left, outputs right)")
+T(SIDE, "power_entry_late", 2, False, "connectors that bring a rail onto the board away from where the flow starts")
 T(SIDE, "floating_cap", 20, True, "decoupling caps joined to the chip they serve only by name, not by wire")
 T(SIDE, "cap_far_from_pin", 5, False, "caps with a ground side further than the style's decap_max from the "
                                       "nearest chip, crystal or connector pin on their net")
@@ -50,7 +51,8 @@ E.param(SIDE, "decap_max_mm", 0.0)   # how far a cap may sit from the pin it ser
 CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_through_part",
                "parts_overlap": "parts_overlap", "diagonal_wire": "diagonal_wire", "off_grid": "off_grid",
                "wires_cross": "wire_crossings", "too_close": "too_close", "power_upside_down": "power_upside_down",
-               "power_sideways": "power_sideways", "flow_backwards": "flow_backwards", "floating_cap": "floating_cap",
+               "power_sideways": "power_sideways", "flow_backwards": "flow_backwards",
+               "power_entry_late": "power_entry_late", "floating_cap": "floating_cap",
                "cap_far_from_pin": "cap_far_from_pin", "unwired_part": "unwired_part"}
 
 # auto_layout_schematic spacings (mm); every other spacing stays the project style's

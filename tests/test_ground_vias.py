@@ -85,6 +85,72 @@ def test_vias_can_be_turned_off(board):
     assert "pour_vias" not in r and _ground(board)[1] == []
 
 
+def test_the_track_out_of_a_pad_stays_when_the_next_one_only_grazes_it(board):
+    """A fine-pitch pin with a thin track out of it, then a wide one to the via, whose round end laps the pad by 25 um.
+    Mistake caught: the thin track dropped as needless, and an STM32's supply pin left hanging on that sliver
+    (examples/NodeX-F407, U1.50). A second way to the pour, needless as a whole, still goes."""
+    from kicad_mcp.pcb.pour_vias import drop_needless
+    B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U2", "y", 133, 119)
+    R.assign_net(board, "GND", ["U2.8"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    pad = next(p for p in load(board).FindFootprintByReference("U2").Pads() if p.GetNumber() == "8")
+    x, y = pad.GetPosition().x / 1e6, pad.GetPosition().y / 1e6
+    mid, end = (x - 0.325, y + 0.325), (x - 1.2, y + 0.325)
+    neck = R.add_track(board, [[x, y], list(mid)], net="GND", layer="F.Cu", width_mm=0.25)
+    R.add_track(board, [list(mid), list(end)], net="GND", layer="F.Cu", width_mm=0.4)
+    R.add_via(board, *end, net="GND")
+    spare = [[x, y], [x + 1.2, y], [x + 2.4, y]]
+    R.add_track(board, spare, net="GND", layer="F.Cu", width_mm=0.25)
+    R.add_via(board, *spare[-1], net="GND")
+    R.fill_zones(board)
+    forget(board)
+    drop_needless(board, {"GND"}, {t.m_Uuid.AsString() for t in load(board).GetTracks()}, set())
+    forget(board)
+    left = [(t.GetWidth(), t.HitTest(pad.GetPosition())) for t in load(board).GetTracks() if t.Type() != pcbnew.PCB_VIA_T]
+    assert sorted(left) == [(250000, True), (400000, False)], (left, neck)
+
+
+def test_the_last_piece_to_a_via_stays_when_the_one_before_only_grazes_it(board):
+    """The same at the other end: a thin track whose round end laps the via by 50 um, and a wider piece to its middle.
+    Mistake caught: that piece dropped, and check_copper alone said that the pin hangs on nothing (NodeX, U1.28)."""
+    from kicad_mcp.pcb.pour_vias import drop_needless
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "0", 120, 110)
+    B.place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical", "J1", "pin", 135, 120)
+    R.assign_net(board, "GND", ["R1.2", "J1.1"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    R.add_track(board, [[120.825, 110], [122.0, 110]], net="GND", layer="F.Cu", width_mm=0.3)
+    R.add_track(board, [[122.0, 110], [122.4, 110]], net="GND", layer="F.Cu", width_mm=0.4)
+    R.add_via(board, 122.4, 110, net="GND", size_mm=0.6, drill_mm=0.3)
+    R.fill_zones(board)
+    forget(board)
+    drop_needless(board, {"GND"}, {t.m_Uuid.AsString() for t in load(board).GetTracks()}, set())
+    forget(board)
+    assert len(list(load(board).GetTracks())) == 3
+
+
+def test_a_track_between_two_pads_with_their_own_vias_goes_whatever_its_corners(board):
+    """Mistake caught: of a spare track in two pieces each one kept because the other goes on from it."""
+    from kicad_mcp.pcb.pour_vias import drop_needless
+    ways = {}
+    for i, corners in enumerate(([], [2], [1, 2], [0.45])):     # the last one's corner lies just outside the pad
+        y, (a, z) = 105 + 8 * i, (f"R{2 * i + 1}", f"R{2 * i + 2}")
+        for ref, x in ((a, 115), (z, 125)):
+            B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", ref, "0", x, y)
+            R.assign_net(board, "GND", [f"{ref}.2"])
+            R.add_track(board, [[x + 0.825, y], [x + 0.825, y + 1.5]], net="GND", layer="F.Cu", width_mm=0.25)
+            R.add_via(board, x + 0.825, y + 1.5, net="GND")
+        had = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+        way = [[115.825, y], *([115.825 + 3 * c, y - (c >= 1)] for c in corners), [125.825, y]]
+        R.add_track(board, way, net="GND", layer="F.Cu", width_mm=0.25)
+        ways[i] = {t.m_Uuid.AsString() for t in load(board).GetTracks()} - had
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    forget(board)
+    drop_needless(board, {"GND"}, set().union(*ways.values()), set())
+    forget(board)
+    left = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    assert [len(w & left) for w in ways.values()] == [0, 0, 0, 0]
+
+
 def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
     """The vias go in before the router starts; when the router then fails, they are gone again."""
     from kicad_mcp._copper.pcb.guided import session
