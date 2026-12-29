@@ -20,7 +20,8 @@ class OutsideSource(Source):
     def open(self):
         b = self.run.bench
         self.plan, self.new = b.plan, []
-        self.uart, self.line = b.uart_since({})[1], {}
+        last = b.usb.out["reports"][-1:] if b.plan["usb"] else []
+        self.uart, self.line = b.uart_since({})[1], {"usb": self._numbers(last[0]) if last else {}}
         self.usb, self.lamps = b.usb_total, b.led_events[-1:]
         self.loads = self._loads()
 
@@ -49,9 +50,8 @@ class OutsideSource(Source):
         b, out = self.run.bench, Batch(self.new)
         self.new = []
         for d in self._reports():
-            fields = d.get("fields")
-            now = {k: v for k, v in (fields or {}).items() if isinstance(v, (int, float))}
-            moved = {k: v for k, v in now.items() if self.line.get("usb", {}).get(k, 0) != v}
+            now = self._numbers(d)
+            moved = {k: v for k, v in now.items() if self.line["usb"].get(k, 0) != v}
             self.line["usb"] = now
             what = ", ".join(f"{k} = {v:g}" for k, v in moved.items()) or d["data"]
             out.events.append(Event(SHOWN, "out:usb", d["t"], f"The computer gets a USB report: {what}", value=d["data"], needs=("out:usb",), late=CLOCK_S))
@@ -75,6 +75,10 @@ class OutsideSource(Source):
         out.now = {**{f"part:{k}": float(d.get("duty", d.get("on") or 0)) for k, d in b.last.get("leds", {}).items()}, **{f"part:{k}": v for k, v in loads.items()},
                    **{f"part:{k}": float(v) for k, v in b.pressed.items()}}
         return out
+
+    @staticmethod
+    def _numbers(report: dict) -> dict:
+        return {k: v for k, v in (report.get("fields") or {}).items() if isinstance(v, (int, float))}
 
     def _drivers(self, pin: str) -> tuple:
         timer = (self.plan["pins"][pin]["timer"] or str(self.run.bench.last["pins"].get(pin, {}).get("timer") or "").split(" "))[0]

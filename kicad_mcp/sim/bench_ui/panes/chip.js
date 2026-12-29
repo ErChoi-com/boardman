@@ -10,7 +10,7 @@ export default class {
     this.cpu = h("div", { class: "cpu" }, h("b", { text: "Processor" }), this.doing = h("span"), this.irq = h("span", { class: "irq" }));
     this.rest = h("p", { class: "rest" });
     body.append(this.wires, h("div", { class: "col" }, this.list, this.rest), this.cpu);
-    new ResizeObserver(() => this.link()).observe(body);
+    new ResizeObserver(() => { this.reveal(); this.link(); }).observe(body);     // also when its tab is opened
   }
   has(step) { return step.lit.some((p) => /^(block|pin|interrupt|out):/.test(p)); }
   tile(b) {
@@ -43,11 +43,23 @@ export default class {
     const n = step && step.code && step.code.interrupt;
     this.irq.textContent = irq ? `breaks off for ${irq.name}` : n ? `in interrupt ${(this.ground.interrupts[n] || {}).name || n}` : "";
     this.cpu.classList.toggle("here", !!(step && (step.code || irq)));
+    this.reveal();
     this.link();
   }
+  // the block at work comes into view where they don't all fit
+  reveal() {
+    const el = this.list.querySelector(".here");
+    if (!el || !this.body.clientHeight) return;
+    const r = this.body.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (b.bottom > r.bottom - 8) this.body.scrollTop += Math.min(b.bottom - r.bottom + 8, b.top - r.top - 8);
+    else if (b.top < r.top + 8) this.body.scrollTop += b.top - r.top - 8;
+  }
   link() {
-    const r = this.body.getBoundingClientRect(), c = this.cpu.getBoundingClientRect();
-    this.wires.setAttribute("viewBox", `0 0 ${r.width} ${r.height}`);
+    this.wires.style.height = 0;
+    const { left, top } = this.body.getBoundingClientRect(), c = this.cpu.getBoundingClientRect(), high = this.body.scrollHeight;
+    const r = { left, top: top - this.body.scrollTop };           // where what is scrolled begins
+    this.wires.style.height = `${high}px`;
+    this.wires.setAttribute("viewBox", `0 0 ${this.body.clientWidth} ${high}`);
     this.wires.replaceChildren(...[...this.list.children].map((el) => {
       const b = el.getBoundingClientRect(), y = b.top + b.height / 2 - r.top, x1 = b.right - r.left, x2 = c.left - r.left, now = this.now && this.now.t.el === el;
       return h("svg:g", { class: now ? "here" : null }, h("svg:path", { d: `M${x1} ${y}H${x2}` }), now ? h("svg:path", { class: "tip", d: this.now.way === "write" ? `M${x1 + 1} ${y}l9 -5v10z` : `M${x2 - 1} ${y}l-9 -5v10z` }) : null);

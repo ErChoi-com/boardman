@@ -6,6 +6,11 @@ You draw a board in KiCad 10 and compile its firmware. Boardman runs the two tog
 microcontroller, straight from the schematic. Press a button and its contacts bounce, the pin's voltage moves, your code reads it, and the
 simulated PC gets the USB report.
 
+![Moving picture: A is pressed on the gamepad's board. Below it, step by step, the net BTN_A falls to 0 V on the KiCad sheet, the chip's port sees it, the firmware's lines read and debounce it, the LED's pin rises, and the computer gets a USB report with button 1](docs/images/inside-press-of-a.gif)
+
+*One press of A in the [test bench](docs/bench.md#looking-inside), followed through the schematic, the chip and the firmware. All of it is
+simulated, and recorded from one run. On the board it takes 5.5 milliseconds; here it is slowed down to about 20 seconds.*
+
 ![A simulated run of the gamepad: a stick push, a bouncing button press and a rumble request, with the pin voltages, the motor current and what the PC received](docs/images/gamepad-run.svg)
 
 *The [gamepad example](examples/gamepad-two-stick/README.md): its KiCad circuit and its compiled firmware, simulated together. You can
@@ -60,7 +65,8 @@ half a minute.
 Add a file name, such as `run.svg`, to get the picture at the top of this page.
 
 To play with it yourself, open the board in your browser, then hold its buttons and drag its sticks. Run the example first, because it builds
-the firmware. The page starts with the firmware alone; its Circuit button runs the real circuit too, slower ([the test bench](docs/bench.md)):
+the firmware. The page starts with the firmware alone; its Circuit button runs the real circuit too, and "Look inside" shows what each press sets off
+([the test bench](docs/bench.md)):
 
 ```bash
 .venv/bin/python -m kicad_mcp.bench examples/gamepad-two-stick/board examples/gamepad-two-stick/firmware/out/gamepad.elf
@@ -122,7 +128,8 @@ Test bench by hand: `.venv/bin/python -m kicad_mcp.bench <board folder> <firmwar
 `.venv\Scripts\python.exe`) opens the board's page in the browser (pins.json beside the ELF is found by
 itself), e.g. `python -m kicad_mcp.bench tests/testdata/gamepad/board tests/testdata/gamepad/firmware/gamepad.elf`.
 The page has the controls and displays that suit the board and its program (buttons, sticks, sensors, gauges, displays, plots, serial
-text), which can be moved, changed and added to; Circuit runs the board's real circuit behind the same page. See
+text), which can be moved, changed and added to; Circuit runs the board's real circuit behind the same page, and Look inside
+shows what a press sets off in the circuit, the chip and the firmware's source. See
 [docs/bench.md](docs/bench.md). On an STM32F042 or F072 a simulated PC enumerates the board over USB, reads its HID reports and
 carries a CDC device's serial data; on the other chips USB isn't simulated.
 

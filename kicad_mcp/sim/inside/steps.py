@@ -37,6 +37,13 @@ def steps(story: Story) -> list[Step]:
             groups[-1].append(e)
         else:
             groups.append([e])
+    causes, idle = set(), []
+    for g in reversed(groups):          # a value without a name that nothing followed from says nothing
+        if all(e.kind == USE or e.kind == STORE and not e.what for e in g) and not causes.intersection(e.id for e in g):
+            idle.append(g)
+        else:
+            causes.update(e.cause for e in g)
+    groups = [g for g in groups if not any(g is x for x in idle)]
     out: list[Step] = []
     of: dict[int, int] = {}         # event -> the step that tells it
     ids = {e.id: e for e in story.events}
