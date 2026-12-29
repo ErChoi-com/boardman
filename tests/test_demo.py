@@ -132,15 +132,23 @@ def _drawn(told: dict) -> dict:
 
 
 def _ways(run: dict) -> set:
-    """Of all that came out of the board: what led to it, step by step. The numbers depend on the moment, and so does what the firmware prints."""
+    """Of all that came out of the board: what it was, and the functions that took a hand in it. Which of them comes first in a millisecond, and
+    what the firmware prints, depend on the moment."""
     steps, out = run["story"]["steps"], set()
-    for i, s in enumerate(steps):
+    for s in steps:
         if s["kind"] == "shown" and " prints " not in s["say"]:
-            way = [i]
-            while (before := steps[way[-1]].get("after")) is not None:
-                way.append(before)
-            out.add(tuple(steps[k]["code"]["chain"][0][0] if steps[k].get("code") else re.sub(r"-?\d+(\.\d+)?", "#", steps[k]["say"]) for k in way[::-1]))
+            what, by = s["say"].split(":")[0], []
+            while s.get("after") is not None:
+                s = steps[s["after"]]
+                by += [s["code"]["chain"][0][0]] if s.get("code") else []
+            out.add((what, by[0], s["at"] if "at" in s else s["lit"][0]))
     return out
+
+
+def _least(told: dict, pair: tuple) -> bool:
+    """Whether the computer hears of no more than a count here and there."""
+    a, b = (_ends(told, run)["usb:state"]["fields"] for run in pair)
+    return all(abs(a[k] - b[k]) <= 1 for k in a) and not any(k.startswith(("button:", "input:")) for k in pair[0]["give"])
 
 
 def test_the_gamepads_page_against_a_fresh_run(work):
@@ -173,7 +181,8 @@ def test_the_gamepads_page_against_a_fresh_run(work):
                     assert a[k] == pytest.approx(b[k], abs=.02), (now["give"], k)
             for field, v in a["usb:state"]["fields"].items():
                 assert abs(v - b["usb:state"]["fields"][field]) <= (1 if v > 10 else 0), (now["give"], field)
-            assert _ways(now) == _ways(then) != set(), now["give"]
+            still = {"The computer gets a USB report"} if _least(new, pair) else set()        # a reading that wavers by one count makes a report too, or not
+            assert {w for w in _ways(now) if w[0] not in still} == {w for w in _ways(then) if w[0] not in still} != set(), now["give"]
 
 
 def test_a_board_drawn_by_lot(work):

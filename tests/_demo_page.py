@@ -69,7 +69,7 @@ class Visitor:
 
     def shot(self, name: str, whole: bool = False):
         if self.shots:
-            self.page.screenshot(path=str(self.shots / f"{self.device}-{name}.png"), full_page=whole)
+            self.page.screenshot(path=str(self.shots / f"{self.device}-{name}.jpg"), type="jpeg", quality=80, full_page=whole)
 
     def _middle(self, spot) -> tuple[float, float]:
         spot.scroll_into_view_if_needed()
