@@ -114,3 +114,42 @@ def test_a_pad_far_from_its_small_pour_is_joined(board):
     R.add_zone(board, "V", "F.Cu", polygon_mm=[[141, 132], [144.5, 132], [144.5, 138.5], [141, 138.5]])
     r = route_board(board, plan=PLAN)
     assert not r["failed"] and _open(board) == [] and not r["drc"]["errors"], r
+
+
+def test_a_track_stays_though_it_costs_a_ground_pad_a_spoke(board):
+    """The only way past a ground pad runs over one of the two spokes it has: KiCad asks for two and calls one an error.
+    The finished track was taken off again for that, and an open connection is worse than a pad with one spoke."""
+    import pcbnew as P
+    from kicad_mcp.app import forget, iu, load, save
+    for ref, x in (("R1", 110), ("R2", 140)):
+        B.place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "1k", x, 120)
+    for ref, x, y in (("TP1", 125, 120), ("TP2", 125, 135)):
+        B.place_footprint(board, "TestPoint:TestPoint_THTPad_1.5x1.5mm_Drill0.7mm", ref, "GND", x, y)
+    R.assign_net(board, "A", ["R1.2", "R2.1"])
+    R.assign_net(board, "GND", ["TP1.1", "TP2.1"])
+    R.add_zone(board, "GND", "F.Cu")
+    b = load(board)
+
+    def area(x0, y0, x1, y1, pour):
+        z = P.ZONE(b)
+        z.SetIsRuleArea(True)
+        z.SetDoNotAllowTracks(True)
+        z.SetDoNotAllowVias(True)
+        z.SetDoNotAllowZoneFills(not pour)
+        z.SetDoNotAllowPads(False)
+        z.SetLayer(P.F_Cu)
+        z.Outline().NewOutline()
+        for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            z.Outline().Append(iu(x), iu(y))
+        z.thisown = False
+        b.Add(z)
+    area(122, 119, 124.3, 121, False)       # nothing on either side of the pad: it has a spoke up and one down
+    area(125.7, 119, 128, 121, False)
+    area(100.5, 101, 149.5, 118.6, True)     # and the track has to pass right above or below it
+    area(100.5, 121.4, 149.5, 139, True)
+    save(b, board)
+    forget(board)
+    r = route_board(board, plan={"global": {"time_budget_s": 20, "layers": ["F.Cu"]}})
+    assert r["failed"] == [] and "removed_after_drc" not in r, r["failed"]
+    d = run_drc(board)
+    assert d["unconnected"] == 0 and {v["type"] for v in d["details"] if v["severity"] == "error"} == {"starved_thermal"}

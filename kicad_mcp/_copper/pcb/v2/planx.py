@@ -28,6 +28,8 @@ V2_GLOBAL: dict = {
     "plane_rescue": "v2: true (default) = a connection with no way on the signal layers may cross a plane layer "
                     "(inner layer a pour covers); false keeps planes untouched, and is what a plan that names "
                     "global.layers itself gets unless it says true: those are the layers, no others",
+    "flaws_stay": "v2: true = a finished connection stays though KiCad finds a pad with a spoke too few or a bridged mask "
+                  "opening for it (default false: it is routed again or goes; route_board tries what is open at the end so)",
     "constraints": "v2: 'auto' (default: the plan's length groups / pairs / widths plus what KiCad's rules, net classes "
                    "and net names say) | 'plan' (only what the plan declares) | 'report' (measure only) | 'off'",
 }
@@ -111,6 +113,7 @@ class V2Cfg:
     def __init__(self):
         self.spread = True                   # polish's spread pass: True | False | target gap in mm
         self.plane_rescue = True             # failed connections may cross a plane layer (engine, after the ladder)
+        self.flaws_stay = False              # an open connection is worse than one of boardfile.FLAWS (judge)
         self.nets = {}                       # net name -> NetX (only nets with a v2 hint)
         self.given = []                      # 'scope.field' of every v2 field the plan set (sorted)
         self.warnings = []
@@ -127,7 +130,7 @@ class V2Cfg:
     def as_dict(self) -> dict:
         """Everything resolved, as plain data (auto{} excluded): equal dicts = equal steering."""
         return {
-            "spread": self.spread, "plane_rescue": self.plane_rescue,
+            "spread": self.spread, "plane_rescue": self.plane_rescue, "flaws_stay": self.flaws_stay,
             "nets": {n: self.nets[n].as_dict() for n in sorted(self.nets) if self.nets[n].as_dict()},
             "constraints": cons_plan_dict(self.cons_plan),
         }
@@ -182,10 +185,11 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
             x.spread = g["spread"]
         else:
             x.spread = num(g["spread"], "global.spread", 0.05, 5.0)
-    if g.get("plane_rescue") is not None:
-        if not isinstance(g["plane_rescue"], bool):
-            bad(f"plan.global.plane_rescue must be true or false, got {g['plane_rescue']!r}")
-        x.plane_rescue = g["plane_rescue"]
+    for k in ("plane_rescue", "flaws_stay"):
+        if g.get(k) is not None:
+            if not isinstance(g[k], bool):
+                bad(f"plan.global.{k} must be true or false, got {g[k]!r}")
+            setattr(x, k, g[k])
     cp = x.cons_plan
     if g.get("constraints") is not None:
         if g["constraints"] not in CONSTRAINT_MODES:

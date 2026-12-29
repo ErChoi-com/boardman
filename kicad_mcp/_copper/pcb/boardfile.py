@@ -34,6 +34,9 @@ COPPER_TYPES = {"clearance", "shorting_items", "tracks_crossing", "copper_edge_c
                 "drill_out_of_range", "items_not_allowed", "zones_intersect", "holes_co_located",
                 "diff_pair_gap_out_of_range", "length_out_of_range", "track_angle", "track_segment_length",
                 "connection_width", "solder_mask_bridge"}
+# errors that leave every net joined and apart from the others: a pad with fewer spokes to its pour than asked, or two of
+# them under one mask opening. Worth mending, never worth an open connection
+FLAWS = {"starved_thermal", "solder_mask_bridge"}
 BLAME_RADIUS = 0.3        # mm: "pieces within 0.3 mm of the marker"
 
 

@@ -124,18 +124,19 @@ class Score:
     """Compared lexicographically, smaller is better."""
     new_errors: int = 0
     opens: int = 0
+    flaws: int = 0          # KiCad's errors that harm no connection (boardfile.FLAWS): one is better than a connection left open
     necked_mm: float = 0.0
     vias: int = 0
     length_mm: float = 0.0
     bends: int = 0
 
     def key(self) -> tuple:
-        return (self.new_errors, self.opens, self.necked_mm, self.vias, self.length_mm, self.bends)
+        return (self.new_errors, self.opens, self.flaws, self.necked_mm, self.vias, self.length_mm, self.bends)
 
     def longer_only(self, other: "Score", mm: float) -> bool:
         """Nothing is worse than in ``other`` but the length, and that by no more than ``mm``. The narrow millimetres count as equal
         within SUM_NOISE: they are a sum over hundreds of pieces, each cut to whole nanometres."""
-        a, b, n = (self.new_errors, self.opens), (other.new_errors, other.opens), self.necked_mm - other.necked_mm
+        a, b, n = (self.new_errors, self.opens, self.flaws), (other.new_errors, other.opens, other.flaws), self.necked_mm - other.necked_mm
         if a != b or abs(n) > SUM_NOISE:
             return a < b or (a == b and n < 0)
         return self.vias < other.vias or (self.vias == other.vias and self.length_mm <= other.length_mm + mm + 1e-6)

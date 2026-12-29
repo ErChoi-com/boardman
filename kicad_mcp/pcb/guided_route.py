@@ -159,6 +159,11 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             for _ in range(3):
                 if Budget.late() or not _back_from_planes(board_path, had, plan, given, nets, out, wide.get("widths_for_current")):
                     break
+        if not dry_run and (out.get("failed") or out.get("unrouted_after")) and not Budget.late():
+            if late := _flawed_at_last(board_path, given, nets, out):
+                out.pop("removed_after_drc", None)
+                out.pop("note", None)
+                out.update(late)
         if out.get("written"):
             if cut := _crossings(board_path, had):
                 out["crosses_planes"] = cut
@@ -309,6 +314,27 @@ def _thin_at_last(board_path: str, had: set, plan: dict | None, asked: dict | No
         got = {"failed": [f for f in out.get("failed") or [] if f.get("net") in still], "unrouted_after": len(now),
                "routed": out["total"] - len(now), "written": True, "checkpoint": out.get("checkpoint") or got.get("checkpoint") or new["checkpoint"]}
     return got
+
+
+def _flawed_at_last(board_path: str, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
+    """What is still open, once more, and now it stays though a ground pad loses a spoke for it or a mask opening is
+    bridged (boardfile.FLAWS): KiCad names those, and each is better than an open connection. {} when that closed nothing."""
+    from .._copper.pcb.boardfile import FLAWS
+    from .._copper.pcb.guided import session
+    opens, errors = _look(board_path, nets, out, FLAWS)
+    if not opens:
+        return {}
+    was = Path(board_path).read_bytes()
+    new = _clean(session.route(_pr(board_path), plan={**(plan or {}), "global": {**((plan or {}).get("global") or {}), "flaws_stay": True}},
+                               ripup="none", nets=nets))
+    forget(board_path)
+    now, bad = _look(board_path, nets, out, FLAWS)
+    if len(now) >= len(opens) or bad > errors:
+        Path(board_path).write_bytes(was)
+        forget(board_path)
+        return {}
+    return {"failed": new.get("failed") or [], "unrouted_after": len(now), "routed": out["total"] - len(now), "written": True,
+            **{k: new[k] for k in ("removed_after_drc",) if new.get(k)}, "checkpoint": out.get("checkpoint") or new["checkpoint"]}
 
 
 def _clear_of_screws(b, plan: dict | None) -> dict | None:
@@ -472,8 +498,8 @@ def _moving(board_path: str, plan: dict | None, nets: list[str] | None, had: set
     return {"nets": may, "still": sorted(every - set(may))}
 
 
-def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict], int]:
-    """(what is open now of what this run is to route, DRC errors), the pours filled."""
+def _look(board_path: str, nets: list[str] | None, out: dict, but: set = frozenset()) -> tuple[list[dict], int]:
+    """(what is open now of what this run is to route, DRC errors but these types), the pours filled."""
     from .routing import _fill
     skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
     d = _drc_json(board_path)
@@ -483,7 +509,7 @@ def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict
     loose = {n for u in _still_open(d, None, set()) for n in u["nets"]}
     short = lambda v: v.get("type") in ("skew_out_of_range", "length_out_of_range") and loose & {  # noqa: E731
         n for i in v.get("items", []) for n in re.findall(r"\[([^\]]+)\]", i.get("description", ""))}
-    return _still_open(d, nets, skipped), sum(v.get("severity") == "error" and not short(v) for v in d.get("violations", []))
+    return _still_open(d, nets, skipped), sum(v.get("severity") == "error" and v.get("type") not in but and not short(v) for v in d.get("violations", []))
 
 
 def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None) -> dict:

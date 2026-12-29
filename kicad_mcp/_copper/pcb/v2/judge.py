@@ -163,6 +163,11 @@ def marker_at(m: dict):
     return None
 
 
+def _hard(ctx: Ctx, new: list) -> list:
+    """The new errors that may cost a connection: all, or with the plan's ``flaws_stay`` all but kio.FLAWS."""
+    return [m for m in new if m.get("type") not in kio.FLAWS] if getattr(ctx.x, "flaws_stay", False) else list(new)
+
+
 def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
     """Commit the whole state to the base board, let KiCad refill and judge. -> the check record. While j["like"] is set (pours_pass), KiCad only
     fills and counts what is open, and its errors are taken to be those of that check."""
@@ -197,9 +202,10 @@ def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
             extra = 0
         chk["orphans"] = max(0, extra)
         opens += chk["orphans"]
-    chk["score"] = Score(new_errors=len(new), opens=s.opens if opens is None else opens, necked_mm=s.necked_mm,
+    chk["score"] = Score(new_errors=len(_hard(ctx, chk["new"])), opens=s.opens if opens is None else opens,
+                         flaws=len(new) - len(_hard(ctx, chk["new"])), necked_mm=s.necked_mm,
                          vias=s.vias, length_mm=s.length_mm, bends=s.bends)
-    ctx.state.new_errors = len(new)
+    ctx.state.new_errors = len(_hard(ctx, chk["new"]))
     return chk
 
 
@@ -837,7 +843,7 @@ def _thermal_copper(ctx: Ctx, pr, scratch, baseline_raw, chk: dict, connect, bud
         j["repairs"].append(f"{len(todo)} starved thermal relief(s): gave the pad(s) spoke tracks / a stub to the pour")
         return chk2
     state.restore(snap)
-    state.new_errors = len(chk["new"])
+    state.new_errors = len(_hard(ctx, chk["new"]))
     row["undone"] = True
     return chk
 
@@ -909,7 +915,7 @@ def run(ctx: Ctx, budget: Budget, pr, scratch, baseline_raw: list,
     for _k in range(REMOVE_ROUNDS):
         if not best.score.new_errors:
             break
-        victims, _unblamed = _blame(ctx, best.chk)
+        victims, _unblamed = _blame(ctx, {**best.chk, "new": _hard(ctx, best.chk["new"])})      # a flaw stays: it is better than an open connection
         if not victims:
             break
         for key in sorted(victims, key=str):
@@ -927,7 +933,7 @@ def run(ctx: Ctx, budget: Budget, pr, scratch, baseline_raw: list,
                              "the residual is reported in drc.new_top")
             break
     j["last"] = best.chk
-    if best.score.new_errors:
+    if best.chk["new"]:
         _blame(ctx, best.chk)               # refresh j['unblamed'] for the report
     rep.routed, rep.failed = _counts(ctx)
     rep.score = best.score
@@ -1010,7 +1016,7 @@ class _Accepted:
     """The last state the pours pass accepted: what a failed attempt goes back to."""
 
     def __init__(self, ctx, scratch, chk):
-        j = _jst(ctx)
+        self.ctx, j = ctx, _jst(ctx)
         self.snap = ctx.state.snapshot()
         self.chk = chk                      # None: no check yet (pours pass without a judge run)
         self.removed = dict(j["removed"])
@@ -1025,7 +1031,11 @@ class _Accepted:
 
     @property
     def new(self) -> int:
-        return len(self.chk["new"]) if self.chk is not None else 0
+        return len(_hard(self.ctx, self.chk["new"])) if self.chk is not None else 0
+
+    def better(self, chk) -> bool:
+        """This check beats the accepted one: no more errors, and fewer open connections or as many with fewer flaws."""
+        return len(_hard(self.ctx, chk["new"])) <= self.new and (self.score is None or chk["score"] < self.score)
 
     def restore(self, ctx, scratch):
         j = _jst(ctx)
@@ -1143,7 +1153,7 @@ def _prune_orphans(ctx: Ctx, pr, scratch, baseline_raw, acc, dru, rep: StageRepo
     for pid in gone:
         ctx.state.remove(pid)
     chk = _check(ctx, pr, scratch, baseline_raw)
-    ok = len(chk["new"]) <= acc.new and not acc.score < chk["score"]
+    ok = len(_hard(ctx, chk["new"])) <= acc.new and not acc.score < chk["score"]
     j["rounds"].append({"round": "prune", "new_errors": len(chk["new"]), "opens": chk["score"].opens,
                         "removed": len(gone), "rerouted": 0, "kept": ok})
     if not ok:
@@ -1175,9 +1185,9 @@ def _rip_phase(ctx: Ctx, pr, scratch, baseline_raw, budget: Budget, acc, rip, dr
             for prop in gen:
                 tries += 1
                 chk = _check(ctx, pr, scratch, baseline_raw)
-                ok = len(chk["new"]) <= acc.new and chk["score"] < acc.score
+                ok = acc.better(chk)
                 more = []
-                if not ok and len(chk["new"]) <= acc.new and connect is not None and not budget.spent_out():
+                if not ok and len(_hard(ctx, chk["new"])) <= acc.new and connect is not None and not budget.spent_out():
                     # the moved connections may have cut other pour pads off: one plain round for those, then
                     # KiCad once more (the proposal is judged as a whole)
                     more, _f = connect(model.Board(chk["ex"], dru), budget) if chk.get("ex") else ([], [])
@@ -1185,7 +1195,7 @@ def _rip_phase(ctx: Ctx, pr, scratch, baseline_raw, budget: Budget, acc, rip, dr
                         j["rounds"].append({"round": f"rip{tries}", "new_errors": len(chk["new"]),
                                             "opens": chk["score"].opens, "removed": 0, "rerouted": 0, "kept": False})
                         chk = _check(ctx, pr, scratch, baseline_raw)
-                        ok = len(chk["new"]) <= acc.new and chk["score"] < acc.score
+                        ok = acc.better(chk)
                 j["rounds"].append({"round": f"rip{tries}", "new_errors": len(chk["new"]), "opens": chk["score"].opens,
                                     "removed": len(prop.get("victims") or ()), "rerouted": len(prop.get("victims") or ()),
                                     "kept": ok})
@@ -1236,8 +1246,8 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
         acc.restore(ctx, scratch)
         return _pours(ctx, pr, scratch, budget, connect, reroute, rip, rip_budget)
     last.update(new=new, every=every, raw=raw, cons=constraints.kicad_markers(raw), cons_new=len(every) - len(new),
-                score=dataclasses.replace(last["score"], new_errors=len(new)))
-    ctx.state.new_errors = len(new)
+                score=dataclasses.replace(last["score"], new_errors=len(_hard(ctx, new)), flaws=len(new) - len(_hard(ctx, new))))
+    ctx.state.new_errors = last["score"].new_errors
     rep.score = last["score"]
     return rep
 
@@ -1294,11 +1304,12 @@ def _pours(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = Non
             row = {"round": f"pours{rnd}", "new_errors": len(chk["new"]), "opens": chk["score"].opens, "removed": 0,
                    "rerouted": 0}
             j["rounds"].append(row)
-            if len(chk["new"]) > acc.new:
+            had = len(acc.chk["new"]) if acc.chk is not None else 0
+            if len(chk["new"]) > had:
                 # a new stub starved a thermal relief next to it: spoke tracks first, removal of the stub second
                 chk = _thermal_copper(ctx, pr, scratch, baseline_raw, chk, None, budget, force=True)
             tries = 0
-            while len(chk["new"]) > acc.new and tries < POUR_CULPRITS:
+            while len(chk["new"]) > had and not acc.better(chk) and tries < POUR_CULPRITS:
                 # KiCad rejects some of the new stubs: those go, the rest stay. Blamed by uuid / neighbourhood when
                 # a marker names them, else the new stub nearest to the marker
                 tries += 1
@@ -1319,7 +1330,7 @@ def _pours(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = Non
                 j["rounds"].append({"round": f"pours{rnd}{'bcd'[tries - 1]}", "new_errors": len(chk["new"]),
                                     "opens": chk["score"].opens, "removed": len(hit), "rerouted": 0})
             # useful = no more errors than before and a better score (KiCad sees fewer open connections)
-            if len(chk["new"]) > acc.new or (acc.score is not None and not chk["score"] < acc.score):
+            if not acc.better(chk):
                 acc.restore(ctx, scratch)
                 j["pour_failed"] = open_pads if tentative else _unreached(clusters)
                 tentative = False
@@ -1366,7 +1377,7 @@ def _pours(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = Non
         chk = _check(ctx, pr, scratch, baseline_raw)        # the refill around the re-routed copper
         j["rounds"].append({"round": f"pours{rnd}r", "new_errors": len(chk["new"]), "opens": chk["score"].opens,
                             "removed": len(ids), "rerouted": sum(1 for i in ids if state.status(i) == "routed")})
-        if len(chk["new"]) > acc.new:
+        if len(_hard(ctx, chk["new"])) > acc.new:
             # the re-route itself broke rules KiCad checks: stubs laid on top of it cannot leave the board better
             # (measured: three more commit + DRC rounds, all undone) - undo now
             acc.restore(ctx, scratch)
@@ -1546,7 +1557,7 @@ def tune_pass(ctx: Ctx, pr, scratch, budget: Budget, tune=None) -> StageReport:
             only = set(pair_worse)
             dirty = True
             continue
-        if len(chk["new"]) > acc.new or (acc.score is not None and chk["score"].opens > acc.score.opens):
+        if len(chk["new"]) > len(acc.chk["new"] if acc.chk else ()) or (acc.score is not None and chk["score"].opens > acc.score.opens):
             blame = _tune_blame(ctx, chk, acc)
             if not blame:
                 # nobody to blame, and some nets carry a stretch on another layer (two vias + copper where the
