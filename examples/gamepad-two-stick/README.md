@@ -11,8 +11,8 @@ from $1.48) in place of the CBT6 ($2.21), since the firmware is about 4 KB; thum
 RKJXV122400R (C918854, about $0.63), the in-production version of the stick.
 
 - `board/`: KiCad 10 project. DRC 0 errors, 0 unconnected; ERC 0. Four M3 mounting holes
-  (3.2 mm, non-plated, 3.5 mm keep-out) sit in the rounded corners. The second USB-C
-  footprint, J2, is marked do-not-populate.
+  (3.2 mm, non-plated, 3.5 mm keep-out) sit in the rounded corners. J2, the
+  pads for a debug and serial header, is marked do-not-populate.
 - `firmware/`: bare-metal USB HID gamepad (10 buttons, hat, X/Y, Rx/Ry, rumble output).
   `sh build.sh` with arm-none-eabi-gcc.
 - Property tests (`property_tests` on `board/`), generated from the schematic, pins.json, the

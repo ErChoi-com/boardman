@@ -1,7 +1,6 @@
 """Connectivity-driven automatic placement.
 
-Ported unchanged except for imports from claynicholson/copper-kicad-mcp
-(src/copper_kicad/pcb/place.py), MIT License, Copyright (c) 2026 Clay Nicholson.
+Ported from claynicholson/copper-kicad-mcp (src/copper_kicad/pcb/place.py) and changed here since, MIT License, Copyright (c) 2026 Clay Nicholson.
 See THIRD_PARTY_NOTICES.md. Original module docstring follows.
 
 Connectivity-driven automatic placement (pure Python, no pcbnew).
