@@ -87,6 +87,11 @@ def _reports_taken(bench) -> list[tuple[int, str]]:
 
 
 # ----------------------------------------------------------------------------- the recording
+def _text(data: bytes) -> str:
+    """A drawing or a source with the same line ends wherever the file was made: Windows writes and checks out its own."""
+    return data.decode("utf-8").replace("\r\n", "\n")
+
+
 @dataclass
 class Recording:
     """Every control of a desk, worked once from rest to each of its places and back."""
@@ -185,9 +190,9 @@ class Recording:
         kinds = {e["kind"] for e in shown}
         view = desk.inside
         grounds = {p["name"]: view.ground(p["name"]) for p in view.panes()}
-        files = {f"schematic/{s['file']}": view.more("schematic", s["file"])[0].decode("utf-8") for s in grounds.get("schematic", {}).get("sheets", ())}
+        files = {f"schematic/{s['file']}": _text(view.more("schematic", s["file"])[0]) for s in grounds.get("schematic", {}).get("sheets", ())}
         named = {e[2][0] for s in self._stories() for st in s["steps"] for e in st.get("events", ()) if e[2]} | {c[0][1] for s in self._stories() for st in s["steps"] if st.get("code") for c in [st["code"]["chain"]]}
-        files.update({f"firmware/{n}": t[0].decode("utf-8") for n in sorted(filter(None, named)) if (t := view.more("firmware", n))})
+        files.update({f"firmware/{n}": _text(t[0]) for n in sorted(filter(None, named)) if (t := view.more("firmware", n))})
         picture = getattr(desk.bench, "picture", None)
         return {"plan": _page_plan(desk.bench), "mode": desk.mode, "vref": desk.bench.plan["vref"],
                 "desk": {"kinds": {k: v for k, v in page["kinds"].items() if k in kinds}, "elements": shown, "joined": page["joined"]},

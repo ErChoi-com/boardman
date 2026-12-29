@@ -171,7 +171,12 @@ def test_the_gamepads_page_against_a_fresh_run(work):
     finally:
         demo.controls = every
     fresh = _pairs(new)
-    assert len(fresh) == len(wanted) and _drawn(new) == _drawn(told) and new["mode"] == told["mode"] == "circuit"
+    assert len(fresh) == len(wanted) and new["mode"] == told["mode"] == "circuit"
+    a, b = _drawn(new), _drawn(told)
+    assert a.keys() == b.keys()
+    for name in a:      # line by line: pytest needs many minutes to set out how two whole drawings differ
+        now, then = a[name].split("\n"), b[name].split("\n")
+        assert [(i, x[:200], y[:200]) for i, (x, y) in enumerate(zip(now, then), 1) if x != y][:5] == [] and len(now) == len(then), name
     for pair in fresh:
         for now, then in zip(pair, old[json.dumps(pair[0]["give"], sort_keys=True)]):
             a, b = _ends(new, now), _ends(told, then)
