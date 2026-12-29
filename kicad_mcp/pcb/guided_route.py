@@ -157,7 +157,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         out.update(crossed)
         if crossed:
             for _ in range(3):
-                if Budget.late() or not _back_from_planes(board_path, had, plan, given, nets, out, wide.get("widths_for_current")):
+                if Budget.late() or not _back_from_planes(board_path, had, plan, given, nets, out):
                     break
         if not dry_run and (out.get("failed") or out.get("unrouted_after")) and not Budget.late():
             if late := _flawed_at_last(board_path, given, nets, out):
@@ -652,12 +652,11 @@ def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str]
     return {**got, **({"gave_way": rounds} if rounds else {})}
 
 
-def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict | None, nets: list[str] | None, out: dict,
-                      wide: dict | None = None) -> bool:
+def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict | None, nets: list[str] | None, out: dict) -> bool:
     """With a plane's layer open the search takes it where it is short, not only where nothing else is a way. So at the end
     what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down. Where some
-    nets find no way, the others come back and those stay (the next call has them alone); where none does, the copper round
-    them gives way, and only what is open then goes across again. Kept when less crosses and nothing more is open or
+    nets find no way, the others come back and those stay (the next call has them alone); where none does, only what is open
+    then goes across again. Kept when less crosses and nothing more is open or
     wrong. Whether it was."""
     from .._copper.pcb.guided import session
     cut = _crossings(board_path, had)
@@ -683,36 +682,29 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
         drop_islands(board_path, had)
         remove_dangling(board_path, had)
 
-    def laid(way: dict | None) -> tuple[dict, list, int]:
+    def laid(way: dict | None) -> tuple[list, int]:
         forget(board_path)
-        r = session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
+        session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
         forget(board_path)
-        return r, *_look(board_path, nets, out)
+        return _look(board_path, nets, out)
 
     def good() -> bool:
         return len(now) <= len(opens) and bad <= errors and length(_crossings(board_path, had)) < length(cut) - 1
 
     taken_up(crossing)
-    r, now, bad = laid(plan)
+    now, bad = laid(plan)
     stay, partly = set(), False
     while len(now) > len(opens) and (more := {n for u in now for n in u["nets"]} & crossing - stay) and crossing - stay - more:
         stay, partly = stay | more, True
         taken_up(crossing - stay)
-        _, now, bad = laid(plan)
+        now, bad = laid(plan)
         if good():
             return True
     if partly:
         taken_up(crossing)
-        r, now, bad = laid(plan)
-    for way in (plan, across):
-        if len(now) <= len(opens):
-            break
-        if way is across:
-            r, now, bad = laid(across)
-        if len(now) > len(opens):
-            left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0)}
-            _give_way(board_path, had, way, nets, left, wide)
-            now, bad = _look(board_path, nets, out)
+        now, bad = laid(plan)
+    if len(now) > len(opens):
+        now, bad = laid(across)
     if good():
         return True
     Path(board_path).write_bytes(was)
