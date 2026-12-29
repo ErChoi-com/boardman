@@ -4,7 +4,9 @@
 
 ```
 server.py              entry point (stdio); keeps pcbnew's C++ prints off the MCP channel
+install.py             installs what dependencies.json lists; any Python, nothing else (docs/setup.md)
 kicad_mcp/
+  installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
   app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
   _copper/             copper-kicad-mcp's guided/v2 router, changed here since, plus small shims
@@ -355,6 +357,8 @@ tests/
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
                        page draws the board and only takes same-origin JSON
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
+  test_install.py      install.py on made-up lists (a wrong hash, a failure, a second run), and that dependencies.json is whole and nothing disagrees with it
+  setup_check.py       after an installation: the server as a client starts it, and a small job for each group
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
   e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render
   pin_transform_test.py  pin positions under all 12 rotation x mirror cases, checked against KiCad's netlist

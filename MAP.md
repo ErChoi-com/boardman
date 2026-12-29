@@ -12,6 +12,7 @@ graph TD
   sim --> renode[data/renode]
   explore & pcb --> vendored[_copper, _mixelpixx]
   every[every folder] --> app[app.py]
+  top --> installed[installed.py]
   modelgen -. one file, by path .-> datasheets
   modelgen --> renode
   partscore
@@ -32,9 +33,10 @@ In `kicad_mcp/`, highest first:
 - `sch/`: everything on a schematic: symbols, wires, sheets, drawing and tidying it.
 - `calc/`: calculators; they know nothing of a design.
 - `kicad/`: KiCad itself: where it is, kicad-cli, the file format.
+- `installed.py`: what `install.py` put on this computer, added to the environment before anything else. Uses nothing.
 - `app.py`: the MCP server object, tool groups and families, and the open board. `answer.py`, `compact.py`: how much of an
   answer is sent, and its short form.
 - `_copper/`, `_mixelpixx/`: other projects' code, the router in the first changed here (THIRD_PARTY_NOTICES.md). `legacy/`: the archived Freerouting runner.
 - `bench.py`, `fw_chips.py`, `fwsim.py`, `design_check.py`: addresses that people's commands and files use; they only forward.
 
-Beside it: `modelgen/` makes Renode models of whole chips, as plain scripts. `partscore/` scores parts, on its own.
+Beside it: `modelgen/` makes Renode models of whole chips, as plain scripts. `install.py` installs what `dependencies.json` lists; it uses no other module. `partscore/` scores parts, on its own.

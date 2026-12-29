@@ -9,7 +9,7 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 5. i2c_order: messages about pull-ups whose Value it can't read (R0402_4K7_1%): 44 on jetson, 8 on vme-wren.
 6. VDD typed passive passes when marked no-connect; ADuM1400's second ground pins too.
 7. LMR16020's 0.75 V (6cefa92) read only: look it up on ti.com.
-8. Windows CI: Pico SDK on the runner (RP2040 tests), circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
+8. Windows CI: circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
 11. Regulator reference values of MP1584, XL4015/4016, AMS1117, LD1117 are from search results: read the datasheets.
 12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
 13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us. The firmware now runs as long, so it no longer adds up.

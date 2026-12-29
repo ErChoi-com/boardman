@@ -22,10 +22,10 @@ import threading
 import urllib.request
 from pathlib import Path
 
+from ..installed import TOOLS_ENV, tools_dir
 from .backend import BackendError
 
 NODE_ENV = "NODE"                       # Node.js, when it isn't on PATH
-TOOLS_ENV = "BOARDMAN_TOOLS"            # where the fetched packages are kept
 NODE_MIN = 18                           # top-level await, node: imports and ?? / ??= in ES modules
 WORKER = Path(__file__).parents[1] / "data" / "fwsim" / "worker.mjs"
 START_S = 30.0                          # wall seconds for the worker to start and load the firmware
@@ -70,11 +70,6 @@ def chip_for(part: str) -> str | None:
 
 
 # ----------------------------------------------------------------------------- the packages
-def tools_dir() -> Path:
-    v = os.environ.get(TOOLS_ENV)
-    return Path(v) if v else Path.home() / ".boardman" / "tools"
-
-
 def package_dir(name: str) -> Path:
     return tools_dir() / f"{name}-{PACKAGES[name][0]}"
 
