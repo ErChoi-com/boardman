@@ -241,6 +241,7 @@ def layout_worker(spec: dict) -> dict:
     if spec.get("until") == "place" or out.get("unplaced"):       # a board that lacks a part isn't worth minutes of routing
         out.update(_not_routed(pcb))
         return {**out, "seconds": round(time.time() - t0, 1)}
+    _so_far(pcb).write_text(json.dumps(out), encoding="utf-8")
     route_board(pcb, plan={"global": {**spec["route"], "time_budget_s": spec["route_s"]}})
     out.update(_measure(pcb))
     if _clean(out):
@@ -248,6 +249,23 @@ def layout_worker(spec: dict) -> dict:
     elif spec["place"]:
         out["room"] = T.trouble_of(pcb, spec.get("steer")).get("room") or {}
     return {**out, "seconds": round(time.time() - t0, 1)}
+
+
+def _so_far(pcb: str) -> Path:
+    return Path(pcb).with_suffix(".so-far.json")
+
+
+def _cut_short(row: dict, pcb: str) -> dict:
+    """A try that ran out of time while it was routing, as far as it had come: the router writes the board after each of its stages, and half an
+    hour's work with a few connections open is worth more than an error."""
+    if "timed out" not in str(row.get("error")) or not _so_far(pcb).exists():
+        return row
+    try:
+        forget(pcb)
+        return {**{k: v for k, v in row.items() if k != "error"}, **json.loads(_so_far(pcb).read_text(encoding="utf-8")), **_measure(pcb),
+                "stopped": row["error"].rpartition(": ")[2]}
+    except Exception:           # it was cut off while the file was being written
+        return row
 
 
 def _bare(pcb: str) -> None:
@@ -560,7 +578,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
            "set": {k: v for k, v in did.items() if k not in ("board_mm", "picked")}, "kept": best["name"],
            "placed": "every part" if place is True else
                      place or "nothing: the parts stay where they stood (place=true places them again)",
-           "tries": [{**{k: len(r["done"][k]) for k in ("power_too_thin", "look_at", "labels_with_no_room") if (r.get("done") or {}).get(k)}, **{k: r[k] for k in ("name", "board_mm", "open", "errors", "limits_missed", "wires_mm", "tracks_mm", "vias", "unplaced", "seconds", "error")
+           "tries": [{**{k: len(r["done"][k]) for k in ("power_too_thin", "look_at", "labels_with_no_room") if (r.get("done") or {}).get(k)}, **{k: r[k] for k in ("name", "board_mm", "open", "errors", "limits_missed", "wires_mm", "tracks_mm", "vias", "unplaced", "seconds", "stopped", "error")
                       if r.get(k) not in (None, [])}} for r in rows],
            "checkpoint": cp["id"]}
     if order_files and res["ok"]:
@@ -631,7 +649,7 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
                 specs[-1]["board_mm"] = list(_size_for(load(base), grown * SIZES[i % len(SIZES)], sides))
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
-        rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
+        rows += [{**_cut_short(r, s["pcb"]), **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
         clean = [r for r in rows if _clean(r)]
         if any(all(PIN_WIDE in t for t in (r.get("done") or {}).get("power_too_thin") or ()) for r in clean):
             break

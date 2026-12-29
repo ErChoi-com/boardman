@@ -729,6 +729,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     # everything keyed by index into fps: references can repeat (REF** on holes and logos)
     cys = {i: _courtyard(fp)[0] for i, fp in enumerate(fps)}
     pads = {i: [_bbox_mm(p.GetBoundingBox()) for p in fp.Pads()] for i, fp in enumerate(fps)}
+    drawn = {i: [(_bbox_mm(g.GetBoundingBox()), g.GetEffectiveShape()) for g in fp.GraphicalItems() if g.GetClass() == "PCB_SHAPE" and g.GetLayer() == fp.Reference().GetLayer()]
+             for i, fp in enumerate(fps)}      # a part's own lines may lie outside its courtyard
     placed: dict = {}   # index -> the box its label sits in
     labels = {i: fp.Reference() for i, fp in enumerate(fps)}
     side = {i: fp.GetLayer() for i, fp in enumerate(fps)}
@@ -743,6 +745,10 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         for other, c in cys.items():
             if other != ref and (_hit(r, c, SILK_OBSTACLE_GAP_MM)
                                  or any(_hit(r, p, SILK_OBSTACLE_GAP_MM) for p in pads[other])):
+                return False
+        if near := [s for box, s in drawn[ref] if _hit(r, box, SILK_LABEL_GAP_MM)]:
+            here = pcbnew.SHAPE_RECT(pcbnew.VECTOR2I(iu(r[0]), iu(r[1])), iu(r[2] - r[0]), iu(r[3] - r[1]))
+            if any(s.Collide(here, iu(SILK_LABEL_GAP_MM)) for s in near):
                 return False
         return not (any(_hit(r, p, SILK_OWN_PAD_GAP_MM) for p in pads[ref])
                     or any(_hit(r, o, SILK_LABEL_GAP_MM) for k, o in placed.items() if k != ref))

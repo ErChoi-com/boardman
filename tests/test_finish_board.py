@@ -521,3 +521,19 @@ def test_labels_with_no_room_count_before_the_size():
     rows = [row("small", [20, 20], labels_with_no_room=["R1"]), row("middle", [22, 22]), row("large", [25, 25]),
             row("silk", [18, 18], left=["Silkscreen overlap"])]
     assert [r["name"] for r in sorted(rows, key=F._rank)] == ["middle", "large", "small", "silk"]
+
+
+def test_a_try_that_runs_out_of_time_keeps_what_it_had_routed(work, monkeypatch):
+    """Catches: half an hour of routing on a hard board, and "no try finished: timed out" for all of it."""
+    base = str(_new(work))
+
+    def slow(specs, at_once, runs):
+        for s in specs[1:]:
+            F._so_far(s["pcb"]).write_text('{"unplaced": [], "limits_missed": 1}')
+        return [{"name": s["name"], "error": "worker failed: timed out after 1800 s"} for s in specs]
+    monkeypatch.setattr(F.E, "run_all", slow)
+    monkeypatch.setattr(F, "_measure", lambda pcb: {"open": 2, "errors": 0, "tracks_mm": 5.0, "vias": 1})
+    monkeypatch.setattr(F.os, "cpu_count", lambda: 3)
+    first, second = F._rounds(base, work / "w", {}, True, 2, 999)
+    assert first["error"]                                  # nothing was placed yet: there is nothing to keep
+    assert "error" not in second and second["open"] == 2 and second["limits_missed"] == 1 and second["stopped"] == "timed out after 1800 s"
