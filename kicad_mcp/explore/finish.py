@@ -188,12 +188,29 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, sid
         ground, supply = _largest_net(b, GROUND), _largest_net(b, POWER, SUPPLY_NAME) if inside else None
         last = b.GetCopperLayerCount() - 2      # from six layers on: ground beside both outer layers, the supply between
         pours = [(ground, "In1.Cu" if inside else "B.Cu"), (supply, f"In{max(2, last - 1)}.Cu")] + [(ground, f"In{last}.Cu")] * (last > 3)
+        two = sides == "both" and not inside        # parts and tracks cut up a pour on either side, so each side's joins what the other's can't
+        if two:
+            pours = [(ground, "F.Cu"), (ground, "B.Cu")]
         pours = [(net, layer) for net, layer in pours if net]
         for net, layer in pours:
             routing.add_zone(pcb, net, layer=layer, fill=False)
+        if two and pours:
+            _joined_solidly(pcb)
+            did["ground_pads"] = "surface-mount ones joined to the pour without thermal spokes: on a board this full there is no room for those"
         if pours:
             did["pour"] = ", ".join(f"{net} on {layer}" for net, layer in pours)
     return did
+
+
+def _joined_solidly(pcb: str) -> None:
+    """Pours that take surface-mount pads whole and give spokes only to pins with a hole. Spokes need free copper on two sides of a pad; a pad
+    that finds none is an error, and the router then gives up good tracks beside it."""
+    from ..app import save
+    b = load(pcb)
+    for z in b.Zones():
+        if not z.GetIsRuleArea():
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_THT_THERMAL)
+    save(b, pcb)
 
 
 OWN_POUR = "ground on top, by finish_board"

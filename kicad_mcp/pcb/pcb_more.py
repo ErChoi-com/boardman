@@ -779,7 +779,7 @@ def _lib_file(footprint_file) -> Path:
     if p.suffix != ".kicad_mod" or p.parent.suffix != ".pretty":
         raise ValueError("footprint_file must be a .kicad_mod inside a .pretty library folder")
     if not p.is_file():
-        raise FileNotFoundError(f"No footprint file {p}. A part on a board carries its footprint with it: get(footprint_properties=...) and get(pads=...) read it there")
+        raise FileNotFoundError(f"No footprint file {p}. A part on a board carries its footprint with it: get.footprint_properties and get.pads read it there")
     return p
 
 

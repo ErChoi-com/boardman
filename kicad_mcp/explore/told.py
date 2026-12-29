@@ -69,14 +69,24 @@ def trouble(pcb: str, now: dict, steer: dict | None = None) -> dict:
         return {}
     t = trouble_of(pcb, steer)
     opens, limits = t.get("open") or [], t.get("limits_missed") or []
+    loose = _loose(pcb, {o["net"] for o in opens})          # of a poured net KiCad names the zone at the board's corner: the pads are what one needs
+    poured = {p["net"] for p in loose}
+    opens = [o for o in opens if o["net"] not in poured]
     at = Counter(o.get("tightest_at", o["from"]).rpartition(".")[0] for o in opens)
     keys = ("net", "from", "to", "tightest_at", "missing_mm", "in_the_way", "under_it", "why")
-    out = {"open": [{k: o[k] for k in keys if o.get(k)} for o in opens[:SHOWN]], "open_by_part": dict(at.most_common(SHOWN)),
+    at.update(p.partition(".")[0] for c in loose for p in c["pads"])
+    out = {"cut_off_from_the_pour": loose[:SHOWN], "open": [{k: o[k] for k in keys if o.get(k)} for o in opens[:SHOWN]], "open_by_part": dict(at.most_common(SHOWN)),
            "limits_missed": [{k: m[k] for k in ("bound", "what", "parts", "wanted_mm", "reached_mm", "means", "between") if m.get(k)} for m in limits[:SHOWN]],
            "too_full": [{"parts": a["parts"], "full": a["full"]} for a in (t.get("over_full") or []) if a["full"] > 1][:3],
            "room": t.get("room") or {}}
-    more = {k: len(v) - SHOWN for k, v in (("open", opens), ("limits_missed", limits)) if len(v) > SHOWN}
+    more = {k: len(v) - SHOWN for k, v in (("cut_off_from_the_pour", loose), ("open", opens), ("limits_missed", limits)) if len(v) > SHOWN}
     return {"trouble": {**{k: v for k, v in out.items() if v}, **({"not_shown": more} if more else {})}}
+
+
+def _loose(pcb: str, nets: set) -> list[dict]:
+    from ..pcb.cut_off import cut_off
+    b = load(pcb)
+    return cut_off(b, nets & {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()})
 
 
 def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
@@ -91,10 +101,13 @@ def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
         say += t.get("no_place") or ["no room for every part: a larger size_mm" + (", sides='both'" if sides != "both" else "") + " or wider regions"]
     if by := t.get("open_by_part"):
         ref = next(iter(by))
-        who = Counter(x for o in t["open"] for x in (*o.get("in_the_way", ()), *o.get("under_it", ())) if o.get("tightest_at", "").startswith(ref + "."))
+        who = Counter(x for o in t.get("open", ()) for x in (*o.get("in_the_way", ()), *o.get("under_it", ())) if o.get("tightest_at", "").startswith(ref + "."))
         say.append(f"most open ends are at {ref}: give it constraints.room {{{ref!r}: {t.get('room', {}).get(ref, 1.0)}}}"
                    + (f", or move what stands closest ({', '.join(r for r, _ in who.most_common(3))}) to another region" if who else
                       ", or put it nearer to what it talks to"))
+    if loose := t.get("cut_off_from_the_pour"):
+        say.append(f"{loose[0]['net']} at {', '.join(loose[0]['pads'])} has no way to the rest of its pour: a via beside it (add(via=...)) where the other side's pour runs, "
+                   "or a short track to a pad that has one; where nothing fits, move the track or part next to it")
     if lim := t.get("limits_missed"):
         say.append(f"{lim[0]['what']} of {', '.join(lim[0]['parts'])}: placement_guide says under '{lim[0]['bound']}' what helps")
     if now["errors"] and not (now["open"] or now["unplaced"]):

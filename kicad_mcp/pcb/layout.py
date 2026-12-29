@@ -721,6 +721,10 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     fps = _by_ref(b)
     ol = _outline(b)
     edge = ol["bbox"] if ol else None
+    from .edge_silk import outline_of
+    area = outline_of(b) if ol and ol.get("polygon") else None          # no rectangle: a notch or a tongue has edges of its own
+    if area:
+        area.Inflate(-iu(SILK_EDGE_MM), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, iu(0.01))
     # everything keyed by index into fps: references can repeat (REF** on holes and logos)
     cys = {i: _courtyard(fp)[0] for i, fp in enumerate(fps)}
     pads = {i: [_bbox_mm(p.GetBoundingBox()) for p in fp.Pads()] for i, fp in enumerate(fps)}
@@ -730,6 +734,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     moved, hidden, shrunk, was_hidden, left = [], [], [], [], []
 
     def free(r, ref):
+        if area and not all(area.Contains(pcbnew.VECTOR2I(iu(x), iu(y))) for x in (r[0], (r[0] + r[2]) / 2, r[2]) for y in (r[1], (r[1] + r[3]) / 2, r[3])):
+            return False
         if edge and (r[0] < edge[0] + SILK_EDGE_MM or r[1] < edge[1] + SILK_EDGE_MM
                      or r[2] > edge[2] - SILK_EDGE_MM or r[3] > edge[3] - SILK_EDGE_MM):
             return False

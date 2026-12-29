@@ -362,3 +362,54 @@ def test_a_pin_named_for_a_part_can_be_taken_back(tmp_path):
     assert near() == "U1.1"
     placed(pcb, {"at_pin": {"R1": None}})
     assert near() is None
+
+
+def test_a_label_keeps_off_a_notch_and_a_locked_plug_over_the_edge_has_its_place(tmp_path):
+    """Catches: a label set down in a notch of the board, and a plug its owner locked over the edge told as a part with no place."""
+    import pcbnew
+    from kicad_mcp.explore.stands import check_layout
+    from kicad_mcp.pcb.board_shapes import set_board_shape
+    from kicad_mcp.pcb.edge_silk import outline_of
+    from kicad_mcp.pcb.layout import snapshot, tidy_silkscreen
+    pcb = _chip_board(tmp_path)
+    x0, y0, x1, y1 = snapshot(app.load(pcb), pcb)["outline"]["bbox"]
+    mid = (x0 + x1) / 2
+    set_board_shape(pcb, "polygon", points_mm=[[x0, y0], [mid - 3, y0], [mid - 3, y0 + 8], [mid + 3, y0 + 8], [mid + 3, y0], [x1, y0], [x1, y1], [x0, y1]])
+    b = app.load(pcb)
+    r, u = (next(f for f in b.GetFootprints() if f.GetReference() == n) for n in ("R1", "U1"))
+    r.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(mid), pcbnew.FromMM(y0 + 9.5)))        # right below the notch
+    u.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(x1), pcbnew.FromMM((y0 + y1) / 2)))
+    u.SetLocked(True)
+    app.save(b, pcb)
+    tidy_silkscreen(pcb)
+    b = app.load(pcb)
+    box, area = next(f for f in b.GetFootprints() if f.GetReference() == "R1").Reference().GetBoundingBox(), outline_of(b)
+    assert all(area.Contains(pcbnew.VECTOR2I(x, y)) for x in (box.GetLeft(), box.GetCenter().x, box.GetRight()) for y in (box.GetTop(), box.GetBottom()))
+    assert not check_layout(pcb)["now"].get("off_the_board")
+
+
+def test_a_piece_cut_off_from_its_pour_is_named_by_its_pads(tmp_path):
+    """Catches: an open ground that KiCad names by the zone alone, so that whoever has to join it must trace the islands by hand."""
+    import pcbnew
+    from kicad_mcp.pcb.cut_off import cut_off, pieces
+    from kicad_mcp.pcb.routing import _fill, add_track, add_zone
+    pcb = _chip_board(tmp_path)
+    b = app.load(pcb)
+    x0, y0, x1, y1 = __import__("kicad_mcp.pcb.layout", fromlist=["snapshot"]).snapshot(b, pcb)["outline"]["bbox"]
+    net = next(p.GetNetname() for f in b.GetFootprints() if f.GetReference() == "R1" for p in f.Pads() if p.GetNetname())
+    mine = [(f.GetReference(), p.GetNumber()) for f in b.GetFootprints() for p in f.Pads() if p.GetNetname() == net]
+    step = (x1 - x0) / (len(mine) + 1)
+    for k, ref in enumerate(sorted({r for r, _ in mine})):
+        next(f for f in b.GetFootprints() if f.GetReference() == ref).SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(x0 + step * (k + 1)), pcbnew.FromMM((y0 + y1) / 2)))
+    app.save(b, pcb)
+    add_zone(pcb, net, layer="F.Cu", fill=False)
+    _fill(pcb)
+    app.forget(pcb)
+    assert cut_off(app.load(pcb), {net}) == [] and len(pieces(app.load(pcb), net)) == 1
+    other = next(p.GetNetname() for p in app.load(pcb).GetPads() if p.GetNetname() and p.GetNetname() != net)
+    wall = x0 + step * 1.5
+    add_track(pcb, [[wall, y0 + 0.01], [wall, y1 - 0.01]], width_mm=0.3, net=other)         # another net's track right through the pour
+    _fill(pcb)
+    app.forget(pcb)
+    cut, = cut_off(app.load(pcb), {net})
+    assert cut["net"] == net and cut["pads"] and cut["layers"] == ["F.Cu"] and cut["mm2"] > 1
