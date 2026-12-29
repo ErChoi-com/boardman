@@ -427,3 +427,26 @@ def test_a_change_that_makes_it_worse_is_taken_back_in_the_same_call(tmp_path):
     joined = pcb_apply(pcb, [{"op": "track", "net": "GND", "layer": "F.Cu", "points_mm": [[130.825, 115.0], [129.175, 115.0]]}], undo_if_worse=True)
     assert joined["undone"] and joined["errors"][1] > 0 and joined["new"][0]["between"]
     assert Path(pcb).read_bytes() == before and _query(pcb, ["GND", "SIG"])["count"] == 4
+
+
+def test_what_an_agent_guesses_at_is_understood(tmp_path):
+    """Catches: twenty refused calls of one agent, all for two reads whose names it had nearly right."""
+    pcb = _chip_board(tmp_path)
+    assert app.call_family("get", footprint={"board_path": pcb, "ref": "U1"}) == app.call_family("get", footprint_properties={"board_path": pcb, "ref": "U1"})
+    assert app.call_family("get", library_footprint={"library": "Resistor_SMD", "name": "R_0603_1608Metric"})["pads"]
+    with pytest.raises(ValueError, match="no kind footprint"):
+        app.call_family("set", footprint={"board_path": pcb, "ref": "U1"})         # what changes something isn't guessed at
+    for x in ([110, 110], [112, 110]), ([110, 125], [135, 125]):
+        add_track(pcb, list(x), net="GND")
+    pcb_apply(pcb, [{"op": "delete(tracks=...)", "net": ["GND", "SIG"], "rect_mm": [105, 105, 115, 120]}])
+    assert [t["start_mm"] for t in _query(pcb, "GND")["items"]] == [[110, 125]]
+
+
+def test_a_region_as_large_as_its_part_holds_it(tmp_path):
+    """Catches: no answer but "cannot unpack NoneType" where a part has but one place to stand."""
+    from kicad_mcp.pcb import arrange_choices as CH
+    pcb = _chip_board(tmp_path)
+    b = CH.read(pcb, {}, None, [], None)[0]
+    w, h = next((d["lbbox"][2] - d["lbbox"][0], d["lbbox"][3] - d["lbbox"][1]) for d in b["footprints"] if d["ref"] == "U1")
+    r = CH.placed(pcb, {"regions": {"U1": [118 - w / 2 - .1, 114 - h / 2 - .1, 118 + w / 2 + .1, 114 + h / 2 + .1]}}, apply=False)
+    assert not r["unplaced"]

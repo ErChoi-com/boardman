@@ -168,7 +168,8 @@ def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
     own, both = {d["ref"] for d in fps if d.get("locked")}, any(d.get("side") == "bottom" for d in fps)
     asked = [c for c in C.read(as_conditions(constraints, fps, snap["outline"]["bbox"])) if c.quantity != "area"]
     pb = board_conditions.problem(snap, [*(c for c in project if c.quantity != "area"), *asked], both=both, figures=figures, keep=[d["ref"] for d in fps])
-    lay, out, rim = Layout(pb), [], board_conditions.Board(snap).rim
+    lay, out, bd = Layout(pb), [], board_conditions.Board(snap)
+    rim, skin = bd.rim, {i.ref: i.skin for i in bd.items}        # skin: from the courtyard in to the part itself
     _alike(lay, {d["ref"]: (d.get("value"), d.get("footprint"), *sorted({p.get("net") or "" for p in d["pad_list"]})) for d in fps})
     for k, (a, i, b, _, rule) in enumerate(lay.rules):
         c, v = rule.tag.first, lay.value(k)
@@ -182,7 +183,8 @@ def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
                 continue
             got = float(gap(lay.around[a], lay.around[b]))
             if got < pb.need[a, b] - .01:
-                out.append({"bound": "factory", "what": "gap", "parts": sorted((one.name, two.name)), "wanted_mm": round(float(pb.need[a, b]), 2), "reached_mm": round(got, 2),
+                own_mm = skin.get(one.name, 0) + skin.get(two.name, 0)
+                out.append({"bound": "factory", "what": "gap", "parts": sorted((one.name, two.name)), "wanted_mm": round(float(pb.need[a, b]) + own_mm, 2), "reached_mm": round(got + own_mm, 2),
                             "means": "nearer than the assembler, or the volts between them, allow"})
     return sorted(out, key=lambda m: (m["bound"], -abs(m["wanted_mm"] - m["reached_mm"]), m["parts"]))
 

@@ -113,6 +113,8 @@ class Board:
     def gap(self, a, b) -> float:
         """What the assembler and the volts between them ask for."""
         mm = max(G.table_gap(self.fig["part_gaps"], G.kind(a.fpid), G.kind(b.fpid)) or 0.0, self.fig["min_gap_mm"])
+        if a.hole or b.hole:        # a bare hole is an edge of the board to the rules
+            mm = max(mm, self.tech.get("edge", 0.0))
         volts = self.facts.get("volts") or {}
         u, v = ([0.0 if P.is_ground(n) else volts[n.lstrip("/")] for n in x.nets if P.is_ground(n) or n.lstrip("/") in volts] for x in (a, b))
         return max(mm, B.spacing_for_volts(max(max(u) - min(v), max(v) - min(u)))) if u and v else mm
@@ -529,7 +531,7 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
                            at=(i.d["x"], i.d["y"], round(i.d.get("rot", 0) / 90) % 4, side) if i.fixed else None))
         bodies[-1].feet = tuple(_foot(p) for p in i.pads)
         if i.fixed and not i.hole and bodies[-1].back:       # each peg and each pin shuts its own spot on the other side, not all that lies between them
-            pegs += [(1 - side, _set_down(i, _foot(p, tech["clearance"]))) for p in i.pads if p.get("type") in ("tht", "npth") or p.get("far")]
+            pegs += [(1 - side, _set_down(i, _foot(p, max(tech["clearance"], tech.get("edge", 0.0) if p.get("type") == "npth" else 0)))) for p in i.pads if p.get("type") in ("tht", "npth") or p.get("far")]
             bodies[-1].back, bodies[-1].both = None, any(p.get("type") == "tht" and p.get("net") for p in i.pads)
         got = V.Under(P.Part(i.d), tech)        # a grid of balls gets its inner ones out by vias, whose places the other side should leave open
         if got.want:

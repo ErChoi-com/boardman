@@ -172,6 +172,7 @@ def _tech(b, board_path: str) -> dict:
     nc = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
     line, stack = layer_geometry(board_path, "F.Cu"), board_stackup(board_path)
     return {"track": mm(nc.GetTrackWidth()), "clearance": mm(nc.GetClearance()), "via": mm(nc.GetViaDiameter()),
+            "edge": mm(b.GetDesignSettings().m_CopperEdgeClearance),
             "height": line["height_mm"], "er": line["er"], "foil": line["thickness_mm"],
             "copper_mm": sum(s["thickness_mm"] for s in stack if s["type"] == "copper"),
             "layers": max(1, b.GetCopperLayerCount() - len({z.GetFirstLayer() for z in b.Zones() if not z.GetIsRuleArea() and z.GetFirstLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu)})),

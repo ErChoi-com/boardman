@@ -184,7 +184,7 @@ class Layout:
                 live[g][rows[m, 1] // patch, rows[m, 2] // patch] = True
             patch //= 4
         falling, k, many, was = np.argsort(np.round(cost, 6), kind="stable"), 0, math.isqrt(len(cost)) + 1, np.inf
-        while k < len(falling) and cost[falling[k]] < least < was:
+        while k < len(falling) and (found is None or cost[falling[k]] < least < was):       # where there is but one place, none was looked at yet
             was = least
             look(falling[k:k + many])
             k, many = k + many, 2 * many

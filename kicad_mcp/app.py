@@ -386,6 +386,7 @@ def call_family(name: str, /, **kw):       # a kind may be called name, too
     """Run family `name` with its kind=arguments keywords, as the MCP tool does: one, or several in turn (several.py)."""
     from . import several
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
+    kw = {_meant(name, kinds, k): v for k, v in kw.items()}
     unknown, jobs = sorted(set(kw) - set(kinds)), several.jobs_of(kw)
     if unknown or not jobs:
         listed = sorted(FAMILIES.get(name) or kinds)
@@ -396,6 +397,14 @@ def call_family(name: str, /, **kw):       # a kind may be called name, too
         return several.run(name, kinds, jobs)
     kind, args = jobs[0]
     return _ALL[kinds[kind]][0](**_member_args(kinds[kind], args))
+
+
+def _meant(name: str, kinds: dict, kind: str) -> str:
+    """get(footprint=...) means footprint_properties: a read whose first word only one kind here begins with is that kind. What changes something
+    is never guessed at."""
+    from .several import PUT_BACK
+    begin = [k for k in kinds if k.startswith(f"{kind}_")]
+    return begin[0] if kind not in kinds and name not in PUT_BACK and len(begin) == 1 else kind
 
 
 def elsewhere(kinds: list[str], near: list[str]) -> str:
@@ -424,6 +433,9 @@ def _known(tool: str, model, args: dict) -> dict:
     now = ARGUMENTS_NOW.get(tool, {})
     args = {now.get(k, k): v for k, v in args.items()}
     has = [f.alias or n for n, f in model.model_fields.items()]
+    whole = next((k for k in ("footprint", "symbol", "lib_id") if k in has and k not in args), None)
+    if whole and {"library", "name"} <= set(args) and not {"library", "name"} & set(has):       # the two halves of 'Library:Name'
+        args[whole] = f"{args.pop('library')}:{args.pop('name')}"
     if other := _file_by_another_name(args, has, [f.alias or n for n, f in model.model_fields.items() if f.is_required()]):
         args[other[1]] = args.pop(other[0])
     if wrong := sorted(set(args) - set(has)):

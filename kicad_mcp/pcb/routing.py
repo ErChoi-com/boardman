@@ -161,18 +161,24 @@ def list_tracks(board_path: str, net: str | None = None) -> list[dict]:
 
 
 @mcp.tool()
-def delete_tracks(board_path: str, net: str | None = None, layer: str | None = None,
-                  include_vias: bool = True) -> str:
-    """Delete tracks (and vias) - all of them, or only those on a net and/or layer."""
+def delete_tracks(board_path: str, net: str | list[str] | None = None, layer: str | None = None,
+                  include_vias: bool = True, rect_mm: list[float] | None = None) -> str:
+    """Delete tracks (and vias) - all of them, or only those on a net (or several) and/or layer, and wholly inside rect_mm [x0, y0, x1, y1]."""
     b = load(board_path)
-    net, lid = known_net(b, net), layer_id(b, layer) if layer else None
+    nets, lid = None if net is None else {known_net(b, n) for n in ([net] if isinstance(net, str) else net)}, layer_id(b, layer) if layer else None
+    inside = None
+    if rect_mm is not None:
+        x0, y0, x1, y1 = rect_mm
+        inside = pcbnew.BOX2I(pt(min(x0, x1), min(y0, y1)), pcbnew.VECTOR2L(iu(abs(x1 - x0)), iu(abs(y1 - y0))))
     n = 0
     for t in list(b.GetTracks()):
         if isinstance(t, pcbnew.PCB_VIA) and not include_vias:
             continue
-        if net is not None and t.GetNetname() != net:
+        if nets is not None and t.GetNetname() not in nets:
             continue
         if lid is not None and not isinstance(t, pcbnew.PCB_VIA) and t.GetLayer() != lid:
+            continue
+        if inside is not None and not inside.Contains(t.GetBoundingBox()):
             continue
         b.Delete(t)
         n += 1

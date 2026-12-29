@@ -194,7 +194,8 @@ _PCB_ARGS = {"add_via": {"diameter_mm": "size_mm"}, "rotate_footprint": {"rotati
 def _pcb_op(name, op: dict):
     """(the function, its arguments) of a board op. It may be called by its alias, by the tool's own name or by the name it is listed
     under ('edit.pad', 'delete.items'), with the arguments that the tool takes. `delete` with uuids deletes items, not a footprint."""
-    fam, _, kind = str(name).partition(".")
+    name = re.sub(r"^(\w+)\((\w+)=.*\)$", r"\1.\2", str(name))       # delete(items=...), as the answers write it
+    fam, _, kind = name.partition(".")
     own = _app.FAMILIES.get(fam, {}) | _app.RETIRED.get(fam, {})
     name = own[kind] if kind in own else "delete_items" if name == "delete" and "uuids" in op else _PCB_ALIASES.get(name, name)
     fn = _PCB_OPS.get(name)
