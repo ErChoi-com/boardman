@@ -325,12 +325,10 @@ def test_protection_and_a_port_capacitor_stand_at_the_plug():
     assert {at.of[1].split(".")[0] for at in BC.of_board(BC.Board(few)) if at.of[0][0] == "C" and at.quantity == "distance"} == {"U1"}     # not one for each: the chip keeps them
 
 
-def test_a_crystal_goes_to_its_chips_side_and_courtyards_count_unless_the_owner_ignores_them():
+def test_a_crystal_may_go_to_its_chips_side():
     pad = lambda n, x, net: {"num": n, "lx": x, "ly": 0.0, "w": .5, "h": .5, "type": "smd", "net": net}      # noqa: E731
     y = _fp("Y1", 0, 0, [-2, -2, 2, 2], [pad("1", -1, "XI"), pad("2", 1, "XO")], value="12MHz", lsolids=[[-1.5, -1.5, 1.5, 1.5]])
     y["footprint"] = "Crystal:Crystal_SMD_3225"
     snap = {"footprints": [y], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
     body, = BC.problem(snap, both=True).bodies
-    assert body.sides == (0, 1) and body.box == (-2, -2, 2, 2)
-    body, = BC.problem({**snap, "courtyards": "ignore"}, both=True).bodies
-    assert body.box == (-1.5, -1.5, 1.5, 1.5)
+    assert body.sides == (0, 1)

@@ -78,9 +78,6 @@ class Board:
     def __init__(self, snapshot: dict, figures: dict | None = None):
         self.items = [Item(d) for d in snapshot["footprints"]]
         self.by = {i.ref: i for i in self.items}
-        for i in self.items if snapshot.get("courtyards") == "ignore" else ():      # the owner lets them overlap: pads and bodies count, and the assembler's gaps between those
-            if not i.hole and i.d.get("lsolids"):
-                i.box, i.skin = i.solid, 0.0
         self.fig = {**{k: v[0] for k, v in RULES.items()}, **(figures or {})}
         self.tech, self.facts = snapshot.get("tech") or B.TECH, snapshot.get("facts") or {}
         self.outline = (snapshot.get("outline") or {}).get("bbox")
