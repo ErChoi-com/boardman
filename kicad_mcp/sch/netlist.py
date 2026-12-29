@@ -52,7 +52,7 @@ def _properties(comp) -> dict[str, str]:
 
 
 def read(schematic_path: str) -> tuple[list[dict], list[dict]]:
-    """(components, nets [{name, nodes: [(ref, pin)]}]) in KiCad's order."""
+    """(components, nets [{name, nodes: [(ref, pin)], pins: {(ref, pin): (its function, its type)}}]) in KiCad's order."""
     nl = _export(schematic_path)
     comps = []
     for c in S.walk(S.first(nl, "components"), "comp"):
@@ -65,8 +65,10 @@ def read(schematic_path: str) -> tuple[list[dict], list[dict]]:
             "sheet_names": _text(c, "sheetpath", "names", missing="/"),
             "sheet_file": prop.get("Sheetfile", ""),
             "fields": {k: v for k, v in _fields(c).items() if k not in _STD_FIELDS}})
-    nets = [{"name": _need(n, "name"), "nodes": [(_need(nd, "ref"), _need(nd, "pin")) for nd in S.find(n, "node")]}
-            for n in S.walk(S.first(nl, "nets"), "net")]
+    nets = []
+    for n in S.walk(S.first(nl, "nets"), "net"):
+        pins = [((_need(nd, "ref"), _need(nd, "pin")), (_text(nd, "pinfunction"), _text(nd, "pintype"))) for nd in S.find(n, "node")]
+        nets.append({"name": _need(n, "name"), "nodes": [at for at, _ in pins], "pins": dict(pins)})
     return comps, nets
 
 

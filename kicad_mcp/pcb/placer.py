@@ -1,7 +1,8 @@
 """Connectivity-driven automatic placement.
 
-Ported from claynicholson/copper-kicad-mcp (src/copper_kicad/pcb/place.py) and changed here since, MIT License, Copyright (c) 2026 Clay Nicholson.
-See THIRD_PARTY_NOTICES.md. Original module docstring follows.
+From claynicholson/copper-kicad-mcp (src/copper_kicad/pcb/place.py), MIT License, Copyright (c) 2026 Clay Nicholson, with
+what boardman changed and added since. See THIRD_PARTY_NOTICES.md. Original module docstring follows; auto_place now starts from settle.py
+and ends in place_anneal.py, which use the roles, the power stages and the part-by-part placing here.
 
 Connectivity-driven automatic placement (pure Python, no pcbnew).
 
@@ -29,364 +30,16 @@ import math
 import re
 
 from ..kicad.sexpr import NEAR
-
-
-
-class _holes:  # from copper's pcb/holes.py
-    _HOLE_RE = re.compile(r"(^|:)\s*mounting_?hole", re.I)
-
-    @staticmethod
-    def is_hole(footprint_id, ref: str = "") -> bool:
-        return bool(_holes._HOLE_RE.search(footprint_id or ""))
-
-GROUND_RE = re.compile(r"^/?(.*/)?(GND\w*|\w*GND|VSS\w*|0V|EARTH|COM)$", re.I)
-POWER_RE = re.compile(r"^/?(.*/)?(\+.*|.*VCC.*|.*VDD.*|.*VBUS.*|.*VIN.*|.*VBAT.*|.*VSYS.*|.*3V3.*|.*5V.*|.*12V.*|"
-                      r".*1V8.*|.*VOUT.*|.*VREG.*|.*VMOT.*|.*PWR.*)$", re.I)
-REG_RE = re.compile(r"(1117|LDO|78\d\d|79\d\d|LM317|AP21\d\d|XC62\d\d|MCP17\d\d|TLV7\d|RT9\d|ME6211|HT7\d|"
-                    r"REG|BUCK|BOOST|MP1584|MP2\d\d\d|TPS\d|LM2596|SY8\d|AP3\d\d\d|LP29\d\d|NCP1\d\d)", re.I)
-
-
-MOUNT_PAD = re.compile(r"M(P|\d+)?$")       # a pad that holds a connector down and carries nothing, as KiCad's library names it
-SIDES = ("top", "both")     # auto_place's sides: the top only, or both
-
-
-def is_hole(fpid: str, ref: str = "") -> bool:
-    """A mounting hole: nothing can stand under or over it."""
-    return _holes.is_hole(fpid) or bool(re.match(r"M?H\d", ref))
-
-
-def is_crystal(ref: str, fpid: str) -> bool:
-    fpl = fpid.lower()
-    return re.sub(r"\d.*$", "", ref).upper() == "Y" or "crystal" in fpl or "oscillator" in fpl or "resonator" in fpl
-
-
-def is_ground(net: str) -> bool:
-    return bool(net) and bool(GROUND_RE.match(net))
-
-
-def is_power(net: str) -> bool:
-    return bool(net) and not is_ground(net) and bool(POWER_RE.match(net))
-
-
-def cap_farads(v: str) -> float | None:
-    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([pnuµm]?)(\d*)\s*F?", v or "", re.I)
-    if not m:
-        return None
-    num = float(m.group(1) + ("." + m.group(3) if m.group(3) else ""))
-    mult = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1e-6}[m.group(2).lower() if m.group(2) else ""]
-    return num * mult
-
-
-def tf(lx, ly, rot):
-    """local → board offset for KiCad rotation (deg, CCW on screen, y down)."""
-    r = int(round(rot)) % 360
-    if r == 0:
-        return lx, ly
-    if r == 90:
-        return ly, -lx
-    if r == 180:
-        return -lx, -ly
-    if r == 270:
-        return -ly, lx
-    a = math.radians(rot)
-    c, s = math.cos(a), math.sin(a)
-    return lx * c + ly * s, -lx * s + ly * c
-
-
-def snap(v, g=0.5):
-    return round(round(v / g) * g, 4)
-
-
-class Part:
-    def __init__(self, d):
-        self.ref = d["ref"]
-        self.d = d
-        self.value = d.get("value", "")
-        self.fpid = d.get("footprint", "")
-        lb = d.get("lbbox") or d.get("lbody") or [-1, -1, 1, 1]
-        if lb[2] - lb[0] <= 0 or lb[3] - lb[1] <= 0:
-            lb = [-0.5, -0.5, 0.5, 0.5]
-        self.lbox = lb
-        self.cut = d.get("lrects") or []      # the courtyard as boxes, where it is less than its whole box
-        self.pads = [p for p in d.get("pad_list", []) if "lx" in p]
-        self.x, self.y, self.rot = d["x"], d["y"], d.get("rot", 0)
-        self.side = d.get("side", "top")
-        self.fixed = bool(d.get("locked")) or "board_only" in (d.get("flags") or [])
-        self.role = "other"
-        self.anchor = None          # (Part, pad dict) this part should hug
-        self.near = d.get("near")   # "REF.number" the user gave (field NEAR)
-        self.nets = {p["net"] for p in self.pads if p.get("net")}
-        self.placed = False
-        self.edge_hint = d.get("edge_hint")   # local [x,y] of the footprint's "PCB Edge" marker
-        self.overhang = None                  # board edge this part may overhang (connector mouths)
-        self.antenna = d.get("antenna")       # RF module antenna region {'side','rect'} (local mm)
-        self.stage = None                     # ref of the switching regulator whose power stage this is
-        self._fine = None
-        self.pinned = False                   # constraints.side says which side
-        self.both = is_hole(self.fpid, self.ref)    # blocks both sides whole: a hole, a keep-out of both
-        self.sides = (self.side,)             # the sides the search may put it on
-        self.if_no_room = False               # big: the other side is its last resort
-        self._thru = None
-        self._boxes = {}
-        self.avoid = set()                    # refs this part must not be anchored to (an explicit 'apart')
-
-    def prefix(self):
-        return re.sub(r"\d.*$", "", self.ref).upper()
-
-    def through(self) -> list:
-        """(x, y, half its larger side) of each pad that goes through the board."""
-        if self._thru is None:
-            self._thru = [(p["lx"], p["ly"], max(p.get("w", 0), p.get("h", 0)) / 2) for p in self.pads
-                          if p.get("type") in ("tht", "npth")]
-        return self._thru
-
-    def far(self) -> list:
-        """(x, y, half its width, half its height) of each pad on the other side alone: the copper opposite a chip's thermal pad, joined to it by vias."""
-        return [(p["lx"], p["ly"], p.get("w", 0) / 2, p.get("h", 0) / 2) for p in self.pads if p.get("far")]
-
-    def leads(self) -> bool:
-        """Whether a pin of it goes through the board. The vias under a chip's thermal pad are none: they are drawn as
-        pads of its number, and turn over with the chip."""
-        flat = {p.get("num") for p in self.pads if p.get("type") == "smd"}
-        return any(p.get("type") == "npth" or p.get("type") == "tht" and p.get("num") not in flat for p in self.pads)
-
-    def shape(self, x, y, rot, side) -> list:
-        """The courtyard as boxes on the board, for a part at that place."""
-        key = rot, side, "cut"
-        o = self._boxes.get(key)
-        if o is None:
-            o = self._boxes[key] = []
-            for x0, y0, x1, y1 in self.cut or [self.lbox]:
-                (ax, ay), (bx, by) = self.ltf(x0, y0, rot, side), self.ltf(x1, y1, rot, side)
-                o.append((min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)))
-        return [(x + a, y + b, x + c, y + d) for a, b, c, d in o]
-
-    def meets(self, o, g, x, y, rot, side) -> bool:
-        """Whether its courtyard, at that place, comes within g of part o's: their own shapes, their boxes being close."""
-        if not self.cut and not o.cut or rot % 90 or o.rot % 90:
-            return True
-        return any(a[0] < b[2] + g and a[2] + g > b[0] and a[1] < b[3] + g and a[3] + g > b[1]
-                   for a in self.shape(x, y, rot, side) for b in o.shape(o.x, o.y, o.rot, o.side))
-
-    def through_hits(self, r, gap, x=None, y=None, rot=None, side=None) -> bool:
-        """Whether one of its through pads, or its copper there, comes within gap of rect r: what stops a part on the other side."""
-        x = self.x if x is None else x
-        y = self.y if y is None else y
-        rot = self.rot if rot is None else rot
-        lies = rot % 180 == 90
-        for lx, ly, w, h in (*((a, b, c, c) for a, b, c in self.through()), *self.far()):
-            dx, dy = self.ltf(lx, ly, rot, side)
-            w, h = (h, w) if lies else (w, h) if rot % 180 == 0 else (max(w, h),) * 2
-            if x + dx - w < r[2] + gap and r[0] < x + dx + w + gap and y + dy - h < r[3] + gap and r[1] < y + dy + h + gap:
-                return True
-        return False
-
-    def rect(self, x=None, y=None, rot=None, side=None):
-        x = self.x if x is None else x
-        y = self.y if y is None else y
-        rot = self.rot if rot is None else rot
-        key = rot, side or self.side
-        o = self._boxes.get(key)
-        if o is None:
-            # all four corners: two opposite corners are only enough for right angles (a locked part
-            # at 30° was modelled too small and the placer put parts on top of its pads)
-            x0, y0, x1, y1 = self.lbox
-            pts = [self.ltf(cx, cy, *key) for cx, cy in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
-            xs = [p[0] for p in pts]
-            ys = [p[1] for p in pts]
-            o = self._boxes[key] = min(xs), min(ys), max(xs), max(ys)
-        return x + o[0], y + o[1], x + o[2], y + o[3]
-
-    def pad_pos(self, p, x=None, y=None, rot=None, side=None):
-        x = self.x if x is None else x
-        y = self.y if y is None else y
-        rot = self.rot if rot is None else rot
-        dx, dy = self.ltf(p["lx"], p["ly"], rot, side)
-        return x + dx, y + dy
-
-    def ltf(self, lx, ly, rot, side=None):
-        """Local (front-side, unrotated) offset → board offset. A bottom-side footprint is the
-        front geometry mirrored in local y, then rotated (checked against pcbnew pad positions)."""
-        return tf(lx, -ly if (side or self.side) == "bottom" else ly, rot)
-
-    def fine_pitch(self) -> bool:
-        """A chip (6 pads or more) with pads 0.65 mm apart or closer, middle to middle."""
-        if self._fine is None:
-            pts = sorted({(round(p["lx"], 3), round(p["ly"], 3)) for p in self.pads})
-            self._fine = len(pts) >= 6 and any(
-                math.dist(a, b) <= 0.651 for i, a in enumerate(pts) for b in pts[i + 1:i + 200] if b[0] - a[0] <= 0.651)
-        return self._fine
-
-    def area(self):
-        return (self.lbox[2] - self.lbox[0]) * (self.lbox[3] - self.lbox[1])
-
-
-def mst_length(points) -> float:
-    n = len(points)
-    if n < 2:
-        return 0.0
-    inf = float("inf")
-    dist = [inf] * n
-    used = [False] * n
-    dist[0] = 0
-    total = 0.0
-    for _ in range(n):
-        u = min((i for i in range(n) if not used[i]), key=lambda i: dist[i])
-        used[u] = True
-        total += dist[u]
-        ux, uy = points[u]
-        for v in range(n):
-            if not used[v]:
-                d = math.hypot(points[v][0] - ux, points[v][1] - uy)
-                if d < dist[v]:
-                    dist[v] = d
-    return total
-
-
-def ratsnest(parts, only_placed=False, skip_nets=()) -> float:
-    nets = {}
-    for p in parts:
-        if only_placed and not p.placed:
-            continue
-        for pad in p.pads:
-            n = pad.get("net")
-            if n and n not in skip_nets and not n.startswith("unconnected-"):
-                nets.setdefault(n, []).append(p.pad_pos(pad))
-    return round(sum(mst_length(v) for v in nets.values()), 1)
-
-
-def henries(v: str) -> float | None:
-    """'33u', '4.7uH', '2u2', '100nH' -> henries; None for anything else (a '600R' ferrite bead)."""
-    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([pnuµm])(\d*)\s*H?\s*$", v or "", re.I)
-    if not m:
-        return None
-    num = float(m.group(1) + ("." + m.group(3) if m.group(3) else ""))
-    return num * {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3}[m.group(2).lower()]
-
-
-# ── layout principles: limits and weights (auto_place `rules`) ───────────
-# Defaults from the layout sections of switching-regulator datasheets (TI LMR33630 / LM25149,
-# ADI AN-136: hot loop of minimum area, switch-node copper minimal), MCU oscillator guidance
-# (Microchip, Arrow: crystal and load caps as close as possible to the oscillator pins) and
-# decoupling practice (cap at the pin), plus zoning noisy power stages away from clocks.
-# name: (default, kind, lowest, highest, what). kind: "mm" / "ratio" / "weight" / "count" (int) /
-# "table" ([[fill_below, mm], ...]). A range written (lo, hi) is inclusive; LO_OPEN names exclude lo.
-RULES = {
-    # hard limits (placement never accepts a state that breaks one more; principles_report lists any left)
-    "decap_max_mm": (3.0, "mm", 0, 100, "a decoupling cap's pad to the IC supply pin it serves, at most"),
-    "side_change_mm": (1.6, "mm", 0, 50, "sides='both': a change of board side counts as this many mm of wiring"),
-    "small_part_mm2": (6.0, "mm2", 0, 500, "sides='both': parts with a bigger courtyard than this, and power stages, are "
-                                           "placed before the rest"),
-    "crystal_max_mm": (5.0, "mm", 0, 100, "a crystal pad to the MCU oscillator pin, at most"),
-    "xtal_cap_max_mm": (3.0, "mm", 0, 100, "a crystal load cap's pad to the crystal pad, at most"),
-    "noise_clearance_mm": (10.0, "mm", 0, 500, "switcher inductors / catch diodes to the crystal and its load caps, "
-                                               "at least (0 = off)"),
-    "stage_ratio": (1.0, "ratio", 0, 20, "a power-stage part's pad to its regulator pin (Cin -> VIN, diode / inductor "
-                                         "-> SW), at most this x the part's larger courtyard side"),
-    "sw_ratio": (1.0, "ratio", 0, 20, "a switch node's wiring (MST over its pads) at most this x the inductor's larger "
-                                      "courtyard side"),
-    "loop_ratio": (2.0, "ratio", 0, 20, "a hot-loop perimeter (through the pads) at most this x (input cap's + catch "
-                                        "diode's larger courtyard side + the VIN-to-SW pin distance)"),
-    "fill_max_ratio": (0.85, "ratio", 0, 1, "fit: the top-side courtyards may take at most this share of the board"),
-    "corner_zone_ratio": (0.12, "ratio", 0, 0.5, "fit: a locked part within this share of the board's smaller side "
-                                                 "of two edges belongs to that corner and keeps its corner offset"),
-    # spacing between courtyards
-    "spacing_table": ([[0.2, 1.5], [0.35, 1.0], [0.5, 0.6], [1.01, 0.3]], "table", 0, 50,
-                      "default part spacing (mm) by board fill share: first row whose fill_below exceeds the fill"),
-    "anchor_gap_mm": (0.25, "mm", 0, 10, "gap between a part and the chip pin it hugs (decap -> IC, Cin -> regulator)"),
-    "fine_gap_mm": (0.8, "mm", 0, 10, "that gap round a fine-pitch chip (pads 0.65 mm apart or closer): room for its "
-                                      "other pins' tracks and vias to get out between it and its caps"),
-    "cluster_gap_mm": (0.4, "mm", 0, 10, "gap inside one cluster (a power stage, parts hugging one chip); never more "
-                                         "than the default spacing"),
-    "track_clearance_mm": (0.2, "mm", 0, 10, "partial placement: a new part's courtyard clear of existing tracks"),
-    # greedy cost
-    "ground_weight": (0.25, "weight", 0, 10, "wiring weight of a ground net (it is poured, not routed)"),
-    "anchor_weight": (4.0, "weight", 0, 1000, "cost per mm a hugging part's pad is from its anchor pin"),
-    "target_weight": (0.02, "weight", 0, 10, "tie-break cost per mm from the part's wiring target"),
-    "decap_balance_weight": (30.0, "weight", 0, 1000, "decap sharing: cost of giving an IC pin a second cap while "
-                                                      "another supply pin has none"),
-    "reservoir_uf": (22.0, "uF", 0, 1e6, "a cap this big or bigger is the rail's reservoir: it is kept near the pin it "
-                                         "serves (reservoir_max_mm), not against it"),
-    "reservoir_max_mm": (15.0, "mm", 0, 1000, "a reservoir cap's pad at most this far from its pin"),
-    "bulk_cap_uf": (1.0, "uF", 0, 1e6, "a cap this big or bigger counts as bulk (one goes to each regulator rail)"),
-    "unknown_cap_uf": (0.1, "uF", 0, 1e6, "value assumed for a cap whose value can't be read"),
-    "reg_bulk_bonus": (8.0, "weight", 0, 1000, "decap assignment: pull of a regulator's first bulk cap per rail"),
-    "reg_small_penalty": (12.0, "weight", 0, 1000, "decap assignment: push of small / extra caps away from regulators"),
-    "big_part_ratio": (0.04, "ratio", 0, 1, "a part with more than this share of the board area is placed early"),
-    "retry_unplaced": (4, "count", 0, 50, "how often to start over when a part finds no room, with that part "
-                                          "choosing its place first"),
-    "refine_min_gain": (0.5, "weight", 0, 100, "refinement re-places a part only if its cost drops by more"),
-    "lookahead_sites": (10, "count", 1, 100, "candidate spots tried for a regulator with its power stage"),
-    "lookahead_first": (3, "count", 0, 20, "candidate spots tried for a cluster's first member"),
-    "site_sep_mm": (2.0, "mm", 0, 100, "candidate spots of one part at least this far apart"),
-    # annealing
-    "loop_weight": (3.0, "weight", 0, 1000, "cost per mm of a switching regulator's hot-loop perimeter (0 = off)"),
-    "sw_weight": (5.0, "weight", 0, 1000, "wiring weight of a switch-node net, relative to an ordinary net's 1"),
-    "limit_weight": (1000.0, "weight", 0, 1e9, "cost per mm a hard limit is broken (annealing repairs it first)"),
-    "together_weight": (2.0, "weight", 0, 1000, "constraints.together: cost per mm of group spread"),
-    "apart_weight": (10.0, "weight", 0, 1000, "constraints.apart: cost per mm short of min_mm"),
-    "hot_weight": (10.0, "weight", 0, 1000, "constraints.hot: cost per mm short of hot_spacing_mm, per pair"),
-    "cross_weight": (2.0, "weight", 0, 1000, "cost of two signal nets' wiring crossing (each crossing tends to be a "
-                                             "pair of vias), in mm of wiring; ground is left out"),
-    "leash_weight": (5.0, "weight", 0, 1000, "cost per mm a decap / load cap drifts past its greedy distance"),
-    "group_move_share": (0.12, "ratio", 0, 1, "share of annealing moves that shift a whole cluster"),
-    "group_turn_share": (0.25, "ratio", 0, 1, "... of those, the ones that turn the cluster by 90 degrees instead"),
-    "edge_hop_share": (0.3, "ratio", 0, 1, "share of a connector's annealing moves that put it on another board edge "
-                                           "(the rest slide it along its own)"),
-    "edge_turn_share": (0.1, "ratio", 0, 1, "share of a pin header's moves along its board edge that turn it end for end"),
-    "swap_share": (0.15, "ratio", 0, 1, "share of single-part annealing moves that swap two similar parts"),
-    "rotate_share": (0.15, "ratio", 0, 1, "... that rotate a part in place"),
-    "relocate_share": (0.06, "ratio", 0, 1, "... that drop a part anywhere on the board (the rest are shifts)"),
-    "temp_start_ratio": (0.5, "ratio", 0, 100, "start temperature: this x the mean uphill step of a few probes"),
-    "temp_end_ratio": (1e-3, "ratio", 0, 1, "end temperature: this x the start temperature"),
-    "swap_area_ratio": (0.6, "ratio", 0, 1, "parts swap places only if their areas are within this ratio"),
-    "move_radius_ratio": (0.3, "ratio", 0, 1, "largest annealing shift, as a share of the board's larger side"),
-    "iterations_base": (2000, "count", 0, 10_000_000, "annealing iterations per chain at effort 1: base"),
-    "iterations_per_part": (1200, "count", 0, 1_000_000, "... plus this per movable part"),
-    "iterations_max": (200_000, "count", 1, 100_000_000, "... at most this per chain"),
-}
-LO_OPEN = {"decap_max_mm", "reservoir_uf", "reservoir_max_mm", "bulk_cap_uf", "unknown_cap_uf", "crystal_max_mm", "xtal_cap_max_mm", "stage_ratio", "sw_ratio", "loop_ratio",
-           "fill_max_ratio", "big_part_ratio", "swap_area_ratio", "temp_start_ratio", "temp_end_ratio"}
-
-
-def _rule_value(k, v):
-    default, kind, lo, hi, _ = RULES[k]
-    if kind == "table":
-        ok = isinstance(v, (list, tuple)) and v and all(
-            isinstance(r, (list, tuple)) and len(r) == 2 and all(
-                not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and lo <= x <= hi
-                for x in r) for r in v)
-        if not ok or [r[0] for r in v] != sorted(r[0] for r in v):
-            raise ValueError(f"rule {k} must be [[fill_below, mm], ...] sorted by fill_below, values {lo}..{hi}, "
-                             f"got {v!r}")
-        return [[float(a), float(b)] for a, b in v]
-    if kind == "count":
-        if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
-            raise ValueError(f"rule {k} must be a whole number {lo}..{hi}, got {v!r}")
-        return v
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi \
-            or (k in LO_OPEN and v <= lo):
-        raise ValueError(f"rule {k} ({kind}) must be a number {'>' if k in LO_OPEN else '>='} {lo} and <= {hi}, "
-                         f"got {v!r}")
-    return float(v)
-
-
-def validate_rules(rules) -> dict:
-    """Rules with defaults filled in, or ValueError naming the bad key / value."""
-    out = {k: (json_copy(d) if isinstance(d, list) else d) for k, (d, *_ ) in RULES.items()}
-    if rules is None:
-        return out
-    if not isinstance(rules, dict):
-        raise ValueError(f"rules must be a dict with keys {sorted(RULES)}, got {type(rules).__name__}")
-    for k, v in rules.items():
-        if k not in RULES:
-            raise ValueError(f"unknown rule {k!r}; known: {sorted(RULES)}")
-        out[k] = _rule_value(k, v)
-    return out
-
-
-def json_copy(v):
-    return [list(r) for r in v]
+from . import bounds as B
+from . import decaps as D
+from . import place_limits as L
+from .place_limits import hard_limits, limit_excess, limit_refs  # noqa: F401  (others look for them here)
+from . import spacing as SP
+from . import via_room as V
+from .part import (  # noqa: F401  (others look for them here)
+    _holes, cap_farads, decap_limit, GROUND_RE, henries, is_crystal, is_ground, is_hole, is_power, MOUNT_PAD, mst_length, Part, POWER_RE, ratsnest, REG_RE, SIDES, SIGNAL_PINS, snap, tf)
+from .part import drawn_on as _sheet
+from .place_rules import RULES, validate_rules  # noqa: F401  (layout.py and the tests look for them here)
 
 
 def spacing_for(fill, rules) -> float:
@@ -512,109 +165,6 @@ def power_stages(parts, net_parts) -> list[dict]:
     return out
 
 
-def decap_limit(p, rules) -> float:
-    """How far (mm) a decoupling cap's pad may be from the pin it serves."""
-    big = (cap_farads(p.value) or 0) >= rules["reservoir_uf"] * 1e-6
-    return rules["reservoir_max_mm"] if big else rules["decap_max_mm"]
-
-
-def hard_limits(parts, stages, rules) -> list[tuple]:
-    """Every hard layout limit as (name, a, a_pad_index, b, b_pad_index, kind, limit):
-    kind "max": pad a to pad b at most `limit` mm; kind "gap": courtyards of a and b at least `limit`
-    apart (pad indexes None). Decaps -> their pin, load caps -> the crystal, crystal -> the MCU osc
-    pin, power-stage parts -> their regulator pin (stage_ratio x the part's larger courtyard side),
-    inductors / catch diodes -> crystal and load caps (noise clearance)."""
-    def idx(p, pad):
-        return next((i for i, pd in enumerate(p.pads) if pd is pad), None)
-
-    def same_net(p, pad):
-        return next((i for i, pd in enumerate(p.pads) if pd.get("net") and pd.get("net") == pad.get("net")), None)
-
-    out = []
-    boots = [b for st in stages for b in st["boot"]]
-    for p in parts:
-        if p.fixed or not p.anchor or p.role not in ("decap", "xtal_cap", "crystal", "stage"):
-            continue
-        q, qp = p.anchor
-        pi, qi = same_net(p, qp), idx(q, qp)
-        if pi is None or qi is None:
-            continue
-        if p.role == "crystal":   # every oscillator pad, not just the anchor pin
-            for i, pd in enumerate(p.pads):
-                n = pd.get("net")
-                if not n or is_ground(n):
-                    continue
-                pins = [j for j, qd in enumerate(q.pads) if qd.get("net") == n]
-                if pins:
-                    out.append(("crystal", p.ref, i, q.ref, pins[0], "max", rules["crystal_max_mm"]))
-            continue
-        if p.role == "decap":
-            lim, name = decap_limit(p, rules), "decap"
-        elif p.role == "xtal_cap":
-            lim, name = rules["xtal_cap_max_mm"], "crystal load cap"
-        elif p.role == "crystal":
-            lim, name = rules["crystal_max_mm"], "crystal"
-        else:
-            w, h = p.lbox[2] - p.lbox[0], p.lbox[3] - p.lbox[1]
-            lim, name = round(rules["stage_ratio"] * max(w, h), 3), "power stage"
-            if (p, qp) in boots:
-                lim, name = max(lim, rules["decap_max_mm"]), "bootstrap cap"
-        out.append((name, p.ref, pi, q.ref, qi, "max", lim))
-    for st in stages:   # kind "ring": a = the hot loop [(ref, pad index), ...], closed
-        ring = [(q.ref, idx(q, pd)) for q, pd in st["ring"]]
-        if any(i is None for _, i in ring) or all(q.fixed for q, _ in st["ring"]):
-            continue
-        u, c0 = st["regulator"], st["ring"][0][0]
-        ref = max(c0.lbox[2] - c0.lbox[0], c0.lbox[3] - c0.lbox[1]) + math.dist(
-            (st["vin_pad"]["lx"], st["vin_pad"]["ly"]), (st["sw_pad"]["lx"], st["sw_pad"]["ly"]))
-        if st["diode"]:
-            d = st["diode"][0]
-            ref += max(d.lbox[2] - d.lbox[0], d.lbox[3] - d.lbox[1])
-        out.append(("hot loop", tuple(ring), None, None, None, "ring", round(rules["loop_ratio"] * ref, 3)))
-    for st in stages:   # kind "mst": a = [(ref, pad index), ...] of the switch-node net, b unused
-        L = st["inductor"]
-        pads = [(q.ref, i) for q in parts for i, pd in enumerate(q.pads) if pd.get("net") == st["sw_net"]]
-        if len(pads) >= 2 and not all(next(q for q in parts if q.ref == r).fixed for r, _ in pads):
-            side = max(L.lbox[2] - L.lbox[0], L.lbox[3] - L.lbox[1])
-            out.append(("switch node", tuple(pads), None, None, None, "mst", round(rules["sw_ratio"] * side, 3)))
-    if rules["noise_clearance_mm"] > 0:
-        noisy = [st["inductor"] for st in stages] + [st["diode"][0] for st in stages if st["diode"]]
-        quiet = [p for p in parts if p.role in ("crystal", "xtal_cap")]
-        for a in noisy:
-            for b in quiet:
-                if not (a.fixed and b.fixed):
-                    out.append(("noise clearance", a.ref, None, b.ref, None, "gap", rules["noise_clearance_mm"]))
-    return out
-
-
-def limit_refs(lim) -> list[str]:
-    return sorted({r for r, _ in lim[1]}) if lim[5] in ("mst", "ring") else [lim[1], lim[3]]
-
-
-def limit_excess(lim, pos, rect, more=0.0) -> float:
-    """How far (mm) one hard limit is broken; pos(ref, i) -> pad xy, rect(ref) -> courtyard."""
-    _, a, ai, b, bi, kind, v = lim
-    if kind == "ring":
-        pts = [pos(r, i) for r, i in a]
-        return max(0.0, sum(math.dist(pts[k], pts[k - 1]) for k in range(len(pts))) - v)
-    if kind == "mst":
-        pts = [pos(r, i) for r, i in a]
-        left, tot, best = pts[1:], 0.0, {k: math.dist(pts[0], q) for k, q in enumerate(pts[1:])}
-        while best:
-            k = min(best, key=best.get)
-            tot += best.pop(k)
-            for j in best:
-                best[j] = min(best[j], math.dist(pts[1:][k], pts[1:][j]))
-        return max(0.0, tot - v)
-    if kind == "max":
-        (ax, ay), (bx, by) = pos(a, ai), pos(b, bi)
-        return max(0.0, math.hypot(ax - bx, ay - by) + more - v)
-    ra, rb = rect(a), rect(b)
-    dx = max(0.0, max(ra[0], rb[0]) - min(ra[2], rb[2]))
-    dy = max(0.0, max(ra[1], rb[1]) - min(ra[3], rb[3]))
-    return max(0.0, v - math.hypot(dx, dy))
-
-
 # ── role analysis ─────────────────────────────────────────────────────────
 ESD_RE = re.compile(r"(ESD|TVS|USBLC|PRTR\d|TPD\d|SRV05|SP05\d|IP42\d\d|PESD|RCLAMP|SMF\d|SMBJ|SMAJ|ULC\d|"
                     r"LXES|CDSOT|NUP\d|PUSB)", re.I)
@@ -691,6 +241,12 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
                     p.role, p.anchor = "attached", here
                     continue
             if chips:
+                pins = [(q, pd) for q in chips for pd in q.pads if pd.get("net") == n]
+                fed = any(q.prefix() == "R" for q, _ in net_parts[n])
+                if all(pd.get("pt") in SIGNAL_PINS for _, pd in pins) and (fed or not is_power(n)):
+                    # a filter at an input, not a supply's capacitor: near its pin, but the pins' own capacitors go first
+                    p.role, p.anchor = "attached", min(pins, key=lambda t: (_sch_cost(p, t[0]), t[0].ref))
+                    continue
                 caps.append((p, n))
                 continue
         if pre in ("R", "C", "L", "FB", "D") and oth:
@@ -701,11 +257,18 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
                     continue
                 for q, pad in net_parts.get(n, []):
                     if q is not p and q.role in ("mcu", "ic", "regulator", "crystal"):
-                        score = len(net_parts.get(n, []))
+                        score = _sheet(q) != _sheet(p), len(net_parts.get(n, []))       # drawn with it, then the fewest others on the net
                         if best is None or score < best[0]:
                             best = (score, q, pad)
             if best:
                 p.role, p.anchor = "attached", (best[1], best[2])
+    for p in parts:         # an indicator's LED and its resistor: what shares a net of its own with a related part belongs there too
+        if p.role == "other" and len(p.pads) == 2 and not p.fixed and p.prefix() in ("R", "C", "L", "FB", "D"):
+            for n in sorted(p.nets):
+                mate = [(q, pd) for q, pd in net_parts[n] if q is not p]
+                if len(mate) == 1 and mate[0][0].role == "attached" and mate[0][0].anchor[0] is not p and not is_ground(n) and _sheet(mate[0][0]) == _sheet(p):
+                    p.role, p.anchor = "attached", mate[0]
+                    break
     stages = power_stages(parts, net_parts)
     staged = {c.ref for st in stages for c in st["cin"] + st["cout"]}
     _assign_decaps([(p, n) for p, n in caps if p.ref not in staged], net_parts, rules or validate_rules(None))
@@ -766,7 +329,32 @@ def _assign_decaps(caps, net_parts, rules):
     bulk, unknown = rules["bulk_cap_uf"] * 1e-6, rules["unknown_cap_uf"] * 1e-6
     load, reg_bulk, pin_load = {}, set(), {}
     caps = sorted(caps, key=lambda cn: (cap_farads(cn[0].value) or unknown, cn[0].ref))
+
+    def give(p, n, q, pins, f):
+        pin = min(pins, key=lambda pd: (pin_load.get((q.ref, pd.get("num")), 0), str(pd.get("num"))))
+        pin_load[(q.ref, pin.get("num"))] = pin_load.get((q.ref, pin.get("num")), 0) + 1
+        load[(q.ref, n)] = load.get((q.ref, n), 0) + 1
+        if q.role == "regulator" and f >= bulk:
+            reg_bulk.add((q.ref, n))
+        p.role, p.anchor = "decap", (q, pin)
+    # a regulator's output is only stable with the bulk capacitor its datasheet asks for, and its input wants one too: they choose first
+    ends = {}
+    for n in {n for _, n in caps}:
+        for q in {q.ref: q for q, _ in net_parts.get(n, [])}.values():
+            if q.role == "regulator":
+                pads = [pd for pd in q.pads if pd.get("net") == n]
+                ends[q.ref, n] = q, pads, any(re.match(r"V?O(UT)?(_|\d|$)", (pd.get("fn") or "").upper()) or pd.get("pt") == "power_out" for pd in pads)
+    given = set()
+    for (_, n), (q, pads, feeds) in sorted(ends.items(), key=lambda e: (not e[1][2], e[0])):
+        some = [p for p, m in caps if m == n and p.ref not in given and q.ref not in p.avoid and (cap_farads(p.value) or unknown) >= bulk]
+        own = [p for p in some if _sheet(p) == _sheet(q)] or some
+        if own:
+            p = min(own, key=lambda p: (_sch_cost(p, q), cap_farads(p.value), p.ref))
+            given.add(p.ref)
+            give(p, n, q, pads, cap_farads(p.value))
     for p, n in caps:
+        if p.ref in given:
+            continue
         f = cap_farads(p.value) or unknown
         best = None
         on_net = {q for q, _ in net_parts.get(n, []) if q.role in ("ic", "mcu", "regulator") and q.ref not in p.avoid}
@@ -786,12 +374,7 @@ def _assign_decaps(caps, net_parts, rules):
         if best is None:
             continue
         _, q, pins = best
-        pin = min(pins, key=lambda pd: (pin_load.get((q.ref, pd.get("num")), 0), str(pd.get("num"))))
-        pin_load[(q.ref, pin.get("num"))] = pin_load.get((q.ref, pin.get("num")), 0) + 1
-        load[(q.ref, n)] = load.get((q.ref, n), 0) + 1
-        if q.role == "regulator" and f >= bulk:
-            reg_bulk.add((q.ref, n))
-        p.role, p.anchor = "decap", (q, pin)
+        give(p, n, q, pins, f)
 
 
 def _sch_cost(a: Part, b: Part) -> float:
@@ -805,11 +388,6 @@ def _sch_cost(a: Part, b: Part) -> float:
     return min(math.hypot(sa[1] - sb[1], sa[2] - sb[2]), 80.0) / 4.0
 
 
-def _sheet(p: Part):
-    """The schematic sheet a part is drawn on, None when that isn't known."""
-    return (p.d.get("sch") or [None])[0]
-
-
 def _root(p):
     """The chip a hugging part ultimately serves (a load cap -> its crystal -> the MCU), else None."""
     seen = 0
@@ -820,12 +398,13 @@ def _root(p):
 
 
 EITHER_SIDE = {"R", "RN", "C", "L", "FB", "D", "Q", "U", "IC"}   # reference prefixes the search may put below
+CLUSTER_TRIES = 240     # the main chip is tried on several spots with all that hugs it: about so many parts set down in all
 STAYS = ("mcu", "connector", "switch", "crystal", "fixed")       # roles that keep the side they are on
 _SEEN = re.compile(r"LED", re.I)                                 # a part someone looks at
 
 
-def assign_sides(parts, want: dict) -> None:
-    """The sides each part may stand on. want: {ref: side} the user gave. What is meant to be reached or seen stays on
+def assign_sides(parts, want: dict, big: float) -> None:
+    """The sides each part may stand on. want: {ref: side} the user gave; big: what has at least so large a courtyard stays on top while there is room for it. What is meant to be reached or seen stays on
     the side it is on, and so does a part whose pads go through the board: that takes room on both sides anyway."""
     for p in parts:
         p.pinned = p.ref in want and not p.fixed
@@ -833,8 +412,8 @@ def assign_sides(parts, want: dict) -> None:
             p.side = want[p.ref]
         may = not (p.fixed or p.pinned or p.role in STAYS or p.leads() or p.antenna or _SEEN.search(p.fpid + p.value)) \
             and p.prefix() in EITHER_SIDE
-        free = may and p.area() < BIG_MM2
-        p.if_no_room = may and not free
+        free = may and p.area() < big
+        p.if_no_room = may and not free or p.role == "mcu" and not (p.fixed or p.pinned or p.leads() or p.antenna)
         if free:
             p.side = "top"      # where it stood before must not matter
         p.sides = ("top", "bottom") if free else (p.side,)
@@ -848,7 +427,6 @@ def _same_side(p) -> bool:
     return p.anchor is not None and (p.role in SAME_SIDE or p.role == "decap" and p.anchor[0].role == "regulator")
 
 
-BIG_MM2 = 60.0          # a courtyard this big goes to the other side only when its own has no room for it
 
 
 # ── the placer ────────────────────────────────────────────────────────────
@@ -858,25 +436,27 @@ SPREAD_MM = 3.0        # limits a group of parts may miss, added up, before its 
 
 class Placer:
     def __init__(self, parts, outline, spacing=None, edge=0.5, grid=0.5, ground_weight=None, tracks=None,
-                 rules=None, two_sided=False, want=None, first=()):
+                 rules=None, two_sided=False, want=None, hot=(), keepouts=(), tech=None, facts=None, first=()):
         self.together: list[list[str]] = []     # groups of refs the user wants close to each other
         self.two = two_sided            # parts on both sides; want: {ref: side} the user gave
         self.parts = parts
-        self.first = frozenset(first)   # refs that found no room last time: they choose before the rest do
         self.rules = validate_rules(rules)
         self.stages = []
         self.mcu = classify(parts, self.stages, self.rules)   # also marks mounting holes etc. as fixed obstacles
         if two_sided:
-            assign_sides(parts, want or {})
+            assign_sides(parts, want or {}, self._big(parts, outline, keepouts, tech))
         self.bound = {}     # ref -> the parts that must be on its side
         for q in parts:
             if _same_side(q):
                 for t in {q.anchor[0].ref, _root(q).ref}:
                     self.bound.setdefault(t, []).append(q)
-        self.limits = hard_limits(parts, self.stages, self.rules)
+        self.tech, self.facts, self.bounds = tech, facts or {}, []
+        self.formula = self.rules["bounds"] == "formula" and tech is not None
+        self.limits = L.hard_limits(parts, self.stages, self.rules, tech, facts, self.bounds)
+        self.most = {b["part"]: b["at_most_mm"] for b in self.bounds}
         self.limits_of = {}
         for lim in self.limits:
-            for r in limit_refs(lim):
+            for r in L.limit_refs(lim):
                 self.limits_of.setdefault(r, []).append(lim)
         self.by_ref = {p.ref: p for p in parts}
         self.ol = outline
@@ -890,12 +470,15 @@ class Placer:
         self.gw = self.rules["ground_weight"] if ground_weight is None else ground_weight
         free = (x1 - x0) * (y1 - y0) * (2 if two_sided else 1)
         # every part on the board counts (placing 6 new parts on a full board is still a full board)
-        used = sum(p.area() * (2 if two_sided and p.both else 1) for p in parts if not p.ref.startswith("#OBST") and
+        self.sided = two_sided or any(p.side == "bottom" for p in parts)     # what lies on the other side is only in the way where it goes through
+        used = sum(p.area() * (2 if two_sided and p.both else 1) for p in parts if not p.ref.startswith("#OBST") and (two_sided or p.both or p.side == "top") and
                    (not p.fixed or (x0 - 1 <= p.x <= x1 + 1 and y0 - 1 <= p.y <= y1 + 1))) or 1
         fill = used / max(free, 1)
         self.fill = fill
-        self.spacing = spacing if spacing is not None else spacing_for(fill, self.rules)
+        # between courtyards: the set steps, or only that they don't overlap where the least gaps are worked out
+        self.spacing = spacing if spacing is not None else 0.0 if self.formula else spacing_for(fill, self.rules)
         self.placed_rects = {}
+        self.room = SP.Room(parts, self.stages, self.rules, SP.free_area(outline, keepouts, two_sided), hot, tech, facts, outline, two_sided)
         # the widest gap _gap can ask for: parts further apart than that need no closer look
         self.gmax = max(self.spacing, *(self.rules[k] for k in ("anchor_gap_mm", "fine_gap_mm", "track_clearance_mm")))
         self._pts = {}          # net -> where its placed pads are (_net_pts)
@@ -903,12 +486,32 @@ class Placer:
         for p in parts:
             for n in p.nets:
                 self.net_parts.setdefault(n, []).append((p, [pd for pd in p.pads if pd.get("net") == n]))
+        self.vias = V.ViaRoom(parts, self.rules, tech)      # what the vias under a BGA have for room
+        self.blocks = D.Blocks(self) if self.rules["decap_blocks"] == "on" else None
+        self.big_first = False  # run(): what is big goes down before all small parts, as on a board placed on both sides
+        self.goals: dict = {}   # ref -> (x, y) its courtyard's middle came to rest at (settle.py)
+        self.goal_sides: dict = {}
+        self.early = list(first)    # what found no room in an earlier try: down before everything but the connectors, and among those first
         self.unplaced_refs = []
         self.tracks = tracks or []   # existing copper [x1,y1,x2,y2,half_width,layer] new parts must not land on
         for p in parts:
             if p.fixed:
                 p.placed = True
                 self.placed_rects[p.ref] = p.rect()
+
+    def _big(self, parts, outline, keepouts, tech) -> float:
+        """The courtyard (mm2) from which on a part belongs on top: the small ones may go below, as many as it takes, the smallest first,
+        until what stays can stand with a via's room between every two (the gap that fair_gap deals out)."""
+        area = SP.free_area(outline, keepouts)
+        real = sorted((p for p in parts if p.pads and not p.ref.startswith("#")), key=lambda p: p.area())
+        need = B.copper_room(True, tech or B.TECH)
+        fits = lambda big: SP.fair_gap([p for p in real if p.area() >= big or p.fixed or p.leads()], area, self.rules["room_fill_ratio"], self.rules["room_max_mm"]) >= need  # noqa: E731
+        sizes = sorted({p.area() + 1e-6 for p in real})
+        lo, hi = 0, len(sizes) - 1
+        while lo < hi:          # the first size that is enough, by halving
+            mid = (lo + hi) // 2
+            lo, hi = (lo, mid) if fits(sizes[mid]) else (mid + 1, hi)
+        return max(sizes[lo], self.rules["small_part_mm2"]) if sizes else 0.0
 
     @staticmethod
     def _is_rect(poly, bbox):
@@ -934,6 +537,8 @@ class Placer:
         return True
 
     def _gap(self, a, b):
+        if self.formula:
+            return self.spacing
         if (a.anchor and a.anchor[0] is b) or (b.anchor and b.anchor[0] is a):
             part, chip = (a, b) if a.anchor and a.anchor[0] is b else (b, a)
             r = self.rules
@@ -962,7 +567,7 @@ class Placer:
                 return False
         elif not self._inside(r):
             return False
-        G, two, tg = self.gmax, self.two, self.rules["track_clearance_mm"]
+        G, two, tg = self.gmax, self.sided, self.rules["track_clearance_mm"]
         for ref, q in self.placed_rects.items():
             if r[0] >= q[2] + G or r[2] + G <= q[0] or r[1] >= q[3] + G or r[3] + G <= q[1] or ref == p.ref:
                 continue
@@ -991,8 +596,8 @@ class Placer:
         return got
 
     def cost(self, p, x, y, rot, side=None):
-        c = 0.0
         side = side or p.side
+        c = 0.0
         via = self.rules["side_change_mm"] if self.two else 0.0
         for pad in p.pads:
             n = pad.get("net")
@@ -1010,6 +615,11 @@ class Placer:
                         best = d
             if best is not None:
                 c += best * (self.gw if is_ground(n) else 1.0)
+        goal = None if self._held(p) else self.goals.get(p.ref)
+        if goal:
+            r = p.rect(x, y, rot, side)
+            c += self.rules["goal_weight"] * (math.hypot((r[0] + r[2]) / 2 - goal[0], (r[1] + r[3]) / 2 - goal[1])
+                                              + (self.rules["side_change_mm"] if self.goal_sides.get(p.ref, side) != side else 0.0))
         if p.anchor and p.anchor[0].placed:
             q, qp = p.anchor
             qx, qy = q.pad_pos(qp)
@@ -1020,10 +630,16 @@ class Placer:
             else:
                 px, py = x, y
             c += self.rules["anchor_weight"] * (math.hypot(qx - px, qy - py) + (via if via and q.side != side else 0.0))
-        return c
+        return c + self.vias.beside(p, x, y, rot, side)
+
+    def _held(self, p) -> bool:
+        """Whether a limit ties p to a part that is down: that, not where it came to rest, then says where it goes."""
+        return p.anchor is not None and p.anchor[0].placed and any(lim[5] == "max" and lim[1] == p.ref for lim in self.limits_of.get(p.ref, ()))
 
     def target(self, p):
         pts = []
+        if p.ref in self.goals and not self._held(p):
+            return self.goals[p.ref]
         if p.anchor and p.anchor[0].placed:
             return p.anchor[0].pad_pos(p.anchor[1])
         for pad in p.pads:
@@ -1047,10 +663,11 @@ class Placer:
         return [0, 90, 180, 270]
 
     def excess(self, p, x, y, rot, side=None) -> float:
-        """Total hard-limit excess of p's limits against already placed parts, p at (x, y, rot)."""
+        """Total hard-limit excess of p's limits against already placed parts, p at (x, y, rot), least gaps among them."""
         lims = self.limits_of.get(p.ref)
+        gaps = self.room.short(p, x, y, rot, side)
         if not lims:
-            return 0.0
+            return gaps
         by = self.by_ref
 
         def pos(ref, i):
@@ -1060,10 +677,10 @@ class Placer:
         def rect(ref):
             q = by[ref]
             return q.rect(x, y, rot, side) if q is p else q.rect()
-        tot = 0.0
+        tot = gaps
         for lim in lims:
-            if all(by[r].placed for r in limit_refs(lim) if r != p.ref):
-                tot += limit_excess(lim, pos, rect, self.apart_mm(lim, p, side))
+            if all(by[r].placed for r in L.limit_refs(lim) if r != p.ref):
+                tot += L.limit_excess(lim, pos, rect, self.apart_mm(lim, p, side))
         return tot
 
     def apart_mm(self, lim, p=None, side=None):
@@ -1075,6 +692,11 @@ class Placer:
         return self.rules["side_change_mm"] if sa != sb else 0.0
 
     def search(self, p, rots=None, max_legal=60):
+        if self.goals:
+            max_legal = min(max_legal, 24)
+        return self._search(p, rots, max_legal)
+
+    def _search(self, p, rots, max_legal):
         """Best legal spot; a spot meeting p's hard limits always beats one that breaks them (the
         excess, in mm, ranks first), so a limit is only broken when no legal spot meets it."""
         tx, ty = self.target(p)
@@ -1163,6 +785,35 @@ class Placer:
                 break
         return [t[1:] for t in out]
 
+    def serve(self, p, pad):
+        """Let capacitor p serve that pad of its chip from now on; its limits with it. Returns the pad it served."""
+        q, old = p.anchor
+        if pad is old:
+            return old
+        i = next(k for k, pd in enumerate(q.pads) if pd is pad)
+        for lim in self.limits_of.get(p.ref, ()):
+            if lim[0] == "decap":
+                new = (*lim[:4], i, *lim[5:])
+                for lims in (self.limits, self.limits_of[p.ref], self.limits_of[q.ref]):
+                    lims[next(k for k, x in enumerate(lims) if x is lim)] = new
+                break
+        p.anchor = q, pad
+        return old
+
+    def lay_block(self, q) -> bool:
+        """Put down all of chip q's capacitors at once, none of which is placed; False when they don't all fit."""
+        got = self.blocks.solve(q, 0)
+        for p, x, y, rot, side, pad in got or ():
+            self.serve(p, pad)
+            self.commit(p, x, y, rot, side)
+        return got is not None
+
+    def _block_due(self, p):
+        """The chip whose block is to be laid now that p's turn has come, else None."""
+        if self.blocks and p.ref in self.blocks.refs and p.anchor[0].placed and not any(c.placed for c in self.blocks.of[p.anchor[0].ref]):
+            return p.anchor[0]
+        return None
+
     def _place_members(self, members, first=None):
         """Greedy-place members in order (the first at `first` if given); returns (total hard-limit
         excess, wiring cost, placed)."""
@@ -1170,6 +821,13 @@ class Placer:
         placed = []
         for k, q in enumerate(members):
             if q.placed:
+                continue
+            chip = self._block_due(q)
+            if chip and all(c in members for c in self.blocks.of[chip.ref]) and self.lay_block(chip):
+                for c in self.blocks.of[chip.ref]:
+                    placed.append(c)
+                    ex += self.excess(c, c.x, c.y, c.rot)
+                    cost += self.cost(c, c.x, c.y, c.rot)
                 continue
             if k == 0 and first is not None:
                 r = (*first, self.cost(q, *first) + 1e6 * self.excess(q, *first))
@@ -1191,7 +849,7 @@ class Placer:
             q.placed = False
         self._pts.clear()
 
-    def place_cluster(self, a, orders, spots):
+    def place_cluster(self, a, orders, spots, firsts_n=None):
         """Lookahead for a part and the parts that must hug it (a power stage, the MCU's crystal and
         decaps): for each candidate spot of `a` and each member order, place the members greedily,
         score (hard-limit excess first, then wiring), undo; then commit the best for real."""
@@ -1202,7 +860,8 @@ class Placer:
             self.commit(a, *spot)
             for k, o in enumerate(orders):
                 # the first member's 3 best spots, not only its greedy one: it shapes the room the rest get
-                firsts = [None] + (self.sites(o[0], n=self.rules["lookahead_first"], sep=self.grid) if o else [])
+                alone = o and not self._block_due(o[0])
+                firsts = [None] + (self.sites(o[0], n=self.rules["lookahead_first"] if firsts_n is None else firsts_n, sep=self.grid) if alone else [])
                 for fs in firsts:
                     ex, cost, placed = self._place_members(o, fs)
                     key = (round(ex, 3), cost)
@@ -1214,7 +873,7 @@ class Placer:
                 b = self.box
                 if self.two and a.if_no_room:
                     a.sides = ("top", "bottom")
-                spots += self.sites(a, n=2 * self.rules["lookahead_sites"], sep=max(b[2] - b[0], b[3] - b[1]) / 6,
+                spots += self.sites(a, n=min(2 * self.rules["lookahead_sites"], max(4, CLUSTER_TRIES // max(len(orders[0]), 1))), sep=max(b[2] - b[0], b[3] - b[1]) / 6,
                                     everywhere=True)
         if best is None:
             return False
@@ -1241,85 +900,96 @@ class Placer:
         p.placed = True
         self.placed_rects[p.ref] = p.rect()
 
+    def nearest_edge(self, p) -> str:
+        r, b = p.rect(), self.box
+        return min(zip((abs(r[0] - b[0]), abs(b[2] - r[2]), abs(r[1] - b[1]), abs(b[3] - r[3])), ("left", "right", "top", "bottom")))[1]
+
     # ── connectors on the edges ────────────────────────────────────────
     def place_connectors(self, conns, power_in):
         b = self.box
-        order = sorted(conns, key=lambda p: (p.ref not in self.first, 0 if p in power_in else 1, -len(p.pads), p.ref))
+        order = sorted(conns, key=lambda p: (p.ref not in self.early, 0 if p in power_in else 1, -len(p.pads), p.ref))
         edges = ["left", "right", "top", "bottom"]
         slots = {e: [] for e in edges}
-        for i, p in enumerate(order):
+        if self.goals:          # each on the edge it came to rest at, in the order along it
+            for p in order:
+                x, y = self.goals.get(p.ref, ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
+                slots[min(zip((x - b[0], b[2] - x, y - b[1], b[3] - y), edges))[1]].append(p)
+        for i, p in enumerate(order if not self.goals else []):
             e = edges[0] if p in power_in else edges[(i if not power_in else i) % 4]
             if p not in power_in and e == "left" and power_in:
                 e = "right"
             slots[e].append(p)
-        for e, lst in slots.items():
-            n = len(lst)
-            for k, p in enumerate(lst):
-                rot = self._edge_rot(p, e)
-                frac = (k + 1) / (n + 1)
-                r0 = p.rect(0, 0, rot)
-                w, h = r0[2] - r0[0], r0[3] - r0[1]
+        turn = [(p, e, (k + 1) / (len(lst) + 1)) for e, lst in slots.items() for k, p in enumerate(lst)]
+        if self.goals:          # the longest finds room on an edge only while the others are not down yet
+            turn.sort(key=lambda t: (t[0].ref not in self.early, -max(t[0].lbox[2] - t[0].lbox[0], t[0].lbox[3] - t[0].lbox[1])))
+        for p, e, frac in turn:
+            rot = self._edge_rot(p, e)
+            if p.ref in self.goals:
+                x, y = self.goals[p.ref]
+                frac = (y - b[1]) / (b[3] - b[1]) if e in ("left", "right") else (x - b[0]) / (b[2] - b[0])
+            r0 = p.rect(0, 0, rot)
+            w, h = r0[2] - r0[0], r0[3] - r0[1]
+            if e == "left":
+                x = b[0] - r0[0]
+                y = b[1] + frac * (b[3] - b[1]) - (r0[1] + h / 2)
+            elif e == "right":
+                x = b[2] - r0[2]
+                y = b[1] + frac * (b[3] - b[1]) - (r0[1] + h / 2)
+            elif e == "top":
+                y = b[1] - r0[1]
+                x = b[0] + frac * (b[2] - b[0]) - (r0[0] + w / 2)
+            else:
+                y = b[3] - r0[3]
+                x = b[0] + frac * (b[2] - b[0]) - (r0[0] + w / 2)
+            if p.edge_hint:
+                # put the footprint's "PCB Edge" marker on the real board edge (mouth flush / overhanging)
+                hx, hy = p.ltf(p.edge_hint[0], p.edge_hint[1], rot)
+                ob = self.ol["bbox"]
                 if e == "left":
-                    x = b[0] - r0[0]
-                    y = b[1] + frac * (b[3] - b[1]) - (r0[1] + h / 2)
+                    x = ob[0] - hx
                 elif e == "right":
-                    x = b[2] - r0[2]
-                    y = b[1] + frac * (b[3] - b[1]) - (r0[1] + h / 2)
+                    x = ob[2] - hx
                 elif e == "top":
-                    y = b[1] - r0[1]
-                    x = b[0] + frac * (b[2] - b[0]) - (r0[0] + w / 2)
+                    y = ob[1] - hy
                 else:
-                    y = b[3] - r0[3]
-                    x = b[0] + frac * (b[2] - b[0]) - (r0[0] + w / 2)
-                if p.edge_hint:
-                    # put the footprint's "PCB Edge" marker on the real board edge (mouth flush / overhanging)
-                    hx, hy = p.ltf(p.edge_hint[0], p.edge_hint[1], rot)
-                    ob = self.ol["bbox"]
-                    if e == "left":
-                        x = ob[0] - hx
-                    elif e == "right":
-                        x = ob[2] - hx
-                    elif e == "top":
-                        y = ob[1] - hy
-                    else:
-                        y = ob[3] - hy
-                    p.overhang = e
-                # snap inward so we never cross the edge
-                g = self.grid
-                if e in ("left", "right"):
-                    if not p.edge_hint:   # edge-marked connectors stay exactly on the edge
-                        x = math.ceil(x / g) * g if e == "left" else math.floor(x / g) * g
-                    y = snap(y, g)
-                else:
-                    if not p.edge_hint:
-                        y = math.ceil(y / g) * g if e == "top" else math.floor(y / g) * g
-                    x = snap(x, g)
-                if self.legal(p, x, y, rot):
-                    self.commit(p, round(x, 4), round(y, 4), rot)
-                    p.edge = e
-                else:
-                    # slide along the edge until legal
-                    done = False
-                    for off in _offsets(max(b[2] - b[0], b[3] - b[1]), self.grid):
-                        xx, yy = (x, y + off) if e in ("left", "right") else (x + off, y)
-                        if self.legal(p, xx, yy, rot):
-                            self.commit(p, round(xx, 4), round(yy, 4), rot)
-                            p.edge = e
+                    y = ob[3] - hy
+                p.overhang = e
+            # snap inward so we never cross the edge
+            g = self.grid
+            if e in ("left", "right"):
+                if not p.edge_hint:   # edge-marked connectors stay exactly on the edge
+                    x = math.ceil(x / g) * g if e == "left" else math.floor(x / g) * g
+                y = snap(y, g)
+            else:
+                if not p.edge_hint:
+                    y = math.ceil(y / g) * g if e == "top" else math.floor(y / g) * g
+                x = snap(x, g)
+            if self.legal(p, x, y, rot):
+                self.commit(p, round(x, 4), round(y, 4), rot)
+                p.edge = e
+            else:
+                # slide along the edge until legal
+                done = False
+                for off in _offsets(max(b[2] - b[0], b[3] - b[1]), self.grid):
+                    xx, yy = (x, y + off) if e in ("left", "right") else (x + off, y)
+                    if self.legal(p, xx, yy, rot):
+                        self.commit(p, round(xx, 4), round(yy, 4), rot)
+                        p.edge = e
+                        done = True
+                        break
+                if not done:
+                    # doesn't fit along this edge (e.g. a long header vs. a short edge between holes):
+                    # try the other edges before giving up on edge placement
+                    for e2 in [x for x in ("top", "bottom", "right", "left") if x != e]:
+                        if self._place_on_edge(p, e2):
                             done = True
                             break
-                    if not done:
-                        # doesn't fit along this edge (e.g. a long header vs. a short edge between holes):
-                        # try the other edges before giving up on edge placement
-                        for e2 in [x for x in ("top", "bottom", "right", "left") if x != e]:
-                            if self._place_on_edge(p, e2):
-                                done = True
-                                break
-                    if not done:
-                        r = self.search(p)
-                        if r:
-                            self.commit(p, *r[:4])
-                        else:
-                            self.pin_in_place(p)
+                if not done:
+                    r = self.search(p)
+                    if r:
+                        self.commit(p, *r[:4])
+                    else:
+                        self.pin_in_place(p)
 
     def _place_antenna(self, p) -> bool:
         """Put the antenna strip flush with a board edge, facing out; pick the cheapest legal edge."""
@@ -1430,10 +1100,10 @@ class Placer:
         pos = lambda ref, i: self.by_ref[ref].pad_pos(self.by_ref[ref].pads[i])  # noqa: E731
         whole, stage = 0.0, {st["regulator"].ref: 0.0 for st in self.stages}
         for lim in {id(x): x for lims in self.limits_of.values() for x in lims}.values():
-            on = [self.by_ref[r] for r in limit_refs(lim)]
+            on = [self.by_ref[r] for r in L.limit_refs(lim)]
             if not all(q.placed for q in on):
                 continue
-            mm_off = limit_excess(lim, pos, lambda r: self.by_ref[r].rect(), self.apart_mm(lim))
+            mm_off = L.limit_excess(lim, pos, lambda r: self.by_ref[r].rect(), self.apart_mm(lim))
             whole += mm_off
             of = {q.stage or q.ref for q in on}
             if len(of) == 1 and of <= set(stage):
@@ -1458,13 +1128,14 @@ class Placer:
         # RF modules: antenna on a board edge, pointing out (before anything else takes the edges)
         for p in sorted([q for q in parts if q.antenna and not q.placed], key=lambda q: -q.area()):
             self._place_antenna(p)
-        for p in sorted([q for q in parts if q.ref in self.first and not q.placed], key=lambda q: (-q.area(), q.ref)):
-            r = self.search(p)
+        for ref in self.early:
+            p = self.by_ref[ref]
+            r = None if p.fixed or p.placed else self.search(p) or self.search_below(p)
             if r:
-                self.commit(p, r[0], r[1], r[2])
+                self.commit(p, *r[:4])
         if mcu is not None and not mcu.fixed and not mcu.placed:
             b = self.box
-            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            cx, cy = self.goals.get(mcu.ref, ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
             best = None
             for rot in (0, 90):
                 r0 = mcu.rect(0, 0, rot)
@@ -1481,7 +1152,7 @@ class Placer:
             if best:
                 self.commit(mcu, best[1], best[2], best[3])
             else:
-                r = self.search(mcu, rots=(0, 90, 180, 270), max_legal=400)
+                r = self.search(mcu, rots=(0, 90, 180, 270), max_legal=400) or self.search_below(mcu)
                 if r:
                     self.commit(mcu, *r[:4])
         if mcu is not None and mcu.placed and not mcu.fixed:
@@ -1495,7 +1166,7 @@ class Placer:
                 spots = []
                 home = (mcu.x, mcu.y, mcu.rot)
                 self._unplace([mcu])
-                for dx, dy in ((0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)):
+                for dx, dy in ((0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)) if not self.goals else ((0, 0),):
                     for rot in (0, 90, 180, 270):
                         r0 = mcu.rect(0, 0, rot)
                         x = snap(cx + dx - (r0[0] + r0[2]) / 2, self.grid)
@@ -1503,9 +1174,10 @@ class Placer:
                         if self.legal(mcu, x, y, rot):
                             spots.append((x, y, rot))
                 self.commit(mcu, *home)
+                spots = spots[:max(4, CLUSTER_TRIES // max(len(xt + xc + dc), 1))]
                 if spots:
                     self._unplace([mcu])
-                    self.place_cluster(mcu, [xt + xc + dc, dc + xt + xc], spots)
+                    self.place_cluster(mcu, [xt + xc + dc] if self.goals else [xt + xc + dc, dc + xt + xc], spots, 0 if self.goals else None)
         rest = [p for p in parts if not p.placed]
         # anchors first (ICs/regulators/crystals), each followed by the parts that hug it
         prio = {"mcu": 0, "regulator": 1, "ic": 2, "crystal": 3, "switch": 5, "other": 6,
@@ -1546,7 +1218,7 @@ class Placer:
             if p not in seq:
                 seq.append(p)
         hug = {}        # two sides: a chip's own caps go down with it, before parts that may stand anywhere take the room
-        if self.two:    # a dense board: what is big finds room only while the small parts are not down yet
+        if self.two or self.big_first:       # a dense board: what is big finds room only while the small parts are not down yet
             small = self.rules["small_part_mm2"]
             for q in seq:
                 if q.role == "decap" and q.anchor[0].role in ("ic", "regulator", "esd"):
@@ -1574,9 +1246,13 @@ class Placer:
             if p.placed:
                 continue
             if p.ref in stage_of or p.ref in hug:   # a switching regulator with its power stage: lookahead
-                mem = (stage_of[p.ref]["members"] if p.ref in stage_of else []) + hug.get(p.ref, [])
-                if self.place_cluster(p, [mem], self.sites(p)):
+                held = {lim[1] for lim in self.limits_of.get(p.ref, ()) if lim[0] == "sensitive pin"}       # its feedback divider: the room by its pin goes first
+                mem = (stage_of[p.ref]["members"] if p.ref in stage_of else []) + hug.get(p.ref, []) + [q for q in followers.get(p.ref, []) if q.ref in held]
+                if (not self.goals or p.ref in stage_of) and self.place_cluster(p, [mem], self.sites(p, n=4 if self.goals else None), 0 if self.goals else None):
                     continue
+            chip = self._block_due(p)
+            if chip and self.lay_block(chip):
+                continue
             r = self.search(p) or self.search_below(p)
             if r:
                 self.commit(p, *r[:4])
@@ -1597,10 +1273,10 @@ class Placer:
                 unplaced.append(p.ref)
                 self.pin_in_place(p)
         # refinement: re-place each movable non-connector part with the others fixed
-        for _ in range(2):
+        for _ in range(0 if self.goals else 2):     # what came to rest together is annealed next: that does it better
             improved = 0
             for p in parts:
-                if not p.placed or p.fixed or p.role in ("connector", "fixed", "mcu") or p.antenna:
+                if not p.placed or p.fixed or p.role in ("connector", "fixed", "mcu") or p.antenna or self.blocks and p.ref in self.blocks.refs:
                     continue
                 cur = self.cost(p, p.x, p.y, p.rot) + 1e6 * self.excess(p, p.x, p.y, p.rot)
                 del self.placed_rects[p.ref]
@@ -1699,7 +1375,7 @@ def place_all(build, head=()):
         left = [r for r in pl.unplaced_refs if r not in first]
         if not left or tried >= pl.rules["retry_unplaced"]:
             return best
-        first += left
+        first = left + first        # what is left out now goes before what was left out earlier
 
 
 def auto_place(snapshot: dict, refs: list[str] | None = None, keep: list[str] | None = None,
@@ -1711,7 +1387,7 @@ def auto_place(snapshot: dict, refs: list[str] | None = None, keep: list[str] | 
     before = ratsnest(build_parts(snapshot, refs, keep))
     pl = place_all(lambda first: Placer(
         build_parts(snapshot, refs, keep), ol, spacing=spacing, edge=edge_clearance, grid=grid, first=first,
-        tracks=snapshot.get("track_segs") if refs else None, rules=rules))   # partial placement keeps routing
+        tracks=snapshot.get("track_segs") if refs else None, rules=rules, tech=snapshot.get("tech"), facts=snapshot.get("facts")))   # partial placement keeps routing
     parts = pl.parts
     unplaced = sorted(set(pl.unplaced_refs))
     after = ratsnest(parts)
