@@ -347,7 +347,7 @@ def test_a_kind_under_another_verb_is_pointed_to(tmp_path):
     with pytest.raises(Exception, match=r"did you mean set\(net_class=...\)"):
         asyncio.run(app.mcp.call_tool("tool_help", {"name": "add.net_class"}))
     with pytest.raises(Exception, match="near it here: .*footprint_properties"):
-        asyncio.run(app.mcp.call_tool("get", {"footprint": {"board_path": "x"}}))
+        asyncio.run(app.mcp.call_tool("get", {"properties": {"board_path": "x"}}))
 
 
 def test_a_pin_named_for_a_part_can_be_taken_back(tmp_path):

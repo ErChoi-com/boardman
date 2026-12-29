@@ -376,7 +376,7 @@ def _rank(r: dict) -> tuple:
     """Fewest parts left off, then nets left open, then DRC errors, then limits of the placement that are missed, then power copper too
     thin for its current, then what an engineer would want to see (told.look_at: a line that goes all round, a pair that differs), then labels with no room, then the smallest board where the tries differ in size, then copper."""
     done = r.get("done") or {}
-    return (len(r.get("unplaced") or ()), r["open"], r["errors"], r.get("limits_missed") or 0, len(done.get("left") or ()),
+    return (len(r.get("unplaced") or ()), r["open"], r["errors"], r.get("limits_missed") or 0, len(done.get("left") or ()) + len(done.get("print_flaws") or ()),
             len(done.get("power_too_thin") or ()), len(done.get("look_at") or ()), len(done.get("labels_with_no_room") or ()), math.prod(r.get("board_mm") or ()),
             r.get("wires_mm") or r["tracks_mm"] + VIA_AS_MM * r["vias"], r["name"])
 
@@ -496,7 +496,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     With them, or with rules (auto_place's; every limit loosened shows in the answer) or keep (parts that stay where they are), all
     other unlocked parts are placed anew, and their old tracks go. keep_better: a layout that comes out worse than a routed board that was
     there is not written; the answer says what went wrong with it all the same.
-    Returns ok, what is left to fix (left), power copper too thin for the intent's loads (power_too_thin), and the board's
+    Returns ok, what is left to fix (left), what of the print is clipped or covered (print_flaws), power copper too thin for the intent's loads (power_too_thin), and the board's
     figures; when it isn't done, `trouble`: which connections and limits failed, where, what stood in the way, how much room was
     missing, and what to change next. A checkpoint is taken before the board is written."""
     from ..design.checkpoints import checkpoint, keep_copy
@@ -680,13 +680,13 @@ def _finishing(pcb: str, unplaced: list[str]) -> dict:
     m = _measure(pcb)
     d = run_drc(pcb, max_items=None)
     say = lambda v: f"{v['description']}: " + "; ".join(v["items"])  # noqa: E731
-    left = [say(v) for v in d["unconnected_details"]] + [say(v) for v in d["details"] if v["severity"] == "error"
-                                                         or v["type"] in SILK_KINDS]
+    left = [say(v) for v in d["unconnected_details"]] + [say(v) for v in d["details"] if v["severity"] == "error"]
+    print_flaws = [say(v) for v in d["details"] if v["severity"] != "error" and v["type"] in SILK_KINDS]      # the board works all the same
     b = load(pcb)
     off = {**{r: "has a hole that runs over the board edge" for r in _across_edge(b)},
            **{r: "lies off the board" for r in _off_board(b)}, **{r: "found no place on the board" for r in unplaced}}
     left = [f"{r} {why}" for r, why in sorted(off.items())] + left
-    out = {"left": left, **m, **both}
+    out = {"left": left, **m, **both, **({"print_flaws": print_flaws} if print_flaws else {})}
     out |= T.look_at(pcb)
     if silk["hidden"]:
         out["labels_with_no_room"] = silk["hidden"]
