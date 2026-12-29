@@ -1059,7 +1059,7 @@ def _project(path) -> tuple[Path, Path]:
         if len(pros) != 1:
             raise FileNotFoundError(f"{p}: expected one .kicad_pro, found {len(pros)}")
         p = pros[0]
-    if p.suffix == ".kicad_pro":
+    if p.suffix in (".kicad_pro", ".kicad_pcb"):
         p = p.with_suffix(".kicad_sch")
     if p.suffix != ".kicad_sch" or not p.exists():
         raise FileNotFoundError(f"No schematic at {p}")

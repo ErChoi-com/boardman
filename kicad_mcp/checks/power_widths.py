@@ -11,7 +11,7 @@ from ..app import iu, load, save
 from ..calc.calculators import MIL, ipc2221_area_mil2
 from ..pcb.rules import net_class_widths
 
-MARGIN = 1.05          # over the IPC-2221 width: a width rounded for the grid still passes the check
+MARGIN = 1.02          # over the IPC-2221 width, so the check that judges it never fails it by a rounding
 PIECE_MM = 1.0         # a long track is widened in pieces this long, each as far as there is room
 MAX_WIDTH_MM = 4.0     # above this a track is the wrong tool: the net wants a copper area
 
@@ -99,9 +99,11 @@ def needed_widths(board_path: str) -> dict[str, dict]:
         if not i:
             continue
         w = ipc2221_area_mil2(i, rise) / (outer / MIL) * MIL * MARGIN
-        w = min(math.ceil(w * 20) / 20, MAX_WIDTH_MM)
+        w = math.ceil(w * 100) / 100     # no wider: 0.54 mm still reaches a pin where 0.6 does not
         if w > net_class_widths(board, name)["track"] / 1e6:
-            out[name] = {"amps": round(i, 3), "width_mm": round(w, 2)}
+            out[name] = {"amps": round(i, 3), "width_mm": round(min(w, MAX_WIDTH_MM), 2)}
+            if w > MAX_WIDTH_MM:
+                out[name]["note"] = f"wants {w:g} mm: give this net a copper area (add_zone), or its width in the plan"
     return out
 
 

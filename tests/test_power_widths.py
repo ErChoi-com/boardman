@@ -168,3 +168,31 @@ def test_a_regulators_output_is_not_taken_for_its_inputs_load(work):
     design_from_netlist(str(work / "r"), "r", net)
     got = {n.lstrip("/") for n in needed_widths(str(work / "r" / "r.kicad_pcb"))}
     assert "VIN" in got and "+3V3" not in got
+
+
+def test_power_is_routed_first_at_full_width(work, monkeypatch):
+    """While the board is empty, at its width or not at all; signals and ground vias come after. What doesn't go at full
+    width is still routed, thinner, by the main run. Before, the vias and the router's fallback left a buck's 1.8 A
+    thin in places on most layouts."""
+    from kicad_mcp.pcb import guided_route as G
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.pcb.layout import auto_place
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
+    from kicad_mcp.pcb.board import set_board_outline
+    set_board_outline(pcb, 100, 100, 60, 45)
+    auto_place(pcb)
+    calls, real = [], session.route
+
+    def route(pr, **kw):
+        calls.append(kw)
+        return real(pr, **kw)
+    monkeypatch.setattr(session, "route", route)
+    out = G.route_board(pcb)
+    names = {n.lstrip("/") for n in calls[0]["nets"]}
+    assert names == {"VMOT", "MA1", "MA2", "MB1", "MB2", "SENSE"} and calls[1]["nets"] is None
+    assert all(calls[0]["plan"]["nets"][n]["neck"] is False for n in calls[0]["nets"])
+    assert not any("neck" in f for f in calls[1]["plan"]["nets"].values())
+    assert out["routed"] == out["total"] and out["written"], out.get("failed")
+    calls.clear()
+    G.route_board(pcb, nets=["IN1"], ripup="nets")        # a run of one signal: no power step
+    assert len(calls) == 1
