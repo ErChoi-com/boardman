@@ -57,7 +57,7 @@ def _small(seed=1, size=(46, 36)):
 def test_a_board_too_small_for_one_side_is_placed_on_both(work):
     """On the top alone some part finds no room; with both sides every part does, none meeting another, and each stays
     where the limits want it."""
-    case = _small()
+    case = _small(size=(40, 31))
     assert auto_place(build(work, case, "one"), effort=0.3)["unplaced"], "one side was enough: the test shows nothing"
     pcb = build(work, case, "two")
     res = auto_place(pcb, effort=0.3, sides="both")
@@ -184,38 +184,44 @@ def test_the_copper_a_chip_has_on_the_other_side_keeps_parts_off(board, turn):
 
 
 def test_a_power_stage_that_comes_out_torn_is_put_first_and_the_better_board_kept(work, monkeypatch):
-    """What goes down first takes the good place: on a flight controller the second supply's coil landed 14 mm from its
-    regulator, whatever the seed. With that supply first both came out whole."""
+    """What goes down first takes the good place: one by one, the second supply of this board comes out torn apart and a
+    part of it finds no room. With that supply first every part has one. Of the tries the best is kept, and where all
+    parts are also laid out at once (settle.py), the board kept is no worse than the best of those tries."""
     from kicad_mcp.pcb import place_anneal as A
-    case = gen_board(random.Random(2), bucks=2, holes=True, size=(38, 28))
-    runs, real = [], A.ConstrainedPlacer.run
+    case = gen_board(random.Random(2), bucks=2, holes=True, size=(50, 40))
+    runs, real, off = [], A.ConstrainedPlacer.run, {}
 
     def run(self, head=()):
         out = real(self, head)
         runs.append((tuple(head), len(self.unplaced_refs), self.missed()[0], {p.ref: (p.x, p.y) for p in self.parts if p.placed}))
         return out
     monkeypatch.setattr(A.ConstrainedPlacer, "run", run)
-    pcb = build(work, case, "torn")
-    auto_place(pcb, sides="both", effort=0)
-    assert runs[0][0] == () and len(runs) > 1 and runs[1][0][0] in ("U10", "U11"), [r[:3] for r in runs]
-    best = min(runs, key=lambda r: r[1:3])
-    assert best[1:3] < runs[0][1:3], "the first try was the best: the test shows nothing"
-    b = load(pcb)
-    for ref in ("C20", "C21", "R1"):
-        if ref in best[3]:
-            at = b.FindFootprintByReference(ref).GetPosition()
-            assert (mm(at.x), mm(at.y)) == pytest.approx(best[3][ref], abs=0.01), ref
+    for start in ("grown", "best"):
+        runs.clear()
+        pcb = build(work, case, start)
+        res = auto_place(pcb, sides="both", effort=0, rules={"start": start})
+        assert runs[0][0] == () and len(runs) > 1 and runs[1][0][0] in ("U10", "U11"), [r[:3] for r in runs]
+        best = min(runs, key=lambda r: r[1:3])
+        assert best[1:3] < runs[0][1:3], "the first try was the best: the test shows nothing"
+        assert best[1] == 0 and res["unplaced"] == [] and _clashes(pcb) == []
+        off[start] = sum(w["off_by_mm"] for w in res["principles_report"]["limits_broken"])
+        if start == "grown":
+            b = load(pcb)
+            for ref in ("C20", "C21", "R1"):
+                at = b.FindFootprintByReference(ref).GetPosition()
+                assert (mm(at.x), mm(at.y)) == pytest.approx(best[3][ref], abs=0.01), ref
+    assert off["best"] <= off["grown"] + 0.01, off
 
 
 def test_the_wishes_together_and_apart_hold_on_a_full_board(work):
-    """On a board full on both sides the annealing found no room to bring a battery's parts together or a sensor away from a
-    coil, whatever their weight: the first layout has to know the wish. The two loose parts that came out farthest
-    from each other are wished together, and the one nearest to the coil away from it."""
-    case, where = _small(), {}
+    """On a board full on both sides there is little room to bring a battery's parts together or to take a sensor away from
+    a coil. The two loose parts that come out farthest from each other without a wish are wished together, and the one
+    nearest to the coil 3 mm farther from it than it stood."""
+    case, where = _small(2), {}
 
     def lay(name, **kw):
         pcb = build(work, case, name)
-        auto_place(pcb, sides="both", effort=0, **kw)
+        assert auto_place(pcb, sides="both", effort=0.3, **kw)["unplaced"] == []
         b = load(pcb)
         where[name] = {f.GetReference(): f.GetPosition() for f in b.GetFootprints()}
         return lambda a, c: (where[name][a] - where[name][c]).EuclideanNorm() / 1e6
@@ -223,6 +229,7 @@ def test_the_wishes_together_and_apart_hold_on_a_full_board(work):
     loose = [r for r in where["without"] if r.startswith("R")]
     a, c = max(((a, c) for a in loose for c in loose if a < c), key=lambda x: off(*x))
     near = min((r for r in loose if r not in (a, c)), key=lambda r: off(r, "L1"))
-    now = lay("with", constraints={"together": [[a, c]], "apart": [{"refs": [near, "L1"], "min_mm": 15}]},
+    want = off(near, "L1") + 3
+    now = lay("with", constraints={"together": [[a, c]], "apart": [{"refs": [near, "L1"], "min_mm": want}]},
               rules={"together_weight": 5, "apart_weight": 20})
-    assert now(near, "L1") >= min(14.9, off(near, "L1") + 3) and now(a, c) < off(a, c) / 2, (a, c, near, off(a, c), now(a, c), now(near, "L1"))
+    assert now(near, "L1") >= want - 0.1 and now(a, c) < off(a, c) / 2, (a, c, near, off(a, c), now(a, c), off(near, "L1"), now(near, "L1"))
