@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..kicad import sexpr as S
+from . import text_size
 from ..kicad.files import read_text, write_text
 from ..answer import first
 from ..app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
@@ -205,6 +206,25 @@ class Sch:
             e = S.block_end(self.text, s)
             self.text = self.text[:e - 1] + "\t" + block + "\n\t" + self.text[e - 1:]
 
+    def set_lib_symbol(self, block: str):
+        """This symbol's drawing in the sheet's own lib_symbols: put in, or in place of the one of that name."""
+        name = S.parse(block)[1]
+        at = self.text.index("(lib_symbols") if "(lib_symbols" in self.text else -1
+        for s, e in S.top_level_blocks(self.text, "symbol", at) if at >= 0 else ():
+            if S.parse(self.text[s:e])[1] == name:
+                self.text = self.text[:s] + block + self.text[e:]
+                return
+        e = S.block_end(self.text, at)
+        self.text = self.text[:e - 1].rstrip() + "\n\t\t" + block + "\n\t" + self.text[e - 1:]
+
+    def lib_symbol_text(self, name: str) -> str:
+        """The text of a symbol in the sheet's own lib_symbols."""
+        at = self.text.index("(lib_symbols")
+        for s, e in S.top_level_blocks(self.text, "symbol", at):
+            if S.parse_again(self.text[s:e])[1] == name:
+                return self.text[s:e]
+        raise KeyError(f"No symbol {name!r} in {self.path.name}'s own symbols")
+
     def _lib_end(self) -> int:
         s = self.text.find("(lib_symbols")
         return S.block_end(self.text, s) if s >= 0 else 0
@@ -280,9 +300,6 @@ def _pin_positions(sch: Sch, t) -> list[dict]:
     return out
 
 
-_CH = 1.27 * 0.8  # width of one character of 1.27 mm text, a little generous
-
-
 def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: str, value: str) -> dict:
     """Where Reference and Value go so they sit clear of the body and the pins, like Eeschema's
     autoplace: a side with no pins (above/below, else right, else left), else outside the pins."""
@@ -309,7 +326,7 @@ def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: st
         elif abs(dy) > 1e-6:
             sides.add("bottom" if dy > 0 else "top")
     h, gap = 1.27, 0.762
-    wr, wv = len(ref) * _CH, len(value) * _CH
+    wr, wv = text_size.width(ref), text_size.width(value)
     cx, cy = (l + r) / 2, (t + b) / 2
     if not {"top", "bottom"} & sides:
         out = {"Reference": (cx, t - gap - h / 2), "Value": (cx, b + gap + h / 2)}
@@ -318,7 +335,10 @@ def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: st
     elif "left" not in sides:
         out = {"Reference": (l - gap - wr / 2, cy - h / 2 - 0.2), "Value": (l - gap - wv / 2, cy + h / 2 + 0.2)}
     else:  # pins on every side: the free corners right of the body, where no pin or its wire lane goes
-        out = {"Reference": (r + gap + wr / 2, t - gap - h / 2), "Value": (r + gap + wv / 2, b + gap + h / 2)}
+        rows = [ey for (ex, ey), (rx, ry) in pins if ex > rx + 1e-6]        # the wires that leave to the right
+        room = text_size.height() / 2 + GRID
+        out = {"Reference": (r + gap + wr / 2, min([t - gap - h / 2] + [v - room for v in rows])),
+               "Value": (r + gap + wv / 2, max([b + gap + h / 2] + [v + room for v in rows]))}
     return {k: (round(px, 4), round(py, 4)) for k, (px, py) in out.items()}
 
 
@@ -326,7 +346,7 @@ def _next_ref(sch: Sch, prefix: str) -> str:
     """Next free number for prefix across the whole project (every sheet and sheet instance)."""
     from .hierarchy import used_refs
     used = set()
-    for r in used_refs(sch.path) | {_prop(t, "Reference") or "" for _, _, t in sch.placed()}:
+    for r in used_refs(sch.path, sch.text) | {_prop(t, "Reference") or "" for _, _, t in sch.placed()}:
         m = re.fullmatch(re.escape(prefix) + r"(\d+)", r)
         if m:
             used.add(int(m.group(1)))
@@ -430,6 +450,59 @@ def list_schematic_symbols(schematic_path: str) -> list[dict]:
     return [_sym_summary(t) for _, _, t in sch.placed()]
 
 
+def _symbol_block(sch: Sch, lib_id: str, x: float, y: float, ref: str, value: str, footprint, rotation_deg: float,
+                  mirror, unit: int, project: str, path: str, sym_uuid: str) -> str:
+    """The sheet's text for a library symbol placed at (x, y)."""
+    lib = sch.lib_symbol_tree(lib_id)
+    is_power = S.first(lib, "power") is not None
+    lib_block = _resolve_symbol(lib_id, sch.path.parent)
+    spots = None if is_power else _field_spots(lib, unit, x, y, rotation_deg, mirror, ref, value)
+    props = []
+    for s, e in S.top_level_blocks(lib_block, "property"):
+        ptext = lib_block[s:e]
+        pt = S.parse(ptext)
+        name = pt[1]
+        if name.startswith("ki_"):
+            continue
+        val = {"Reference": ref, "Value": value}.get(name, pt[2])
+        if name == "Footprint" and footprint is not None:
+            val = footprint
+        at = S.first(pt, "at")
+        px, py = _xform(float(at[1]), float(at[2]), x, y, rotation_deg, mirror)
+        pa = (float(at[3]) if len(at) > 3 else 0) + rotation_deg
+        pa = pa % 180
+        if spots and name in spots:  # readable spot beside the body, horizontal, centred
+            px, py = spots[name]
+            pa = 90 if round(rotation_deg) % 180 == 90 else 0  # KiCad turns field text with the symbol
+            ptext = re.sub(r"\s*\(justify[^()]*\)", "", ptext)
+        ptext = re.sub(r'^\(property\s+"(?:[^"\\]|\\.)*"\s+"(?:[^"\\]|\\.)*"',
+                       f"(property {S.q(name)} {S.q(val)}", ptext, count=1)
+        ptext = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)",
+                       f"(at {S.fmt(px)} {S.fmt(py)} {S.fmt(pa)})", ptext, count=1)
+        props.append(ptext)
+
+    pins = _lib_pins(lib, unit)
+    mirror_txt = f"\n\t\t(mirror {mirror})" if mirror in ("x", "y") else ""
+    pin_txt = "".join(f"\n\t\t(pin {S.q(p['number'])}\n\t\t\t(uuid {S.q(_uuid())})\n\t\t)" for p in pins)
+    return (
+        f"(symbol\n\t\t(lib_id {S.q(lib_id)})\n\t\t(at {S.fmt(x)} {S.fmt(y)} {S.fmt(rotation_deg)}){mirror_txt}\n"
+        f"\t\t(unit {unit})\n\t\t(exclude_from_sim no)\n\t\t(in_bom {'no' if is_power else 'yes'})\n"
+        f"\t\t(on_board {'no' if is_power else 'yes'})\n\t\t(dnp no)\n\t\t(uuid {S.q(sym_uuid)})\n\t\t"
+        + "\n\t\t".join(props) + pin_txt +
+        f"\n\t\t(instances\n\t\t\t(project {S.q(project)}\n\t\t\t\t(path {S.q(path)}\n"
+        f"\t\t\t\t\t(reference {S.q(ref)})\n\t\t\t\t\t(unit {unit})\n\t\t\t\t)\n\t\t\t)\n\t\t)\n\t)"
+    )
+
+
+def power_blocks(sch: Sch, signs: list) -> list[str]:
+    """The sheet's text for power symbols [(library id, value, x, y)], numbered on from those the design has."""
+    from .hierarchy import instance_paths
+    project, paths = instance_paths(sch.path)
+    n = int(_next_ref(sch, "#PWR0").removeprefix("#PWR0"))
+    return [_symbol_block(sch, lib_id, x, y, f"#PWR0{n + i}", value, None, 0, None, 1, project, paths[0], _uuid())
+            for i, (lib_id, value, x, y) in enumerate(signs)]
+
+
 @mcp.tool()
 def add_symbol(schematic_path: str, lib_id: str, x_mm: float, y_mm: float, value: str | None = None,
                ref: str | None = None, footprint: str | None = None, rotation_deg: float = 0,
@@ -466,46 +539,10 @@ def add_symbol(schematic_path: str, lib_id: str, x_mm: float, y_mm: float, value
     if value is None:
         value = _prop(lib, "Value") or lib_id.split(":")[1]
 
-    lib_block = _resolve_symbol(lib_id, sch.path.parent)
-    spots = None if is_power else _field_spots(lib, unit, x, y, rotation_deg, mirror, ref, value)
-    props = []
-    for s, e in S.top_level_blocks(lib_block, "property"):
-        ptext = lib_block[s:e]
-        pt = S.parse(ptext)
-        name = pt[1]
-        if name.startswith("ki_"):
-            continue
-        val = {"Reference": ref, "Value": value}.get(name, pt[2])
-        if name == "Footprint" and footprint is not None:
-            val = footprint
-        at = S.first(pt, "at")
-        px, py = _xform(float(at[1]), float(at[2]), x, y, rotation_deg, mirror)
-        pa = (float(at[3]) if len(at) > 3 else 0) + rotation_deg
-        pa = pa % 180
-        if spots and name in spots:  # readable spot beside the body, horizontal, centred
-            px, py = spots[name]
-            pa = 90 if round(rotation_deg) % 180 == 90 else 0  # KiCad turns field text with the symbol
-            ptext = re.sub(r"\s*\(justify[^()]*\)", "", ptext)
-        ptext = re.sub(r'^\(property\s+"(?:[^"\\]|\\.)*"\s+"(?:[^"\\]|\\.)*"',
-                       f"(property {S.q(name)} {S.q(val)}", ptext, count=1)
-        ptext = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)",
-                       f"(at {S.fmt(px)} {S.fmt(py)} {S.fmt(pa)})", ptext, count=1)
-        props.append(ptext)
-
-    pins = _lib_pins(lib, unit)
-    mirror_txt = f"\n\t\t(mirror {mirror})" if mirror in ("x", "y") else ""
-    pin_txt = "".join(f"\n\t\t(pin {S.q(p['number'])}\n\t\t\t(uuid {S.q(_uuid())})\n\t\t)" for p in pins)
     from .hierarchy import fix_instances, instance_paths
     project, paths = instance_paths(sch.path)
     sym_uuid = _uuid()
-    block = (
-        f"(symbol\n\t\t(lib_id {S.q(lib_id)})\n\t\t(at {S.fmt(x)} {S.fmt(y)} {S.fmt(rotation_deg)}){mirror_txt}\n"
-        f"\t\t(unit {unit})\n\t\t(exclude_from_sim no)\n\t\t(in_bom {'no' if is_power else 'yes'})\n"
-        f"\t\t(on_board {'no' if is_power else 'yes'})\n\t\t(dnp no)\n\t\t(uuid {S.q(sym_uuid)})\n\t\t"
-        + "\n\t\t".join(props) + pin_txt +
-        f"\n\t\t(instances\n\t\t\t(project {S.q(project)}\n\t\t\t\t(path {S.q(paths[0])}\n"
-        f"\t\t\t\t\t(reference {S.q(ref)})\n\t\t\t\t\t(unit {unit})\n\t\t\t\t)\n\t\t\t)\n\t\t)\n\t)"
-    )
+    block = _symbol_block(sch, lib_id, x, y, ref, value, footprint, rotation_deg, mirror, unit, project, paths[0], sym_uuid)
     sch.insert(block)
     sch.save()
     if len(paths) > 1:  # reused sheet: one reference per copy

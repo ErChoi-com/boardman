@@ -76,12 +76,13 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - circuit_props.py:348 reads the intent's loads directly: unfitted parts still count there
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
 
-## Drawings (branch kicad-polish)
-- the placer estimates text width, the check measures it: NodeX's sheets needed spacings tried by hand to have no overlaps
-- NodeX: C6 and C9 are joined to their chips by name only, C19, C20 and C46 are drawn 2 to 8 mm further from their pin than
-  the style allows, C7, C52 and C53 lie on their side
-- power_entry_late looks at one sheet: a header that takes +3V3 from another sheet is told off for bringing it
-  (NodeX J2, J9, JP1), and so is a test point on a rail (TP1)
+## Drawings
+- a chip of several units is not drawn longer: on examples/fpga-computer, drawn again on a copy, five capacitors of one FPGA pin stay further than decap_max from it
+- NodeX-F407, fpga-computer, gamepad-two-stick and room-station still hold their old drawings, in which the check now finds 127, 328, 19 and 58 faults. redraw_schematic takes a copy of each to 0 (fpga-computer: 5) with the same netlist
+- a PWR_FLAG put on a finished sheet (add_power_flag) goes where nothing overlaps, and can come nearer than text_gap to a pin or its number: examples/NodeX-F407/build.py leaves three such places
+- NodeX's build.py: C54 lands 49 mm from its pin on the motor sheet, as the pin carries three capacitors there
+- a chip with many supply pins is drawn wide (the STM32F405: 140 mm), as each pin has its own capacitor over it at the style's gaps; one bus over all of them would be narrower but puts some capacitors past decap_max
+- about a fifth of the nets between two pins are named on dense random sheets, because no wire within the gaps was found
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so

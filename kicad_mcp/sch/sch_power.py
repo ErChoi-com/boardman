@@ -19,6 +19,7 @@ from . import schematic as SC
 from ..kicad import sexpr as S
 from ..app import mcp
 from . import sch_router as R
+from . import text_size as T
 
 G = SC.GRID
 
@@ -234,8 +235,9 @@ def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, 
     return out
 
 
-def _free_spot(sch: SC.Sch, lib_id: str, anchor, prefer, rot: float) -> tuple | None:
-    """A grid point near `anchor` (mm) where the symbol (body, pins, text) touches nothing."""
+def _free_spot(sch: SC.Sch, lib_id: str, anchor, prefer, rot: float, right: float, below: float) -> tuple | None:
+    """A grid point near `anchor` (mm) where the symbol (body, pins) touches nothing, with this much room on its right for
+    its name and value and below it for what hangs there."""
     m = R._Model(sch)
     lib = sch.lib_symbol_tree(lib_id)
     texts = _text_boxes(sch)
@@ -259,7 +261,7 @@ def _free_spot(sch: SC.Sch, lib_id: str, anchor, prefer, rot: float) -> tuple | 
             pts.append(SC._xform(p["x"] + p["length"] * math.cos(a), p["y"] + p["length"] * math.sin(a), x, y, rot, None))
         pts += pins_xy
         box = (min(q[0] for q in pts) - 1.27, min(q[1] for q in pts) - 1.27,
-               max(q[0] for q in pts) + 4.5, max(q[1] for q in pts) + 1.27)  # room for its text on the right
+               max(q[0] for q in pts) + right, max(q[1] for q in pts) + below)
         if any(_overlap(box, b) for b in bodies + texts):
             continue
         l, t, r, b = (R._c(v) for v in box)
@@ -288,7 +290,8 @@ def decouple(schematic_path: str, power_pin: str, ground_pin: str | None = None,
     # that end, so the rail runs arrow -> across -> pin and the cap hangs straight down to ground
     sx, sy = p["x_mm"] + ox * 7.62, p["y_mm"] + oy * 7.62
     anchor, prefer = (sx + (0 if ox else 7.62), sy + 3.81), ((ox, 0) if ox else (1, 0))
-    spot = _free_spot(SC.Sch(schematic_path), "Device:C", anchor, prefer, rot)
+    spot = _free_spot(SC.Sch(schematic_path), "Device:C", anchor, prefer, rot,
+                      right=G + max(T.width(value), T.width("C000")), below=G if ground_pin else 6 * G)  # a ground symbol
     if spot is None:
         raise ValueError(f"No free room beside {power_pin} for a capacitor; move parts apart first")
     c = SC.add_symbol(schematic_path, "Device:C", spot[0], spot[1], value=value, footprint=footprint,
@@ -345,12 +348,13 @@ def _natural(lib_id: str):
 
 
 def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cells_of=None, labels=(),
-                 block=frozenset(), level=None):
+                 block=frozenset(), level=None, clean=False):
     """Cheapest stub out of pin `src` (or out of a wire already on its net, close by) whose end item
     touches nothing. shapes_for(d) -> [(cost, steps)]; place(end_cell, last_step) -> (rot, boxes).
     `keep`: cells the item (not the stub: it may run along them) must leave free; `block`: cells the stub
     may not cross either; `level`: the item's way (0, 1) or (0, -1), when it may not end behind the pin seen
-    that way. Returns (corner cells, rot, junction)."""
+    that way; clean: no stub that passes near a text or across another pin's way out. Returns (corner cells, rot,
+    junction)."""
     pc = m.comp(src["node"])
     starts = [(src["cell"], tuple(src["out"]), 0)]
     sx, sy = src["cell"]
@@ -387,6 +391,13 @@ def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cel
             if any(c in m.occ or c in m.geo or c in keep or c in cells[:-1]
                    for box in boxes for c in (cells_of or R._box_cells)(box) if c != end):  # thin text too
                 continue
+            run = [(R._mm(min(a[0], b[0])), R._mm(min(a[1], b[1])), R._mm(max(a[0], b[0])), R._mm(max(a[1], b[1])))
+                   for a, b in zip(cells, cells[1:])]
+            # only where nothing else is left: near a text, or across the way out of another pin
+            poor = any(_overlap(q, b, R.TEXT_GAP - 0.01) for q in boxes + run for b in texts) + any(c in keep for c in cells[1:])
+            cost += 12 * poor
+            if poor and clean or best and cost >= best[0]:
+                continue
             junction = base > 0 and (any(kk == "wint" for kk, _, _ in m.occ.get(start, [])) or
                                      sum(1 for kk, _, _ in m.occ.get(start, []) if kk in ("wend", "pin")) >= 2)
             best = (cost, R._compress(cells), rot, junction)
@@ -394,14 +405,14 @@ def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cel
 
 
 def _dogleg_shapes(d, stub_cells):
-    """Straight stubs, then dog-legs (out, sideways, out) that step aside."""
+    """Straight stubs, then dog-legs (out, sideways and perhaps out again) that step aside."""
     out = [(abs(k - stub_cells), [d] * k) for k in range(1, 7)]
     perp = [(d[1], d[0]), (-d[1], -d[0])]
     for k1 in (1, 2):
         for p in perp:
-            for j in range(1, 5):
-                for k2 in (1, 2):
-                    out.append((3 + k1 + j + k2, [d] * k1 + [p] * j + [d] * k2))
+            for j in range(1, 9):
+                for k2 in (0, 1, 2):        # 0: the item stands aside and is read that way
+                    out.append((3 + k1 + j + (k2 or 3), [d] * k1 + [p] * j + [d] * k2))
     return out
 
 
@@ -444,8 +455,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
         boxes = [(min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts))] if pts else []
         if vat is not None and val:
             vx, vy = SC._xform(float(vat[1]), float(vat[2]), x, y, rot, None)
-            w = len(val) * SC._CH
-            boxes.append((vx - w / 2, vy - 0.7, vx + w / 2, vy + 0.7))
+            boxes.append(T.field_box(val, vx, vy))
         return rot, boxes
 
     # the way out of every other pin stays free, so its own wire or symbol still has room
@@ -460,7 +470,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     def wider(d):  # crowded pins: longer stubs and longer side-steps, still ending the symbol's way
         perp = [(d[1], d[0]), (-d[1], -d[0])] if d[0] or d[1] else []
         out = [(k, [d] * k) for k in range(1, 11) if d == nat]
-        for k1 in range(1, 15 if held else 11):  # with label room held: far enough to step past it
+        for k1 in range(1, 15):         # far enough to step past a long name
             for p in perp:
                 for j in range(1, 9):
                     if p == nat:  # out, then straight on the symbol's way
@@ -468,13 +478,17 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
                     elif p != (-nat[0], -nat[1]):  # out, aside, then the symbol's way
                         for k2 in (1, 2, 3):
                             out.append((k1 + j + k2 + 4, [d] * k1 + [p] * j + [nat] * k2))
+                    else:                           # out, over what stands there, then the symbol's way
+                        out += [(k1 + j + k3 + 10, [d] * k1 + [p] * j + [d] * k3 + [nat]) for k3 in range(2, 9) if k1 < 4]
         return sorted((t for t in out if t[1][-1] == nat), key=lambda t: t[0])
 
-    # least given up first: the symbol on its own side of the pin and everything off the rows of the others; then off the
-    # start of them; a stub across one, which shuts that pin in; a symbol there
-    for keep, block, level in ((rows, rows, nat), (lanes, lanes, nat), (lanes, (), nat), (lanes, (), None), ((), (), None)):
+    # least given up first: the symbol on its own side of the pin, everything off the rows of the others and the stub near no
+    # text; then off the start of them; a stub across one, which shuts that pin in; a symbol there
+    for keep, block, level, clean in ((rows, rows, nat, True), (lanes, lanes, nat, True), (rows, rows, nat, False), (lanes, lanes, nat, False),
+                                      (lanes, (), nat, False), (lanes, (), None, False), ((), (), None, False)):
         for shapes_of in (shapes_for, wider):
-            found = _stub_search(m, m.pins[pin], shapes_of, place, bodies, texts, keep=keep, labels=labels, block=block, level=level)
+            found = _stub_search(m, m.pins[pin], shapes_of, place, bodies, texts, keep=keep, labels=labels, block=block, level=level,
+                                 clean=clean)
             if found:
                 return found
     return None
