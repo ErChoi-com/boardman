@@ -66,6 +66,7 @@ class Recording {
     c.place = place;
   }
   read(address) { return this.#values[address]; }
+  get values() { return { ...this.#values }; }
   /* Let the time go on. True: something changed. The runs go at the board's own speed, one after another. */
   tick() {
     const now = this.clock();

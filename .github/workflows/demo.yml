@@ -34,3 +34,8 @@ jobs:
           name: shots
           path: shots
           retention-days: 14
+
+      - name: The pictures in the log
+        run: |
+          cd shots
+          find . -name '*.png' | sort | while read -r f; do echo "PICTURE $f"; convert "$f" -resize '1360x2600>' -quality 60 jpg:- | base64 -w 0; echo; done
