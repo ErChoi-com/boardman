@@ -194,10 +194,10 @@ def test_the_gap_to_aim_for_follows_from_the_height_over_the_plane(crowded, monk
 
 def test_a_nanometre_does_not_throw_a_clean_up_away():
     """A sum of narrow stretches came out 1 nm longer, and a pass that had taken out 261 bends and 9 mm was undone as worse."""
-    was = Score(0, 1, 33.261358, 362, 1986.896, 1240)
-    assert Score(0, 1, 33.261359, 362, 1977.719, 979).longer_only(was, 0.0)
-    assert not Score(0, 1, 33.27, 362, 1977.719, 979).longer_only(was, 0.0)
-    assert not Score(0, 1, 33.261358, 362, 1988.0, 979).longer_only(was, 1.0) and Score(0, 0, 40.0, 400, 2500.0, 0).longer_only(was, 0.0)
+    was = Score(0, 1, 0, 33.261358, 362, 1986.896, 1240)
+    assert Score(0, 1, 0, 33.261359, 362, 1977.719, 979).longer_only(was, 0.0)
+    assert not Score(0, 1, 0, 33.27, 362, 1977.719, 979).longer_only(was, 0.0)
+    assert not Score(0, 1, 0, 33.261358, 362, 1988.0, 979).longer_only(was, 1.0) and Score(0, 0, 0, 40.0, 400, 2500.0, 0).longer_only(was, 0.0)
 
 
 def test_a_ground_pads_way_to_its_via_is_as_broad_as_the_two(board):
