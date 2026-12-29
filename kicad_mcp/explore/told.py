@@ -11,6 +11,7 @@ import pcbnew
 
 from ..app import forget, load
 
+LEFT_FROM = 6           # pads from which on the router leaves a ground net to a pour (route_board's own rule)
 SHOWN = 8               # rows of one kind of trouble: enough to see where it clusters, and by_part counts them all
 
 
@@ -71,11 +72,12 @@ def trouble(pcb: str, now: dict, steer: dict | None = None) -> dict:
     opens, limits = t.get("open") or [], t.get("limits_missed") or []
     loose = _loose(pcb, {o["net"] for o in opens})          # of a poured net KiCad names the zone at the board's corner: the pads are what one needs
     poured = {p["net"] for p in loose}
-    opens = [o for o in opens if o["net"] not in poured]
+    bare = _left_to_a_pour(pcb, {o["net"] for o in opens})      # what stands round these pads isn't why they are open: nobody tried
+    opens = [o for o in opens if o["net"] not in poured and o["net"] not in {n["net"] for n in bare}]
     at = Counter(o.get("tightest_at", o["from"]).rpartition(".")[0] for o in opens)
     keys = ("net", "from", "to", "tightest_at", "missing_mm", "in_the_way", "under_it", "why")
     at.update(p.partition(".")[0] for c in loose for p in c["pads"])
-    out = {"cut_off_from_the_pour": loose[:SHOWN], "open": [{k: o[k] for k in keys if o.get(k)} for o in opens[:SHOWN]], "open_by_part": dict(at.most_common(SHOWN)),
+    out = {"no_pour": bare, "cut_off_from_the_pour": loose[:SHOWN], "open": [{k: o[k] for k in keys if o.get(k)} for o in opens[:SHOWN]], "open_by_part": dict(at.most_common(SHOWN)),
            "limits_missed": [{k: m[k] for k in ("bound", "what", "parts", "wanted_mm", "reached_mm", "means", "between") if m.get(k)} for m in limits[:SHOWN]],
            "too_full": [{"parts": a["parts"], "full": a["full"]} for a in (t.get("over_full") or []) if a["full"] > 1][:3],
            "room": t.get("room") or {}, "judgement": {k: v[:3] for k, v in (t.get("judgement") or {}).items()}}
@@ -87,6 +89,15 @@ def _loose(pcb: str, nets: set) -> list[dict]:
     from ..pcb.cut_off import cut_off
     b = load(pcb)
     return cut_off(b, nets & {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()})
+
+
+def _left_to_a_pour(pcb: str, nets: set) -> list[dict]:
+    """[{net, pads}] of the open grounds that no zone carries and that the router therefore left alone."""
+    from ..design.netlist_design import GROUND
+    b = load(pcb)
+    poured = {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()}
+    pads = Counter(p.GetNetname() for p in b.GetPads())
+    return [{"net": n, "pads": pads[n]} for n in sorted(nets - poured) if pads[n] >= LEFT_FROM and GROUND.match(n.rpartition("/")[2])]
 
 
 FEW = 6                 # open connections that are less work to lay by hand than to lay the whole board out again for
@@ -102,6 +113,9 @@ def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
     t, say = told.get("trouble") or {}, []
     if now["unplaced"]:
         say += t.get("no_place") or ["no room for every part: a larger size_mm" + (", sides='both'" if sides != "both" else "") + " or wider regions"]
+    for n in t.get("no_pour", ()):
+        say.append(f"{n['net']} ({n['pads']} pads) is open because the router leaves a ground of {LEFT_FROM} pads or more to a pour, and it has none: "
+                   f"finish_board(place=false) pours one round its pads and routes again; add(zone={{'net': {n['net']!r}, 'layer': ...}}) draws one by hand")
     if by := t.get("open_by_part"):
         ref = next(iter(by))
         who = Counter(x for o in t.get("open", ()) for x in (*o.get("in_the_way", ()), *o.get("under_it", ())) if o.get("tightest_at", "").startswith(ref + "."))

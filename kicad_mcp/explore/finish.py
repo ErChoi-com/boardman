@@ -339,7 +339,6 @@ def layout_worker(spec: dict) -> dict:
 
 
 OTHER_GROUND = "a second ground, by finish_board"
-MANY = 6                # pads from which on the router leaves a ground net to a pour
 
 
 def _other_grounds(pcb: str) -> list[str]:
@@ -359,7 +358,7 @@ def _other_grounds(pcb: str) -> list[str]:
         return []
     done = []
     for net, pads in sorted(at.items()):
-        if len(pads) < MANY:
+        if len(pads) < T.LEFT_FROM:
             continue
         xy = [(x + dx, y + dy) for pad in pads for x, y in pad for dx, dy in ((-ROUND_MM, 0), (ROUND_MM, 0), (0, -ROUND_MM), (0, ROUND_MM))]
         for layer in ("F.Cu", "B.Cu"):

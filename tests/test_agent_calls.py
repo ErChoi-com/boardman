@@ -473,3 +473,23 @@ def test_a_parts_own_label_is_edited_and_one_kind_is_a_kind(tmp_path):
     app.call_family("set", items_locked={"board_path": pcb, "locked": True, "kinds": ["track"]})
     assert all(t.IsLocked() for t in app.load(pcb).GetTracks())
     assert "parity_details" not in run_drc(pcb, types=["clearance"])
+
+
+def test_a_ground_that_was_never_routed_says_so(tmp_path):
+    """Catches: an analog ground with no pour, which the router leaves alone, told as pads that something stands in the way of."""
+    import pcbnew
+    from kicad_mcp.explore.stands import check_layout
+    from kicad_mcp.pcb.guided_route import route_board
+    pcb = _chip_board(tmp_path)
+    for k in range(4):
+        place_footprint(pcb, "Resistor_SMD:R_0603_1608Metric", x_mm=106 + 4 * k, y_mm=105, ref=f"R{k + 2}", value="1k")
+    b = app.load(pcb)
+    b.Add(gnda := pcbnew.NETINFO_ITEM(b, "GNDA"))
+    for k in range(4):
+        for p in b.FindFootprintByReference(f"R{k + 2}").Pads():
+            p.SetNet(gnda)
+    app.save(b, pcb)
+    route_board(pcb)
+    got = check_layout(pcb)
+    assert got["trouble"]["no_pour"] == [{"net": "GNDA", "pads": 8}] and "GNDA" in got["next"][0] and "pour" in got["next"][0], got
+    assert not any(o["net"] == "GNDA" for o in got["trouble"].get("open", ()))
