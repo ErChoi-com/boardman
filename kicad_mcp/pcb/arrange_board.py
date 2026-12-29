@@ -49,12 +49,13 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
         save(b, board_path)
     bd = board_conditions.Board(snap)
     rows = {}
+    alike = {"same_name_left_alone": bd.alike} if bd.alike else {}
     for r, v in got["values"]:          # one condition may stand for several rules: to the nearest of the edges
         if v is not None:
             rows[id(r.tag)] = min(rows.get(id(r.tag)), r.tag.row(bd, v), key=lambda x: x["margin"] if x else math.inf)
     rows = list(rows.values())
     missed = [r for r in rows if not r["ok"] and r["hard"]]
-    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **({"seeds": tried} if tried else {})}
+    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **alike, **({"seeds": tried} if tried else {})}
 
 
 @mcp.tool()

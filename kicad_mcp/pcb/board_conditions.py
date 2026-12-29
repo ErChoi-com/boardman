@@ -78,6 +78,10 @@ class Board:
     def __init__(self, snapshot: dict, figures: dict | None = None):
         self.items = [Item(d) for d in snapshot["footprints"]]
         self.by = {i.ref: i for i in self.items}
+        refs = [i.ref for i in self.items]
+        self.alike = sorted({r for r in refs if refs.count(r) > 1})     # which of them is meant can't be told, so they stay
+        for i in self.items:
+            i.fixed = i.fixed or i.ref in self.alike
         self.fig = {**{k: v[0] for k, v in RULES.items()}, **(figures or {})}
         self.tech, self.facts = snapshot.get("tech") or B.TECH, snapshot.get("facts") or {}
         self.outline = (snapshot.get("outline") or {}).get("bbox")
