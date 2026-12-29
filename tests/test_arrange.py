@@ -235,3 +235,43 @@ def test_bodies_keep_off_a_border_with_a_notch():
         x, y, t, s = at[b.name]
         x0, y0, x1, y1 = (v + d for v, d in zip(box_at(b.box, t, s), (x, y, x, y)))
         assert x1 <= 8 + 1e-6 or x0 >= 12 - 1e-6 or y1 <= 8 + 1e-6, (b.name, x0, y0, x1, y1)
+
+
+def _fp(ref, x, y, box, pads, side="top", rot=0, **kw):
+    return {"ref": ref, "value": ref, "footprint": "Lib:" + ref, "x": x, "y": y, "rot": rot, "side": side, "lbbox": box, "lsolids": [box], "courtyard": True, "pad_list": pads, **kw}
+
+
+def test_only_the_pegs_of_a_plug_shut_the_far_side_and_a_logo_shuts_pads_alone():
+    """Catches: the whole box round a plug's pegs lost to the other side's parts, and a chip that may not cover a logo with its middle."""
+    peg = lambda x, y: {"num": "", "lx": x, "ly": y, "w": 1.0, "h": 1.0, "type": "npth", "net": ""}      # noqa: E731
+    pad = lambda n, x, y, net: {"num": n, "lx": x, "ly": y, "w": 0.5, "h": 0.5, "type": "smd", "net": net}      # noqa: E731
+    plug = _fp("J1", 10, 10, [-9, -9, 9, 9], [peg(-8, -8), peg(8, 8), pad("1", 0, 8, "A")], locked=True)
+    logo = _fp("LOGO1", 10, 10, [-1, -1, 1, 1], [], side="bottom", locked=True, courtyard=False)
+    chip = _fp("U1", 60, 0, [-3, -3, 3, 3], [pad("1", -2.7, 0, "A"), pad("2", 2.7, 0, "B"), pad("3", 0, 2.7, "GND")])
+    one = _fp("R1", 60, 9, [-1, -.5, 1, .5], [pad("1", -.7, 0, "B"), pad("2", .7, 0, "GND")])
+    snap = {"footprints": [plug, logo, chip, one], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
+    pb = BC.problem(snap, both=True, edge=0.5, step=0.5)
+    assert "LOGO1" not in [b.name for b in pb.bodies]
+    got = arrange(pb)
+    assert not got["left"] and got["at"]["U1"][3] == got["at"]["R1"][3] == 1, got["at"]         # the plug's own side is full
+    lay = lambda name, at: [box_at(f, at[2], at[3]) for f in next(b for b in pb.bodies if b.name == name).feet]     # noqa: E731
+    for name in ("U1", "R1"):
+        x, y, t, s = got["at"][name]
+        for f in lay(name, got["at"][name]):
+            assert f[0] + x >= 11 - 1e-6 or f[2] + x <= 9 + 1e-6 or f[1] + y >= 11 - 1e-6 or f[3] + y <= 9 + 1e-6, (name, "a pad on the logo")
+        b = box_at(next(b for b in pb.bodies if b.name == name).box, t, s)
+        for px, py in ((2, 2), (18, 18)):
+            assert b[0] + x >= px + .5 or b[2] + x <= px - .5 or b[1] + y >= py + .5 or b[3] + y <= py - .5, (name, "over a peg")
+
+
+def test_a_part_that_stands_askew_on_the_far_side_is_there():
+    """Catches: a chip at 45 degrees on the bottom taken for one on the top, so that two parts were set down on one another."""
+    pad = {"num": "1", "lx": 1.0, "ly": 0.5, "w": 0.5, "h": 0.5, "type": "smd", "net": "A"}
+    snap = {"footprints": [_fp("U1", 10, 10, [-2, -1, 3, 1], [pad], side="bottom", rot=30, locked=True)], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
+    b, = BC.problem(snap, both=True).bodies
+    assert b.at == (10, 10, 0, 1)
+    x0, y0, x1, y1 = box_at(b.box, 0, 1)
+    # the footprint mirrored in y, then turned: its four corners by hand
+    c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+    corners = [(x * c + y * s, -x * s + y * c) for x in (-2, 3) for y in (-1, 1)]
+    assert (x0, y0, x1, y1) == pytest.approx((min(x for x, _ in corners), min(y for _, y in corners), max(x for x, _ in corners), max(y for _, y in corners)), abs=1e-3)
