@@ -325,7 +325,7 @@ def test_the_log_counts_what_the_models_said(ready):
 
 def test_a_board_of_a_bench_can_be_looked_into(tmp_path):
     """The bench owns its simulation: looking works there, moving its time is the bench's."""
-    from kicad_mcp.sim import bench_tools as B
+    from kicad_mcp.sim import bench as B
     pad = tmp_path / "gamepad"          # KiCad writes beside the board it opens
     shutil.copytree(GAMEPAD, pad)
     key = B.bench_open(str(pad / "board"), str(pad / "firmware" / "gamepad.elf"), run=False, open_browser=False)["id"]
