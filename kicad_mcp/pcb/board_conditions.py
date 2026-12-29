@@ -81,6 +81,7 @@ class Board:
         self.fig = {**{k: v[0] for k, v in RULES.items()}, **(figures or {})}
         self.tech, self.facts = snapshot.get("tech") or B.TECH, snapshot.get("facts") or {}
         self.outline = (snapshot.get("outline") or {}).get("bbox")
+        self.rim = max((max(i.box[2] - i.box[0], i.box[3] - i.box[1]) for i in self.items), default=1.0)
         self.nets: dict = {}
         for i in self.items:
             for k, p in enumerate(i.pads):
@@ -309,15 +310,13 @@ def warmth(bd):
 
 def bending(bd):
     """A board bends most at its edges and screws, and a ceramic capacitor cracks: it stands where the strain has faded to what it is tested for."""
-    clear, out = B.bend_clear(bd.fig, bd.tech), bd.outline
+    clear = B.bend_clear(bd.fig, bd.tech)
     for c in bd.items:
         if G.CERAMIC.search(c.fpid) and not c.fixed and clear:
-            mm = clear - c.skin
-            if out and min(out[2] - out[0], out[3] - out[1]) > 2 * mm + c.wide:
-                yield C.Condition("area", (c.ref,), inside=(out[0] + mm, out[1] + mm, out[2] - mm, out[3] - mm), by="formula", why="near an edge the board bends and cracks it")
+            yield C.Condition("to edge", (c.ref,), lower=round(max(clear - c.skin, 0), 2), by="formula", why="near an edge the board bends and cracks it")
             for h in bd.items:
                 if G.SCREW.search(h.fpid):
-                    yield C.Condition("gap", (c.ref, h.ref), lower=round(clear, 2), by="formula", why=f"the screw at {h.ref} bends the board there")
+                    yield C.Condition("gap", (c.ref, h.ref), lower=round(max(clear - c.skin, 0), 2), by="formula", why=f"the screw at {h.ref} bends the board there")
 
 
 SOURCES = [switchers, crystals, supplies, guards, related, feeds, warmth, bending]        # in this order: what one has taken the next leaves alone
@@ -385,19 +384,27 @@ def of_board(bd) -> list:
     return out
 
 
-def rules(bd, conditions) -> tuple[list, list]:
-    """(arrange's rules, the ranges they stand for): every range a layout can hold, in mm."""
-    out, held = [], []
+def rims(bd) -> list[Body]:
+    """The board's four edges as bodies that stay: as far outside as the longest part reaches, so that none of them is in a plug's way."""
+    x0, y0, x1, y1, d = *bd.outline, bd.rim
+    return [Body(f"\0edge{k}", b, at=(0, 0, 0, 0)) for k, b in enumerate(((x0 - 2 * d, y0, x0 - d, y1), (x1 + d, y0, x1 + 2 * d, y1), (x0, y0 - 2 * d, x1, y0 - d), (x0, y1 + d, x1, y1 + 2 * d)))]
+
+
+def rules(bd, conditions) -> list:
+    """arrange's rules: every range a layout can hold, in mm."""
+    out = []
     for g in C.overlap(conditions):
         c, q = g.first, C.QUANTITIES[g.first.quantity]
-        if q.on not in ("distance", "gap") or "*" in c.of:        # what holds against all other parts goes into the gaps between every two
+        if q.on not in ("distance", "gap", "edge") or "*" in c.of:        # what holds against all other parts goes into the gaps between every two
             continue
         lo, hi = (q.mm(bd, c.of, v) if v is not None and v < math.inf else None for v in (g.lower if g.low else None, g.upper))
         lo, hi = (hi, lo) if q.falls else (lo, hi)
+        if q.on == "edge":
+            out += [Rule((bd.pin(c.of[0] + "#0")[0].ref, None), (r.name, None), lo or 0.0, math.inf if hi is None else hi, c.hard, g) for r in rims(bd)]
+            continue
         ends = [((i.ref, k) if q.on == "distance" else (i, None)) for i, k in ((bd.pin(o) if q.on == "distance" else (bd.pin(o + "#0")[0].ref, 0)) for o in c.of)]
         out.append(Rule(*ends, lo or 0.0, math.inf if hi is None else hi, c.hard, g))
-        held.append(g)
-    return out, held
+    return out
 
 
 def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5, step: float = .5, figures: dict | None = None, together=(), keep=()) -> Problem:
@@ -417,7 +424,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
         if c.inside:
             a = regions.get(c.of[0], c.inside)
             regions[c.of[0]] = (max(a[0], c.inside[0]), max(a[1], c.inside[1]), min(a[2], c.inside[2]), min(a[3], c.inside[3]))
-    row, _ = rules(bd, conditions)
+    row = rules(bd, conditions)
     # ground is poured, so it needs no wires; the like parts in the two lines of a pair are joined by one more
     joined: dict = {i.ref: [] for i in bd.items}
     other = lines(bd.nets, bd.facts.get("pairs") or ())
@@ -448,6 +455,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
             xy = [P.tf(x, -y if side else y, i.d["rot"]) for x in i.box[::2] for y in i.box[1::2]]
             bodies[-1].box, bodies[-1].at = (min(x for x, _ in xy), min(y for _, y in xy), max(x for x, _ in xy), max(y for _, y in xy)), (i.d["x"], i.d["y"], 0, 0)
             bodies[-1].pins = [(n, *P.tf(x, -y if side else y, i.d["rot"])) for n, x, y in bodies[-1].pins]
+    bodies += rims(bd) if any(r.b[0][0] == "\0" for r in row) else []
     n = len(bodies)
     need, want = np.zeros((n, n)), np.zeros((n, n))
     loose = [i for i in bd.items if i.pads and (both or i.d.get("side") != "bottom")]

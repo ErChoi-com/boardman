@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pcbnew
@@ -47,7 +48,11 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
             f.SetOrientationDegrees(90 * turn)
         save(b, board_path)
     bd = board_conditions.Board(snap)
-    rows = [r.tag.row(bd, v) for r, v in got["values"] if v is not None]
+    rows = {}
+    for r, v in got["values"]:          # one condition may stand for several rules: to the nearest of the edges
+        if v is not None:
+            rows[id(r.tag)] = min(rows.get(id(r.tag)), r.tag.row(bd, v), key=lambda x: x["margin"] if x else math.inf)
+    rows = list(rows.values())
     missed = [r for r in rows if not r["ok"] and r["hard"]]
     return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **({"seeds": tried} if tried else {})}
 

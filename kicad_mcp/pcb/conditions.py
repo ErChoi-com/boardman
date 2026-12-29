@@ -47,7 +47,8 @@ class Quantity:
     there. falls: it gets less with distance, so its upper bound is a least gap."""
     unit: str
     ends: tuple                     # "pin", "part" or "net", for each thing it is measured on
-    on: str = "router"              # what the layout holds for it: distance (pin to pin), gap (part to part), or nothing: it is the router's
+    on: str = "router"              # what the layout holds for it: distance (pin to pin), gap (part to part), edge (part to each of the board's
+                                    # edges), area, or nothing: it is the router's
     mm: Callable | None = None
     at: Callable | None = None
     falls: bool = False
@@ -92,6 +93,7 @@ QUANTITIES = {
     "stray capacitance": Quantity("pF", PINS, "distance", **_per(lambda bd, of: B.per_mm(bd.tech["track"], bd.tech)[1])),
     "voltage drop": Quantity("mV", PINS, "distance", **_per(_drop)),
     "temperature rise": Quantity("K", PARTS, "gap", _cooler, _rise, falls=True),
+    "to edge": Quantity("mm", ("part",), "edge", lambda bd, of, v: v + bd.rim, lambda bd, of, mm: mm - bd.rim),
     "area": Quantity("mm", ("part",), "area"),
     "length difference": Quantity("mm", ("net", "net")),
     "track width": Quantity("mm", ("net",)),

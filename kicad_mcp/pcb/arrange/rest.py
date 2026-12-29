@@ -58,12 +58,12 @@ class Field:
         self.size = np.bincount(self.net, minlength=len(nets)).astype(float)
         self.first = np.concatenate([[0], np.cumsum(self.size)[:-1]]).astype(int)
         at = {b.name: i for i, b in enumerate(bs)}
-        # a rule between boxes is taken from middle to middle, half their sizes further
-        own = [(at[r.a[0]], at[r.b[0]], r, 0.0 if r.a[1] is not None else sum(float(self.half[at[e[0]], 0].mean()) for e in (r.a, r.b))) for r in pb.rules]
-        self.tie = np.array([(a, b) for a, b, *_ in own], int).reshape(-1, 2)
-        ends = [[(at[e[0]], *(bs[at[e[0]]].pins[e[1]][1:] if e[1] is not None else self.mid[at[e[0]], 0])) for e in ((r.a, r.b)[s] for *_, r, _ in own)] for s in (0, 1)]
+        own = [(at[r.a[0]], at[r.b[0]], r) for r in pb.rules]
+        self.tie = np.array([(a, b) for a, b, _ in own], int).reshape(-1, 2)
+        ends = [[(at[e[0]], *(bs[at[e[0]]].pins[e[1]][1:] if e[1] is not None else self.mid[at[e[0]], 0])) for e in ((r.a, r.b)[s] for *_, r in own)] for s in (0, 1)]
         self.tie_off = [self._offsets(e) for e in ends]
-        self.lower, self.upper = (np.array([getattr(r, k) + more for *_, r, more in own]) for k in ("lower", "upper"))
+        self.boxes = np.array([r.a[1] is None for r in pb.rules], float)[:, None]        # a rule between boxes, not between pins
+        self.lower, self.upper = (np.array([getattr(r, k) for r in pb.rules]) for k in ("lower", "upper"))
 
     def _offsets(self, rows) -> np.ndarray:
         """[pin, turn] each pin from the middle of its body."""
@@ -75,7 +75,7 @@ class Field:
         for k in range(len(self.size)):
             of = np.unique(self.pin[self.net == k])
             w[np.ix_(of, of)] += 1 / (len(of) - 1)          # a net of many holds each of them less
-        for a, b in self.tie:
+        for a, b in self.tie[np.isfinite(self.upper)]:      # what only has to stay apart isn't joined
             w[a, b] += 1
             w[b, a] += 1
         np.fill_diagonal(w, 0)
@@ -144,10 +144,12 @@ def settle(pb: Problem, places: list[Places]) -> list[Places]:
         pull = f.wire(at[:, f.pin] + f.off[np.arange(len(f.pin)), turn[:, f.pin]], np.maximum(one * full, pb.step))
         ends = [f.tie_off[k][np.arange(len(f.tie)), turn[:, f.tie[:, k]]] for k in (0, 1)]
         t = at[:, f.tie[:, 1]] + ends[1] - at[:, f.tie[:, 0]] - ends[0]
-        far = np.sqrt((t ** 2).sum(-1)) + 1e-9
+        clear = np.maximum(np.abs(t) - f.boxes * (f.half[f.tie[:, 0], turn[:, f.tie[:, 0]]] + f.half[f.tie[:, 1], turn[:, f.tie[:, 1]]]), 0)
+        far = np.sqrt((clear ** 2).sum(-1))
+        t = np.where(far[..., None] > 0, np.sign(t) * clear, t)
         out = np.maximum(far - f.upper, 0) - np.maximum(f.lower - far, 0)          # too far apart, or, below nought, too near
         held += np.abs(out) / one if push is None else np.abs(out) * push[:, None]
-        t = t / far[..., None] * (np.sign(out) * (held + np.abs(out) / one))[..., None]
+        t = t / (np.sqrt((t ** 2).sum(-1, keepdims=True)) + 1e-9) * (np.sign(out) * (held + np.abs(out) / one))[..., None]
         toward = _by_body(f.pin, pull, n) + _by_body(f.tie[:, 0], t, n) - _by_body(f.tie[:, 1], t, n)
         if push is None:        # at first all of it is as strong as what pulls at one body
             push = np.abs(toward).sum((1, 2)) / np.maximum(np.abs(away).sum((1, 2)), 1e-9) / n
@@ -159,7 +161,7 @@ def settle(pb: Problem, places: list[Places]) -> list[Places]:
         at = np.where(f.fixed[None, :, None], at, np.round(at + stride * way / (long + long.mean(1, keepdims=True)), 4))
         at, turn = _held(f, at, turn)
         push = push * 2 ** (1 / across)
-        now = np.round(full + np.abs(out).sum(1) / one / max(len(f.tie), 1), 2)
+        now = np.round(full + np.abs(out).sum(1) / one / n, 2)
         since = 0 if (now < least).any() else since + 1
         least, step = np.minimum(least, now), step + 1
     at = at - f.mid[body, turn]
