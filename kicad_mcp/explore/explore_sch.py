@@ -38,6 +38,13 @@ T(SIDE, "floating_cap", 20, True, "decoupling caps joined to the chip they serve
 T(SIDE, "cap_far_from_pin", 5, False, "caps with a ground side further than the style's decap_max from the "
                                       "nearest chip, crystal or connector pin on their net")
 T(SIDE, "unwired_part", 20, True, "parts with nothing wired to any pin")
+T(SIDE, "power_entry_late", 2, False, "connectors that bring power in but stand past the first quarter of the flow")
+T(SIDE, "text_tight", 2, False, "texts nearer than the style's text_gap to something that isn't their own")
+T(SIDE, "text_adrift", 2, False, "references and values far from their own part, or nearer to another")
+T(SIDE, "wires_side_by_side", 2, False, "wires of two nets that run closer together than the style's wire_gap")
+T(SIDE, "wire_detour", 2, False, "wires much longer than the pins they join need (max_detour)")
+T(SIDE, "wire_bends", 1, False, "wires with more turns than the style's max_bends for each end")
+T(SIDE, "near_but_named", 1, False, "pins within wire_reach of each other that are joined only by name")
 T(SIDE, "wire_length", 0.01, False, "wire length, mm")
 T(SIDE, "bends", 0.2, False, "wire corners")
 T(SIDE, "labels", 0.3, False, "local net labels (each is a jump the reader has to follow)")
@@ -51,9 +58,11 @@ E.param(SIDE, "decap_max_mm", 0.0)   # how far a cap may sit from the pin it ser
 CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_through_part",
                "parts_overlap": "parts_overlap", "diagonal_wire": "diagonal_wire", "off_grid": "off_grid",
                "wires_cross": "wire_crossings", "too_close": "too_close", "power_upside_down": "power_upside_down",
-               "power_sideways": "power_sideways", "flow_backwards": "flow_backwards",
-               "power_entry_late": "power_entry_late", "floating_cap": "floating_cap",
-               "cap_far_from_pin": "cap_far_from_pin", "unwired_part": "unwired_part"}
+               "power_sideways": "power_sideways", "flow_backwards": "flow_backwards", "floating_cap": "floating_cap",
+               "cap_far_from_pin": "cap_far_from_pin", "unwired_part": "unwired_part",
+               "power_entry_late": "power_entry_late", "text_tight": "text_tight", "text_adrift": "text_adrift",
+               "wires_side_by_side": "wires_side_by_side", "wire_detour": "wire_detour", "wire_bends": "wire_bends",
+               "near_but_named": "near_but_named"}
 
 # auto_layout_schematic spacings (mm); every other spacing stays the project style's
 for _n, _s in (("style", {}), ("roomy", {"clearance": 7.62, "pin_lane": 7.62, "block_gap": 17.78}),
@@ -70,11 +79,9 @@ def m_drawing(path: str, P: dict) -> dict:
     """check_drawing's rules on this sheet, every crossing counted (max_crossings 0); a cap may sit
     params.decap_max_mm from the pin it serves, or the project style's decap_max when that is 0."""
     from ..sch.sch_drawing_check import _sheet
-    from ..sch.style import load
-    st = load(path)
     out = dict.fromkeys(CHECK_KINDS.values(), 0)
-    for i in _sheet(Path(path), float(st["min_clearance"]), st["flow"], st["flow_share"], 0,
-                    float(P["decap_max_mm"]) or st["decap_max"]):
+    own = {"decap_max": float(P["decap_max_mm"])} if P["decap_max_mm"] else {}
+    for i in _sheet(Path(path), max_crossings=0, **own):
         out[CHECK_KINDS[i["kind"]]] += 1
     return out
 

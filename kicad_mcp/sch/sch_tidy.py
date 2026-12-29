@@ -26,6 +26,8 @@ from ..kicad import sexpr as S
 from ..kicad.files import write_text
 from ..app import check_not_open, mcp
 from . import schematic as SC
+from . import sch_router as R
+from .symbol_stretch import MADE_FROM
 
 GRID = 1.27
 STUB = 2.54           # pin stub length (label_pin's default)
@@ -574,9 +576,12 @@ def _chain_geometry(lay: Layout, j, ch: Chain, libs):
                 else:                 # upright, as check_schematic_drawing wants, the way its library draws it
                     rot = 0
                     if last and _points_back(lib, toward):   # it would sit on its own stub:
-                        jog = (round(q[0] + 2 * STUB, 4), q[1])   # jog the stub sideways, clear of the part, first
+                        # jog the stub sideways first, clear of the part and of its name and value
+                        own = [_grow(b, R.TEXT_GAP - 0.01) for b in [lay.body, *lay.fields] if b]
+                        ways = [(round(q[0] + k * STUB, 4), q[1]) for a in range(2, 9) for k in (a, -a)]
+                        jog = next((w for w in ways if not any(_overlap(_power_box(lib, rot, *w), b) for b in own)), ways[0])
                         wires.append((q, jog))
-                        boxes.append((q[0] - 0.3, q[1] - 0.3, jog[0] + 0.3, q[1] + 0.3))
+                        boxes.append((min(q[0], jog[0]) - 0.3, q[1] - 0.3, max(q[0], jog[0]) + 0.3, q[1] + 0.3))
                         q = jog
                 powers.append((t, q, rot))
                 boxes.append(_power_box(lib, rot, q[0], q[1]))
@@ -635,7 +640,7 @@ class Planner:
     def _kind(self, p: Part) -> str:
         ref = p.ref.lstrip("#")
         pre = re.match(r"[A-Za-z_]*", ref).group(0).upper()
-        if pre in ("J", "P", "CN", "CON", "X") or p.lib_id.split(":")[0].startswith("Connector"):
+        if pre in ("J", "P", "CN", "CON", "X") or (SC._prop(p.lib, MADE_FROM) or p.lib_id).startswith("Connector"):
             return "conn"
         if pre in ("U", "IC", "A", "M") or len({q["number"] for q in p.pins}) > 4:
             return "ic"

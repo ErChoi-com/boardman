@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "stretched") (type "KiCad") (uri "${KIPRJMOD}/stretched.kicad_sym") (options "") (descr "This design's chips with more room between their pins"))
+)
