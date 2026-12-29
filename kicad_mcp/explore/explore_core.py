@@ -305,7 +305,7 @@ def describe(side: str, cons: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- running candidates
-EXTRA_FILES = (FILE, "intent.json", "kicad_mcp_style.json", "kicad_mcp_layout.json")
+EXTRA_FILES = (FILE, "intent.json", "kicad_mcp_style.json", "kicad_mcp_layout.json", "boardman_fabs.json")
 
 
 def copy_design(path: str, dst: Path) -> Path:

@@ -247,27 +247,6 @@ class ConstrainedPlacer(P.Placer):
         return round(x, 4), round(y, 4), rot
 
 
-def _parts(snapshot, refs, keep, obstacles):
-    """Exactly what placer.auto_place builds: Parts, #OBST obstacles, keep / out-of-scope / bottom fixed."""
-    parts = [P.Part(d) for d in snapshot["footprints"]]
-    for i, o in enumerate(obstacles):
-        x0, y0, x1, y1 = o["bbox"]
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        ob = P.Part({"ref": f"#OBST{i + 1}", "x": cx, "y": cy, "rot": 0, "locked": True, "pad_list": [],
-                     "lbbox": [x0 - cx, y0 - cy, x1 - cx, y1 - cy], "footprint": o.get("kind", "")})
-        ob.role = "fixed"
-        parts.append(ob)
-    keep = set(keep or [])
-    if refs:
-        keep |= {p.ref for p in parts if p.ref not in set(refs)}
-    for p in parts:
-        if p.ref in keep:
-            p.fixed = True
-        if p.side == "bottom" and not p.fixed:
-            p.fixed = True
-    return parts
-
-
 def _region_feasible(p, region, box, rects, polys, grid) -> bool:
     """Some grid position puts p's courtyard inside region and the board, clear of every keep-out
     (other parts ignored)."""
@@ -888,11 +867,14 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         b = k["bbox"]
         if b[0] <= box[0] + TOL and b[1] <= box[1] + TOL and b[2] >= box[2] - TOL and b[3] >= box[3] - TOL:
             raise ValueError(f"keep-out {b} covers the whole board: nothing can be placed")
-    hard = bool(keepouts or polys or cons["regions"])
+    # what is printed in copper stays where it is and parts go round it, but a part left out would be worse than a text
+    # to move: then they may stand on it, and DRC names the text
+    texts = [{**t, "kind": "text"} for t in snapshot.get("copper_texts") or []]
+    hard = bool(keepouts or polys or cons["regions"] or texts)
     if optimize == "greedy" and not hard:
         res = P.auto_place(snapshot, refs=refs, keep=keep, spacing=spacing, edge_clearance=edge_clearance, grid=grid,
                            rules=rules)
-        parts = _parts(snapshot, refs, keep, [])
+        parts = P.build_parts(snapshot, refs, keep, [])
         mv = {m["ref"]: m for m in res["moves"]}
         for p in parts:
             if p.ref in mv:
@@ -902,7 +884,15 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         res["principles_report"] = principles_report(snapshot, res["moves"], rules)
         return res
 
-    parts = _parts(snapshot, refs, keep, keepouts)
+    def build(around=texts):
+        out = P.build_parts(snapshot, refs, keep, keepouts + around)
+        ref_of = {p.ref: p for p in out}
+        for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
+            ref_of[x].avoid.add(y)
+            ref_of[y].avoid.add(x)
+        return out
+
+    parts = build()
     by = {p.ref: p for p in parts}
     poly2 = [(bb, poly) for bb, poly, _ in polys]
     for ref, reg in cons["regions"].items():
@@ -914,13 +904,16 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         elif not _region_feasible(p, reg, box, [k["bbox"] for k in keepouts], poly2, grid):
             raise ValueError(f"region {reg} cannot hold {ref}: its courtyard does not fit inside the region and the "
                              "board clear of the keep-outs in any rotation")
-    for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
-        by[x].avoid.add(y)
-        by[y].avoid.add(x)
     before = P.ratsnest(parts)
-    pl = ConstrainedPlacer(parts, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
-                           grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules)
-    pl.run()
+    runs = []
+    for around in [texts, []] if texts else [[]]:
+        runs.append(P.place_all(lambda first, around=around: ConstrainedPlacer(
+            build(around), ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance, grid=grid,
+            first=first, tracks=snapshot.get("track_segs") if refs else None, rules=rules)))
+        if not runs[-1].unplaced_refs:
+            break
+    pl = min(runs, key=lambda r: len(set(r.unplaced_refs)))
+    parts = pl.parts
     unplaced = sorted(set(pl.unplaced_refs))
     info = None
     if optimize == "anneal":

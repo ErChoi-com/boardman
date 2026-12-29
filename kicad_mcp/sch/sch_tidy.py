@@ -1150,8 +1150,8 @@ def _sch_from_text(path, text):
 
 
 def _netlist_partition(path) -> set:
-    from ..design.sync import get_netlist
-    return {frozenset(n["pins"]) for n in get_netlist(str(path))["nets"]}
+    from .netlist import read
+    return {frozenset(f"{r}.{p}" for r, p in n["nodes"]) for n in read(str(path))[1]}
 
 
 def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):

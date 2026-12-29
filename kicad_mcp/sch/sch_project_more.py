@@ -1204,7 +1204,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     every pin of the net in the project (net_pins), and the labels involved. When things meet at the
     point without connecting (a pin end on the middle of a wire, with no junction) the pin's net is
     reported and the others are listed in not_connected_here. Nothing there: net is null."""
-    from ..design.sync import _read_netlist
+    from .netlist import read
     x, y = _num(x_mm, "x_mm"), _num(y_mm, "y_mm")
     sch = _sch(schematic_path)
     c = _Conn(sch, by_name=True, refs=_kicad_refs(sch))
@@ -1223,7 +1223,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
                     and c.find(nm) == comp})
     others = sorted({p["pin"] for p, node, pw in c.pins
                      if not pw and c.find(node) != comp and any(c.find(h) == c.find(node) for h in here)})
-    _, nets = _read_netlist(str(sch.path))
+    _, nets = read(str(sch.path))
     net = None
     for p in pins:
         net = _net_of(nets, pin=p)

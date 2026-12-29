@@ -8,14 +8,14 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 4. Regulator behind a fuse or ferrite: stress fails "no voltage known for VF" although VBUS has a range (main too).
 5. i2c_order: messages about pull-ups whose Value it can't read (R0402_4K7_1%): 44 on jetson, 8 on vme-wren.
 6. VDD typed passive passes when marked no-connect; ADuM1400's second ground pins too.
-8. Windows CI: Pico SDK on the runner (RP2040 tests), circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
+8. Windows CI: circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
 11. XL4016's reference (1.25 V) has no limits in the table: its datasheet is not read, so ±1 % is taken and said. MP1584's, XL4015's and TPS562200's limits hold at 25 °C only.
 12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
 13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us. The firmware now runs as long, so it no longer adds up.
 
 ## From the whole-version audit of 1684ddf (none worse than main)
 - stale copper is judged twice, with different tolerances
-- set_design_rules gives 0.2 mm hole clearance, FAB_LIMITS 0.28; JLC limits stand in three tables; 1 oz is 0.0347 or 0.035 mm
+- set_design_rules gives JLCPCB boards 0.2 mm hole clearance where its limits ask 0.28 for part holes (data/fabs.json); 1 oz is 0.0347 or 0.035 mm
 - value parsing, ground lists and MOSFET handling exist twice
 - excluded ERC errors still count (same on main)
 - release notes: passed may be None; sublayers is a list; net_lengths raises on unknown nets; "1M" is mega; run_firmware refuses another chip's pin file
@@ -77,12 +77,28 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
 
 ## Drawings (branch kicad-polish)
-- NodeX has 17 overlaps at 3705a66 (mcu 12, analog 2, motor 2, usb_can 1). Likely cause: the placer estimates text width, the check measures it.
+- the placer estimates text width, the check measures it: NodeX's sheets needed spacings tried by hand to have no overlaps
+- NodeX: C6 and C9 are joined to their chips by name only, C19, C20 and C46 are drawn 2 to 8 mm further from their pin than
+  the style allows, C7, C52 and C53 lie on their side
+- power_entry_late looks at one sheet: a header that takes +3V3 from another sheet is told off for bringing it
+  (NodeX J2, J9, JP1), and so is a test point on a rail (TP1)
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
-- one stretch per power net can stay thinner than its current asks where the copper round it leaves no room (+12V on benchmarks/boards/buck.net, VMOT on rover.net): check_copper names it
-- the size finish_board picks is a guess from the parts' area (a third of the board); it grows a board that doesn't route and never shrinks one that does with room to spare
-- finish_board lays out one side: parts on the top, two copper layers poured; four layers get a ground plane on In1 and nothing on In2
+- a stretch of track thinner than IPC-2221 asks passes where the copper at its ends keeps it within the rise allowed, up to twice its own IPC-2221 current, as a via does (sources in kicad_mcp/calc/copper_heat.py). A pour it ends in is not counted, though it cools it: such a stretch can fail and be fine
+- nobody was found who measured such a stretch: what backs it is a driver maker's word and product, the four vias Brooks and Adam measured, and a three-dimensional sum of the board (tests/test_copper_short.py)
+- each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
+- a narrow way through a pour is not held to a current: its volts are counted, its warmth isn't. check_copper names each supply net that has a pour (needs, "pour_current"); for ground it only says so in not_checked
+- a load that a transistor to ground switches is followed through one transistor and its sense resistor; a net a chip drives (a motor driver's output) is laid wide enough and named as not judged
+- a fresh sheet of twenty parts can have texts on top of each other, which check_board calls errors; tidy_schematic doesn't cure them all
+- a two-pin LED on a three-pad footprint is taken without a word
+- with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
+- place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
+  other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out
+  clean with their parts left in place
+- KiCad's interf_u demo (174 nets, two layers, tracks 0.4 mm) keeps 12 connections open at its own track width, where
+  the original has none; the net class the answer's `try` suggests (0.2 mm tracks) routes all of it with less track than the original
+- the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3 (options fill, smaller, grow and aspect change all of these). The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
+- finish_board lays out one side: parts on the top. It adds copper layers only when asked (layers=4): ground on In1, the supply with the most pads on In2, the other supplies as tracks
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so

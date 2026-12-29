@@ -13,7 +13,7 @@ import pytest
 
 from kicad_mcp.sim import fw_pin_rules as R
 from kicad_mcp.sim.firmware import _Sch, check_firmware_pins
-from kicad_mcp.sim.renode_parts import _alternates
+from kicad_mcp.sch.netlist import pin_alternates
 from fw_boards import board, clean, once
 from quality import properties as P
 
@@ -117,7 +117,7 @@ def test_the_functions_are_the_makers(work):
            ("MCU_Microchip_ATmega:ATmega328P-A", "ATmega328P-AU"): ({"PD1": "USART0_TX", "PC5": "TWI_SCL", "PB3": "SPI_MOSI"}, {"PD1": "USART0_RX", "PC4": "TWI_SCL"})}
     for (lib, value), (right, wrong) in has.items():
         S = _Sch(board(lib, value, {}), None)
-        there = R.functions(S, _alternates(S.schematic, lib))
+        there = R.functions(S, pin_alternates(S.schematic, lib))
         assert {p: f for p, f in right.items() if not any(R._same(R._known(f), k) for k in there[p])} == {}, value
         assert {p: f for p, f in wrong.items() if any(R._same(R._known(f), k) for k in there[p])} == {}, value
 

@@ -41,12 +41,12 @@ CHIPS = ["stm32f103", "stm32f407", "stm32g431", "stm32c011", "stm32l151", "stm32
 def check(recipe, tmp_path):
     check_recipe = adc("check_recipe")
     p = tmp_path / "r.json"
-    p.write_text(json.dumps(recipe, ensure_ascii=False))
+    p.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
     return check_recipe.check(str(p), str(SVD), str(MANUALS))
 
 
 def load(chip):
-    return json.loads((ADC / "recipes" / f"{chip}.json").read_text())
+    return json.loads((ADC / "recipes" / f"{chip}.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("chip", CHIPS)
@@ -122,13 +122,13 @@ def test_missing_source_is_caught(tmp_path):
     (("RM0008 §11.4 p.223", "RM0008 §11.5 p.223"), "§11.5 is on p.224"),
 ])
 def test_wrong_page_or_section_is_caught(change, expect, tmp_path):
-    r = json.loads((ADC / "recipes" / "stm32f103.json").read_text().replace(*change))
+    r = json.loads((ADC / "recipes" / "stm32f103.json").read_text(encoding="utf-8").replace(*change))
     faults, _ = check(r, tmp_path)
     assert any(expect in f for f in faults)
 
 
 def test_wrong_figure_page_is_caught(tmp_path):
-    r = json.loads((ADC / "recipes" / "stm32g431.json").read_text().replace("Fig.117 p.638", "Fig.117 p.637"))
+    r = json.loads((ADC / "recipes" / "stm32g431.json").read_text(encoding="utf-8").replace("Fig.117 p.638", "Fig.117 p.637"))
     faults, _ = check(r, tmp_path)
     assert any("Figure 117 is on p.638" in f for f in faults)
 
@@ -158,8 +158,8 @@ def test_build_refuses_a_recipe_with_faults(tmp_path):
 
 
 def test_every_version_is_in_the_module():
-    cs = (ADC.parent.parent / "kicad_mcp" / "data" / "renode" / "BoardmanAdc.cs").read_text()
-    spec = json.loads((ADC / "sections.json").read_text())["sections"]
+    cs = (ADC.parent.parent / "kicad_mcp" / "data" / "renode" / "BoardmanAdc.cs").read_text(encoding="utf-8")
+    spec = json.loads((ADC / "sections.json").read_text(encoding="utf-8"))["sections"]
     for name, sec in spec.items():
         for v, d in sec.get("versions", {}).items():
             impl = d.get("implemented_by", f"{name} {v}").split()[1]

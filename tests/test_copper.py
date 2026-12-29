@@ -153,7 +153,11 @@ def test_track_drop_and_current_are_the_hand_formula(work):
 def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
     L, w = 30.0, 0.5
     sch, pcb = _pair(work, w, 2.0, L)
-    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")  # a second, same path
+    for _ in range(2):          # drawn again on itself, the track is no more copper
+        add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")
+    once = _C().check_copper(sch, _intent({"i": 1.0, "drop_max": 0.05}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert _ap(once["drops"]["J2"]["rail_v"], _R(L, w, _t(pcb), TA + 10)) and _ap(_worst(once, "track_current", "+5V")["value"], 1.0)
+    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="B.Cu", net="+5V")  # a second one, on the other side
     c = {"i": 1.0, "temp_rise_c": 10.0, "drop_max": 0.05}
     T = TA + c["temp_rise_c"]
     t5, tg = _t(pcb), _t(pcb, "B.Cu")
@@ -372,15 +376,16 @@ def test_unknowns_and_breaks_never_pass(work):
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 0.1}}))
     assert not res["passed"]
     assert any(n["check"] == "feed" and n["net"] == "+5V" for n in res["needs"]), res["needs"]
-    # two rails fed by two connectors, both with ground: which one is the return is a need, said once
-    sch2, pcb2 = _proj(work, [_hdr("J1"), _hdr("J2", "+3V3"), _hdr("J3")],
-                       {"J1": (110, 110), "J2": (130, 110), "J3": (120, 110)})
+    # two rails fed by two connectors, both with ground: named feeds, so each supply's own is its way back; said once
+    sch2, pcb2 = _proj(work, [_hdr("J1"), _hdr("J2", "+3V3"), _hdr("J3"), _hdr("J4", "+3V3")],
+                       {"J1": (110, 110), "J2": (130, 110), "J3": (120, 110), "J4": (140, 110)})
     add_track(pcb2, [[110, 112.54], [130, 112.54]], width_mm=1.0, layer="F.Cu", net="GND")
     rails = {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}, "+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}
-    res = _C().check_copper(sch2, _intent(c, {"+5V": {"J3": 0.1}}, feeds={"+5V": "J1", "+3V3": "J2"}, rails=rails))
-    gnd = [n for n in res["needs"] if n["check"] == "feed" and "GND" in n["net"]]
-    assert len(gnd) == 1 and "J1" in gnd[0]["why"] and "J2" in gnd[0]["why"], res["needs"]
-    assert not res["passed"]
+    res = _C().check_copper(sch2, _intent(c, {"+5V": {"J3": 0.1}, "+3V3": {"J4": 0.1}}, feeds={"+5V": "J1", "+3V3": "J2"}, rails=rails))
+    said = [w["why"] for w in res["warnings"] if w["check"] == "feed"]
+    assert len(said) == 1 and "J1" in said[0] and "J2" in said[0], res["warnings"]
+    assert not res["passed"]        # J4's ground isn't joined to anything
+    assert any(f["check"] == "copper_open" and "J4" in f["item"] and f["net"] == "GND" for f in res["findings"]), res["findings"]
     # the GND return removed: J2's ground is not connected to the feed's
     delete_tracks(pcb, net="GND")
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))

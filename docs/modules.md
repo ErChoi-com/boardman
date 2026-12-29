@@ -4,10 +4,12 @@
 
 ```
 server.py              entry point (stdio); keeps pcbnew's C++ prints off the MCP channel
+install.py             installs what dependencies.json lists; any Python, nothing else (docs/setup.md)
 kicad_mcp/
+  installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
   app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
-  _copper/             copper-kicad-mcp's guided/v2 router, vendored unchanged, plus small shims
+  _copper/             copper-kicad-mcp's guided/v2 router, changed here since, plus small shims
   _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
   compact.py           the short forms of an answer's rows and texts
@@ -20,12 +22,22 @@ kicad_mcp/
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
+  bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
+    equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
+    bake.py              one block, then cuts and coarser times, each tried by running it and kept only if faster and close enough
+    logic.py             gates -> the smallest state machine that behaves the same, with its delays, glitches and power-up states;
+                         no board uses it yet
+    known.py             optional shortcuts for bake.py: which cuts to try on a board
+    to_js.py             BakedCircuit.cs as JavaScript, for avr8js and rp2040js
   calc/                engineering calculators
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
+    copper_heat.py       how warm a track or via gets with the heat its copper leads away (check_copper judges vias by it)
+    choices.py           what a tool decides by itself as a table of defaults, each changed by name
+                         (finish_board options, route_board pour_vias)
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
     nets_kept.py         reads a new drawing's nets back (KiCad's netlist) before it is written
@@ -51,6 +63,9 @@ kicad_mcp/
     sch_graphics_variants.py  schematic rectangles / circles / arcs / polylines, assembly variants (KiCad 10 native,
                          per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
                          bulk field edits
+    netlist.py           the netlist as kicad-cli exports it, read in one place: as KiCad lists it, or by part and net
+                         (kept until a sheet changes) for the checks and the simulation
+    sheets.py            which sheets a project has: its root, the tree of sheet files, the references on them; reading only
     hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
     sch_project_more.py  library tables (list / create / register / remove / re-point), library symbols and
                          footprints (list, inspect, copy, rename, delete, fields, validate, duplicates);
@@ -88,6 +103,8 @@ kicad_mcp/
     place_anneal.py      auto_place's optimiser: greedy start, then seeded simulated annealing (moves, swaps,
                          rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                          the board's footprint rule areas) and per-part regions are never violated
+    fabs.py              the board fabs as data (data/fabs.json): limits, preset, order formats; a project's own
+                         boardman_fabs.json beside the board adds one or changes one name by name
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
@@ -180,6 +197,8 @@ kicad_mcp/
     backend_renode.py    Renode as that backend, through its monitor
     cosim.py             the whole board in step: the circuit in ngspice, the firmware in its simulator
     cosim_spice.py       ngspice stepped a slice at a time, for cosim
+    cosim_live.py        LiveCosim: cosim with its circuit baked, compared with ngspice; cosim.py knows nothing of it
+    cosim_live_chips.py  that circuit beside the chip, in Renode and in the JavaScript simulators
     firmware.py          check_firmware_pins: firmware pin map (CubeMX .ioc, Zephyr .overlay / .dts pinctrl and gpios,
                          pins.json) against the schematic: wrong chip, missing / unwired pins, swapped labels, bus
                          roles (SCL on SDA, TX on TX), output contention, floating inputs, unused wired GPIOs;
@@ -347,6 +366,8 @@ tests/
   test_usbip.py        the same two drivers over USB/IP: a client written here, and a stock Linux kernel in QEMU whose own HID,
                        input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel);
                        TinyUSB's serial port, disk and composite HID on an RP2040, the same way
+  test_nodex.py        examples/NodeX-F407 as saved: schematic, board and the copper of its order files hold the nets its script
+                       asks for, pin by pin; the comparison finds a joined, a split and a moved net
   test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
   test_chip_makers.py  the whole chip for each maker: every pin works from pad to pad, the packaged chip on a board with firmware
   test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)
@@ -359,11 +380,16 @@ tests/
   test_stm32_clocks.py an STM32's PWM and timer interrupts against (PSC+1)(ARR+1)/f, on six families, on the bench and in the co-simulation
   test_bme280.py       boardman's BME280 against Bosch's compensation, over its whole range
   test_stm32_setup.py  firmware that works in Renode only is told: a clock never on, a wrong pin mode or function, a fault, a stray interrupt
+  test_bake.py         baked circuits against ngspice and formulas, baked logic (a JK flip-flop and counters from gates) against its gates
+  test_cosim_live.py   a co-simulation with its circuit baked against the same one in ngspice
+  test_example_play.py  the README's example prints what the README shows
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
                        page draws the board and only takes same-origin JSON
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
+  test_install.py      install.py on made-up lists (a wrong hash, a failure, a second run), and that dependencies.json is whole and nothing disagrees with it
+  setup_check.py       after an installation: the server as a client starts it, and a small job for each group
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
   e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render
   pin_transform_test.py  pin positions under all 12 rotation x mirror cases, checked against KiCad's netlist

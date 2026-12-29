@@ -296,6 +296,19 @@ def test_led_current_matches_ohms_law(work):
     P.matches_reference(f, ref, gen, eq=close, seeds=range(6), min_cases=3)
 
 
+def test_an_led_voltage_nobody_gave_is_told_as_a_guess(work):
+    """The gamepad's green LED passed at a guessed 2.2 V; the part ordered needs 3.3 V typically and would have been nearly
+    dark on 3.3 V. Catches: a guess that reads as this part's figure, and the note staying once the intent gives one."""
+    sch = _new(work)
+    _led(sch, "+3V3", "680", value="green")
+    f = _one(_D().check_design(sch, {}), "led_current", "D1")
+    assert f["ok"] is True and "leds.D1.vf" in f["guessed"], f
+    warned = _D().check_board(sch, {})["sections"]["design"]["warnings"]
+    assert any("D1" in w and "guess" in w for w in warned), warned
+    f = _one(_D().check_design(sch, {"leds": {"D1": {"vf": 3.3}}}), "led_current", "D1")
+    assert f["ok"] is False and "guessed" not in f, f
+
+
 def test_led_past_max_current_fails(work):
     """With vf 2.0 +-0.1 and want 1-20 mA (intent leds.default), ok is True exactly when the worst
     case [(V-2.1)/(R*1.01), (V-1.9)/(R*0.99)] lies inside [1, 20]; cases near the edge are skipped.

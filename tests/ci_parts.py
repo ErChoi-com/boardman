@@ -31,7 +31,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / "ci_times.json"
 SKIPS = HERE / "ci_skips.json"
-PYTEST = ["-p", "no:cacheprovider", "-q", "-rfE", "--timeout=900", "-W", "error::ResourceWarning",
+# a test stuck inside a library's own code holds Python still, --timeout's thread too: this one ends it and says where
+STUCK = ["-o", "faulthandler_timeout=930", "-o", "faulthandler_exit_on_timeout=true"]
+PYTEST = ["-p", "no:cacheprovider", "-q", "-rfE", "--timeout=900", *STUCK, "-W", "error::ResourceWarning",
           "--continue-on-collection-errors"]
 
 
@@ -154,7 +156,9 @@ def run_scripts(files: list[str], record: Path) -> int:
         print(f"::group::{s}", flush=True)
         t = time.monotonic()
         code = subprocess.run([sys.executable, str(HERE.parent / s)], cwd=HERE.parent,
-                              env={**os.environ, "PYTHONHASHSEED": "0"}).returncode
+                              # named, because on Windows the Python of an environment starts another one, which gets no
+                              # sys.stdout at all from handles that were only passed on
+                              stdout=sys.stdout, stderr=sys.stderr, env={**os.environ, "PYTHONHASHSEED": "0"}).returncode
         _ran(record / "ran.txt", "failed" if code else "passed", time.monotonic() - t, s)
         print(f"::endgroup::\n{'FAIL' if code else 'PASS'} {s}", flush=True)
         failed += code != 0

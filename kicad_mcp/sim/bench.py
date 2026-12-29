@@ -285,8 +285,8 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
 def _f1_timers(S: _Sch, pins: dict, has: set) -> dict:
     """{pin: [(timer, channel, complementary)]} that an STM32F1's pin may carry, for those whose function the pin file doesn't say: its
     registers have no alternate function number to tell it by. By the symbol's alternate functions."""
-    from .renode_parts import _alternates
-    alts = _alternates(S.schematic, str(S.parts[S.mcu].get("lib", "")))
+    from ..sch.netlist import pin_alternates
+    alts = pin_alternates(S.schematic, str(S.parts[S.mcu].get("lib", "")))
     out = {}
     for pin, q in pins.items():
         got = [m for f in sorted(alts.get(S.gpio[pin][0], ())) if (m := re.fullmatch(r"TIM(\d+)_CH(\d)(N?)", f)) and f"timer{m[1]}" in has]

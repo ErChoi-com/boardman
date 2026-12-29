@@ -6,7 +6,7 @@ firmware and make the order files.
 ## In short
 - **PR 18 is merged** (27 December): `main` is the version described here.
 - **The simulation code is audited.** 14 serious faults, repaired in a pull request of their own; the rest are in known-faults.md.
-- **NodeX must not be ordered.** Its example files join nets that belong apart.
+- **NodeX is built again.** Its saved files joined 19 nets in 7 groups. Now every pin is compared with its script. Not built on real hardware.
 
 ## What was done
 | Part | Result | Where |
@@ -17,7 +17,7 @@ firmware and make the order files.
 | More chips | ATmega328P and RP2040 run firmware. USB works with real Linux drivers | PR 18 |
 | Tests | 13 parts on Linux and Windows. A skipped test must be on an agreed list | PR 18 |
 | Chip model generator | ADC proof on the build chips: 177 of 177 correct, 85 before. Two chips still needed code of their own | PR 19 |
-| Drawings | SenseNode is clean. NodeX still has 17 overlaps, and 3 of 13 test parts fail | PR 26 |
+| Drawings | SenseNode is clean. 3 of 13 test parts fail. NodeX had 17 overlaps and has none since it was built again | PR 26 |
 
 ## What went wrong
 - PR 18 was called ready twice before it was.
@@ -28,8 +28,8 @@ firmware and make the order files.
 ## What is left, in order
 1. PR 18: all tests green, finish the audit of the simulation code, fix what is serious, merge.
 2. PR 19: put the new name in, test it together with PR 18, merge.
-3. Drawings: one text measure for the placer and the check, then NodeX to 0 overlaps.
-4. NodeX: two missing connections, then clean order files.
+3. Drawings: one text measure for the placer and the check.
+4. NodeX: a first real board.
 5. The smaller faults in [known-faults.md](known-faults.md).
 
 ## Unfinished branches

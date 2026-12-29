@@ -471,7 +471,7 @@ class Rp2040 {
     throw new Error(`0x${a.toString(16)} is not in the RAM${reading ? ' or flash' : ''}`);
   }
 
-  snapshot() {
+  pinStates() {
     const pins = {}, hz = this.rp.clkSys, at = this.now() * hz / 1e9;
     for (const name of this.cfg.pins) {
       const i = this.pin(name), s = this.state[i] = this.look(i), tr = this.trace[i];
@@ -481,6 +481,11 @@ class Rp2040 {
       const w = s.oe && tr.wave(at);
       if (w) { q.hz = hz / w.period; q.duty = w.duty; }
     }
+    return pins;
+  }
+
+  snapshot() {
+    const pins = this.pinStates(), hz = this.rp.clkSys;
     if (this.lost) this.note('more pin changes in one step than are listed: LED times and decoded data can have gaps');
     const out = { t: this.now() / 1e9, hz, pins, edges: this.edges, uart: this.uartOut, notes: this.notes, faults: this.faults };
     this.edges = []; this.uartOut = {}; this.notes = []; this.faults = []; this.lost = 0; this.listed.fill(0);

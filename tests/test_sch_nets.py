@@ -19,7 +19,7 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.sch import sch_nets as N
 from kicad_mcp.design.project import create_project
-from kicad_mcp.design.sync import _read_netlist
+from kicad_mcp.sch.netlist import read as _read_netlist
 
 G = 2.54
 _RFP = "Resistor_SMD:R_0603_1608Metric"

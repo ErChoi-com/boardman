@@ -1025,9 +1025,10 @@ def test_dense_chip_meets_the_drawing_conventions(work):
 
 def test_every_nodex_sheet_lays_out_with_its_parts_wired(work):
     """The NodeX-F407 example builds end to end: every sheet, the 100-pin MCU sheet included, lays out
-    and has no part left with nothing wired. Mistake caught (seen on that MCU sheet): a port label's
-    dog-leg stub drawn straight across the end of another pin, so the later pin's own label had no
-    room and the whole layout gave up."""
+    and has no part left with nothing wired, and by KiCad's netlist every pin is on the net the script
+    asks for. Mistakes caught: two labels on one spot, which joined 19 nets of the example as it was once
+    saved; and, seen on that MCU sheet, a port label's dog-leg stub drawn straight across the end of
+    another pin, so the later pin's own label had no room and the whole layout gave up."""
     import importlib.util
     import shutil
     from kicad_mcp.sch import sch_drawing_check as D
@@ -1038,7 +1039,9 @@ def test_every_nodex_sheet_lays_out_with_its_parts_wired(work):
     spec.loader.exec_module(mod)
     report = mod.build()
     assert sorted(report) == sorted(mod.SHEETS) and all(r["placed"] for r in report.values()), report
-    issues = D.check_drawing(str(work / "NodeX-F407" / "NodeX-F407.kicad_sch"))["issues"]
+    sch = work / "NodeX-F407" / "NodeX-F407.kicad_sch"
+    assert mod.compare(sch)[1] == []
+    issues = D.check_drawing(str(sch))["issues"]
     assert not [i for i in issues if i["kind"] == "unwired_part"], issues
 
 

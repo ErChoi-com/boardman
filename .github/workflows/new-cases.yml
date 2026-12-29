@@ -20,7 +20,6 @@ permissions:
 env:
   # a run started again by hand ("re-run") keeps its number, and with it its cases
   PROPERTY_SEED_OFFSET: ${{ inputs.offset || format('{0}000', github.run_number) }}
-  RENODE_VERSION: "1.17.1"   # as in tests.yml
 
 jobs:
   random:
@@ -39,44 +38,20 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      # The Linux half of tests.yml's set-up, without what only its other tests need: those say they are skipped. When
-      # tests.yml installs with install.py, these steps down to "ST's files" become the same single line
-      - name: Install KiCad 10, its 3D models, ngspice, the compilers and Verilator
-        run: |
-          sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates \
-            kicad-demos kicad-packages3d ngspice libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi \
-            gcc-avr avr-libc arduino-core-avr gdb-multiarch xvfb verilator g++ yosys nextpnr-ice40 fpga-icestorm
-          /usr/bin/python3 -m venv --system-site-packages .venv
-          .venv/bin/python -m pip install -r requirements-test.txt pytest-timeout
-          { echo "PY=$PWD/.venv/bin/python"; echo "KICAD_BIN=/usr/bin"; echo "APPDATA=$HOME/.config"
-            echo "KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels"; } >> "$GITHUB_ENV"
-          cfg=$(.venv/bin/python -c "import pcbnew; print(pcbnew.SETTINGS_MANAGER.GetUserSettingsPath())")
-          mkdir -p "$cfg" && cp /usr/share/kicad/template/{fp,sym}-lib-table "$cfg/"
-
-      - name: Install Renode ${{ env.RENODE_VERSION }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/renode" && cd "$RUNNER_TEMP/renode"
-          curl -fsSL --retry 3 "https://github.com/renode/renode/releases/download/v$RENODE_VERSION/renode-$RENODE_VERSION.linux-portable.tar.gz" | tar xz
-          exe=$(find "$PWD" -maxdepth 2 -type f -name renode | head -1)
-          test -n "$exe"
-          echo "RENODE=$exe" >> "$GITHUB_ENV"
-
-      - name: SVDs and firmware simulators (their hashes are checked)
-        run: |
-          "$PY" tests/fetch_modelgen_svds.py
-          "$PY" -m kicad_mcp.fwsim
-
       - name: ST's files a former run fetched
         uses: actions/cache@v4
         with:
           path: ~/.boardman/tools/st
           key: st-files-${{ hashFiles('kicad_mcp/data/firmware/stm32.json') }}
 
-      - name: ST's start-up code and register names, for new STM32 projects (their hashes are checked)
+      # as in tests.yml, without the Linux that only its USB tests need: those say they are skipped
+      - name: Install what the tests need
         run: |
-          for i in 1 2 3; do "$PY" -m kicad_mcp.fw_chips && break; sleep 10; done
+          python3 install.py --yes --github all --without layout freerouting browser
+          echo "PY=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+
+      - name: SVDs for the ADC recipe tests (pinned commit, hashes checked)
+        run: '"$PY" tests/fetch_modelgen_svds.py'
 
       - name: This part's random tests, on new cases
         run: '"$PY" tests/ci_parts.py random ubuntu-24.04 ${{ matrix.part }} 4'

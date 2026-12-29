@@ -300,6 +300,14 @@ def test_two_switch_named_pins_on_one_net_are_no_switch():
                                                              "3": {"name": "SW", "net": "/SW"}, "1": {"name": "VIN", "net": "+12V"}}}
     assert F._switch_far(stick, "5") == "GND"
     assert F._switch_far(buck, "2") is None
+    # a real stick's switch has four terminals, two to a contact: one of each wired and the others left open, or all wired
+    stick["pins"] |= {"9": {"name": "SW_C", "net": "unconnected-(U4-SW_C-Pad9)"},
+                      "10": {"name": "SW_D", "net": "unconnected-(U4-SW_D-Pad10)"}}
+    assert F._switch_far(stick, "5") == "GND" and F._switch_far(stick, "9") is None
+    stick["pins"]["9"]["net"], stick["pins"]["10"]["net"] = "/BTN", "GND"
+    assert F._switch_far(stick, "5") == F._switch_far(stick, "9") == "GND"
+    mux = {"lib": "Analog_Switch:ADG704", "pins": {str(i): {"name": f"S{i}", "net": "/BTN" if i == 1 else "GND"} for i in range(1, 5)}}
+    assert F._switch_far(mux, "1") is None
 
 
 FW_TICK = r"""
