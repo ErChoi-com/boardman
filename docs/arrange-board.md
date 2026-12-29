@@ -37,7 +37,7 @@ Three steps. Each takes a place for every part and gives one back, so each can b
 2. **Set down** (`setdown.py`). Largest first, each part goes to its best free place near where it came to rest. The best of the eight goes on.
 3. **Redo** (`redo.py`). A few parts that stand near each other or hang together are lifted and set down again one after the other, each at
    its best free place. If the layout got no worse, that stays; at first a little worse will do too, less and less as time goes on. A
-   condition still missed after everything had its turn twice counts double from then on.
+   condition still missed after everything had its turn twice counts double from then on, up to what an average part costs with all its wires.
 
 What "better" means is in `layout.py`: mm of wire, plus what crossings, changes of side and missing room cost in mm, plus how far each
 condition is outside its bounds times its weight. Hard conditions come first when two layouts are compared. The best free place is found
