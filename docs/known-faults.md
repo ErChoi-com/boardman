@@ -92,7 +92,6 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
 - a narrow way through a pour is not held to a current: its volts are counted, its warmth isn't. check_copper names each supply net that has a pour (needs, "pour_current"); for ground it only says so in not_checked
 - a load that a transistor to ground switches is followed through one transistor and its sense resistor; a net a chip drives (a motor driver's output) is laid wide enough and named as not judged
-- a fresh sheet of twenty parts can have texts on top of each other: check_board lists them under `looks`, outside its verdict. tidy_schematic doesn't cure them all
 - a two-pin LED on a three-pad footprint is taken without a word
 - with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
 - place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
@@ -118,6 +117,5 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
   with its copper movable (ripup='move', also by itself after each run) may close them. What it can't say is that a layer more is the only way
 - differential pairs the board's rules name are not laid first by themselves: lay them alone on the empty board (nets=), then the rest
 - check(voltages) and check(signals) can't judge nets that an FPGA, a memory or a card drives: no such model
-- design_from_netlist still draws a big chip's sheet with labels over labels: 7 such places on the FPGA computer's seven sheets
 - under a ball grid with a 0.8 mm pitch a via's hole can cut the edge of a ball's mask opening (0.05 mm clear of the ball, 0.075 mm of opening): order filled and capped vias
 - check(copper) holds one via to the current it carries; that a whole supply hangs on that one via, it doesn't say: look at the vias from a converter's output to its plane
