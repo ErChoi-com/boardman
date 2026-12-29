@@ -153,3 +153,31 @@ def test_a_track_stays_though_it_costs_a_ground_pad_a_spoke(board):
     assert r["failed"] == [] and "removed_after_drc" not in r, r["failed"]
     d = run_drc(board)
     assert d["unconnected"] == 0 and {v["type"] for v in d["details"] if v["severity"] == "error"} == {"starved_thermal"}
+
+
+def test_a_track_keeps_out_of_a_buttons_bare_contacts(board):
+    """A part's own mask opening (the bare contacts of a button) is for the nets of its pads. The router didn't know of it and
+    laid other nets' tracks bare across it, had them refused by KiCad and laid again, until one stayed open."""
+    import pcbnew as P
+    from kicad_mcp.app import forget, iu, load, save
+    for ref, x in (("R1", 110), ("R2", 140)):
+        B.place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "1k", x, 120)
+    B.place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "SW1", "button", 125, 116)
+    R.assign_net(board, "A", ["R1.2", "R2.1"])
+    R.assign_net(board, "KEY", ["SW1.1", "R1.1"])
+    b = load(board)
+    sw = b.FindFootprintByReference("SW1")
+    for x0, y0, x1, y1 in ((121, 114, 129, 124),):
+        g = P.PCB_SHAPE(sw, P.SHAPE_T_RECT)
+        g.SetStart(P.VECTOR2I(iu(x0), iu(y0)))
+        g.SetEnd(P.VECTOR2I(iu(x1), iu(y1)))
+        g.SetFilled(True)
+        g.SetLayer(P.F_Mask)
+        g.thisown = False
+        sw.Add(g)
+    save(b, board)
+    forget(board)
+    r = route_board(board, plan={"global": {"time_budget_s": 20, "layers": ["F.Cu"]}})
+    assert r["failed"] == [], r["failed"]
+    ends = [p for t in load(board).GetTracks() if t.GetNetname() == "A" for p in (t.GetStart(), t.GetEnd())]
+    assert not [p for p in ends if iu(121) < p.x < iu(129) and iu(114) < p.y < iu(124)] and max(p.y for p in ends) > iu(124)

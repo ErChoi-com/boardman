@@ -196,8 +196,9 @@ class Board:
         for m in ex.get("mask_openings") or []:
             pts = [tuple(q) for q in m["poly"]]
             if len(pts) >= 3:
-                self._add(Shape("poly", pts, "kt", 0, 0.0, (m["layer"],)))
-                self._add(Shape("poly", pts, "kv", 0, 0.0, (m["layer"],)))
+                own = frozenset(self.nets[n].id for n in m.get("nets") or () if n in self.nets)    # who may pass
+                self._add(Shape("poly", pts, "kt", 0, 0.0, (m["layer"],), tag=own))
+                self._add(Shape("poly", pts, "kv", 0, 0.0, (m["layer"],), tag=own))
         for g in ex.get("graphics") or []:
             x0, y0, x1, y1 = g["bbox"]
             n = self.nets.get(g.get("net") or "")

@@ -468,7 +468,7 @@ def op_extract(b, a, ctx):
     # ("solder_mask_bridge"), so the router keeps new tracks out of them
     masks = []
 
-    def mask_item(g):
+    def mask_item(g, own=()):
         for mlay, cu in ((P.F_Mask, 0), (P.B_Mask, len(lays) - 1)):
             try:
                 if not g.IsOnLayer(mlay):
@@ -488,17 +488,16 @@ def op_extract(b, a, ctx):
                 x0, y0, x1, y1 = _bbox(g)
                 polys = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]
             for q in polys:
-                masks.append({"layer": cu, "poly": q})
+                masks.append({"layer": cu, "poly": q, **({"nets": own} if own else {})})
     for d in b.GetDrawings():
         mask_item(d)
     for fp in b.GetFootprints():
-        # only pad-less footprints (logos, fiducial art): a part's own mask graphics (solder jumpers,
-        # exposed-pad windows) belong to its pads and must not wall them in
-        if len(fp.Pads()):
-            continue
+        # a part's own openings (solder jumpers, the bare contacts of a button) are for the nets of its pads: those may
+        # not be walled in, and any other net's copper would lie bare in there
+        own = sorted({p.GetNetname() for p in fp.Pads()} - {""})
         try:
             for g in fp.GraphicalItems():
-                mask_item(g)
+                mask_item(g, own)
         except Exception:  # noqa: BLE001
             pass
     out["mask_openings"] = masks

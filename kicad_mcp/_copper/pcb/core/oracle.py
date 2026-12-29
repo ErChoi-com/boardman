@@ -98,7 +98,7 @@ class Oracle:
         ov = overrides or {}
         self.mask_margin = float(ov.get("mask_margin") or 0.0)
         self.mask_web = float(ov.get("mask_web") or 0.0)
-        self.mask_openings_hard = True      # graphics on the mask layers block every net
+        self.mask_openings_hard = True      # graphics on the mask layers block every net (a part's own: all but the nets of its pads)
         self.net_clr = {}                   # net name -> clearance raised by the plan (set_clearance)
         self.checks = 0                     # seg_ok / via_ok / blockers calls (budget: 1 unit per 8)
         self._version = 0
@@ -321,13 +321,13 @@ class Oracle:
             if via:
                 return None
             if id(s) in self._maskart:
-                return (0.0, "mask") if self.mask_openings_hard else None
+                return (0.0, "mask") if self.mask_openings_hard and nid not in s.tag else None
             return 0.0, "keepout"
         if cls == "kv":
             if not via:
                 return None
             if id(s) in self._maskart:
-                return (0.0, "mask") if self.mask_openings_hard else None
+                return (0.0, "mask") if self.mask_openings_hard and nid not in s.tag else None
             return 0.0, "keepout"
         if cls == "soft":                               # hardened soft shape: closed to foreign nets
             if nid and s.net == nid:
