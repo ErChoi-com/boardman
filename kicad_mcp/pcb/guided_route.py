@@ -498,8 +498,9 @@ def _moving(board_path: str, plan: dict | None, nets: list[str] | None, had: set
     return {"nets": may, "still": sorted(every - set(may))}
 
 
-def _look(board_path: str, nets: list[str] | None, out: dict, but: set = frozenset()) -> tuple[list[dict], int]:
-    """(what is open now of what this run is to route, DRC errors but these types), the pours filled."""
+def _look(board_path: str, nets: list[str] | None, out: dict, but: set = frozenset({"solder_mask_bridge"})) -> tuple[list[dict], int]:
+    """(what is open now of what this run is to route, DRC errors but these types), the pours filled.
+    (The router itself asks whether a bridged mask opening is new, or one that was so before a track came: new_markers.)"""
     from .routing import _fill
     skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
     d = _drc_json(board_path)

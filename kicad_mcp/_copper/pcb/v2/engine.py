@@ -156,7 +156,6 @@ class _Run:
                                  "the exact checker runs without them (KiCad DRC still judges the result)")
         self.overrides = overrides
         oracle = Oracle(board, overrides=overrides)
-        oracle.mask_openings_hard = not self.x.flaws_stay
         for name in sorted(cfg.nets):                      # plan clearances above the class (W0 note 8)
             if name in board.nets and cfg.nets[name].clearance > board.nets[name].clearance + 1e-9:
                 oracle.set_clearance(name, cfg.nets[name].clearance)

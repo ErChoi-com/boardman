@@ -101,16 +101,19 @@ def _pos(item) -> list | None:
 
 def new_markers(raw: list[dict], baseline_raw: list[dict]) -> list[dict]:
     """DRC errors in ``raw`` that are not in ``baseline_raw`` (multiset difference on type + text + item
-    texts), as markers that keep the uuids and positions of their items.
+    texts), as markers that keep the uuids and positions of their items. Not a track in a mask opening that joined
+    different nets before it came: the bare contacts of a button do that by themselves.
     Canonical order: (type, x, y, message)."""
     have = {}
     for v in baseline_raw or []:
         if v.get("severity") == "error":
             k = _sig(v)
             have[k] = have.get(k, 0) + 1
+    bare = {i.get("uuid") for v in baseline_raw or [] if v.get("type") == "solder_mask_bridge" and v.get("severity") == "error"
+            for i in v.get("items") or [] if str(i.get("description")).endswith(".Mask")}
     out = []
     for v in raw or []:
-        if v.get("severity") != "error":
+        if v.get("severity") != "error" or v.get("type") == "solder_mask_bridge" and bare & {i.get("uuid") for i in v.get("items") or []}:
             continue
         k = _sig(v)
         if have.get(k):

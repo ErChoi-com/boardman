@@ -157,7 +157,8 @@ def test_a_track_stays_though_it_costs_a_ground_pad_a_spoke(board):
 
 def test_a_track_keeps_out_of_a_buttons_bare_contacts(board):
     """A part's own mask opening (the bare contacts of a button) is for the nets of its pads. The router didn't know of it and
-    laid other nets' tracks bare across it, had them refused by KiCad and laid again, until one stayed open."""
+    laid other nets' tracks bare across it, had them refused by KiCad and laid again, until one stayed open. Its own two
+    nets lie bare side by side before any track comes: that is no reason to refuse theirs."""
     import pcbnew as P
     from kicad_mcp.app import forget, iu, load, save
     for ref, x in (("R1", 110), ("R2", 140)):
@@ -165,6 +166,7 @@ def test_a_track_keeps_out_of_a_buttons_bare_contacts(board):
     B.place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "SW1", "button", 125, 116)
     R.assign_net(board, "A", ["R1.2", "R2.1"])
     R.assign_net(board, "KEY", ["SW1.1", "R1.1"])
+    R.assign_net(board, "COM", ["SW1.2", "R2.2"])
     b = load(board)
     sw = b.FindFootprintByReference("SW1")
     for x0, y0, x1, y1 in ((121, 114, 129, 124),):
@@ -177,7 +179,8 @@ def test_a_track_keeps_out_of_a_buttons_bare_contacts(board):
         sw.Add(g)
     save(b, board)
     forget(board)
+    assert "solder_mask_bridge" in {v["type"] for v in run_drc(board)["details"]}
     r = route_board(board, plan={"global": {"time_budget_s": 20, "layers": ["F.Cu"]}})
-    assert r["failed"] == [], r["failed"]
+    assert r["failed"] == [] and "gave_way" not in r, r
     ends = [p for t in load(board).GetTracks() if t.GetNetname() == "A" for p in (t.GetStart(), t.GetEnd())]
     assert not [p for p in ends if iu(121) < p.x < iu(129) and iu(114) < p.y < iu(124)] and max(p.y for p in ends) > iu(124)

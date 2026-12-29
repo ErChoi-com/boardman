@@ -183,7 +183,7 @@ class Oracle:
         self._ally = {}                     # net id -> net id whose copper is not looked at (set_ally)
         self._hard = ShapeIndex()           # hardened soft shapes
         clrs = [board.default_clr, self.min_clr] + [n.clearance for n in board.nets.values()] \
-            + list(self._override.values()) + list(self._padmask.values()) + list(self._hole_override.values())
+            + [self.mask_web / 2] + list(self._override.values()) + list(self._padmask.values()) + list(self._hole_override.values())
         self._reach = max(max(clrs), self.edge_clr, self.hole_clr, self.h2h) + 0.01
 
     # ── small helpers ─────────────────────────────────────────────────────
@@ -321,13 +321,13 @@ class Oracle:
             if via:
                 return None
             if id(s) in self._maskart:
-                return (0.0, "mask") if self.mask_openings_hard and nid not in s.tag else None
+                return (self.mask_web / 2, "mask") if self.mask_openings_hard and nid not in s.tag else None
             return 0.0, "keepout"
         if cls == "kv":
             if not via:
                 return None
             if id(s) in self._maskart:
-                return (0.0, "mask") if self.mask_openings_hard and nid not in s.tag else None
+                return (self.mask_web / 2, "mask") if self.mask_openings_hard and nid not in s.tag else None
             return 0.0, "keepout"
         if cls == "soft":                               # hardened soft shape: closed to foreign nets
             if nid and s.net == nid:
