@@ -63,7 +63,7 @@ ARGUMENTS_NOW["add_via_advanced"] = {"size_mm": "diameter_mm"}
 _family("set", """Change a setting or property. Footprint kinds (footprint_field also for Value and Reference,
     footprint_side, footprint_locked, footprint_attributes, 3d_model) take board_path and ref; board setup
     kinds (board_shape, fit_board_outline, board_thickness, board_origin, copper_layers, layers, stackup,
-    design_rules, layout_rules, layout_conditions (what place(whole_board) holds to), custom_rules, net_class, diff_pair, net (put pads on one), net_color, teardrops,
+    design_rules, layout_rules, layout_conditions (bounds for a whole board's placing), custom_rules, net_class, diff_pair, net (put pads on one), net_color, teardrops,
     voltage_clearance_rules, items_locked, drc_violations (exclude them)) take board_path;
     symbol and sheet kinds (symbol_field, fields_bulk, field_position, symbol_flags, symbol_pin_type,
     sheet_property, schematic_style, title_block, paper, drawing_sheet, variant_symbol) take schematic_path.
@@ -115,9 +115,9 @@ _family("move", """Move things that exist: footprint (board_path, ref, x_mm, y_m
                                "distribute": "distribute_footprints", "grid": "arrange_grid"}))
 _family("place", """Put footprints on a board: footprint (one from a library), footprint_array (a grid of copies),
     near (beside another part, e.g. a decoupling cap by its IC), duplicate (a copy of a placed one). For a whole board
-    use auto_place, or place(whole_board=...): every part, to a list of conditions, each a quantity with bounds;
-    and_route does that, routes, and makes room or starts afresh where the router got stuck. Example: place(near={'board_path': ..., 'ref': 'C1', 'anchor': 'U1'}).""",
-        _kinds("place_", extra={"duplicate": "duplicate_footprint", "whole_board": "arrange_board", "and_route": "arrange_and_route"}))
+    use auto_place, or place(arrange_board=...): every part, to a list of conditions, each a quantity with bounds;
+    arrange_and_route does that, routes, and makes room or starts afresh where the router got stuck. Example: place(near={'board_path': ..., 'ref': 'C1', 'anchor': 'U1'}).""",
+        _kinds("place_", extra={"duplicate": "duplicate_footprint", "arrange_board": "arrange_board", "arrange_and_route": "arrange_and_route"}))
 _family("import", """Bring outside data in: dxf_outline (board outline from DXF), svg_logo (silkscreen
     art), image_to_footprint and image_to_symbol (a bitmap as artwork), ses (an autorouter's session), board (another EDA
     tool's board), from_pcb (footprints changed on the board, back into the schematic). Example:
