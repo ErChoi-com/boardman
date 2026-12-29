@@ -1,0 +1,166 @@
+{
+ "part": "PADIO1",
+ "top": "padio1",
+ "sources": [
+  "padio1.v",
+  "blocks/host_spi.v",
+  "blocks/inputs.v",
+  "blocks/encoder.v",
+  "blocks/guard.v",
+  "blocks/servo.v",
+  "blocks/events.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 12000000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "spi": {
+  "sck": "sck",
+  "mosi": "mosi",
+  "miso": "miso",
+  "cs": "cs_n",
+  "mode": 0,
+  "hz": 1200000
+ },
+ "must": {
+  "R1": "A button counts as pressed once its pin has been low for 8 ms, and as let go once it has been high for as long. What is shorter than 6 ms never counts.",
+  "R2": "Each press and each letting go is told once, as an event with the button's own number.",
+  "R3": "Each encoder has a position: one up or down for each step of its lines, whichever way and however fast up to 100,000 steps a second.",
+  "R4": "Each click of an encoder, four steps, is told as an event, up or down.",
+  "R5": "Each servo that is on gets a pulse every 20 ms, 500 us long and 8 us more for each step of its width. A servo that is off gets none.",
+  "R6": "When the microcontroller has said nothing for 500 ms, no servo gets a pulse until it speaks again. So it is after power-up too, and a register tells of each such silence.",
+  "R7": "Events come out in the order they happened; those within 2 microseconds count as at once. The interrupt line is low as long as there is one to fetch.",
+  "R8": "When more than 16 events wait, what has no place is lost, and a register says so until it is read.",
+  "R9": "The settings keep what is written to them, and reading a value of two bytes gives both of one moment."
+ },
+ "blocks": {
+  "buttons": {
+   "use": "inputs"
+  },
+  "left": {
+   "use": "encoder"
+  },
+  "right": {
+   "use": "encoder"
+  },
+  "guard": {
+   "use": "guard"
+  },
+  "servo": {
+   "use": "servo",
+   "safe": "guard.silent"
+  },
+  "queue": {
+   "use": "events"
+  }
+ },
+ "registers": {
+  "buttons_state": {
+   "address": 1,
+   "bits": 8,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": false
+  },
+  "left_position": {
+   "address": 2,
+   "bits": 16,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": true
+  },
+  "left_missed": {
+   "address": 4,
+   "bits": 1,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": false
+  },
+  "right_position": {
+   "address": 5,
+   "bits": 16,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": true
+  },
+  "right_missed": {
+   "address": 7,
+   "bits": 1,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": false
+  },
+  "guard_was_silent": {
+   "address": 8,
+   "bits": 1,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": false
+  },
+  "servo_on": {
+   "address": 9,
+   "bits": 4,
+   "count": 1,
+   "write": true,
+   "reset": 0,
+   "signed": false
+  },
+  "servo_width": {
+   "address": 10,
+   "bits": 8,
+   "count": 4,
+   "write": true,
+   "reset": 125,
+   "signed": false
+  },
+  "queue_next": {
+   "address": 14,
+   "bits": 8,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": false
+  },
+  "queue_lost": {
+   "address": 15,
+   "bits": 1,
+   "count": 1,
+   "write": false,
+   "reset": 0,
+   "signed": false
+  }
+ },
+ "number": 19,
+ "events": {
+  "buttons0_on": 1,
+  "buttons1_on": 2,
+  "buttons2_on": 3,
+  "buttons3_on": 4,
+  "buttons4_on": 5,
+  "buttons5_on": 6,
+  "buttons6_on": 7,
+  "buttons7_on": 8,
+  "buttons0_off": 9,
+  "buttons1_off": 10,
+  "buttons2_off": 11,
+  "buttons3_off": 12,
+  "buttons4_off": 13,
+  "buttons5_off": 14,
+  "buttons6_off": 15,
+  "buttons7_off": 16,
+  "left_up": 17,
+  "left_down": 18,
+  "right_up": 19,
+  "right_down": 20
+ }
+}

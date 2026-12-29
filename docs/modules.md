@@ -176,8 +176,8 @@ kicad_mcp/
     renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                          Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
   silicon/             chips of your own, in Verilog: described, compiled, tested, laid out
-    own_chips.py         the tools for them: create(own_chip) starts one from examples/chips/, check(own_chip) compiles
-                         it with Verilator and runs its tests, and run_firmware / export_renode take it as `chips`:
+    own_chips.py         the tools for them: create(own_chip) makes one from what it must do and ready blocks, check(own_chip) compiles
+                         it with Verilator, runs its tests and tests those with planted faults, and run_firmware / export_renode take it as `chips`:
                          a part on the board, on SPI and plain pins, in step with the firmware. Its stage 'layout'
                          makes gates and a layout of it with LibreLane, checks both, and tests the gates; its stage 'chip' makes the
                          whole chip as a maker takes it, with pads and the maker's own check, and its module for a board. Kit
@@ -186,7 +186,10 @@ kicad_mcp/
     description.py       reads and checks a chip.json: the part, the top module, the clock and the pins
     build.py             the Verilog to a shared library, by Verilator; the same chip is compiled once
     sim.py               ChipSim, a chip driven pin by pin from Python: what a chip's test.py is written with
+    blocks.py            the ready blocks (data/silicon/blocks) and the joining of them: registers over SPI, events, a C header
     check.py             runs a chip's own tests, each in a fresh chip, in a process of its own
+    planted.py           plants small faults in a chip's Verilog to see which of them its tests notice
+    same.py              proves with Yosys that the laid out gates equal the Verilog, clocks and resets included
     layout.py            the Verilog as gates of an open chip kit, placed, wired and checked by LibreLane
     makers.py            who makes the chip, and what each takes: wafer.space, Tiny Tapeout; adding one is adding an entry
     later.py             the check of a whole chip, which runs on by itself for up to hours, and where it stands
@@ -368,6 +371,7 @@ tests/
                        TinyUSB's serial port, disk and composite HID on an RP2040, the same way
   test_nodex.py        examples/NodeX-F407 as saved: schematic, board and the copper of its order files hold the nets its script
                        asks for, pin by pin; the comparison finds a joined, a split and a moved net
+  test_chip_blocks.py  a chip made of ready blocks; tests that notice little don't pass; gates with a fault are never called equal
   test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
   test_chip_makers.py  the whole chip for each maker: every pin works from pad to pad, the packaged chip on a board with firmware
   test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)

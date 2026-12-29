@@ -119,7 +119,7 @@ jobs:
 
       - name: Install boardman, LibreLane, the chip kit it is made for and KLayout
         run: |
-          python3 install.py --yes --github boards chips layout test-packages
+          python3 install.py --yes --github boards chips fpga layout test-packages
           df -h /
 
       - name: A chip laid out for real, and broken layouts found

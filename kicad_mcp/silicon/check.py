@@ -1,13 +1,14 @@
-"""Runs a chip's own tests: every test_* function of the test.py beside its chip.json, each with a ChipSim fresh out of reset.
+"""Runs a chip's own tests: every test_* function of the test.py beside its chip.json, each with a ChipSim fresh out of reset, and that
+from several states that its registers can wake up in. Then the tests are tested: planted.py plants small faults that they must notice.
 
 In a process of its own (_child), since the chip's Verilog and its tests can hang or crash. A test that fails is run again with a waveform file, waves/<test>.vcd beside the chip.
 """
 from __future__ import annotations
 
-import importlib.util
+import ast
 import inspect
 import json
-import shutil
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,14 +21,15 @@ from .build import Built, build
 from .description import Description, load
 from . import makers as M
 from .fpga import FOLDER as FPGA, clear as clear_fpga, fit
+from . import blocks, planted
 from .later import whole_chip
 from .layout import FOLDER as LAYOUT, clear, lay_out, whole_folder
-from .sim import ChipSim
+from .sim import TEST_PREFIX, TESTS, ChipSim, tests_of
 
-TESTS, WAVES = "test.py", "waves"
-TEST_PREFIX = "test_"
+WAVES = "waves"
 STAGES = ("test", LAYOUT, "chip", FPGA)
 SECONDS = 300.0             # wall seconds for all of a chip's tests
+WAKES = (1, 2, 3)           # the random states that the registers wake up in, by their seeds: a real chip's are different each time
 PIN_TYPES = {True: "output", False: "input"}
 MAX_TEXT = 2000
 # KiCad's Python for Windows ignores PYTHONPATH. The chip's folder comes last, so that a file in it can't take the place of a module
@@ -46,6 +48,11 @@ def _why(e: BaseException) -> str:
     return f"{line}{type(e).__name__}{f': {e}' if str(e) else ''}"
 
 
+def about(must: dict, tests: list[str]) -> dict[str, list[str]]:
+    """{the number of each sentence of must: the tests whose names have it}: test_r1_r4_x is about R1 and R4."""
+    return {n: [t for t in tests if n.lower() in re.split(r"_+", t.lower())] for n in must}
+
+
 def _call(test, chip) -> None:
     """Runs one test. A test tells by an exception; one that gives something back told nothing, so it hasn't passed."""
     said = test(chip)
@@ -59,26 +66,27 @@ def _call(test, chip) -> None:
 
 
 def run_tests(desc: Description) -> list[dict]:
-    """[{test, passed, why?, waves?}] of the chip's test.py, in the order they stand in it."""
-    spec = importlib.util.spec_from_file_location("chip_test", desc.folder / TESTS)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    """[{test, passed, why?, waves?}]. passed is None for one that never looked at an output of the chip: it can't tell anything."""
     built, traced, out = build(desc), None, []
-    for name, test in [(n, f) for n, f in vars(module).items() if n.startswith(TEST_PREFIX) and callable(f)]:
+    for name, test in tests_of(desc):
+        seed, looked = WAKES[0], False
         try:
-            with ChipSim(built) as chip:
-                _call(test, chip)
-            out.append({"test": name, "passed": True})
+            for seed in WAKES:
+                with ChipSim(built, seed=seed) as chip:
+                    _call(test, chip)
+                    looked = looked or chip.looked
+            out.append({"test": name, "passed": True if looked else None})
         except Exception as e:
             waves = desc.folder / WAVES / f"{name}.vcd"
             waves.parent.mkdir(exist_ok=True)
             traced = traced or build(desc, trace=True)
             try:
-                with ChipSim(traced, trace=waves) as chip:
+                with ChipSim(traced, trace=waves, seed=seed) as chip:
                     _call(test, chip)
             except Exception:
                 pass                        # the same failure again: this run is for the file
-            out.append({"test": name, "passed": False, "why": _why(e), "waves": str(waves)})
+            other = "" if seed == WAKES[0] else "only when its registers wake up with other values, so something needs a reset: "
+            out.append({"test": name, "passed": False, "why": other + _why(e), "waves": str(waves)})
     return out
 
 
@@ -95,13 +103,11 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
     out = {"tests_passed": 0, "tests_failed": []}
     if not (desc.folder / TESTS).is_file():
         return {**out, **verdict([], f"it compiles, and nothing tested what it does: there is no {TESTS} beside its chip.json")}
-    if gates and not (gates := gates.resolve()).is_relative_to(desc.folder):    # a chip's sources lie in its folder
-        gates = Path(shutil.copy2(gates, desc.folder))
     root = str(Path(__file__).resolve().parents[2])
     with tempfile.TemporaryDirectory(prefix="boardman-chip-", ignore_cleanup_errors=True) as tmp:
         results = Path(tmp) / "results.json"
         try:
-            r = subprocess.run([sys.executable, "-c", CHILD, root, str(desc.path), str(results), *([str(gates)] if gates else [])],
+            r = subprocess.run([sys.executable, "-c", CHILD, root, str(desc.path), str(results), *([str(gates.resolve())] if gates else [])],
                                cwd=desc.folder, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
                                stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
@@ -113,13 +119,50 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
         done = json.loads(results.read_text(encoding="utf-8"))
     if not done:
         return {**out, **verdict([], f"{TESTS} has no function whose name starts with {TEST_PREFIX}")}
-    failed = [{k: v for k, v in t.items() if k != "passed"} for t in done if not t["passed"]]
-    return {"tests_passed": len(done) - len(failed), "tests_failed": failed, **verdict(failed)}
+    failed = [{k: v for k, v in t.items() if k != "passed"} for t in done if t["passed"] is False]
+    blind = [t["test"] for t in done if t["passed"] is None]
+    why = f"{', '.join(blind)}: never looked at an output of the chip" if blind else None
+    return {"tests_passed": sum(t["passed"] is True for t in done), "tests_failed": failed, **({"blind": blind} if blind else {}),
+            **verdict(failed, why, partly=len(blind) < len(done))}
 
 
-def check(path, stage: str = "test", kit: str | None = None, maker: str | None = None, seconds: float = SECONDS) -> dict:
-    """Build the chip and run its tests: {part, status, passed, why?, tests_passed: how many, tests_failed: [{test, why, waves}],
-    symbol_pins}. stage "layout": a chip whose tests don't fail is then laid out and checked too, under `layout` (see
+def _proven(desc: Description, seconds: float, faults: int) -> dict:
+    """_tested on the chip's Verilog, and what the tests are worth: {..., must?: {number: {says, tests}}, planted_faults?}."""
+    out = _tested(desc, seconds)
+    blind = out.pop("blind", [])
+    if out["passed"] is False or not (desc.folder / TESTS).is_file():
+        return {**out, **({"must": {n: {"says": t, "tests": []} for n, t in desc.must.items()}} if desc.must else {})}
+    names = [n for n in names_of(desc) if n not in blind]
+    of = about(desc.must, names)
+    gaps = [out["why"]] if "why" in out else []
+    if none := [n for n, its in of.items() if not its]:
+        gaps.append(f"no test is about {', '.join(none)}")
+    if desc.must:
+        out["must"] = {n: {"says": t, "tests": of[n]} for n, t in desc.must.items()}
+    if names and faults:
+        try:
+            told = planted.faults(desc, names, of, faults)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            told = {"why": f"no faults were planted to test the tests: {e}"}
+        if idle := told.get("unproven"):
+            gaps.append(f"the tests of {', '.join(idle)} noticed none of the planted faults")
+        if why := told.pop("why", None):
+            gaps.append(why)
+        out["planted_faults"] = told
+    out.pop("why", None)
+    return {**out, **verdict([], "; ".join(gaps) or None, partly=bool(names))}
+
+
+def names_of(desc: Description, written: bool = False) -> list[str]:
+    """The tests' names, read without running the file. written: without those that hold no more than their sentence."""
+    tree = ast.parse((desc.folder / TESTS).read_text(encoding="utf-8-sig"))
+    return [f.name for f in tree.body if isinstance(f, ast.FunctionDef) and f.name.startswith(TEST_PREFIX)
+            and not (written and all(isinstance(s, ast.Pass) or isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) for s in f.body))]
+
+
+def check(path, stage: str = "test", kit: str | None = None, maker: str | None = None, seconds: float = SECONDS, faults: int = planted.FAULTS) -> dict:
+    """Build the chip, run its tests and test them with planted faults: {part, status, passed, why?, tests_passed: how many,
+    tests_failed: [{test, why, waves}], must?, planted_faults?, symbol_pins}. stage "layout": a chip whose tests don't fail is then laid out and checked too, under `layout` (see
     layout.lay_out). kit: another chip kit than the chip.json's, to try the same design in.
     stage "fpga": it is fitted to an FPGA and checked there, under `fpga` (see fpga.fit). status and passed are of both.
     stage "chip": the same for the whole chip as a maker takes it (see makers.py), under `chip`. It takes long: see later.py."""
@@ -136,7 +179,7 @@ def check(path, stage: str = "test", kit: str | None = None, maker: str | None =
     if stage != "test":                 # before anything can go wrong: what is there is of an earlier state
         (clear if stage == LAYOUT else clear_fpga)(desc)
     built = build(desc)
-    tests = _tested(desc, seconds)
+    tests = _proven(desc, seconds, faults)
     out = {"part": desc.part, **tests, "symbol_pins": symbol_pins(built)}
     if stage == "test":
         return out
@@ -149,6 +192,9 @@ def check(path, stage: str = "test", kit: str | None = None, maker: str | None =
 
 def _in(path, kit: str | None) -> Description:
     desc = load(path)
+    if desc.blocks and blocks.stale(desc.folder, desc.top, desc.hz, desc.blocks):
+        raise ValueError(f"{desc.path}: {desc.top}.v is of other blocks than its chip.json has now. Join them again: "
+                         f"create(own_chip={{'directory': {str(desc.folder.parent)!r}, 'part': {desc.part!r}}})")
     return replace(desc, kit=kit, cells=None) if kit and kit != desc.kit else desc
 
 
@@ -159,7 +205,7 @@ def whole(path, kit: str, maker: str, into: Path | None = None, seconds: float =
     by, size = M.chosen(maker, desc.kit)
     clear(desc, into or whole_folder(desc, by, size), by.top(desc))
     built = build(desc)
-    tests = _tested(desc, seconds)
+    tests = _proven(desc, seconds, planted.FAULTS)
     out = {"part": desc.part, **tests}
     if tests["passed"] is False:
         return {**out, "chip": verdict([], "not laid out: its own tests fail")}

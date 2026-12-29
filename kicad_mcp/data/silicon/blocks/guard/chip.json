@@ -1,0 +1,49 @@
+{
+ "part": "BLOCKGUARD",
+ "top": "guard",
+ "sources": [
+  "guard.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 5000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "must": {
+  "R1": "When no word has come for MS milliseconds, SILENT is 1.",
+  "R2": "SILENT is 1 from power-up until the first word.",
+  "R3": "Each word makes it 0 and starts the time anew.",
+  "R4": "WAS_SILENT is 1 from power-up and from each silence on, until CLEAR."
+ },
+ "block": {
+  "says": "notices that the microcontroller has gone silent",
+  "parameters": {
+   "MS": {
+    "is": 500,
+    "least": 2,
+    "most": 60000,
+    "says": "milliseconds of silence"
+   },
+   "HZ": "clock"
+  },
+  "registers": [
+   {
+    "name": "was_silent",
+    "port": "was_silent",
+    "bits": 1,
+    "read": "clear",
+    "says": "it was silent since this was last read, or it is after power-up: the settings may be lost. Reading it clears it"
+   }
+  ],
+  "joins": {
+   "alive": "host.active"
+  },
+  "gives": [
+   "silent"
+  ],
+  "least_hz": 100000
+ }
+}

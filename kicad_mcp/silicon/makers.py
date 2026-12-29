@@ -91,6 +91,11 @@ class Maker:
     def top(self, desc) -> str:
         raise NotImplementedError
 
+    def outer(self, desc) -> dict:
+        """{clock, reset, active}: how the maker's top module calls the two, and the level that resets the chip there."""
+        clock, reset = (re.search(rf"\.(\w+)\(\{{{k}\}}\)", self.instance)[1] for k in ("clock", "reset"))
+        return {"clock": clock, "reset": reset if desc.reset else None, "active": 0 if self.reset_low else desc.reset_active}
+
     def banks(self, job: Job) -> list[tuple[Bank, int]]:
         raise NotImplementedError
 

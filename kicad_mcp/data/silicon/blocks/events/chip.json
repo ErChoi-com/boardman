@@ -1,0 +1,57 @@
+{
+ "part": "BLOCKEVENTS",
+ "top": "events",
+ "sources": [
+  "events.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 1000000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "must": {
+  "R1": "The numbers come out in the order in which things happened, also after the queue was full; of those that wait for their place together, the lowest number goes first.",
+  "R2": "NEXT is 0, and IRQ_N is high, only while nothing waits.",
+  "R3": "Taking one from the queue brings the next; taking from an empty queue does nothing.",
+  "R4": "When something had no place, LOST says so until it is cleared, and what was in the queue is unharmed."
+ },
+ "block": {
+  "says": "a queue of what the other blocks tell, in order, with an interrupt",
+  "parameters": {
+   "DEPTH": {
+    "is": 16,
+    "one_of": [
+     4,
+     8,
+     16,
+     32
+    ],
+    "says": "events that wait"
+   },
+   "N": "sources"
+  },
+  "pins": {
+   "irq_n": "irq_n"
+  },
+  "registers": [
+   {
+    "name": "next",
+    "port": "next",
+    "bits": 8,
+    "read": "pop",
+    "says": "the oldest event's number, 0 for none. Reading it takes it out"
+   },
+   {
+    "name": "lost",
+    "port": "lost",
+    "bits": 1,
+    "read": "clear",
+    "says": "events came while the queue was full. Reading it clears it"
+   }
+  ],
+  "takes_events": "happened"
+ }
+}

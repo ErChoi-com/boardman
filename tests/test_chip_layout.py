@@ -90,7 +90,7 @@ def _ran(run: Path, metrics: dict, steps=STEPS, checks: str | None = CHECKED, be
     (run / "final" / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
 
 
-def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None, maker=None, **reports) -> dict:
+def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None, maker=None, same=None, **reports) -> dict:
     """What lay_out says when LibreLane ran these steps, measured this (None: it stopped before it had a layout), wrote `error`
     and ended with this code. maker: a whole chip for that one. reports: see _ran."""
     chip = shutil.copytree(CHIPS / "btn8", work / "btn8", ignore=shutil.ignore_patterns("waves", "layout"), dirs_exist_ok=True)
@@ -111,6 +111,7 @@ def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = No
     monkeypatch.setattr(L, "_find", lambda *_, **__: Path("librelane"))
     monkeypatch.setattr(L, "_kit", lambda _: work)
     monkeypatch.setattr(L, "_gates", lambda *a: maker and a[4].write_text("", encoding="utf-8") and None)
+    monkeypatch.setattr(L, "_same", lambda *_: same or verdict([]))
     if maker:
         monkeypatch.setitem(M.MAKERS, maker.name, maker)
         monkeypatch.setattr(L, "_python", lambda _: Path("python3"))
@@ -167,6 +168,14 @@ def test_the_gates_are_judged_by_the_chips_own_tests(work, monkeypatch):
     assert r["passed"] is None and "there is no test.py" in r["why"], r
 
 
+def test_the_gates_are_judged_against_the_verilog(work, monkeypatch):
+    r = _told(monkeypatch, work, CLEAN, same=verdict([], "not proven for 1 outputs or registers: out[2]"))
+    assert r["passed"] is None and "out[2]" in r["why"] and L.SAME not in r["checks_passed"], r
+    r = _told(monkeypatch, work, CLEAN, same=verdict(True, "1 registers have another clock"))
+    assert r["passed"] is False and [f["check"] for f in r["checks_failed"]] == [L.SAME], r
+    assert L.SAME in _told(monkeypatch, work, CLEAN)["checks_passed"]
+
+
 def test_an_earlier_layout_is_never_this_ones_result(work, monkeypatch):
     """Catches: LibreLane stops before it starts a run, and the last run's numbers and files are taken for this one's."""
     good = _told(monkeypatch, work, CLEAN)
@@ -215,7 +224,7 @@ def test_what_no_clock_times_is_not_checked(work, monkeypatch):
 
     def by_hand(case):
         left = bool(case[0] or case[1])
-        return None if left else True, set() if left else {L.SETUP, L.HOLD}, True, len(L.CHECKS) + 1 - 2 * left
+        return None if left else True, set() if left else {L.SETUP, L.HOLD}, True, len(L.CHECKS) + 2 - 2 * left
     P.matches_reference(told, by_hand, lambda rng: (sorted(rng.sample(pins[:2], rng.randint(0, 2))), rng.sample(pins[2:], rng.randint(0, 3))), seeds=range(24))
     r = _told(monkeypatch, work, {**CLEAN, "timing__setup_vio__count": 2}, checks=CHECKED + _untimed(["u1/CK"]))
     assert [f["check"] for f in r["checks_failed"]] == [L.SETUP] and L.HOLD not in r["checks_passed"], r
@@ -384,7 +393,7 @@ def laid(tmp_path_factory):
 def test_an_example_chip_is_laid_out_and_passes(laid):
     r = laid[0]["layout"]
     assert not r["checks_failed"], r
-    assert set(r["checks_passed"]) >= {*L.CHECKS, L.ON_GATES} - {L.KLAYOUT_RULES}, r
+    assert set(r["checks_passed"]) >= {*L.CHECKS, L.ON_GATES, L.SAME} - {L.KLAYOUT_RULES}, r
     if L._klayout()[0]:
         assert laid[0]["passed"] is True, r
     else:

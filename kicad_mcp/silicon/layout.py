@@ -24,6 +24,8 @@ from ..checks.verdict import verdict
 from . import makers as M
 from .build import Built, _find, _run, builds_dir, run_all, shortened
 from .description import SPI_PINS, Description
+from .fpga import _quoted
+from .same import same
 
 KIT_FILE = "libs.tech/librelane/config.tcl"     # what makes a folder a kit for LibreLane
 FOLDER, WHOLE_FOLDER = "layout", "chip"     # beside the chip.json
@@ -34,7 +36,7 @@ LOG, ENDED = "librelane.log", "ended"
 KLAYOUT_MIN = (0, 30)             # what LibreLane 3 itself asks for; 0.28 stops with an error in GF180MCU's rules
 HOW_TO_GET = ("Linux and macOS: pip install 'librelane[tools]' in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
               "Windows: only in WSL 2, with boardman in it too")
-KLAYOUT_RULES, ON_GATES = "design rules (KLayout)", "its own tests on the gates"
+KLAYOUT_RULES, ON_GATES, SAME = "design rules (KLayout)", "its own tests on the gates", "gates equal the Verilog"
 SETUP, HOLD = "setup time", "hold time"
 # name: (LibreLane's metric, which counts the faults; the step that counts them, by its folder in the run; the report in there).
 # Earlier steps give some of these numbers too, before the layout is finished: without that step's folder a number doesn't count
@@ -59,6 +61,7 @@ WHOLE = {
 # Above what the kit's settings recommend, which is not a rule of the factory's
 ADVICE = {"wires with a higher load": "design__max_cap_violation__count", "wires to more inputs": "design__max_fanout_violation__count",
           "slower edges": "design__max_slew_violation__count"}
+EXPOSE = "expose w:*.pad_out w:*.pad_drives"     # what the pads give out, and when, as pins
 # LibreLane's constraints and its makers' know one clock. These lines go behind them for a chip whose registers run on SCK too: a register
 # without a clock is never timed, and counts as no violation. A chip that only looks at SCK, as at any input, is left as it was.
 # MOSI and CS then change after SCK's edge that moves the bits, and the other side takes MISO at the edge that samples
@@ -123,9 +126,9 @@ for wire in list(module.wires_.values()):
     if wire.port_input and wire.port_output:
         wire.port_output = False
 module.fixup_ports()
-for c in (f"hierarchy -check -top {top}", "flatten", *(["expose w:*.pad_out w:*.pad_drives"] if pads else []), "proc", "opt_clean", "check -assert", f'write_verilog -noattr "{out}"'):
+for c in (f"hierarchy -check -top {top}", "flatten", *(["EXPOSE"] if pads else []), "proc", "opt_clean", "check -assert", f'write_verilog -noattr "{out}"'):
     ys.run_pass(c, design)
-"""
+""".replace("EXPOSE", EXPOSE)
 
 
 def _kit(name: str) -> Path:
@@ -273,6 +276,17 @@ def _gates(exe: Path, run: Path, netlist: Path, top: str, out: Path, pads: Path 
     # Yosys's check has looked for undriven wires that matter
     out.write_text("/* verilator lint_off UNDRIVEN */\n" + out.read_text(encoding="utf-8"), encoding="utf-8")
     return None
+
+
+def _same(config: dict, gates: Path, pads: Path | None, pins: dict) -> dict:
+    """The verdict of same.py on the laid out gates. pins: {clock, reset, active} of the top module."""
+    pads = [f"read_verilog {_quoted(pads)}"] if pads else []
+    options = [f"-D{d}" for d in config.get("VERILOG_DEFINES") or []] + [f"-I{d}" for d in config.get("VERILOG_INCLUDE_DIRS", []) if " " not in str(d)]
+    try:
+        return same([*pads, *(f"read_verilog -sv {' '.join(options)} {_quoted(Path(f))}" for f in config["VERILOG_FILES"])], [f"read_verilog {_quoted(gates)}"],
+                    config["DESIGN_NAME"], gates.parent, [EXPOSE] if pads else [], **pins)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return verdict([], f"the proof stopped: {str(e)[:500]}")
 
 
 def _klayout() -> tuple[Path | None, str]:
@@ -429,6 +443,12 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     if models:
         models.write_text(by.models, encoding="utf-8")
     trouble = _gates(exe, run, final / "nl" / f"{top}.nl.v", top, made["gates"], models)
+    if trouble or (proof := _same(config, made["gates"], models, by.outer(desc) if by else {"clock": desc.clock, "reset": desc.reset, "active": desc.reset_active}))["passed"] is None:
+        unknown[SAME] = f"no Verilog of the gates: {trouble}" if trouble else proof["why"]
+    elif proof["passed"]:
+        passed.append(SAME)
+    else:
+        failed.append({"check": SAME, "faults": 1, "why": proof["why"]})
     if shell and not trouble:
         # a pad's level depends on whether the chip drives it: one bit at a time, which Verilator takes for a loop through the bus
         made["gates"].write_text("/* verilator lint_off UNOPTFLAT */\n" + made["gates"].read_text(encoding="utf-8") + shell, encoding="utf-8")

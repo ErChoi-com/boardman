@@ -30,7 +30,7 @@ from quality import properties as P
 
 HERE = Path(__file__).resolve().parent
 CHIPS = HERE.parent / "examples" / "chips"
-QDEC16, BTN8 = CHIPS / "qdec16", CHIPS / "btn8"
+QDEC16, BTN8, PADIO1 = CHIPS / "qdec16", CHIPS / "btn8", CHIPS / "padio1"
 LINK = QDEC16 / "firmware" / "link.ld"
 PHASES = ((0, 0), (1, 0), (1, 1), (0, 1))       # A, B at each position, A leading on the way up
 
@@ -80,10 +80,10 @@ def _fails(call, *kinds) -> str:
     raise AssertionError(f"wanted {' or '.join(k.__name__ for k in kinds)}")
 
 
-def _elf(source: Path, out: Path, *flags) -> str:
+def _elf(source: Path, out: Path, *flags, link: Path = LINK) -> str:
     gcc = shutil.which("arm-none-eabi-gcc")
     assert gcc, "arm-none-eabi-gcc is needed to build the test firmware"
-    r = subprocess.run([gcc, "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-ffreestanding", "-nostdlib", *flags, "-T", str(LINK),
+    r = subprocess.run([gcc, "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-ffreestanding", "-nostdlib", *flags, "-T", str(link),
                         str(source), "-lgcc", "-o", str(out)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return str(out)
@@ -103,9 +103,9 @@ def _renode(work: Path, commands: list[str]) -> str:
 
 # ----------------------------------------------------------------------------- the examples, by their own tests
 def test_the_example_chips_pass_their_own_tests(work):
-    for chip in (QDEC16, BTN8):
+    for chip in (QDEC16, BTN8, CHIPS / "servo4"):
         r = C.check(chip)
-        assert r["passed"] is True and r["tests_passed"] >= 5, r
+        assert r["passed"] is True and r["tests_passed"] >= 5, (r.get("why"), r["tests_failed"], r.get("planted_faults"))
 
 
 def test_what_check_says_of_a_chip_that_is_wrong_or_untested(work):
@@ -137,7 +137,7 @@ def test_a_test_that_never_ran_or_only_answers_has_not_passed(work):
     """Catches: a test with a yield or an async one never runs, and one that returns what it compared tells nothing by it; each read as passed.
     What each kind must give is written beside it: None passes, else a part of the reason."""
     kinds = {"def {}(chip):\n    chip.run(1)\n    assert chip.get('out') == 0\n": None,
-             "def {}(chip):\n    chip.run(1)\n    return\n": None,
+             "def {}(chip):\n    chip.run(1)\n    chip.get('out')\n    return\n": None,
              "def {}(chip):\n    chip.run(1)\n    assert chip.get('out') == 1\n": "AssertionError",
              "def {}(chip):\n    chip.run(1)\n    return chip.get('out') == 1\n": "returned False",
              "def {}(chip):\n    chip.run(1)\n    return chip.get('out') == 0\n": "returned True",
@@ -149,7 +149,7 @@ def test_a_test_that_never_ran_or_only_answers_has_not_passed(work):
 
     def told(bodies):
         (chip / C.TESTS).write_text("".join(b.format(f"test_{i}") for i, b in enumerate(bodies)), encoding="utf-8")
-        r = C.check(chip)
+        r = C.check(chip, faults=0)       # (whether they would notice a fault is another question)
         why = {t["test"]: t["why"] for t in r["tests_failed"]}
         return r["passed"], r["tests_passed"], [b if (kinds[b] or "?") in why.get(f"test_{i}", "?") else why[f"test_{i}"] for i, b in enumerate(bodies)]
 
@@ -416,6 +416,23 @@ def test_the_encoder_chip_on_a_board_with_its_firmware(work):
     assert "wrong" in r["uart"]["usart1"] and any(m.startswith("U2: no Renode model") for m in r["not_modelled"]), r
 
 
+def test_a_chip_made_of_blocks_on_a_board_with_its_firmware(work):
+    """PADIO1 through its own C header: the encoders turn two servos, a bouncing button puts one back, and the chip's clicks come in their order."""
+    from kicad_mcp.sim import firmware as F
+    sch, pins = _board(work, "padio", {"U2": PADIO1}, {net: [f"U1.{pin}", f"U2.{ {'CS': 'CS_N', 'IRQ': 'QUEUE_IRQ_N'}.get(net, net)}"] for pin, net in SPI_PINS.items()})
+    elf = _elf(PADIO1 / "firmware" / "main.c", work / "padio.elf", link=PADIO1 / "firmware" / "link.ld")
+    up = {**{f"BUTTONS{i}": 1 for i in range(8)}, "LEFT_A": 0, "LEFT_B": 0, "RIGHT_A": 0, "RIGHT_B": 0}
+    inputs = [{"at": 0.001, "part": "U2", "set": up}]
+    for side, first, places in (("LEFT", 0.13, range(1, 13)), ("RIGHT", 0.14, range(-1, -9, -1))):       # 3 clicks up, 2 down
+        inputs += [{"at": first + 0.0005 * i, "part": "U2", "set": dict(zip((f"{side}_A", f"{side}_B"), PHASES[p % 4]))} for i, p in enumerate(places)]
+    inputs += [{"at": 0.15 + 0.001 * i, "part": "U2", "set": {"BUTTONS0": i % 2, "BUTTONS5": 0}} for i in range(3)]
+    r = F.run_firmware(sch, elf, pins, seconds=0.18, inputs=sorted(inputs, key=lambda i: i["at"]), chips=str(PADIO1))
+    assert r["errors"] == [], r["errors"]
+    assert r["uart"]["usart1"].splitlines() == [
+        "padio1 ok", "servo 0 at 1500 us", "servo 1 at 1500 us", "servo 0 at 1540 us", "servo 0 at 1580 us", "servo 0 at 1620 us",
+        "servo 1 at 1460 us", "servo 1 at 1420 us", "button 5", "button 0", "servo 0 at 1500 us"], r["uart"]
+
+
 def test_a_wrong_spi_mode_is_told_or_said_to_be_uncompared(work, monkeypatch):
     """Catches: with a Renode that a script starts from another folder, as its .deb package has it, where the firmware's SPI mode stands
     wasn't found, and a wrong mode was neither an error nor among what wasn't checked."""
@@ -528,7 +545,7 @@ def test_the_mcp_server_offers_it(work):
     sch, pins = _board(work, "wheel", {"U2": QDEC16}, _spi_nets("U2"))
     elf = _elf(QDEC16 / "firmware" / "main.c", work / "wheel.elf")
     tools, made, checked, broken, ran = _served(work, {}, [
-        ("create", {"own_chip": {"directory": str(work), "part": "PADCHIP"}}),
+        ("create", {"own_chip": {"directory": str(work), "part": "PADCHIP", "like": "btn8"}}),
         ("check", {"own_chip": {"path": str(work / "padchip")}}),
         ("check", {"own_chip": {"path": str(_chip(work / "bad", "module t(input wire clk);\n wire = ;\nendmodule\n", "t", "BAD1"))}}),
         ("run_firmware", {"schematic": sch, "elf": elf, "firmware": pins, "seconds": 0.01, "chips": [str(QDEC16)]})])
@@ -553,10 +570,10 @@ def test_without_verilator_the_server_runs_and_says_what_to_install(work):
 
 def test_a_new_chip_from_an_example_works_under_its_own_name(work):
     from kicad_mcp.silicon.own_chips import check_own_chip, create_own_chip
-    r = create_own_chip(str(work), "MyPad8")
+    r = create_own_chip(str(work), "MyPad8", like="btn8")
     assert sorted(r["files"]) == ["README.md", "chip.json", "mypad8.v", "test.py"], r
     assert not re.search("btn8", "".join((work / "mypad8" / f).read_text(encoding="utf-8") for f in r["files"]), re.I)
     c = check_own_chip(r["path"])
     assert c["part"] == "MYPAD8" and c["passed"] is True, c
-    _fails(lambda: create_own_chip(str(work), "MyPad8"), FileExistsError)
-    _fails(lambda: create_own_chip(str(work), "../x"), ValueError)
+    _fails(lambda: create_own_chip(str(work), "MyPad8", like="btn8"), FileExistsError)
+    _fails(lambda: create_own_chip(str(work), "../x", like="btn8"), ValueError)

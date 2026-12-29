@@ -30,7 +30,7 @@ UP5K, HX4K, ECP5 = "ICE40UP5K-SG48", "ICE40HX4K-TQ144", "LFE5U-85F-6BG381"
 SYMBOLS = {UP5K: "ICE40UP5K-SG48ITR", HX4K: "ICE40HX4K-TQ144", ECP5: "LFE5U-85F-6BG381x"}
 BITS = "its own tests on the bitstream"
 FAMILIES = pytest.mark.parametrize("device", [UP5K, ECP5])      # one of each
-TESTED = "def test_runs(chip):\n    chip.run(3)\n"
+TESTED = "def test_runs(chip):\n    chip.run(3)\n    assert {chip.get(p.name) for p in chip.built.pins if p.output} <= {0, 1}\n"
 # a port of each shape, RAM, a table from a file, a register with a start value, one that is set in reset
 MIXED = """module mixed(input wire clk, input wire rst_n, input wire we, input wire [5:2] a, input wire [3:0] d, input wire [0:0] one,
              output reg [7:4] q, output wire [3:0] r, output reg [5:0] p, output wire ones, output reg up);
