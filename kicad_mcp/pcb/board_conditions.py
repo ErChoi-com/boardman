@@ -411,6 +411,11 @@ def of_board(bd) -> list:
     return out
 
 
+def _light(i) -> bool:
+    """A resistor, a bead or a ceramic capacitor."""
+    return len(i.pads) == 2 and (i.kind in ("R", "FB") or i.kind == "C" and bool(G.CERAMIC.search(i.fpid)))
+
+
 def rims(bd) -> list[Body]:
     """The board's four edges as bodies that stay: as far outside as the longest part reaches, so that none of them is in a plug's way."""
     x0, y0, x1, y1, d = *bd.outline, bd.rim
@@ -434,8 +439,9 @@ def rules(bd, conditions) -> list:
     return out
 
 
-def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5, step: float = .5, figures: dict | None = None, together=(), keep=()) -> Problem:
-    """conditions: those besides the board's own; together: groups of parts to be drawn to each other; keep: parts that stay where they are."""
+def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float = .5, step: float = .5, figures: dict | None = None, together=(), keep=()) -> Problem:
+    """conditions: those besides the board's own; together: groups of parts to be drawn to each other; keep: parts that stay where they are.
+    both: whether chips and small parts may stand on either side; "small": only what a second soldering holds up by itself, the rest on top."""
     bd = Board(snapshot, figures)
     for r in keep:
         if r not in bd.by:
@@ -468,7 +474,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     bodies = []
     for i in bd.items:
         side = int(i.d.get("side") == "bottom")
-        small = i.kind in ("R", "C", "L", "FB", "D", "Q", "RN") or i.chip
+        small = _light(i) if both == "small" else i.kind in ("R", "C", "L", "FB", "D", "Q", "RN") or i.chip
         told = next((c.side for c in areas if c.of == (i.ref,) and c.side), None)
         sides = (int(told == "bottom"),) if told else (0, 1) if both and small and not i.crystal else (side if both else 0,)
         bodies.append(Body(i.ref, i.box, [(p["net"] if live(p.get("net")) and not P.is_ground(p["net"]) else None, *_xy(p)) for p in i.pads] + joined[i.ref],
@@ -487,6 +493,8 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     need, want = np.zeros((n, n)), np.zeros((n, n))
     loose = [i for i in bd.items if i.pads and (both or i.d.get("side") != "bottom")]
     even = fair([(i.box[2] - i.box[0], i.box[3] - i.box[1]) for i in loose], ((out[2] - out[0]) * (out[3] - out[1])) * (2 if both else 1), bd.fig["room_fill_ratio"])
+    if both == "small":         # what has to stay on top has that side alone
+        even = min(even, fair([(i.box[2] - i.box[0], i.box[3] - i.box[1]) for i in loose if not _light(i)], (out[2] - out[0]) * (out[3] - out[1]), bd.fig["room_fill_ratio"]))
     pins = [B.side_pins(i) for i in bd.items]
     for a, i in enumerate(bd.items):
         for b, j in enumerate(bd.items[:a]):

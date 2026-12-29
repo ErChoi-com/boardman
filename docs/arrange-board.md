@@ -57,3 +57,9 @@ The same board, conditions, seed and effort give the same layout, whatever the p
 `place(arrange_and_route=...)` places, routes and looks where the router got stuck. The parts there get a condition that keeps more room round
 them, and the same layout is worked on. When that no longer helps, the next seed is tried. The answer says which seed won and which nets
 stayed open on every seed: those are a matter of the design, not of the layout.
+
+## Which side
+
+`sides="top"` puts everything on top, `"both"` lets chips and small parts go below too, and `"small"` only resistors, beads and ceramic
+capacitors, which hold by themselves when the other side is soldered. A chip that stands below another takes the way down from its pins, so
+`"both"` is for boards that are too small for their chips on one side.
