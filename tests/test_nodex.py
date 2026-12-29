@@ -19,8 +19,8 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "NodeX-F407"
 
 
 @functools.cache
-def _script():
-    spec = importlib.util.spec_from_file_location("nodex_build", EXAMPLE / "build.py")
+def _script(file="build.py"):
+    spec = importlib.util.spec_from_file_location("nodex_" + file[:-3], EXAMPLE / file)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -65,6 +65,34 @@ def test_the_saved_board_has_the_nets_of_the_schematic(saved):
     pads = {(f.GetReference(), p.GetNumber()): p.GetNetname().replace("{slash}", "/") for f in load(str(saved[1])).GetFootprints()
             for p in f.Pads() if p.GetNumber() and not f.GetReference().startswith("H")}
     assert pads == {pin: want.get(pin, "") for pin in pads} and set(want) <= set(pads)
+
+
+def test_the_saved_board_is_laid_out_as_its_script_says(saved, monkeypatch):
+    """Each part where pcb.py's PLACED has it, and each track of DRAWN on the front at its width. Mistake caught: the board
+    changed by hand and saved, while the script goes on making another one."""
+    import sys
+    from kicad_mcp.app import load, mm
+    monkeypatch.setattr(sys, "path", list(sys.path))        # pcb.py adds its own folder
+    script = _script("pcb.py")
+    b, x0, y0 = load(str(saved[1])), script.X0, script.Y0
+    stands = {f.GetReference(): (mm(f.GetPosition().x) - x0, mm(f.GetPosition().y) - y0, f.GetOrientationDegrees() % 360)
+              for f in b.GetFootprints() if not f.GetReference().startswith("H")}
+    assert set(stands) == set(script.PLACED)
+    assert {r: at for r, at in stands.items() if max(abs(p - q) for p, q in zip(at, script.PLACED[r])) > 0.002} == {}
+    names, _ = _script().compare(saved[0])
+    tracks = [(t.GetNetname().replace("{slash}", "/"), mm(t.GetWidth()), *(mm(v) for v in (t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y)))
+              for t in b.GetTracks() if t.GetLayerName() == "F.Cu"]
+    for net, width, way in script.DRAWN:
+        for (ax, ay), (bx, by) in zip(way, way[1:]):
+            mid = x0 + (ax + bx) / 2, y0 + (ay + by) / 2
+            assert any(n == names[net] and w >= width - 0.002 and _off(mid, *ends) < 0.02 for n, w, *ends in tracks), (net, mid)
+
+
+def _off(at, ax, ay, bx, by) -> float:
+    """How far a point lies from the middle line of a track, mm."""
+    long2 = (bx - ax) ** 2 + (by - ay) ** 2
+    k = max(0, min(1, ((at[0] - ax) * (bx - ax) + (at[1] - ay) * (by - ay)) / long2)) if long2 else 0
+    return ((at[0] - ax - k * (bx - ax)) ** 2 + (at[1] - ay - k * (by - ay)) ** 2) ** 0.5
 
 
 def _areas(png: str):
