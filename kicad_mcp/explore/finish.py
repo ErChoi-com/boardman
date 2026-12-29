@@ -21,7 +21,7 @@ import pcbnew
 from . import explore_core as E, explore_pcb as X
 from . import told as T
 from ..app import check_not_open, forget, load, mcp, mm, progress
-from ..kicad.files import write_bytes
+from ..kicad.files import write_bytes, write_text
 from ..calc.choices import chosen
 from ..pcb.edge_silk import outline_of, stands_on
 from ..pcb.fabs import DEFAULT, fab as fab_entry, fabs
@@ -329,7 +329,7 @@ def layout_worker(spec: dict) -> dict:
         out.update(_not_routed(pcb))
         return {**out, "seconds": round(time.time() - t0, 1)}
     _other_grounds(pcb)
-    _so_far(pcb).write_text(json.dumps(out), encoding="utf-8")
+    write_text(_so_far(pcb), json.dumps(out))
     route_board(pcb, plan={"global": {**spec["route"], "time_budget_s": spec["route_s"]}})
     out.update(_measure(pcb))
     if _clean(out):
