@@ -12,6 +12,7 @@ import pcbnew
 
 from .._copper.pcb.board import report
 from ..app import forget, load, save
+from ..kicad.files import write_bytes
 
 STEP = 25000    # nm: how finely a pad's edge is looked for
 
@@ -171,7 +172,7 @@ def seat_ends(board_path: str, had: set) -> int:
         forget(board_path)
         new -= bad
         if not bad or _errors(board_path)[0] > before:
-            Path(board_path).write_bytes(was)
+            write_bytes(board_path, was)
             forget(board_path)
             return 0
     return len(new)
@@ -209,7 +210,7 @@ def trim_tails(board_path: str, had: set) -> int:
     save(b, board_path)
     forget(board_path)
     if _errors(board_path)[0] > before:
-        Path(board_path).write_bytes(was)
+        write_bytes(board_path, was)
         forget(board_path)
         return 0
     return cut

@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import struct
+from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.sim import firmware as F
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.design.project import create_project
+from quality import properties as P
 
 F411, F072 = ("MCU_ST_STM32F4:STM32F411CEUx", "STM32F411CEUx"), ("MCU_ST_STM32F0:STM32F072CBTx", "STM32F072CBTx")
 
@@ -114,6 +116,50 @@ def test_a_family_without_an_address_table_says_not_checked(work):
     assert errors == [] and len(notes) == 1 and "not checked" in notes[0] and "STM32U575ZI" in notes[0], notes
 
 
+def test_what_renode_only_names_is_told_once_each(work):
+    """Renode 1.17.1's three ways to say that there is nothing (the forms are from its own logs), mixed: each named peripheral
+    once, with its registers and never as an error. Catches: a form not read (F405 firmware that waits for the ADC for ever came
+    back with nothing said), a peripheral lost among another's accesses, one line per register."""
+    named = {"ADC1": 0x40012000, "DAC": 0x40007400, "SDIO": 0x40012C00, "TSC": 0x40024000, "SPI1_/_I2S1": 0x40013000}
+    svd = ("ReadDoubleWord from an unimplemented register {n}:{r} ({a}), returning a value from SVD: 0x0",
+           "WriteDoubleWord of value 0x3 to an unimplemented register {n}:{r} ({a}) generated from SVD")
+    tag = ("(tag: '{n}') ReadDoubleWord from non existing peripheral at {a}.", "(tag: '{n}') WriteDoubleWord to non existing peripheral at {a}, value 0x1.")
+
+    def gen(rng):
+        kind = {n: rng.choice((svd, tag)) for n in named}
+        return kind, [(rng.choice(sorted(named)), rng.randrange(2), rng.randrange(8)) for _ in range(rng.randrange(1, 40))], rng.random() < 0.5
+
+    def told(case):
+        kind, said, nowhere = case
+        lines = [kind[n][w].format(n=n, r=f"R{r}", a=f"0x{named[n] + 4 * r:X}") for n, w, r in said]
+        if nowhere:
+            lines.insert(len(lines) // 2, "ReadDoubleWord from non existing peripheral at 0x50070000.")
+        log = work / "renode.log"
+        log.write_text("\n".join(f"12:00:00.0000 [WARNING] sysbus: [cpu: 0x80000DC] {x}" for x in lines), encoding="utf-8")
+        return F._nothing_there(log, "STM32F407VG")
+
+    def holds(case, out):
+        kind, said, nowhere = case
+        errors, unmodelled = out
+        assert len(errors) == nowhere and all("0x50070000" in e for e in errors), errors
+        assert [u.split(":")[0].replace(" ", "_") for u in unmodelled] == list(dict.fromkeys(n for n, _, _ in said)), unmodelled
+        for n, _, r in said:
+            line = next(u for u in unmodelled if u.startswith(n.replace("_", " ")))
+            assert f"R{r}" in line if kind[n] is svd else "0x" in line, (n, r, line)
+    P.postcondition(told, gen, holds, seeds=range(60))
+
+
+def test_a_missing_peripheral_is_told_on_each_family(work):
+    """An access to a peripheral that Renode lacks, on six chips whose files say so in different ways. The addresses are the
+    reference manuals' (memory map). Catches: `not_modelled` silent, as it was on F1, F4 and F7, or the family's own peripheral called an error."""
+    for lib, value, address, name in (("STM32F4:STM32F411CEUx", "STM32F411CEUx", 0x40012000, "ADC1"), ("STM32F1:STM32F103C8Tx", "STM32F103C8T6", 0x40012400, "ADC1"),
+                                      ("STM32F7:STM32F746VGTx", "STM32F746VGT6", 0x40007400, "DAC"), ("STM32F0:STM32F072CBTx", "STM32F072CBT6", 0x40007400, "DAC"),
+                                      ("STM32H7:STM32H753VITx", "STM32H753VIT6", 0x40007400, "DAC1"), ("STM32L0:STM32L072CBTx", "STM32L072CBT6", 0x40007400, "DAC")):
+        out = F.run_firmware(_sch(work, (f"MCU_ST_{lib}", value)), _elf(work, address), seconds=0.01)
+        # by its name, or by its address where the chip's file has none, or where Renode couldn't fetch the SVD file that has it
+        assert out["errors"] == [] and [x for x in out["not_modelled"] if x.startswith(f"{name}:") or f"0x{address:08X}" in x], (value, out["not_modelled"])
+
+
 def test_only_another_chip_line_is_refused(work):
     """Names as CubeMX, CMSIS, KiCad and the shops write them. Catches: a range symbol or an order code taken for
     another chip, a text that names no chip refused, and another line let through."""
@@ -192,7 +238,7 @@ def test_the_chip_is_known_by_its_symbol_when_the_value_does_not_say(work):
 
 
 def test_accesses_are_grouped_and_known_gaps_are_not_errors(work):
-    """A polling loop is one line; a real block Renode leaves out without a tag is no error."""
+    """A polling loop is one line; a real block Renode leaves out is no error, and is told, by its name where Renode has one."""
     w = "12:00:00.0000 [WARNING] sysbus: [cpu: 0x80000DC] {} non existing peripheral at {}"
     log = work / "renode.log"
     log.write_text("\n".join([w.format("ReadDoubleWord from", "0x40023C1C.")] * 500 + [
@@ -204,8 +250,19 @@ def test_accesses_are_grouped_and_known_gaps_are_not_errors(work):
     errors, unmodelled = F._nothing_there(log, "STM32H753ZI")
     assert [e.split(":")[0] for e in errors] == ["read and write at 0x40023C1C to 0x40023C28, first from code at 0x80000DC",
                                                  "read at 0x48000400"], errors
-    assert [e.split(",")[0] for e in unmodelled] == ["read at 0x1FF1E800"], unmodelled
+    assert [e.split(",")[0] for e in unmodelled] == ["CRS: Renode has no model of it; read at 0x40006C00", "read at 0x1FF1E800"], unmodelled
     log.write_text("\n".join(w.format("ReadByte from", f"0x{0xF1000000 + 0x400 * i:08X}.") for i in range(50)), encoding="utf-8")
     errors, unmodelled = F._nothing_there(log, "STM32F407")
     assert unmodelled == []
     assert len(errors) == F.MAX_ERRORS + 1 and errors[-1].startswith("and 30 more"), errors[-2:]
+
+
+def test_a_program_for_a_sister_chip_is_told(work):
+    """By the start-up file that its debug information names, and by a stack above the RAM (128 KB on an F411: DS10314). Catches: an F405's program
+    run on an F411 without a word; one built for the board's own chip, in another flash size, called foreign."""
+    for i, (named, stack, said) in enumerate((("startup_stm32f405xx.s", 0x20001000, "compiled for an STM32F405"), ("startup_stm32f411xe.s", 0x20001000, None),
+                               ("stm32f4xx.h", 0x20020000, None), ("", 0x20030000, "up to 0x20020000"), ("Inc/stm32f429xx.h", 0x20001000, "STM32F429"))):
+        elf = Path(_elf(work, 0x20000100))
+        elf.write_bytes(elf.read_bytes().replace(struct.pack("<I", 0x20001000), struct.pack("<I", stack), 1) + b"\0" + named.encode() + b"\0")
+        out = F.run_firmware(_sch(work / f"b{i}", F411), str(elf), seconds=0.01)
+        assert [said in e for e in out["errors"]] == ([True] if said else []), (named, out["errors"])

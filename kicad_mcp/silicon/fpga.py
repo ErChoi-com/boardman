@@ -25,12 +25,15 @@ CHIP = "chip.json"
 FOLDER = "fpga"                     # beside the chip.json
 SECONDS = 900                       # for each program
 MADE = "boardman_pins"              # the module around the chip with a port for each pin, p0, p1...: their names suit every program
+NOT_MEASURED = "hold times; the time to and from the pins (its paths are in files.timing)"
 FITS, SPEED, TESTS = "fits the FPGA", "clock speed", "its own tests on "    # the last goes on with what they ran on
 SIMULATION_ONLY = "What only a simulation needs, like $stop and assert, goes between `ifndef SYNTHESIS and `endif"
 LATCH = "That can be a latch, a register without a clock, which these programs don't make for this FPGA"
 WATCHERS = ("assert", "assume", "cover", "check", "print")      # Yosys's cells for assertions and $display: no logic of the chip's
 ENDINGS = (*sorted({d.family.ending for d in DEVICES.values()}), "v", "timing.json", "log")   # of the files made, <top>.fitted.<ending>; no others are deleted
-NO_FAULTS = ("WIDTH", "UNOPTFLAT", "MULTIDRIVEN", "LATCH")   # how Yosys writes some gates, a RAM written from two clocks, and the latch in a pin's cell
+# How Yosys writes some gates, a RAM written from two clocks, and the latch in a pin's cell, which Verilator would refuse. Its own check has
+# looked for undriven wires
+NO_FAULTS = ("WIDTH", "UNOPTFLAT", "MULTIDRIVEN", "LATCH", "UNDRIVEN")
 
 
 # ----------------------------------------------------------------------------- pins
@@ -203,8 +206,12 @@ def mark(folder: Path, files: list[str]) -> str:
 
 
 def fresh(desc: Description) -> None:
-    """Raises when desc is a fitted design and a file it was made from has been changed since. One that was copied away from them is taken."""
+    """Raises when desc is a fitted design and a file it was made from, or one that was made, has been changed since. One that was copied away
+    from the first is taken."""
     made, source = desc.fpga.get("made_from"), desc.folder.parent
+    for name, was in (made or {}).get("wrote", {}).items():         # what is simulated and what is loaded must be of one fit
+        if (desc.folder / name).is_file() and mark(desc.folder, [name]) != was:
+            raise ValueError(f"{desc.folder / name} was changed or damaged since it was fitted: fit it again with check(own_chip={{'path': ..., 'stage': '{FOLDER}'}})")
     if made and any((source / f).is_file() for f in made["files"]) and mark(source, made["files"]) != made["mark"]:
         raise ValueError(f"{desc.path} is of an earlier state of {source}: fit it again with check(own_chip={{'path': ..., 'stage': '{FOLDER}'}})")
 
@@ -223,7 +230,7 @@ def clear(desc: Description) -> Path:
 def fit(built: Built, tests) -> dict:
     """Fit the chip and check it. tests(verilog) runs the chip's own tests on what was fitted, as Verilog.
     {status, passed, why?, device, checks_passed: [names], checks_failed: [{check, why | too_fast_for_it | tests_failed}],
-    clocks: {name: {needs_mhz, reaches_mhz}}, used,
+    clocks: {name: {needs_mhz, reaches_mhz}}, not_measured, used,
     pins: {chip pin: package pin}, pins_from_chip_json: [those it placed; boardman chose the rest], notes?, files: {bitstream, chip, verilog, timing, log}}"""
     desc = built.description
     name, dev = device(desc)
@@ -313,11 +320,13 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
         raise ValueError(f"a file of {desc.folder} was changed while it was being fitted: fit it again")
     if not failed:                      # nothing to load or to run firmware against that is known to be wrong
         fitted = {k: v for k, v in json.loads(desc.path.read_text(encoding="utf-8-sig")).items() if k not in ("layout", "kit", "cells", "maker")}
+        bitstream = Path(shutil.copy2(made["bitstream"], out / f"{desc.top}.fitted.{family.ending}"))
+        made_from["wrote"] = {f.name: mark(out, [f.name]) for f in (verilog, bitstream)}
         fitted |= {"sources": [verilog.name], "fpga": {"device": name, "pins": pins, "made_from": made_from}}
         (out / CHIP).write_text(json.dumps(fitted, indent=1), encoding="utf-8")
-        files |= {"bitstream": str(shutil.copy2(made["bitstream"], out / f"{desc.top}.fitted.{family.ending}")), "chip": str(out / CHIP)}
+        files |= {"bitstream": str(bitstream), "chip": str(out / CHIP)}
     if family.ram_note and "RAM blocks" in used:
         head["notes"] = [*head.get("notes", []), family.ram_note]
     why = "Not checked: " + "; ".join(f"{n}: {w}" for n, w in unknown.items()) if unknown else None
     return {**verdict(failed, why, partly=True), **head, "checks_passed": passed, "checks_failed": failed,
-            "clocks": speeds, "used": used, "files": files}
+            "clocks": speeds, "not_measured": NOT_MEASURED, "used": used, "files": files}

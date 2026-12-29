@@ -34,8 +34,13 @@ VERILATOR_NAMES, CXX_NAMES = ("verilator_bin", "verilator"), ("g++", "c++")
 HOW_TO_GET = ("Linux: apt install verilator g++. Windows: in MSYS2, pacman -S mingw-w64-ucrt-x86_64-verilator "
               "mingw-w64-ucrt-x86_64-gcc, then VERILATOR=C:\\msys64\\ucrt64\\bin")
 LIBRARY = "chip.dll" if sys.platform == "win32" else "chip.so"
-# --x-initial unique: a register starts random until something sets it (the harness gives the seed)
-VERILATE = ["--cc", "--prefix", "Vchip", "--no-timing", "--assert", "--x-initial", "unique", "--x-assign", "unique"]
+# --x-initial unique: a register starts random until something sets it (the harness gives the seed). A wire that is read and that nothing
+# drives would get such a value too, the same in every run, and a test can pass by it: so that is an error.
+# An output of a module inside the chip that nothing drives is one too, also where nobody reads it: drive it, or lint_off UNDRIVEN around it
+# --no-skip-identical: always read the Verilog. By itself Verilator leaves a folder as it is when the files' sizes and times are the ones it knows,
+# which on Windows is also so for a file saved again within the same moment
+VERILATE = ["--cc", "--prefix", "Vchip", "--no-timing", "--assert", "--x-initial", "unique", "--x-assign", "unique", "-Wwarn-UNDRIVEN",
+            "--no-skip-identical"]
 RUNTIME = ("verilated.cpp", "verilated_threads.cpp")
 TRACE_RUNTIME = "verilated_vcd_c.cpp"
 COMPILE = ["-std=c++17", "-O1", "-fvisibility=hidden", "-DVM_COVERAGE=0", "-DVM_SC=0", "-DVL_USER_FINISH", "-DVL_USER_STOP",
@@ -52,6 +57,8 @@ MAX_ERROR_LINES = 20
 HASH_CHARS = 16
 PORT = re.compile(r"VL_(IN|OUT|INOUT)(8|16|64|W)?\(&(\w+),(\d+),(\d+)(?:,\d+)?\)")
 PS = 10 ** 12
+FAULT_PORT = "boardman_fault"       # says which planted fault is there: no pin of the chip's (planted.py)
+FAULT_WIDTH = 16                    # its bits: the highest goes up when the number is there
 # names the class Verilator makes has for itself; a port of that name ends in the C++ compiler's words
 TAKEN = {"eval", "eval_step", "eval_end_step", "trace", "name", "hierName", "modelName", "threads", "contextp", "rootp", "vlSymsp",
          "prepareClone", "atClone", "eventsPending", "nextTimeSlot", "Vchip"}
@@ -124,7 +131,7 @@ def _find(env: str, names: tuple, beside: Path | None = None, how: str = HOW_TO_
         for n in names:
             if w := shutil.which(n, path=folder):
                 return Path(w)
-    raise FileNotFoundError(f"{names[0]} not found{f' in {v}' if v else ''}: it is needed to build a chip. {how}")
+    raise FileNotFoundError(f"{names[0]} not found{f' in {v}' if v else ''}: it is needed for chips of your own. {how}")
 
 
 @lru_cache(maxsize=None)
@@ -159,15 +166,21 @@ def run_all(cmd: list, cwd: Path, env: dict, out, seconds: float, errors=subproc
         raise
 
 
-def _verilate(desc: Description, out: Path, trace: bool, around: Path | None = None) -> Path:
+def _named(desc: Description, f: Path) -> str:
+    """A source as Verilator is told it: from the chip's folder, where it runs, when it lies there."""
+    return (f.relative_to(desc.folder) if f.is_relative_to(desc.folder) else f).as_posix()
+
+
+def _verilate(desc: Description, out: Path, trace: bool, planted: bool = False, around: Path | None = None) -> Path:
     """Verilator's C++ of the chip (or of the module around it) into out; returns its include folder. Its complaints about the Verilog are
     a ValueError."""
     exe = _find(VERILATOR_ENV, VERILATOR_NAMES)
     env = os.environ.get("VERILATOR_ROOT")
     root = Path(env) if env else _verilator_root(exe)
-    names = [f.relative_to(desc.folder).as_posix() for f in desc.sources]
-    folders = sorted({f.parent.relative_to(desc.folder).as_posix() for f in desc.sources})
-    r = _run([exe, *VERILATE, *(["--trace"] if trace else []), "--top-module", AROUND if around else desc.top, "--Mdir", out,
+    names = [_named(desc, f) for f in desc.sources]
+    folders = sorted({_named(desc, f.parent) for f in desc.sources})
+    # a planted fault is to be noticed by the chip's tests, not by what Verilator asserts of Yosys's Verilog
+    r = _run([exe, *(o for o in VERILATE if not (planted and o == "--assert")), *(["--trace"] if trace else []), "--top-module", AROUND if around else desc.top, "--Mdir", out,
               *[f"-I{d}" for d in folders], "-y", CELLS, *names, *([around] if around else [])],
              desc.folder, VERILATE_S, exe, {"VERILATOR_ROOT": str(root)})
     if r.returncode:
@@ -179,6 +192,8 @@ def _pins(desc: Description, header: str) -> tuple[Pin, ...]:
     """The chip's pins from the class Verilator wrote, checked against the description."""
     pins = []
     for way, _, port, msb, lsb in PORT.findall(header):
+        if port == FAULT_PORT:
+            continue
         if port in TAKEN or "___05F" in port:       # how Verilator writes a __
             raise ValueError(f"{desc.part}: port {port.replace('___05F', '__')} needs another name: Verilator can't pass "
                              f"{'two underscores in a row' if port not in TAKEN else 'this one'} on")
@@ -217,9 +232,11 @@ def width(pins: tuple[Pin, ...], on: list) -> str:
     return f"[{ends[0][1]}:{ends[1][1]}] " if ends[0] else ""
 
 
-def _around(desc: Description, pins: tuple[Pin, ...]) -> str:
+def _around(desc: Description, pins: tuple[Pin, ...], planted: bool = False) -> str:
     """Verilog: the chip with two ports for each inout, the level on it and what the board puts there, which the chip's own output wins over."""
     heads, body, joined = [], [], []
+    if planted:
+        heads, joined = [f"input wire [{FAULT_WIDTH - 1}:0] {FAULT_PORT}"], [f".{FAULT_PORT}({FAULT_PORT})"]
     for port, on in ports(pins).items():
         p, wide = pins[on[0]], width(pins, on)
         heads.append(f"{'input' if p.way == 'input' else 'output'} wire {wide}{port}")
@@ -230,7 +247,7 @@ def _around(desc: Description, pins: tuple[Pin, ...]) -> str:
     return "\n ".join([f"module {AROUND} ({', '.join(heads)});", *body, f"{desc.top} {AROUND}_ ({', '.join(joined)});"]) + "\nendmodule\n"
 
 
-def _harness(desc: Description, pins: tuple[Pin, ...]) -> str:
+def _harness(desc: Description, pins: tuple[Pin, ...], planted: bool = False) -> str:
     """The harness with this chip's pins in it."""
     def cases(line, which):
         return "\n".join(f"            case {i}: {line.format(p=p)}" for i, p in enumerate(pins) if which(p))
@@ -240,6 +257,7 @@ def _harness(desc: Description, pins: tuple[Pin, ...]) -> str:
              "GIVEN": cases("return (top->{p.given} >> {p.bit}) & 1;", lambda p: not p.output),
              "SET": cases("top->{p.given} = (top->{p.given} & ~(1ULL << {p.bit})) | ((unsigned long long)v << {p.bit}); break;", lambda p: not p.output),
              "OUTPUTS": " ".join(f"v[{i}] = get({i});" for i, p in enumerate(pins) if (p.output or p.inout) and p.key != miso),
+             "FAULT": f"top->{FAULT_PORT} = fault; top->eval(); top->{FAULT_PORT} = fault | {1 << FAULT_WIDTH - 1};" if planted else "",
              "CLOCK": str(clock), "PINS": str(len(pins)), "HALF_PS": f"{max(1, PS // (2 * desc.hz))}ULL"}
     text = HARNESS.read_text(encoding="utf-8")
     for k, v in parts.items():
@@ -288,20 +306,21 @@ def _kept(name: str, make) -> Path:
     return dest
 
 
-def build(desc: Description, trace: bool = False) -> Built:
-    """The chip as a library, compiled unless it has been before. trace: one that can write a waveform file (slower)."""
+def build(desc: Description, trace: bool = False, planted: bool = False) -> Built:
+    """The chip as a library, compiled unless it has been before. trace: one that can write a waveform file (slower). planted: its
+    sources are Verilog with faults to choose from (planted.py)."""
     builds_dir().mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gen-", dir=builds_dir(), ignore_cleanup_errors=True) as tmp:
         gen = Path(tmp)
-        include = _verilate(desc, gen, trace)
+        include = _verilate(desc, gen, trace, planted)
         pins = _pins(desc, (gen / "Vchip.h").read_text(encoding="utf-8"))
         if any(p.inout for p in pins):              # what an inout is given from outside, Verilator (5.020) loses at the outermost module
             for f in gen.iterdir():
                 f.unlink()
             around = gen / f"{AROUND}.v"
-            around.write_text(_around(desc, pins), encoding="utf-8")
-            _verilate(desc, gen, trace, around)
-        (gen / "harness.cpp").write_text(_harness(desc, pins), encoding="utf-8")
+            around.write_text(_around(desc, pins, planted), encoding="utf-8")
+            _verilate(desc, gen, trace, planted, around)
+        (gen / "harness.cpp").write_text(_harness(desc, pins, planted), encoding="utf-8")
         cxx = _find(CXX_ENV, CXX_NAMES, _find(VERILATOR_ENV, VERILATOR_NAMES).parent)
         version = _run([cxx, "--version"], gen, VERILATE_S, cxx).stdout
         h = hashlib.sha256(repr((COMPILE, SHARED, POSITION, trace, version, str(include), (include / "verilated_config.h").read_bytes())).encode())

@@ -14,6 +14,7 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.calc import calculators as C
+from kicad_mcp.calc import line_field
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 KINDS = ["microstrip", "stripline", "diff_microstrip", "diff_stripline"]
@@ -48,6 +49,15 @@ REFERENCE = [
      60 / math.sqrt(4.2) * math.log(4 * 0.5 / (0.67 * math.pi * (0.8 * 0.2 + 0.035))), 1e-9),
     ("Wide strip tends to the parallel-plate limit 377 h / (w sqrt(er))",
      lambda: C.microstrip(200, 0.1, 1.0, 0)["z0_ohm"], 376.73 * 0.1 / 200, 0.03),
+    # delay: a wave runs at c / sqrt(effective er), and light takes 3.33564 ps for a mm
+    ("Pozar ex. 3.7: a wave on it, half in air, needs 3.33564 sqrt(1.87) ps for a mm",
+     lambda: C.microstrip(1.5405, 0.5, 2.2, 0)["delay_ps_per_mm"], 3.33564 * math.sqrt(1.87), 0.01),
+    ("IPC-2141: the delay of a microstrip is 85 ps/inch * sqrt(0.475 er + 0.67)",
+     lambda: C.microstrip(0.3, 0.2, 4.5, 0.035, "ipc2141")["delay_ps_per_mm"] * 25.4, 85 * math.sqrt(0.475 * 4.5 + 0.67), 0.01),
+    ("IPC-2141: the delay of a stripline, all in the board, is 85 ps/inch * sqrt(er)",
+     lambda: C.stripline(0.2, 0.5, 4.2, 0.035)["delay_ps_per_mm"] * 25.4, 85 * math.sqrt(4.2), 0.01),
+    ("A microstrip in air is as fast as light",
+     lambda: C.microstrip(0.3, 0.2, 1.0, 0.035)["delay_ps_per_mm"], 3.33564, 1e-3),
 ]
 
 
@@ -68,6 +78,42 @@ def test_matches_published_values():
     for name, fn, exp, tol in REFERENCE:
         v = fn()
         assert _rel(v, exp, tol), f"{name}: got {v:.4g}, expected {exp:.4g} (+-{tol:.0%})"
+
+
+def test_copper_resistance_is_the_iec_60028_figure_at_any_temperature():
+    """R = rho L / A with rho 1/58 ohm mm2/m at 20 C and 0.393 % more for each degree over it (IEC 60028), for a track and for
+    a via's barrel, a ring plated inside the hole. By hand: a 0.3 mm hole, 1.6 mm long, 25 um plated: 1.28 mohm at 20 C.
+    Catches: a reference of 25 C, the hole taken for the finished one, a disc for a ring, um for mm."""
+    assert _rel(C.via_resistance_ohm(0.3, 1.6, 0.025), 1.28e-3, 0.005)
+
+    def gen(rng):
+        return rng.choice([0.2, 0.3, 0.8]), rng.uniform(0.2, 3.2), rng.choice([0.018, 0.025, 0.05]), rng.choice([-40, 0, 20, 25, 85, 150])
+
+    def ref(c):
+        d, length, plate, temp = c
+        rho = 1 / 58 * (1 + 0.00393 * (temp - 20))      # ohm mm2/m
+        return rho * length * 1e-3 / (math.pi * (d - plate) * plate), rho * length * 1e-3 / (d * plate)
+
+    P.matches_reference(lambda c: (C.via_resistance_ohm(c[0], c[1], c[2], c[3]), C.resistance_ohm(c[1], c[0], c[2], c[3])), ref, gen,
+                        eq=lambda a, b: all(_rel(x, y, 1e-3) for x, y in zip(a, b)), seeds=range(100))
+
+
+def test_a_case_past_the_ipc2221_curves_is_named():
+    """The curves end at 35 A outside, 17.5 A inside, 100 C and 400 mil (10.16 mm): what is past one of them is named with that
+    one and nothing else, what is just inside is not. Catches: mm held against mil, the inner limit taken for the outer."""
+    def gen(rng):
+        layer = rng.choice(["external", "internal"])
+        return [rng.choice([0.5, 0.999, 1.001, 1.5]) * top for top in ({"external": 35, "internal": 17.5}[layer], 100, 10.16)] + [layer]
+
+    def check(c):
+        amps, rise, width, layer = c
+        said = C.ipc2221_outside(amps, rise, layer, width) or ""
+        over = [amps > (35 if layer == "external" else 17.5), rise > 100, width > 10.16]
+        assert [u in said for u in (" A is over", " C rise is over", " mil is over")] == over, (c, said)
+        assert bool(said) == any(over)
+    P.for_all(gen, check, seeds=range(80))
+    # 25 A at 10 C rise on 1 oz needs over 20 mm
+    assert "mil" in C.calc_trace_width(25, 10)["out_of_range"] and "out_of_range" not in C.calc_trace_width(5, 10)
 
 
 # ----------------------------------------------------------------------------- monotonic
@@ -171,7 +217,7 @@ def test_coupling_lowers_zdiff():
         se = {k: v for k, v in g.items() if k != "spacing_mm"} | {"kind": g["kind"][5:]}
         return 2 * C.impedance(**se)
 
-    P.bounded(lambda g: C.impedance(**g), gen, lo=lambda g: 0.0, hi=two_z0, seeds=range(200))
+    P.bounded(lambda g: C.impedance(**g), gen, lo=lambda g: 0.0, hi=lambda g: two_z0(g) * (1 + 1e-9), seeds=range(200))
 
 
 def test_impedance_from_board_stackup(board):
@@ -217,3 +263,41 @@ def test_hostile_input_never_crashes():
         return out
 
     P.never_crashes(f, _gen_hostile, allowed=ALLOWED, seeds=range(600))
+
+
+# ----------------------------------------------------------------------------- where a formula ends
+
+def test_a_strip_with_next_to_no_thickness_is_a_flat_one():
+    """Found by the random cases above at seed 5374. Catches: a thickness so small that its square is 0 ending in a division by it."""
+    for kind in KINDS:
+        g = {"kind": kind, "width_mm": 0.2, "height_mm": 0.3, "er": 4.5, **({"spacing_mm": 0.2} if kind.startswith("diff") else {})}
+        for t in (1e-300, 1e-160, 1e-12):
+            assert _rel(C.impedance(thickness_mm=t, **g), C.impedance(thickness_mm=0, **g), 1e-9), (kind, t)
+
+
+def test_an_impedance_is_near_the_field_solution_or_says_that_it_is_out_of_range():
+    """Random tracks from far too narrow to far too wide, both methods, against line_field.py's solution of the field. Catches: ipc2141
+    given at w/h 3 (30 ohm for 36) without a word; and a warning for shapes the formula gets right."""
+    def gen(rng):
+        h, t = 10 ** rng.uniform(-1.3, 0), rng.choice([0.0, 0.0175, 0.035, 0.07])
+        return {"kind": rng.choice(["microstrip", "stripline"]), "width_mm": max(h * 10 ** rng.uniform(-1.5, 1.3), 0.01), "height_mm": h + 2 * t,
+                "er": rng.choice([1.0, 3.5, 4.5, 6.0]), "thickness_mm": t, "method": rng.choice(["wadell", "ipc2141"])}
+
+    def holds(g, got):
+        if got is None or "out_of_range" in got:
+            return
+        w, h, er, t = g["width_mm"], g["height_mm"], g["er"], g["thickness_mm"]
+        near = (h - t) / 2
+        field = line_field.impedance(w, h, er, t) if g["kind"] == "microstrip" else line_field.impedance(w, near, er, t, near)
+        assert _rel(got["z0_ohm"], field, 0.015 if g["method"] == "wadell" else 0.2), (got["z0_ohm"], field)
+
+    def f(g):
+        try:
+            return C.calc_impedance(**g)
+        except ValueError as e:         # ipc2141 where its logarithm ends
+            assert g["method"] == "ipc2141", e
+            return None
+    P.postcondition(f, gen, holds, seeds=range(60))
+    assert "0.1 to 2" in C.calc_impedance(0.6, height_mm=0.2, method="ipc2141")["out_of_range"]
+    assert "thicker" in C.calc_impedance(0.02, height_mm=0.2, thickness_mm=0.035)["out_of_range"]
+    assert "out_of_range" not in C.calc_impedance(0.3, height_mm=0.2) and "out_of_range" not in C.calc_width_for_impedance(50, height_mm=0.2)

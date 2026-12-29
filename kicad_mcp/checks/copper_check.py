@@ -19,9 +19,10 @@ solved as a resistor network: the feed pad is the reference, every other pad tha
 - ground: each load's current comes back at its ground pins (not what a power switch named in copper.feeds hands on), a linear regulator's iq at its GND,
   a buck's diode takes Iout (1 - D) and its IC Iin - Iout D; the feed's ground pin is the reference.
 Checks: 'track_current', 'via_current', 'spoke_current' (IPC-2221 at temp_rise_c, outer / inner
-constant by layer; a via over it still passes where the tracks it joins keep it within that rise:
-copper_heat.py), 'ir_drop' (per load: rail drop from its source + ground rise against its
-source's ground, each averaged over the part's pins, at most drop_max x the rail's nominal),
+constant by layer, for a long track; a via or a short thin stretch over it still passes where the
+copper at its ends keeps it within that rise: copper_heat.py), 'ir_drop' (per load: rail drop from
+its source + ground rise against its source's ground, each averaged over the part's pins, at most
+drop_max x the rail's nominal),
 'copper_open' (a pad that must pass current and is not joined to its feed), 'zone_fill' (a fill
 that a refill would change: the copper checked is not the copper that would be made).
 """
@@ -59,7 +60,9 @@ CG_MAX_ITERS = 50_000
 COARSE_CELLS, COARSE_MAX = 40, 1000    # cells to a patch, patches at most, in the solver's coarse copy
 PASSIVE_PREFIXES = ("R", "C", "L", "FB", "F", "D", "TP", "H", "MH", "JP", "NT", "Y", "X")
 COPPER_KEYS = ("temp_rise_c", "drop_max", "feeds")
-NOT_CHECKED = ["switching (AC) current paths and loop areas: DC averages only",
+NOT_CHECKED = ["how warm a pour gets: its current is followed and its voltage drop counted, but a narrow way through it is not "
+               "held to a current as a track is (needs names each supply net this leaves open)",
+               "switching (AC) current paths and loop areas: DC averages only",
                "the resistance of zone necks narrower than about two raster cells: joined as KiCad's fill joins "
                "them, at the zone's minimum width (pitch and neck count per net in nets[])",
                "heating from neighbouring copper and parts (IPC-2221 is per conductor)",
@@ -301,7 +304,7 @@ class _Copper:
             if t.GetClass() == "PCB_ARC":
                 L = _mm(t.GetRadius()) * abs(t.GetAngle().AsRadians())
             segs.append({"a": (_mm(s.x), _mm(s.y)), "b": (_mm(e.x), _mm(e.y)), "w": _mm(t.GetWidth()),
-                         "layer": self.lname(t.GetLayer()), "arc_len": L, "uuid": t.m_Uuid.AsString(), "cuts": []})
+                         "layer": self.lname(t.GetLayer()), "arc_len": L, "mid": (_mm(t.GetMid().x), _mm(t.GetMid().y)) if L else None, "uuid": t.m_Uuid.AsString(), "cuts": []})
         pts: dict = {}
 
         def pnode(layer, xy):
@@ -352,7 +355,16 @@ class _Copper:
         # zones: raster, ties, spokes
         self._zones()
         # resistors: tracks (split at their cuts), vias (between the layers something joins)
-        for s in segs:
+        laid: dict = {}
+
+        def same_copper(lay, u, v, mid, w):
+            """A track over another between the same two points is no more copper: drawn twice, it counts once. Widest first."""
+            k = (lay, *sorted((N.find(u), N.find(v))))
+            if any(math.dist(mid, m) <= w / 2 for m in laid.get(k, ())):
+                return True
+            laid.setdefault(k, []).append(mid)
+            return False
+        for s in sorted(segs, key=lambda s: -s["w"]):
             lay, w = s["layer"], s["w"]
             lim = self.ipc(w, lay)
             el = {"check": "track_current", "item": f"track {s['uuid'][:8]}", "layer": lay, "w": w, "t": self.t[lay],
@@ -360,6 +372,8 @@ class _Copper:
                   "limit": lim, "unit": "A",
                   "formula": f"IPC-2221 {self.k_layer(lay)}: {w:g} mm x {self.t[lay]:g} mm at +{self.dT:g} C"}
             if s["arc_len"] is not None:
+                if same_copper(lay, pnode(lay, s["a"]), pnode(lay, s["b"]), s["mid"], w):
+                    continue
                 N.add(pnode(lay, s["a"]), pnode(lay, s["b"]), self.rho * s["arc_len"] * 1e-3 / (w * 1e-3 * self.t[lay] * 1e-3), el)
                 continue
             L = math.dist(s["a"], s["b"])
@@ -367,6 +381,8 @@ class _Copper:
             idx = None
             for (t0, n0), (t1, n1) in zip(stops, stops[1:]):
                 r = self.rho * (t1 - t0) * L * 1e-3 / (w * 1e-3 * self.t[lay] * 1e-3)
+                if r > 0 and same_copper(lay, n0, n1, [a + (z - a) * (t0 + t1) / 2 for a, z in zip(s["a"], s["b"])], w):
+                    continue
                 if idx is None:
                     idx = N.add(n0, n1, r, el)
                 else:
@@ -914,7 +930,16 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                       "why": "no power net has a known voltage, so no copper was checked: name the rails in the "
                              "intent (rails {net: {nom, min, max}}, sources, loads)"})
     source: dict = {}         # net -> ("reg"|"link"|"feed"|"ind", ref, upstream net or None)
+    unsure_of = set()
+    for comp in sorted(tree.power, key=sorted):
+        two = tree.unsure(comp)
+        if two:             # taking the wrong one leaves the way in at 0 A: an unknown is never a pass
+            needs.append({"check": "feed", "net": ", ".join(two), "power_path": True, "why": ST.which_supply(two)})
+            unsure_of |= comp
+    power_nets = [n for n in power_nets if n not in tree.switched]
     for net in power_nets:
+        if net in unsure_of:
+            continue
         cands = []
         if net in feeds:
             cands = [("feed", feeds[net], None)]
@@ -930,7 +955,7 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                     if up is not None and up != net:
                         cands.append(("link", ref, up))
             if not cands:
-                conns = sorted({r for r, _ in b.nets.get(net, []) if r[:1] == "J" and not r.startswith("#")})
+                conns = tree.inlets(net, loaded=True)
                 if len(conns) == 1:
                     cands = [("feed", conns[0], None)]
                 elif conns:
@@ -1021,6 +1046,27 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         if ps and home.get(rail) not in (None, gref.get(g)):
             inj(g, home[rail], -amps)
 
+    # ---- what comes back by a transistor to ground: {net: (rail, points it enters by, points it leaves by)}
+    hops, homeward = {}, {}         # homeward: (rail, part it left the rail by) -> its switched net
+    for net, x in tree.switched.items():
+        hops[net] = (x["rail"], net, x["enters"], x["exits"])
+        for behind, (enters, exits) in x["sense"].items():
+            hops[behind] = (x["rail"], net, enters, exits)
+        for r in x["off"]:
+            homeward.setdefault((x["rail"], r), net)
+
+    def pads_of(net, rail, ref):
+        """Where ref's share of a rail's current passes net: [(ref, pin)], and which way (-1: out of the net)."""
+        way = homeward.get((rail, ref))
+        if net == rail:
+            return [(ref, p) for p in pins_on(ref, rail)], -1.0
+        if net in hops:
+            return hops[net][2] if hops[net][1] == way else [], 1.0
+        own = [(ref, p) for p in pins_on(ref, net)]
+        if own or any(pins_on(ref, g) for g in ground) or way is None:
+            return own, 1.0
+        return [(r, p) for r, p in tree.switched[way]["home"] if pins[r].get(p) == net], 1.0
+
     consumers: dict = {}
     for net in power_nets:
         s = source.get(net)
@@ -1029,7 +1075,7 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         skip |= {r for r, x in regs.items() if x["vin"] == net or x["vout"] == net or x.get("sw") == net}
         skip |= {x["ind"] for x in regs.values() if x.get("ind")} | {x["diode"] for x in regs.values() if x.get("diode")}
         consumers[net] = sorted({r for r, _ in b.nets.get(net, []) if not r.startswith("#") and r not in skip
-                                 and not _is_passive(r)})
+                                 and not _is_passive(r)} | {r for rail, r in homeward if rail == net})
         named = load_parts.get(net)
         if named:
             for r, a in named.items():
@@ -1089,18 +1135,35 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
     for net in power_nets:          # attributed loads come back on ground
         for r, a in (load_parts.get(net) or {}).items():
             a = kept(r, a)
-            gs = [g for g in ground if pins_on(r, g)]
+            for on in [h for h in hops if hops[h][0] == net]:
+                for q, p in (pts := pads_of(on, net, r)[0]):
+                    inj(on, q, a / len(pts), [p])
+            gs = [g for g in ground if pads_of(g, net, r)[0]]
             for g in gs:
-                back(g, r, a / len(gs), None, net)
+                for q, p in (pts := pads_of(g, net, r)[0]):
+                    back(g, q, a / len(gs) / len(pts), [p], net)
+        for r in load_parts.get(net) or (consumers[net] if tree.loads.get(net) and len(consumers[net]) == 1 else ()):
+            if ground and not any(pads_of(g, net, r)[0] for g in ground):
+                needs.append({"check": "ground", "net": net, "power_path": False,
+                              "why": f"the current that leaves {net} by {r} has no way back here: {r} has no ground pin and no "
+                                     "transistor to ground switches it, so the ground copper is judged without it"})
+
+    for net, amps in sorted(ST.driven_currents(tree).items()):
+        if net not in hops and net not in source:
+            needs.append({"check": "driven", "net": net, "power_path": False,
+                          "why": f"{net} may carry up to {amps:g} A, passed on by a chip: route_board lays it for that, "
+                                 "nothing here judges it"})
 
     # ---- solve each net
     nets_out, drops, elements_res = {}, {}, []
     resp: dict = {}           # net -> (copper, row, V, colmap, seen)
-    for net in power_nets + ground:
-        if net in ground:
+    for net in power_nets + [h for h in hops if h not in power_nets] + ground:
+        if net in hops:
+            ref_part, src_pins = hops[net][3][0][0], None
+        elif net in ground:
             ref_part = gref.get(net)
             if ref_part is None:
-                if (fixed.get(net) or groups) and not any(x["check"] == "feed" and net in x["net"].split(", ") for x in needs):
+                if (fixed.get(net) or groups) and not unsure_of and not any(x["check"] == "feed" and net in x["net"].split(", ") for x in needs):
                     needs.append({"check": "feed", "net": net, "power_path": True,
                                   "why": f"no feed for {net}: the ground reference is not known (copper.feeds)"})
                 continue
@@ -1117,7 +1180,8 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             needs.append({"check": "board", "net": net, "power_path": True,
                           "why": f"{net} carries current but has no pads on the board: not checked (sync the board?)"})
             continue
-        ref_nodes = [nd for p in src_pins for nd in C.pads.get((ref_part, p), [])]
+        ends = hops[net][3] if net in hops else [(ref_part, p) for p in src_pins]
+        ref_nodes = [nd for x in ends for nd in C.pads.get(x, [])]
         if not ref_nodes:
             why = "is not fitted (do not populate)" if ref_part in b.not_fitted else f"has no pad on {net} on the board"
             findings.append({"check": "copper_open", "net": net, "item": f"{ref_part} (feed)", "value": 0, "limit": 0,
@@ -1131,17 +1195,16 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             for nd in C.pads.get((r, p), []):
                 cols[0][nd] = cols[0].get(nd, 0.0) + a / len(C.pads[(r, p)])
         for rail, g in groups.items():
-            if net != rail and net not in ground:
+            if net != rail and net not in ground and (net not in hops or hops[net][0] != rail):
                 continue
             for cand in g["cands"]:
-                ps = pins_on(cand, rail if net == rail else net)
-                ps_n = (len([x for x in ground if pins_on(cand, x)]) or 1) if net != rail else 1
+                ps, sign = pads_of(net, rail, cand)
+                ps_n = (len([x for x in ground if pads_of(x, rail, cand)[0]]) or 1) if net in ground else 1
                 col = {}
-                sign = -1.0 if net == rail else 1.0
                 for p in ps:
-                    for nd in C.pads.get((cand, p), []):
-                        col[nd] = col.get(nd, 0.0) + sign / ps_n / len(ps) / len(C.pads[(cand, p)])
-                if net != rail and ps and home.get(rail) not in (None, gref.get(net)):
+                    for nd in C.pads.get(p, []):
+                        col[nd] = col.get(nd, 0.0) + sign / ps_n / len(ps) / len(C.pads[p])
+                if net in ground and ps and home.get(rail) not in (None, gref.get(net)):
                     out = pins_on(home[rail], net)
                     for p in out:
                         for nd in C.pads.get((home[rail], p), []):
@@ -1161,6 +1224,9 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         resp[net] = (C, row, V, colmap, refroot)
         nets_out[net] = {"feed": ref_part, "pads": len(C.pads), "elements": len(C.N.elements),
                          **({"pitch_mm": round(C.pitch, 4), "necks": C.necks} if C.pitch else {}), "spokes": C.spokes}
+        if C.pitch and net not in ground and any(cols):
+            needs.append({"check": "pour_current", "net": net, "power_path": False,
+                          "why": f"part of {net} is a pour: what its current warms in a narrow way through it isn't judged"})
         # element currents, worst over the load placements
         el_i: dict = {}
         mine: dict = {}
@@ -1183,12 +1249,10 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                 e = mine[idx]
                 if e["ok"] or t > dT:
                     continue
-                if e["check"] == "via_current" and e["value"] <= MOST_OVER * e["limit"]:
-                    e.update(ok=True, formula=f"{e['formula']} for a long one; a via is about as warm as its tracks "
-                                              f"(Brooks and Adam, measured): +{t:.1f} C")
-                else:           # the same sum, but nobody has measured a neck in a track: it stays a failure
-                    e["formula"] += (f"; so short a stretch may stay at +{t:.1f} C by the copper at its ends (a calculation, "
-                                     "not a standard or a measurement, so it isn't passed)")
+                if e["value"] <= MOST_OVER * e["limit"]:
+                    why = "a via is about as warm as its tracks (Brooks and Adam, measured)" if e["check"] == "via_current" else \
+                        "a short thin stretch gives its heat to the copper at its ends (MPS, motor driver layout guidelines)"
+                    e.update(ok=True, formula=f"{e['formula']} for a long one; {why}: +{t:.1f} C")
         elements_res += mine.values()
 
     # ---- drops at each load: rail from its source + ground against its source's ground
@@ -1321,9 +1385,11 @@ def _worst_abs(i, colmap, groups, net, ground) -> float:
 
 
 def _upstream(tree, ref):
-    """The net on the supply side of a series link."""
+    """The net on the supply side of a series link; None when that isn't known."""
     a, c, _ = tree.links[ref]
     comp = tree.comp_of[a]
+    if tree.unsure(comp):
+        return None
     sup = set(tree.supply(comp))
     adj: dict = {}
     for r2, (x, y, _) in tree.links.items():

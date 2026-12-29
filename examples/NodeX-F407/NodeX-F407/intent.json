@@ -2,7 +2,7 @@
   "rails": {
     "+12V": {
       "nom": 12,
-      "min": 9,
+      "min": 10,
       "max": 14
     },
     "+5V": {
@@ -20,22 +20,90 @@
       "min": 3.2,
       "max": 3.4
     },
-    "+9V": {
-      "nom": 8.92,
-      "min": 8.6,
-      "max": 9.3
+    "Net-(C7-Pad1)": {
+      "nom": 7.59,
+      "min": 7.1,
+      "max": 8.1
+    },
+    "+7.5V": {
+      "nom": 7.59,
+      "min": 7.1,
+      "max": 8.1
     },
     "VBUS": {
       "nom": 5,
       "min": 4.75,
       "max": 5.25
+    },
+    "Net-(U11-VINT)": {
+      "nom": 3.3,
+      "min": 3.1,
+      "max": 3.6
     }
+  },
+  "nets": {
+    "NRST": [
+      0,
+      3.4
+    ],
+    "Net-(J9-Pin_3)": [
+      0,
+      3.4
+    ],
+    "Net-(J9-Pin_4)": [
+      0,
+      3.4
+    ],
+    "Net-(J6-Pin_1)": [
+      0,
+      3.4
+    ],
+    "/analog/AIN_B_RAW": [
+      0,
+      3.4
+    ],
+    "/analog/AIN_C_RAW": [
+      0,
+      3.4
+    ],
+    "/analog/AIN_D_RAW": [
+      0,
+      3.4
+    ],
+    "/analog/ADS_RAW0": [
+      0,
+      3.4
+    ],
+    "/analog/ADS_RAW1": [
+      0,
+      3.4
+    ],
+    "/analog/ADS_RAW2": [
+      0,
+      3.4
+    ],
+    "/analog/ADS_RAW3": [
+      0,
+      3.4
+    ],
+    "/usb_can/CAN_H": [
+      2,
+      3.4
+    ],
+    "Net-(J5-Pin_2)": [
+      0.5,
+      2.5
+    ],
+    "Net-(J4-SHIELD)": [
+      0,
+      0.1
+    ]
   },
   "regulators": {
     "U3": {
       "want": [
-        8.6,
-        9.3
+        7.1,
+        8.1
       ]
     }
   },
@@ -43,13 +111,40 @@
     "default": {
       "min_ma": 1,
       "max_ma": 10
+    },
+    "D9": {
+      "cathode_v": [
+        0,
+        0.4
+      ]
+    },
+    "D10": {
+      "cathode_v": [
+        0,
+        0.4
+      ]
+    },
+    "D11": {
+      "cathode_v": [
+        0,
+        0.4
+      ]
+    },
+    "D12": {
+      "cathode_v": [
+        0,
+        0.4
+      ]
     }
   },
   "crystals": {
     "Y1": {
-      "load_pf": 18,
+      "load_pf": 8,
       "stray_pf": 4.5,
-      "want": "\u00b115%"
+      "want": "±15%",
+      "esr_ohm": 500,
+      "c0_pf": 3,
+      "gm_ma_v": 5
     }
   },
   "adc": {
@@ -58,9 +153,150 @@
     },
     "VM_SENSE": {
       "full_scale": 3.3
+    }
+  },
+  "i2c": {
+    "I2C_SCL": {
+      "mode": "fast",
+      "cb_pf": 50
     },
-    "VBUS_SENSE": {
-      "full_scale": 3.3
+    "I2C_SDA": {
+      "mode": "fast",
+      "cb_pf": 50
+    }
+  },
+  "usb": {
+    "pullup": "internal"
+  },
+  "sources": [
+    "Net-(J1-Pin_1)",
+    "VBUS"
+  ],
+  "loads": {
+    "+3V3": {
+      "U1": 0.15,
+      "U5": 0.025,
+      "U7": 0.05,
+      "J9": 0.03,
+      "J10": 0.05
+    },
+    "+3.3VA": {
+      "U10": 0.01
+    },
+    "+7.5V": {
+      "U11": 1.3
+    },
+    "/motor/MOT_A_P": {
+      "J8": 1.3
+    },
+    "/motor/MOT_A_N": {
+      "J8": 1.3
+    },
+    "/motor/MOT_B_P": {
+      "J8": 1.3
+    },
+    "/motor/MOT_B_N": {
+      "J8": 1.3
+    },
+    "VBUS": 0
+  },
+  "copper": {
+    "temp_rise_c": 20,
+    "feeds": {
+      "GND": "J1",
+      "/motor/MOT_A_P": "U11",
+      "/motor/MOT_A_N": "U11",
+      "/motor/MOT_B_P": "U11",
+      "/motor/MOT_B_N": "U11"
+    }
+  },
+  "parts": {
+    "C4": {
+      "ripple_a": 1.33
+    },
+    "C6": {
+      "ripple_a": 1.33
+    },
+    "C7": {
+      "ripple_a": 1.33
+    },
+    "L1": {
+      "isat": 2.8,
+      "irms": 3.0
+    },
+    "L2": {
+      "isat": 2.8,
+      "irms": 3.0
+    },
+    "FB1": {
+      "i_max": 0.5
+    },
+    "U4": {
+      "vin_max": 5.5,
+      "vdo": 0.5,
+      "iq": 0.0001,
+      "theta_ja": 62.9
+    },
+    "U11": {
+      "vin_max": 10.8,
+      "vih": 2.0
+    },
+    "D7": {
+      "if_max": 0.03,
+      "p_max": 0.075
+    },
+    "D8": {
+      "if_max": 0.03,
+      "p_max": 0.075
+    },
+    "D9": {
+      "if_max": 0.03,
+      "p_max": 0.075
+    },
+    "D10": {
+      "if_max": 0.03,
+      "p_max": 0.075
+    },
+    "D11": {
+      "if_max": 0.03,
+      "p_max": 0.075
+    },
+    "D12": {
+      "if_max": 0.03,
+      "p_max": 0.075
+    },
+    "J1": {
+      "i_pin": 12
+    },
+    "J2": {
+      "i_pin": 1
+    },
+    "J4": {
+      "i_pin": 1.25
+    },
+    "J3": {
+      "i_pin": 3
+    },
+    "J5": {
+      "i_pin": 3
+    },
+    "J6": {
+      "i_pin": 3
+    },
+    "J7": {
+      "i_pin": 3
+    },
+    "J8": {
+      "i_pin": 3
+    },
+    "J9": {
+      "i_pin": 3
+    },
+    "J10": {
+      "i_pin": 3
+    },
+    "J11": {
+      "i_pin": 3
     }
   }
 }

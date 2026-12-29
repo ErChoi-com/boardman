@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import fwsim
 from .backend import Backend, Snapshot
-from .bench import Bench, board_plan
+from .bench import Bench, around, board_plan
 from ..checks.check_voltages import _rail_volts
 from .firmware import MAX_RUN_SECONDS, _head, _leds_buttons, _only_keys, _Sch, pin_name, read_firmware
 
@@ -163,9 +163,9 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
     return {"schematic": str(schematic), "cpu": name, "mcu": S.mcu, "mcu_part": S.part_names[0], "simulator": chip["package"],
             "repl": None, "includes": [], "usb": None, "usbip": bool(chip.get("usb")), "gpio_layout": None, "ports": {}, "adc": "adc", "vref": vcc,
             "vcc": vcc, "avcc": avcc if avcc is not None else vcc, "aref": aref, "clock": clock, "analog_only": sorted(analog_only),
-            "reset_pin": chip["reset_pin"], "io": chip["io"], "timers": {}, "timer_af": {}, "uarts": uarts,
+            "reset_pin": chip["reset_pin"], "io": chip["io"], "timers": {}, "timer_af": {}, "parts": [], "screens": [], "uarts": uarts,
             "firmware_uarts": uarts, "not_simulated": not_simulated,
-            "pulls": {p: q["pull_external"] for p, q in board["pins"].items() if q["pull_external"]}, **board}
+            "pulls": {p: q["pull_external"] for p, q in board["pins"].items() if q["pull_external"]}, **around(S, board), **board}
 
 
 class WorkerBackend(Backend):

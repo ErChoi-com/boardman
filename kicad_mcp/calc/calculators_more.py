@@ -55,11 +55,12 @@ def _r(v: float, sig: int = SIG_DIGITS) -> float:
 # Vout = Vref * (1 + R2/R1) + Iadj * R2, with R1 the resistor Vref appears across (LM317: OUT-ADJ;
 # an LDO's feedback divider: FB-GND) and R2 the other one. One formula covers both layouts.
 REGULATORS = {
-    # name: reference voltage (V), current out of the ADJ/FB pin into R2 (A), default R1 (ohm), source
-    "lm317": {"vref": 1.25, "iadj": 50e-6, "r1_default": 240.0,
-              "source": "TI LM317 datasheet (SLVS044): Vref 1.25 V, Iadj 50 uA typ, R1 240 ohm"},
-    "lm1117": {"vref": 1.25, "iadj": 60e-6, "r1_default": 120.0,
-               "source": "TI LM1117 datasheet (SNOS412): Vref 1.25 V, Iadj 60 uA typ"},
+    # name: reference voltage (V), current out of the ADJ/FB pin into R2 (A), default R1 (ohm), source, and the least load (A, typical and
+    # worst) below which the output rises
+    "lm317": {"vref": 1.25, "iadj": 50e-6, "r1_default": 240.0, "min_load": (3.5e-3, 10e-3),
+              "source": "TI LM317 datasheet (SLVS044): Vref 1.25 V, Iadj 50 uA typ, R1 240 ohm, minimum load 3.5 mA typ, 10 mA max"},
+    "lm1117": {"vref": 1.25, "iadj": 60e-6, "r1_default": 120.0, "min_load": (1.7e-3, 5e-3),
+               "source": "TI LM1117 datasheet (SNOS412): Vref 1.25 V, Iadj 60 uA typ, minimum load 1.7 mA typ, 5 mA max"},
     "tl431": {"vref": 2.495, "iadj": 2e-6, "r1_default": 10e3,
               "source": "TI TL431 datasheet (SLVS543): Vref 2.495 V, Iref 2 uA typ"},
     "generic": {"vref": None, "iadj": 0.0, "r1_default": 10e3,
@@ -344,6 +345,7 @@ def electrical_spacing_mm(voltage: float, condition: str = "B2") -> float:
 COPPER_MELT_C = 1084.62
 ONDERDONK_T0_C = 234.0
 ONDERDONK_K = 33.0
+ONDERDONK_MAX_S = 10.0      # it takes no heat to be lost: KiCad's calculator too warns above this time that the current reads too low
 PREECE_K_INCH = {"copper": 10244, "aluminium": 7585, "platinum": 5172, "german_silver": 5230,
                  "platinum_iridium": 5230, "iron": 3148, "tin": 1642, "lead": 1379}
 INCH_MM = 25.4
@@ -503,7 +505,8 @@ def calc_regulator(vout: float | None = None, r1_ohm: float | None = None, r2_oh
     R1 = the resistor Vref sits across (LM317: OUT-ADJ; LDO: FB-GND), R2 = the other. Give two of
     vout/r1_ohm/r2_ohm (vout alone uses the preset's R1). regulator: lm317, lm1117, tl431, generic
     (needs vref); vref/iadj_a override the preset. The solved resistor is also rounded to the
-    nearest `series` value, with the Vout that gives and its error vs the asked vout."""
+    nearest `series` value, with the Vout that gives and its error vs the asked vout. needs_load: the divider draws less than
+    the regulator needs to hold its output."""
     preset = REGULATORS[_name(regulator, "regulator", REGULATORS)]
     vr = preset["vref"] if vref is None else vref
     if vr is None:
@@ -519,6 +522,10 @@ def calc_regulator(vout: float | None = None, r1_ohm: float | None = None, r2_oh
         r1e, r2e = (r["r1"], e) if solved == "r2" else (e, r["r2"])
         ve = vr * (1 + r2e / r1e) + ia * r2e
         out.update({f"{solved}_e": e, "vout_e": _r(ve), "error_pct": _r((ve - vout) / vout * 100, 3)})
+    typical, worst = preset.get("min_load", (0, 0))
+    if (own := vr / r["r1"]) < typical:
+        out["needs_load"] = (f"an {regulator.upper()} holds its output only with {1e3 * typical:g} mA of load ({1e3 * worst:g} mA at worst); this divider "
+                             f"draws {1e3 * own:.3g} mA, so the rest must always come from the load, or take a smaller r1")
     return out
 
 
@@ -580,7 +587,7 @@ def calc_fusing_current(area_mm2: float | None = None, time_s: float = 1.0, ambi
     """Current that fuses a conductor. method 'onderdonk' (copper, pulse of time_s from ambient_c:
     I = A_cmil sqrt(log10(1 + (Tm-Ta)/(234+Ta)) / (33 t))) or 'preece' (steady state in air,
     I = k d^1.5, Preece 1884 constants for copper, aluminium, platinum, german_silver, iron, tin,
-    lead). Conductor: area_mm2, or width_mm x thickness_mm (a trace), or diameter_mm (a wire)."""
+    lead). onderdonk past 10 s reads too low, and out_of_range says so. Conductor: area_mm2, or width_mm x thickness_mm (a trace), or diameter_mm (a wire)."""
     method = _name(method, "method", ("onderdonk", "preece"))
     given = [x is not None for x in (area_mm2, diameter_mm, width_mm or thickness_mm)]
     if sum(given) != 1:
@@ -598,8 +605,12 @@ def calc_fusing_current(area_mm2: float | None = None, time_s: float = 1.0, ambi
         return {"method": method, "metal": metal, "diameter_mm": _r(d), "fusing_current_a": _r(preece_current_a(d, metal))}
     if _name(metal, "metal", PREECE_K_MM, METAL_ALIASES) != "copper":
         raise ValueError("onderdonk is for copper; use method='preece' for other metals")
-    return {"method": method, "area_mm2": _r(a), "time_s": time_s,
-            "fusing_current_a": _r(onderdonk_current_a(a, time_s, ambient_c, melt_c))}
+    out = {"method": method, "area_mm2": _r(a), "time_s": time_s,
+           "fusing_current_a": _r(onderdonk_current_a(a, time_s, ambient_c, melt_c))}
+    if time_s > ONDERDONK_MAX_S:
+        out["out_of_range"] = (f"onderdonk counts no heat lost to the surroundings, which holds up to about {ONDERDONK_MAX_S:g} s: over {time_s:g} s the "
+                               f"conductor carries more than this before it melts; for a steady current use calc_trace_width, or 'preece' for a wire in air")
+    return out
 
 
 @mcp.tool()

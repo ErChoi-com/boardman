@@ -262,7 +262,9 @@ def test_a_part_from_a_register_table_runs_with_the_firmware(work):
     the ELF and prints the robot's line with no errors. Catches: run_firmware's script not
     including the generated model (Renode then rejects the board: an error and no output), the
     part left out of the simulation (listed as not modelled)."""
-    out = F.run_firmware(_neonkey_with_lm75b(work), _elf(NEONKEY), seconds=1.0)
+    pins = work / "pins.json"           # Zephyr runs this board at 84 MHz; a clock that nothing tells would be in not_modelled
+    pins.write_text('{"mcu": "STM32F411CEUx", "sysclk_hz": 84000000, "pins": {}}', encoding="utf-8")
+    out = F.run_firmware(_neonkey_with_lm75b(work), _elf(NEONKEY), str(pins), seconds=1.0)
     assert out["errors"] == [] and out["not_modelled"] == [], out
     assert any(ln.startswith(HELLO) for ln in _lines(out["uart"].get("usart1", ""))), out
     run = (Path(out["dir"]) / "run.resc").read_text(encoding="utf-8").splitlines()

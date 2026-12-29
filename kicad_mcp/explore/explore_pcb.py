@@ -31,8 +31,10 @@ from pathlib import Path
 import pcbnew
 
 from . import explore_core as E
+from ..kicad.files import save_board, write_text
 from ..app import check_not_open, cli, forget, mcp
 from ..pcb.courtyard import courtyard_poly
+from ..pcb.fabs import DEFAULT, fabs
 from ..pcb.placer import SIDES
 
 SIDE = "pcb"
@@ -87,7 +89,7 @@ T(SIDE, "airwire_crossings", 0, False, "placement proxy: crossings of the ratsne
                                        "stage with params.proxy_weights)")
 T(SIDE, "ratsnest_mm", 0, False, "placement proxy: ratsnest length, mm (placement stage)")
 
-for _k, _v in {"fab": "jlcpcb", "preferred_gap_mm": 0.3, "part_gap_mm": 0.25, "decap_max_mm": 3.0,
+for _k, _v in {"fab": DEFAULT, "preferred_gap_mm": 0.3, "part_gap_mm": 0.25, "decap_max_mm": 3.0,
                "crystal_max_mm": 5.0, "connector_edge_mm": 1.0, "group_gap_mm": 5.0, "hot_gap_mm": 8.0,
                "hole_keepout_mm": 0.5, "high_speed": ["*USB*D*", "*CLK*", "*SCK*"], "groups": {}, "hot": [],
                "keepouts": [], "impedance": {}, "impedance_tolerance_pct": 10.0, "hot_w": 0.25,
@@ -98,10 +100,11 @@ for _k, _v in {"fab": "jlcpcb", "preferred_gap_mm": 0.3, "part_gap_mm": 0.25, "d
                            "proxy_weights": lambda v: E.is_amounts(v) and set(v) <= set(E.REGISTRY[SIDE].terms)
                            }.get(_k))
 
-# fab minimums, mm, for JLCPCB's standard 2-layer service: 5 mil (0.127) track and gap, 0.075 annular ring
-# ("3 mil"); vias held at 0.3 drill / 0.45 pad, above JLCPCB's 0.15 / 0.25 absolute minimums (smaller holes
-# cost extra), so the default never asks for a premium option
-FABS = {"jlcpcb": {"track": 0.127, "gap": 0.127, "via_drill": 0.3, "via_pad": 0.45, "annular": 0.075}}
+# each fab's minimums (mm) at its normal price, as set_design_rules' preset sets them: the default never asks for a
+# premium option
+FABS = {n: {"track": p["min_track_width_mm"], "gap": p["min_clearance_mm"], "via_drill": p["min_through_hole_mm"],
+            "via_pad": p["min_via_diameter_mm"], "annular": p["min_via_annular_width_mm"]}
+        for n, e in fabs().items() if (p := e.get("preset"))}
 COPPER_DRC = {"clearance", "shorting_items", "tracks_crossing", "copper_edge_clearance", "hole_clearance",
               "hole_to_hole", "annular_width", "via_diameter", "track_width", "drill_out_of_range",
               "items_not_allowed", "holes_co_located", "connection_width", "diff_pair_gap_out_of_range",
@@ -732,7 +735,7 @@ def strip_tracks(pcb: str) -> int:
     for z in list(b.Zones()):
         if z.IsTeardropArea():
             b.Delete(z)
-    b.Save(pcb)
+    save_board(b, pcb)
     return n
 
 
@@ -813,7 +816,7 @@ def fab_rules(pcb: str, fab: dict) -> int:
                   ("min_via_diameter", fab["via_pad"]), ("min_via_annular_width", fab["annular"])):
         lift(rules, k, lo)
     if n:
-        pro.write_text(json.dumps(d, indent=2), encoding="utf-8")
+        write_text(pro, json.dumps(d, indent=2))
     return n
 
 

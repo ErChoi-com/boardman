@@ -29,6 +29,7 @@ from kicad_mcp.sim import usb_overlay
 from kicad_mcp.lib.custom_parts import create_symbol
 from kicad_mcp.design.project import create_project
 from kicad_mcp.tool_profiles import tool_help
+from quality import properties as P
 
 FW_C = r"""
 #include <stdint.h>
@@ -253,6 +254,42 @@ def test_renode_platforms_found_beside_or_above_the_executable(work, monkeypatch
         assert F._cpu_file("nochip") is None
 
 
+def test_renode_platforms_are_found_from_every_way_it_is_installed(work, monkeypatch):
+    """catches: Renode's .deb puts a script on PATH and its files elsewhere. Without them the firmware's SPI mode, its tagged peripherals
+    and the register checks were left out in silence; and another Renode's files taken for this one's."""
+    import os
+    from kicad_mcp.sim import bench as B
+    at = iter(range(10_000))
+
+    def gen(rng):
+        d = work / f"{next(at)}"
+        home, on_path = d / rng.choice(["renode", "ren-ode_1.17.1"]), d / "bin"
+        for f in (home, d / "other"):                                       # another Renode lies there too
+            (f / "platforms" / "cpus").mkdir(parents=True)
+        on_path.mkdir()
+        way = rng.choice(["beside", "above", "script", "script to bin", "windows script"] + ["link"] * (os.name != "nt"))
+        program = home / ("bin" if way in ("above", "script to bin") else "") / "renode"
+        program.parent.mkdir(exist_ok=True)
+        program.write_bytes(b"\x7fELF /usr/lib " + str(d / "other" / "renode").encode())    # a program's own bytes say nothing
+        exe = program
+        if way.startswith("script"):
+            exe = on_path / "renode"
+            exe.write_text(rng.choice(["#!/usr/bin/env bash\nLAUNCHER=dotnet\n$LAUNCHER {} \"$@\"\n", "#!/bin/sh\nexec \"{}\" \"$@\"\n"]).format(program), encoding="utf-8")
+        elif way == "windows script":
+            exe = on_path / "renode.bat"
+            exe.write_text(f'@"{program}" %*\n', encoding="utf-8")
+        elif way == "link":
+            exe = on_path / "renode"
+            exe.symlink_to(program)
+        return way, exe, home
+
+    def found(case):
+        monkeypatch.setattr(F, "renode_exe", lambda: case[1])
+        assert B.renode_platform_dir() == F.renode_root() / "platforms" / "cpus"
+        return F.renode_root().resolve()
+    P.matches_reference(found, lambda case: case[2].resolve(), gen, seeds=range(40))
+
+
 def test_two_switch_named_pins_on_one_net_are_no_switch():
     """catches: a part with two pins named like a switch's but tied together (a buck regulator's SW
     pins) taken for a push switch, so a 'press' would short its net to itself."""
@@ -263,6 +300,14 @@ def test_two_switch_named_pins_on_one_net_are_no_switch():
                                                              "3": {"name": "SW", "net": "/SW"}, "1": {"name": "VIN", "net": "+12V"}}}
     assert F._switch_far(stick, "5") == "GND"
     assert F._switch_far(buck, "2") is None
+    # a real stick's switch has four terminals, two to a contact: one of each wired and the others left open, or all wired
+    stick["pins"] |= {"9": {"name": "SW_C", "net": "unconnected-(U4-SW_C-Pad9)"},
+                      "10": {"name": "SW_D", "net": "unconnected-(U4-SW_D-Pad10)"}}
+    assert F._switch_far(stick, "5") == "GND" and F._switch_far(stick, "9") is None
+    stick["pins"]["9"]["net"], stick["pins"]["10"]["net"] = "/BTN", "GND"
+    assert F._switch_far(stick, "5") == F._switch_far(stick, "9") == "GND"
+    mux = {"lib": "Analog_Switch:ADG704", "pins": {str(i): {"name": f"S{i}", "net": "/BTN" if i == 1 else "GND"} for i in range(1, 5)}}
+    assert F._switch_far(mux, "1") is None
 
 
 FW_TICK = r"""

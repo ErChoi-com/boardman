@@ -23,7 +23,9 @@ from pathlib import Path
 from ..checks.verdict import verdict
 from . import makers as M
 from .build import Built, _find, _run, builds_dir, run_all, shortened
-from .description import Description
+from .description import SPI_PINS, Description
+from .fpga import _quoted
+from .same import same
 
 KIT_FILE = "libs.tech/librelane/config.tcl"     # what makes a folder a kit for LibreLane
 FOLDER, WHOLE_FOLDER = "layout", "chip"     # beside the chip.json
@@ -34,7 +36,8 @@ LOG, ENDED = "librelane.log", "ended"
 KLAYOUT_MIN = (0, 30)             # what LibreLane 3 itself asks for; 0.28 stops with an error in GF180MCU's rules
 HOW_TO_GET = ("Linux and macOS: pip install 'librelane[tools]' in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
               "Windows: only in WSL 2, with boardman in it too")
-KLAYOUT_RULES, ON_GATES = "design rules (KLayout)", "its own tests on the gates"
+KLAYOUT_RULES, ON_GATES, SAME = "design rules (KLayout)", "its own tests on the gates", "gates equal the Verilog"
+SETUP, HOLD = "setup time", "hold time"
 # name: (LibreLane's metric, which counts the faults; the step that counts them, by its folder in the run; the report in there).
 # Earlier steps give some of these numbers too, before the layout is finished: without that step's folder a number doesn't count
 CHECKS = {
@@ -47,8 +50,8 @@ CHECKS = {
     "unconnected pins": ("design__critical_disconnected_pin__count", "odb-reportdisconnectedpins", "*.log"),
     "power wiring": ("design__power_grid_violation__count", "openroad-generatepdn", "*-errors.rpt"),
     "two layout writers agree": ("design__xor_difference__count", "klayout-xor", "xor.xml"),
-    "setup time": ("timing__setup_vio__count", TIMING, "summary.rpt"),
-    "hold time": ("timing__hold_vio__count", TIMING, "summary.rpt"),
+    SETUP: ("timing__setup_vio__count", TIMING, "summary.rpt"),
+    HOLD: ("timing__hold_vio__count", TIMING, "summary.rpt"),
 }
 # A whole chip has these too: a tile gets its even metal from the chip around it
 WHOLE = {
@@ -58,6 +61,52 @@ WHOLE = {
 # Above what the kit's settings recommend, which is not a rule of the factory's
 ADVICE = {"wires with a higher load": "design__max_cap_violation__count", "wires to more inputs": "design__max_fanout_violation__count",
           "slower edges": "design__max_slew_violation__count"}
+EXPOSE = "expose w:*.pad_out w:*.pad_drives"     # what the pads give out, and when, as pins
+# LibreLane's constraints and its makers' know one clock. These lines go behind them for a chip whose registers run on SCK too: a register
+# without a clock is never timed, and counts as no violation. A chip that only looks at SCK, as at any input, is left as it was.
+# MOSI and CS then change after SCK's edge that moves the bits, and the other side takes MISO at the edge that samples
+SPI_CLOCK, BETWEEN = "spi_sck", "between_clocks.rpt"
+SDC_FILES = ("PNR_SDC_FILE", "SIGNOFF_SDC_FILE")
+ANY_SDC = ("FALLBACK_SDC", "FALLBACK_SDC_FILE", "BASE_SDC_FILE", "SDC_FILE")     # LibreLane's names for the one that stands in for both
+SCK_CONSTRAINTS = """
+proc boardman_name {of} { return [get_property $of full_name] }
+set boardman_sck [get_ports {@SCK@}]
+set boardman_reached {}
+foreach pin [get_fanout -flat -endpoints_only -from $boardman_sck] { dict set boardman_reached [boardman_name $pin] 1 }
+set boardman_clocked 0
+foreach pin [all_registers -clock_pins] { incr boardman_clocked [dict exists $boardman_reached [boardman_name $pin]] }
+if { $boardman_clocked } {
+    set boardman_others [all_clocks]
+    create_clock -name @CLOCK@ -period @PERIOD@ $boardman_sck
+    set boardman_clock [get_clocks @CLOCK@]
+    set_clock_uncertainty $::env(CLOCK_UNCERTAINTY_CONSTRAINT) $boardman_clock
+    set_clock_transition $::env(CLOCK_TRANSITION_CONSTRAINT) $boardman_clock
+    set boardman_delay [expr { @PERIOD@ * $::env(IO_DELAY_CONSTRAINT) / 100.0 }]
+    # these take the place of the other clock's
+    set_input_delay $boardman_delay -clock $boardman_clock @MOVES@ [get_ports {@MOSI@ @CS@}]
+    set_output_delay $boardman_delay -clock $boardman_clock @SAMPLES@ [get_ports {@MISO@}]
+    if { @LIST@ } {
+        puts "%OL_CREATE_REPORT @BETWEEN@"
+        foreach {from to} [list $boardman_others $boardman_clock $boardman_clock $boardman_others] {
+            foreach path [find_timing_paths -from $from -to $to -unique_paths_to_endpoint -group_path_count 1000] {
+                set start [boardman_name [get_property $path startpoint]]
+                if { $start ne "@RESET@" } { puts "$start -> [boardman_name [get_property $path endpoint]]" }
+            }
+        }
+        puts "%OL_END_REPORT"
+    }
+    set_clock_groups -asynchronous -group $boardman_others -group $boardman_clock
+}
+# as LibreLane does for constraints that say nothing of it
+if { [info exists ::env(OPENLANE_SDC_IDEAL_CLOCKS)] && $::env(OPENLANE_SDC_IDEAL_CLOCKS) } {
+    unset_propagated_clock [all_clocks]
+} else {
+    set_propagated_clock [all_clocks]
+}
+"""
+CHECKED = "check_setup"             # the part of checks.rpt with what nothing timed
+UNTIMED = re.compile(r"There (?:is|are) \d+ (unclocked register/latch pin|unconstrained endpoint)s?\.\n((?:  \S.*\n?)*)")
+NAMED = 3                           # of the pins that nothing timed; the report has them all
 # Verilog of the gates with what each cell does, flattened so that Verilator needs no cell library
 TO_VERILOG = """import sys
 from pyosys import libyosys as ys
@@ -77,9 +126,9 @@ for wire in list(module.wires_.values()):
     if wire.port_input and wire.port_output:
         wire.port_output = False
 module.fixup_ports()
-for c in (f"hierarchy -check -top {top}", "flatten", *(["expose w:*.pad_out w:*.pad_drives"] if pads else []), "proc", "opt_clean", "check -assert", f'write_verilog -noattr "{out}"'):
+for c in (f"hierarchy -check -top {top}", "flatten", *(["EXPOSE"] if pads else []), "proc", "opt_clean", "check -assert", f'write_verilog -noattr "{out}"'):
     ys.run_pass(c, design)
-"""
+""".replace("EXPOSE", EXPOSE)
 
 
 def _kit(name: str) -> Path:
@@ -105,6 +154,52 @@ def _config(built: Built) -> dict:
     return {"RUN_LINTER": False, **d.layout, "DESIGN_NAME": d.top, "VERILOG_FILES": [str(s) for s in d.sources],
             "VERILOG_INCLUDE_DIRS": sorted({str(s.parent) for s in d.sources}),
             "CLOCK_PORT": built.pins[built.number(d.clock)].name, "CLOCK_PERIOD": round(1e9 / d.hz, 3)}
+
+
+def _clocks(work: Path, config: dict, desc: Description, ports: dict) -> dict:
+    """LibreLane's settings that give it the chip's second clock, spi.sck: its constraint files with SCK_CONSTRAINTS behind them.
+    ports: {sck, mosi, miso, cs, reset: port of the finished chip}. A constraint file of the chip.json's own stays as it is."""
+    if desc.spi is None or any(k in desc.layout for k in ANY_SDC):
+        return {}
+    rising = desc.spi.mode in (0, 3)        # the edge that samples
+    lines = SCK_CONSTRAINTS
+    for key, value in {**{k.upper(): ports[k] for k in SPI_PINS}, "RESET": ports.get("reset", ""), "CLOCK": SPI_CLOCK, "BETWEEN": BETWEEN,
+                       "PERIOD": str(round(1e9 / desc.spi.hz, 3)), "MOVES": "-clock_fall" if rising else "", "SAMPLES": "" if rising else "-clock_fall"}.items():
+        lines = lines.replace(f"@{key}@", value)
+    out = {}
+    for key in SDC_FILES:
+        if key in desc.layout:
+            continue
+        given = config.get(key) or config.get("FALLBACK_SDC")
+        before = Path(given).read_text(encoding="utf-8") if given else "source $::env(SCRIPTS_DIR)/base.sdc\n"
+        f = work / f"{key.lower()}.sdc"
+        f.write_text(before + lines.replace("@LIST@", str(int(key == SDC_FILES[1]))), encoding="utf-8")
+        out[key] = str(f)
+    return out
+
+
+def _untimed(run: Path, outputs: set) -> dict:
+    """{name: why} of what LibreLane's timing step left out, by its own reports. outputs: the ports that the chip's outputs are on. A
+    maker's chip has more ports, and calls each of them an output."""
+    if not (step := _last(run, TIMING)):
+        return {}                           # then faults() says so
+    reports = sorted(step.glob("*/checks.rpt"))
+    said = [r.read_text(encoding="utf-8", errors="replace").rpartition(CHECKED)[1:] for r in reports]
+    if not said or not all(found for found, _ in said):
+        return dict.fromkeys((SETUP, HOLD), "LibreLane's list of what it didn't time, checks.rpt, isn't there")
+    pins: dict = {}
+    for _, text in said:
+        for what, names in UNTIMED.findall(text):
+            pins.setdefault(what, set()).update(n for ln in names.splitlines() if "/" in (n := ln.strip()) or n in outputs)
+    left = [f"{len(names)} {what}{'s' * (len(names) > 1)} ({', '.join(sorted(names)[:NAMED])}{', ...' * (len(names) > NAMED)})"
+            for what, names in sorted(pins.items()) if names]
+    out = dict.fromkeys((SETUP, HOLD), f"nothing timed {' and '.join(left)}: a register is only timed on the clocks chip.json tells, clock.pin and spi.sck. "
+                                       f"All of them: {reports[0]}") if left else {}
+    between = {ln.strip() for f in step.glob(f"*/{BETWEEN}") for ln in f.read_text(encoding="utf-8", errors="replace").splitlines() if " -> " in ln}
+    if between:
+        out["signals between the clocks"] = (f"{len(between)} go from a register or pin of one clock to one of the other ({', '.join(sorted(between)[:NAMED])}"
+                                             f"{', ...' * (len(between) > NAMED)}), which no timing covers")
+    return out
 
 
 def _last(run: Path, step: str) -> Path | None:
@@ -152,7 +247,10 @@ def _measured(metrics: dict, run: Path) -> dict:
                                        ("power_mw", "power__total", 1000, 2)):
         if key != "cells" and not _last(run, TIMING):
             continue                            # an earlier step's estimate
-        if isinstance(v := metrics.get(metric), (int, float)):
+        v = metrics.get(metric)
+        if any(k.startswith(metric) and k.endswith(f":{SPI_CLOCK}") for k in metrics):      # v is the slowest of all clocks
+            v = min((n for k, n in metrics.items() if re.match(rf"{metric}__corner:.*__clock:(?!{SPI_CLOCK}$)", k)), default=None)
+        if isinstance(v, (int, float)):
             out[key] = round(v * scale, digits) if digits else int(v * scale)
     return out
 
@@ -173,7 +271,22 @@ def _gates(exe: Path, run: Path, netlist: Path, top: str, out: Path, pads: Path 
     if (python := _python(exe)) is None:
         return f"no Python beside {exe}"
     r = _run([python, "-c", TO_VERILOG, netlist, top, out, pads or "", *_liberties(run)], out.parent, 600, python)
-    return shortened(r.stderr or r.stdout, f"{top}-gates") if r.returncode or not out.is_file() else None
+    if r.returncode or not out.is_file():
+        return shortened(r.stderr or r.stdout, f"{top}-gates")
+    # Yosys's check has looked for undriven wires that matter
+    out.write_text("/* verilator lint_off UNDRIVEN */\n" + out.read_text(encoding="utf-8"), encoding="utf-8")
+    return None
+
+
+def _same(config: dict, gates: Path, pads: Path | None, pins: dict) -> dict:
+    """The verdict of same.py on the laid out gates. pins: {clock, reset, active} of the top module."""
+    pads = [f"read_verilog {_quoted(pads)}"] if pads else []
+    options = [f"-D{d}" for d in config.get("VERILOG_DEFINES") or []] + [f"-I{d}" for d in config.get("VERILOG_INCLUDE_DIRS", []) if " " not in str(d)]
+    try:
+        return same([*pads, *(f"read_verilog -sv {' '.join(options)} {_quoted(Path(f))}" for f in config["VERILOG_FILES"])], [f"read_verilog {_quoted(gates)}"],
+                    config["DESIGN_NAME"], gates.parent, [EXPOSE] if pads else [], **pins)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return verdict([], f"the proof stopped: {str(e)[:500]}")
 
 
 def _klayout() -> tuple[Path | None, str]:
@@ -286,6 +399,8 @@ def _whole(built: Built, by: M.Maker, job: M.Job) -> tuple[dict, str, dict]:
 def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path, by: M.Maker | None = None, job: M.Job | None = None) -> dict:
     desc = built.description
     config, shell, pads = _whole(built, by, job) if by else (_config(built), "", {})
+    ports = {p.name: M.ports(by, pads[p.name], p.output) if by else [p.name] for p in built.pins}      # of the finished chip
+    config |= _clocks(work, config, desc, {built.role(p): ports[p.name][0] for p in built.pins if built.role(p)})
     top, checks = config["DESIGN_NAME"], CHECKS if by is None or not by.whole else {**CHECKS, **WHOLE}
     (work / "config.json").write_text(json.dumps(config, indent=1), encoding="utf-8")
     try:
@@ -309,8 +424,6 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:        # the layout is there: its other results still count
         theirs = {"unknown": {f"{by.name}'s own check": f"{type(e).__name__}: {str(e)[:500]}"}}
     passed, failed, unknown = faults((metrics, run), *([(_metrics(theirs["run"]), theirs["run"])] if "run" in theirs else []), checks=checks)
-    if code and not failed:
-        unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
     accepted = {}
     for name, (n, why) in theirs.get("accepted", {}).items():
         f = next((f for f in failed if f["check"] == name), None)
@@ -320,6 +433,12 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
             if not f["faults"]:
                 failed.remove(f)
                 passed.append(name)
+    if code and not failed:             # asked now: findings that don't count explain no error
+        unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
+    untimed = _untimed(run, {p for pin in built.pins if pin.output for p in ports[pin.name]})
+    for name in {SETUP, HOLD} & {*untimed} & {*passed}:
+        passed.remove(name)
+    unknown.update({n: w for n, w in untimed.items() if n not in {f["check"] for f in failed} and n not in unknown})
     passed += theirs.get("passed", [])
     failed += theirs.get("failed", [])
     unknown.update(theirs.get("unknown", {}))
@@ -327,6 +446,12 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     if models:
         models.write_text(by.models, encoding="utf-8")
     trouble = _gates(exe, run, final / "nl" / f"{top}.nl.v", top, made["gates"], models)
+    if trouble or (proof := _same(config, made["gates"], models, by.outer(desc) if by else {"clock": desc.clock, "reset": desc.reset, "active": desc.reset_active}))["passed"] is None:
+        unknown[SAME] = f"no Verilog of the gates: {trouble}" if trouble else proof["why"]
+    elif proof["passed"]:
+        passed.append(SAME)
+    else:
+        failed.append({"check": SAME, "faults": 1, "why": proof["why"]})
     if shell and not trouble:
         # a pad's level depends on whether the chip drives it: one bit at a time, which Verilator takes for a loop through the bus
         made["gates"].write_text("/* verilator lint_off UNOPTFLAT */\n" + made["gates"].read_text(encoding="utf-8") + shell, encoding="utf-8")

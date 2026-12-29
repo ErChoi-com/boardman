@@ -57,7 +57,7 @@ def _small(seed=1, size=(46, 36)):
 def test_a_board_too_small_for_one_side_is_placed_on_both(work):
     """On the top alone some part finds no room; with both sides every part does, none meeting another, and each stays
     where the limits want it."""
-    case = _small()
+    case = _small(size=(44, 34))
     assert auto_place(build(work, case, "one"), effort=0.3)["unplaced"], "one side was enough: the test shows nothing"
     pcb = build(work, case, "two")
     res = auto_place(pcb, effort=0.3, sides="both")
@@ -197,9 +197,10 @@ def test_a_power_stage_that_comes_out_torn_is_put_first_and_the_better_board_kep
     monkeypatch.setattr(A.ConstrainedPlacer, "run", run)
     pcb = build(work, case, "torn")
     auto_place(pcb, sides="both", effort=0)
-    assert runs[0][0] == () and len(runs) > 1 and runs[1][0][0] in ("U10", "U11"), [r[:3] for r in runs]
+    heads = [r[0] for r in runs]            # (a try that leaves a part out is made again with that part first, under the same head)
+    assert heads[0] == () and any(heads) and next(filter(None, heads))[0] in ("U10", "U11"), [r[:3] for r in runs]
     best = min(runs, key=lambda r: r[1:3])
-    assert best[1:3] < runs[0][1:3], "the first try was the best: the test shows nothing"
+    assert best[1:3] < min(r[1:3] for r in runs if not r[0]), "the first try was the best: the test shows nothing"
     b = load(pcb)
     for ref in ("C20", "C21", "R1"):
         if ref in best[3]:

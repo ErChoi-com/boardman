@@ -12,9 +12,7 @@ cache-dropping wrappers), pcb_apply batches included, half of them made to fail 
 Why: each tool has its own test, but bugs live between tools: a cached board that outlives a failed
 batch, an edit that quietly drops a footprint's lock, a flip that turns a part the wrong way.
 
-The minimal tests at the end (test_bug_*) each hold one bug found this way; they fail until it is
-fixed. The stateful run steers around those bugs (KNOWN_BUGS) so it can keep looking for new ones;
-drop a name from KNOWN_BUGS once its bug is fixed and the stateful test covers that case again.
+The minimal tests at the end (test_bug_*) each hold one bug found this way.
 """
 from __future__ import annotations
 
@@ -31,14 +29,6 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
 from kicad_mcp import app
-
-KNOWN_BUGS = {
-    "replace_bottom_rotation",   # replace_footprint turns a bottom-side part (rotation r -> 180 - r)
-    "replace_drops_lock",        # replace_footprint unlocks a locked part
-    "rename_duplicate",          # set_footprint_value(new_ref=<existing ref>) makes duplicate references
-    "lock_ignored",              # rotate_footprint / move_footprints / pcb_apply rotate move locked parts
-    "duplicate_copies_lock",     # (behaviour pinned below, see test_bug_duplicate_lock)
-}
 
 LIBS = {
     "R": "Resistor_SMD:R_0805_2012Metric",
@@ -121,8 +111,8 @@ class Model:
         self.real = real
         real.model = self
         self.fps: dict[str, dict] = {}
-        self.tracks: list[dict] = []   # {"net", "layer", "width"}  (width None: net-class default)
-        self.vias: list[dict] = []
+        self.tracks: list[dict] = []   # {"net", "layer", "width", "ends"}  (width None: net-class default)
+        self.vias: list[dict] = []     # {"net", "at"}
         self.zones: list[dict] = []    # {"net", "layer", "keepout", "name"}
         self.outline = "rect"
         self.cutouts: set = set()
@@ -213,19 +203,11 @@ def g_rotate(rng):
     return a_ref(rng), rng.choice([90, -90, 45, 180, 30.5]), rng.random() < 0.3
 
 
-def _skip_locked(m, ref):
-    return "lock_ignored" in KNOWN_BUGS and ref in m.fps and m.fps[ref]["locked"]
-
-
 def r_rotate(s, ref, deg, absolute):
-    if _skip_locked(s.model, ref):
-        return "skipped"
     return s.call("rotate_footprint", ref, deg, absolute)
 
 
 def m_rotate(m, ref, deg, absolute):
-    if _skip_locked(m, ref):
-        return "skipped"
     f = m.fp(ref)
     if f["locked"]:
         raise PermissionError(ref)
@@ -265,20 +247,11 @@ def g_value(rng):
     return a_ref(rng), rng.choice([None, "10k", "é µF", ""]), rng.choice([None, None, None] + REFS)
 
 
-def _skip_rename(m, ref, new_ref):
-    return ("rename_duplicate" in KNOWN_BUGS and new_ref is not None and new_ref != ref
-            and new_ref in m.fps and ref in m.fps)
-
-
 def r_value(s, ref, value, new_ref):
-    if _skip_rename(s.model, ref, new_ref):
-        return "skipped"
     return s.call("set_footprint_value", ref, value, new_ref)
 
 
 def m_value(m, ref, value, new_ref):
-    if _skip_rename(m, ref, new_ref):
-        return "skipped"
     f = m.fp(ref)
     if new_ref is not None and new_ref != ref and new_ref in m.fps:
         raise ValueError(new_ref)
@@ -318,8 +291,7 @@ def m_duplicate(m, ref, new_ref, dx, dy):
     f = copy.deepcopy(src)
     f["x"], f["y"] = round(src["x"] + dx, 4), round(src["y"] + dy, 4)
     f["nets"] = {k: "" for k in f["nets"]}
-    if "duplicate_copies_lock" not in KNOWN_BUGS:
-        f["locked"] = False
+    f["locked"] = False     # the copy is meant to be moved to its place
     m.fps[new_ref] = f
     return "ok"
 
@@ -346,21 +318,11 @@ def g_replace(rng):
     return a_ref(rng), rng.choice(list(LIBS.values()))
 
 
-def _skip_replace(m, ref):
-    f = m.fps.get(ref)
-    return f is not None and (("replace_bottom_rotation" in KNOWN_BUGS and f["side"] == "bottom")
-                              or ("replace_drops_lock" in KNOWN_BUGS and f["locked"]))
-
-
 def r_replace(s, ref, lib):
-    if _skip_replace(s.model, ref):
-        return "skipped"
     return s.call("replace_footprint", ref, lib)
 
 
 def m_replace(m, ref, lib):
-    if _skip_replace(m, ref):
-        return "skipped"
     f = m.fp(ref)
     old = f["nets"]
     f["lib"] = lib
@@ -394,9 +356,13 @@ def r_track(s, pts, width, layer, net):
     return s.call("add_track", pts, width, layer, net)
 
 
+def _ends(a, b) -> tuple:
+    return tuple(sorted((round(x, 3), round(y, 3)) for x, y in (a, b)))
+
+
 def m_track(m, pts, width, layer, net):
-    for _ in range(len(pts) - 1):
-        m.tracks.append({"net": net or "", "layer": layer, "width": width})
+    for a, b in zip(pts, pts[1:]):
+        m.tracks.append({"net": net or "", "layer": layer, "width": width, "ends": _ends(a, b)})
     return "ok"
 
 
@@ -414,8 +380,8 @@ def m_route(m, a, b, layer, style):
     fb, nb = m.pad(b)
     name = fa["nets"][na] or fb["nets"][nb] or f"Net-({a.replace('.', '-Pad')})"
     fa["nets"][na] = fb["nets"][nb] = name
-    for _ in range(len(m.real.last)):  # one or two segments, depending on where the pads are
-        m.tracks.append({"net": name, "layer": layer, "width": None})
+    for t in m.real.last:  # one or two segments, depending on where the pads are
+        m.tracks.append({"net": name, "layer": layer, "width": None, "ends": _ends(t["start"], t["end"])})
     return "ok"
 
 
@@ -428,7 +394,7 @@ def r_via(s, x, y, net):
 
 
 def m_via(m, x, y, net):
-    m.vias.append({"net": net or ""})
+    m.vias.append({"net": net or "", "at": (round(x, 3), round(y, 3)), "free": bool(net)})
     return "ok"
 
 
@@ -678,15 +644,63 @@ def disk_state(path: str) -> dict:
     closed = b.GetBoardPolygonOutlines(ps, False) and ps.OutlineCount() > 0
     holes = sum(ps.HoleCount(i) for i in range(ps.OutlineCount())) if closed else None
     return {"fps": fps,
-            "tracks": sorted((t.GetNetname(), b.GetLayerName(t.GetLayer())) for t in tracks),
-            "widths": sorted((t.GetNetname(), round(app.mm(t.GetWidth()), 4)) for t in tracks),
-            "vias": sorted(v.GetNetname() for v in vias),
+            "tracks": [((b.GetLayerName(t.GetLayer()), _ends(_mm(t.GetStart()), _mm(t.GetEnd()))), t.GetNetname(),
+                        round(app.mm(t.GetWidth()), 4), t) for t in tracks],
+            "vias": [(_mm(v.GetPosition()), v.GetNetname(), None, v) for v in vias],
+            "board": b,
             "zones": sorted((z.GetNetname(), z.GetIsRuleArea(), z.GetZoneName()) for z in b.Zones()),
             "closed": bool(closed), "holes": holes}
 
 
 def _close(a, b, tol=2e-3):
     return abs(a - b) <= tol
+
+
+def _mm(p) -> tuple:
+    return round(app.mm(p.x), 3), round(app.mm(p.y), 3)
+
+
+def _touching(item, board) -> list:
+    """The tracks, vias and pads whose copper is one piece with this item's, by their shapes on each layer."""
+    rest = [*board.GetTracks(), *(p for f in board.GetFootprints() for p in f.Pads())]
+    layers = [pcbnew.F_Cu, pcbnew.B_Cu]
+    todo, seen = [item], []
+    while todo:
+        x = todo.pop()
+        seen.append(x)
+        near = [r for r in rest if any(x.IsOnLayer(l) and r.IsOnLayer(l) and x.GetEffectiveShape(l).Collide(
+            r.GetEffectiveShape(l), 0) for l in layers)]
+        rest = [r for r in rest if not any(r is n for n in near)]
+        todo += near
+    return seen
+
+
+def _agree_copper(d, m: Model):
+    """Saving, KiCad gives a track, or a via that was given no net, the net of copper it touches (random copper often
+    does, and is then one piece). The model takes that net over, but only from an item it touches: from then on it is
+    that net's copper, also once the item it had it from is gone."""
+    for kind, have in (("track", m.tracks), ("via", m.vias)):
+        disk = sorted(d[kind + "s"], key=lambda t: t[:2])
+        model = sorted(have, key=lambda t: ((t["layer"], t["ends"]) if kind == "track" else t["at"], t["net"]))
+        where = [(t["layer"], t["ends"]) if kind == "track" else t["at"] for t in model]
+        assert [t[0] for t in disk] == where, f"{kind}s on disk {[t[0] for t in disk]}, model {where}"
+        taken = []
+        for (at, net, width, item), want in zip(disk, model):
+            if want.get("width") is not None:
+                assert _close(width, want["width"], 1e-4), f"{kind} {at} is {width} mm wide, model {want['width']}"
+            if net == want["net"]:
+                continue
+            assert not want.get("free"), f"{kind} {at} given net {want['net']!r} is on {net!r}"
+            taken.append((want, net))
+            mates = _touching(item, d["board"])
+            spots = {_ends(_mm(t.GetStart()), _mm(t.GetEnd())) if t.Type() == pcbnew.PCB_TRACE_T else _mm(t.GetPosition())
+                     for t in mates if t.Type() != pcbnew.PCB_PAD_T}
+            nets = {p.GetNetname() for p in mates if p.Type() == pcbnew.PCB_PAD_T} | \
+                   {t["net"] for t in m.tracks if t["ends"] in spots} | \
+                   {v["net"] for v in m.vias if v["at"] in spots}
+            assert net and net in nets, f"{kind} {at} is on {net!r}, model {want['net']!r}; the copper it touches: {nets}"
+        for want, net in taken:
+            want["net"] = net
 
 
 def agree(real: Real, m: Model):
@@ -702,24 +716,8 @@ def agree(real: Real, m: Model):
             f"{ref} at ({got['x']}, {got['y']}), model ({want['x']}, {want['y']})"
         assert _close(got["rot"], want["rot"]) or _close(abs(got["rot"] - want["rot"]), 360), \
             f"{ref} rotation {got['rot']}, model {want['rot']}"
-    # copper. Random tracks cross each other, and crossing copper is one piece of copper: KiCad
-    # gives a shorted piece a single net (an unnamed track takes its neighbour's net, two named nets
-    # are merged into one of them). So per layer: the same number of tracks, each disk net one the
-    # model has on that layer, and every net the model has with no copper it could merge into kept.
-    want_tracks = sorted((t["net"], t["layer"]) for t in m.tracks)
-    msg = f"tracks (net, layer) on disk {d['tracks']}, model {want_tracks}"
-    for layer in {l for _, l in want_tracks} | {l for _, l in d["tracks"]}:
-        disk = [n for n, l in d["tracks"] if l == layer]
-        model = [n for n, l in want_tracks if l == layer]
-        assert len(disk) == len(model), msg
-        assert set(disk) <= set(model), msg
-        if len(set(model) - {""}) == 1 and "" not in model:
-            assert disk == model, msg
-    for net, w in d["widths"]:
-        fixed = {t["width"] for t in m.tracks}
-        if None not in fixed:
-            assert any(_close(w, f, 1e-4) for f in fixed), f"track on {net!r} is {w} mm wide, model {fixed}"
-    assert d["vias"] == sorted(v["net"] for v in m.vias), f"vias {d['vias']}, model {[v['net'] for v in m.vias]}"
+    # copper: every track and via where the model has it, as wide as asked, on its net or one it touches
+    _agree_copper(d, m)
     want_z = sorted((z["net"] if not z["keepout"] else "", z["keepout"], z["name"]) for z in m.zones)
     assert d["zones"] == want_z, f"zones {d['zones']}, model {want_z}"
     # outline

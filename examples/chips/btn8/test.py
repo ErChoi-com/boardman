@@ -6,8 +6,7 @@ SEEN = HOLD + 5         # and the clocks to and from the flip-flops
 
 
 def buttons(chip, pressed):
-    for i in range(8):
-        chip.set(f"btn_n[{i}]", not pressed >> i & 1)
+    chip.set("btn_n", ~pressed & 0xFF)
 
 
 def read(chip):
@@ -41,12 +40,37 @@ def test_any_buttons_together(chip):
         assert read(chip) == pressed
 
 
+def test_a_press_counts_after_5_ms_to_the_clock(chip):
+    start(chip)
+    for pressed in (0x5A, 0xA5, 0):
+        buttons(chip, pressed)
+        chip.run(HOLD + 3)                          # three flip-flops and a clock to say so
+        assert chip.get("irq_n") == 1
+        chip.run(1)
+        assert chip.get("irq_n") == 0
+        chip.run(3 * HOLD)                          # and stays as it is
+        assert read(chip) == pressed and chip.get("irq_n") == 1
+
+
+def test_other_chips_on_the_bus_do_not_matter(chip):
+    start(chip)
+    buttons(chip, 0xC3)
+    chip.run(SEEN)
+    chip.spi_byte(0xFF)                             # not selected
+    assert chip.get("irq_n") == 0
+    assert chip.spi([0, 0]) == b"\xc3\x00"
+    assert read(chip) == 0xC3
+    rests = chip.get("miso")                        # the byte's last bit, or whatever the wire has once a pad lets go of it
+    chip.spi_byte(0xFF)
+    assert chip.get("miso") == rests
+
+
 def test_bounce_is_not_a_press(chip):
     start(chip)
     rng = random.Random(2)
-    for bounce in range(40):
-        buttons(chip, (bounce + 1) % 2 << 3)
-        chip.run(rng.randint(1, HOLD - 200))        # reading takes some too
+    for bounce in range(48):
+        buttons(chip, (bounce + 1) % 2 << bounce // 2 % 8)
+        chip.run(rng.randint(HOLD // 2, HOLD - 200))        # reading takes some too
         assert chip.get("irq_n") == 1 and read(chip) == 0
     buttons(chip, 1 << 3)
     chip.run(SEEN)

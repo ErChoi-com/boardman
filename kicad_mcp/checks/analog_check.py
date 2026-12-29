@@ -784,7 +784,7 @@ def response(fs: list[float], h: list[complex], item: dict) -> dict:
     g0 = _interp(fs, db, fp)
     m = {"gain_db": g0, "peak_db": max(db) - g0}
     f3 = math.inf
-    start = next((j for j, f in enumerate(fs) if f >= fp), 0)
+    start = next((j for j, f in enumerate(fs) if f >= fp), len(fs) - 1)      # the last point may be a rounding under fp
     if db[start] < g0 - 3:
         f3 = 0.0
     else:

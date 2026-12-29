@@ -325,7 +325,7 @@ def test_the_log_counts_what_the_models_said(ready):
 
 def test_a_board_of_a_bench_can_be_looked_into(tmp_path):
     """The bench owns its simulation: looking works there, moving its time is the bench's."""
-    from kicad_mcp.sim import bench as B
+    from kicad_mcp.sim import bench_tools as B
     pad = tmp_path / "gamepad"          # KiCad writes beside the board it opens
     shutil.copytree(GAMEPAD, pad)
     key = B.bench_open(str(pad / "board"), str(pad / "firmware" / "gamepad.elf"), run=False, open_browser=False)["id"]
@@ -385,11 +385,13 @@ def _alive(pid: int) -> bool:
 @pytest.mark.parametrize("how", ["ends", "is killed"])
 def test_no_simulation_outlives_the_server(tmp_path, how):
     """Catches: a Renode of some hundred MB left behind when the client drops the server, also without a chance to clean up."""
-    p = subprocess.Popen([sys.executable, "-c", SERVER, build(tmp_path), "wait" if how == "is killed" else "end"], stdout=subprocess.PIPE,
-                         text=True)
+    # stderr is named: on Windows the test run's own handle can be gone by now, closed by a library that an earlier test loaded
+    with open(tmp_path / "said.txt", "w", encoding="utf-8") as said:
+        p = subprocess.Popen([sys.executable, "-c", SERVER, build(tmp_path), "wait" if how == "is killed" else "end"], stdout=subprocess.PIPE,
+                             stderr=said, text=True)
     with p, contextlib.closing(p.stdout):
         try:
-            assert json.loads(p.stdout.readline())["id"]
+            assert json.loads(p.stdout.readline() or "{}").get("id"), (tmp_path / "said.txt").read_text(encoding="utf-8", errors="replace")
             pid = int(p.stdout.readline())
             if how == "is killed":
                 assert _alive(pid)

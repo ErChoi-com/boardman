@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .build import Built, build
+from .build import Built, Pin, build
 from .description import SPI_PINS, load, pin_key
 from .fpga import device, fresh, notes as pin_notes
 from .sim import RESET_CLOCKS
@@ -43,6 +43,15 @@ def load_chips(paths) -> dict:
     return out
 
 
+def _settable(built: Built) -> list[tuple[int, Pin]]:
+    """The chip's inputs that a run may set by name, each with its number."""
+    return [(i, p) for i, p in enumerate(built.pins) if not p.output and built.role(p) not in ("clock", "sck", "mosi")]
+
+
+def inputs(built: Built) -> list[str]:
+    return [p.key for _, p in _settable(built)]
+
+
 def write_model(built: Built, out: Path) -> Path:
     """The chip's C# model into the folder out."""
     d = built.description
@@ -54,7 +63,7 @@ def write_model(built: Built, out: Path) -> Path:
               "RESET": str(built.number(d.reset)) if d.reset else "-1", "RESET_ACTIVE": str(d.reset_active), "MODE": str(d.spi.mode if d.spi else 0),
               "OUTPUTS": ", ".join(str(i) for i, p in enumerate(built.pins) if p.output and built.role(p) != "miso"),
               "PROPERTIES": "\n".join(f"        public int {p.key} {{ get {{ return get(chip, {i}); }} set {{ Input({i}, value != 0); }} }}"
-                                      for i, p in enumerate(built.pins) if not p.output and built.role(p) not in ("clock", "sck", "mosi"))}
+                                      for i, p in _settable(built))}
     text = MODEL.read_text(encoding="utf-8")
     for k, v in values.items():
         text = text.replace(f"@{k}@", v)
@@ -73,6 +82,12 @@ def _idle_level(S, net: str) -> int | None:
     return rails.pop() if len(rails) == 1 else None
 
 
+def _fpga_notes(d) -> list[str]:
+    """What to know of a chip that is loaded into an FPGA, whichever symbol it has on the board."""
+    what = device(d)[1].family.tested if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
+    return [AN_FPGA.format(what=what, ms=device(d)[1].loads_ms), *pin_notes(d, d.fpga["pins"])]
+
+
 def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
     """({chip pin: net}, {chip pin: symbol pin}, notes) of a symbol of the FPGA itself, whose pins have the FPGA's names: the chip's
     are found by their numbers, at."""
@@ -81,8 +96,7 @@ def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
     symbol = S.parts[ref].get("pins", {})
     if gone := sorted({n for n in at.values() if n not in symbol}, key=lambda n: (len(n), n)):
         raise ValueError(f"{ref} has no pin {', '.join(gone)}, where the design has pins: every unit of its symbol must be on the schematic")
-    what = device(d)[1].family.tested if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
-    notes = [AN_FPGA.format(what=what, ms=device(d)[1].loads_ms), *pin_notes(d, d.fpga["pins"])]
+    notes = _fpga_notes(d)
     nets = {n: p.get("net", "") for n, p in symbol.items()}
     other = [n for n, net in nets.items() if n not in at.values() and net and not _ground(net) and not S.supply(net) and _mcu_pins_on(S, net)]
     if other:
@@ -111,6 +125,8 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
             if key in nets and nets[key] != p.get("net", ""):
                 raise ValueError(f"{ref}: two pins of its symbol are called {p['name']}")
             nets[key], nums[key] = p.get("net", ""), num
+        if d.fpga.get("made_from"):
+            notes += _fpga_notes(d)
     if missing := [p.name for p in built.pins if p.key not in nets]:
         raise ValueError(f"the symbol of {ref} has no pin for {', '.join(missing)} of {d.part} ({d.path}); it has "
                          f"{', '.join(sorted(p.get('name', '') for p in symbol.values()))}")
@@ -176,8 +192,12 @@ def spi_lines(chip: dict, lines_of: dict, controller: str) -> tuple[list[str], l
     return repl, notes, None
 
 
-def spi_control(cpu: str | None, controller: str) -> list[str]:
-    """The .repl line that tells a chip where the firmware's SPI mode is, or none where that isn't known."""
+def spi_control(cpu: str | None, controller: str) -> tuple[list[str], list[str]]:
+    """(the .repl line that tells a chip where the firmware's SPI mode is, none), or (none, the note that the mode isn't compared and why)."""
     from ..sim.firmware import renode_bases
-    kind, base = renode_bases(cpu).get(controller, (None, 0)) if cpu else (None, 0)
-    return [f"    spiControl: {base:#x}"] if kind == STM32_SPI else []
+    bases = renode_bases(cpu) if cpu else {}
+    kind, base = bases.get(controller, (None, 0))
+    if kind == STM32_SPI:
+        return [f"    spiControl: {base:#x}"], []
+    why = f"{controller} of {cpu} is another kind of SPI ({kind}) than the one that can be read" if kind else f"Renode's file for {cpu or 'this chip'} {'has no ' + controller if bases else 'was not found'}"
+    return [], [f"the firmware's SPI mode and bit order are not compared with the chip's: {why}"]

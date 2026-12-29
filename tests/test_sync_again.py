@@ -1,0 +1,112 @@
+"""A board that already has its parts placed is brought up to date from a changed schematic: what the schematic says is
+on it afterwards, and what the board says itself (place, side, angle, lock) is as it was.
+
+Random parts, nets and flags, before and after; the answer is worked out from the case here, and KiCad's own comparison
+(kicad-cli pcb drc --schematic-parity) must have nothing to say either. Fails if
+  - 'do not populate' or a position-file exclusion doesn't reach the board: the fab fits a part that must stay off;
+  - a part put back in the BOM, or fitted again, stays out of it on the board;
+  - a changed footprint turns, changes side or loses its lock (30 degrees on the bottom came back as 150);
+  - a pin taken off its net in the schematic keeps the net on the board.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pcbnew
+from quality import properties as P
+
+from kicad_mcp.app import flip, iu, load, run_cli, save
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import sync_pcb_from_schematic
+from kicad_mcp.sch import schematic as SC
+
+KINDS = {"R": ("Device:R", ["Resistor_SMD:R_0402_1005Metric", "Resistor_SMD:R_0603_1608Metric", "Resistor_SMD:R_0805_2012Metric"]),
+         "C": ("Device:C", ["Capacitor_SMD:C_0402_1005Metric", "Capacitor_SMD:C_0805_2012Metric"]),
+         "Q": ("Transistor_BJT:MMBT3904", ["Package_TO_SOT_SMD:SOT-23", "Package_TO_SOT_SMD:SOT-23_Handsoldering"]),
+         "TP": ("Connector:TestPoint", ["TestPoint:TestPoint_Pad_D1.0mm", "TestPoint:TestPoint_Pad_D1.5mm"])}
+PINS = {"R": 2, "C": 2, "Q": 3, "TP": 1}
+FLAGS = {"dnp": "(dnp yes)", "bom": "(in_bom no)", "pos": "(in_pos_files no)"}
+
+
+def _sheet_state(rng, kinds) -> dict:
+    """{ref: (footprint, flags, [net or None per pin])}"""
+    return {f"{k}{i}": (rng.choice(KINDS[k][1]), sorted(f for f in FLAGS if rng.random() < 0.35),
+                        [rng.choice(["A", "B", "VOUT", None]) for _ in range(PINS[k])]) for i, k in enumerate(kinds, 1)}
+
+
+def _gen(rng):
+    kinds = [rng.choice(list(KINDS)) for _ in range(3)]
+    return {"before": _sheet_state(rng, kinds), "after": _sheet_state(rng, kinds),
+            "placed": [(rng.randrange(100, 160), rng.randrange(60, 100), rng.choice([0, 30, 45, 90, 137.5, 180, 270]),
+                        rng.random() < 0.5, rng.random() < 0.5) for _ in kinds]}
+
+
+def _draw(sch: str, state: dict) -> None:
+    Path(sch).write_text('(kicad_sch\n\t(version 20250114)\n\t(generator "t")\n\t(uuid "11111111-1111-4111-8111-111111111111")\n'
+                         '\t(paper "A4")\n\t(lib_symbols)\n\t(sheet_instances\n\t\t(path "/"\n\t\t\t(page "1")\n\t\t)\n\t)\n)\n',
+                         encoding="utf-8")
+    for i, (ref, (fp, flags, nets)) in enumerate(state.items()):
+        SC.add_symbol(sch, KINDS[ref.rstrip("0123456789")][0], 50.8 + 50.8 * i, 50.8, ref=ref, value="1", footprint=fp)
+        s = SC.Sch(sch)
+        a, e, _ = s.find_units(ref)[0]
+        block = s.text[a:e].replace("(dnp no)", "").replace("(in_bom yes)", "", 1)
+        block = block.replace("(on_board yes)", "(on_board yes) " + " ".join(FLAGS.get(f) for f in flags), 1)
+        s.text = s.text[:a] + block + s.text[e:]
+        s.save()
+        for n, net in enumerate(nets, 1):
+            if net:
+                SC.label_pin(sch, f"{ref}.{n}", net, kind="global")
+
+
+def _parity(board: str) -> list:
+    out = Path(board).with_name("drc.json")
+    run_cli("pcb", "drc", "--schematic-parity", "--severity-all", "--format", "json", "-o", str(out), board)
+    return [(v["type"], v["description"]) for v in json.loads(out.read_text(encoding="utf-8"))["schematic_parity"]]
+
+
+def test_a_changed_schematic_reaches_a_placed_board(work):
+    def run(c):
+        shutil.rmtree(work / "p", ignore_errors=True)
+        made = create_project(str(work / "p"), "t")
+        sch, board = made["schematic"], made["board"]
+        _draw(sch, c["before"])
+        sync_pcb_from_schematic(sch)
+        b = load(board)
+        fps = {f.GetReference(): f for f in b.GetFootprints()}
+        for ref, (x, y, angle, bottom, locked) in zip(c["before"], c["placed"]):
+            fps[ref].SetPosition(pcbnew.VECTOR2I(iu(x), iu(y)))
+            if bottom:
+                flip(fps[ref])
+            fps[ref].SetOrientationDegrees(angle)
+            fps[ref].SetLocked(locked)
+        save(b, board)
+        _draw(sch, c["after"])
+        sync_pcb_from_schematic(sch)
+        got = {}
+        for f in load(board).GetFootprints():
+            at = f.GetPosition()
+            got[f.GetReference()] = {
+                "at": (at.x, at.y), "angle": round(f.GetOrientationDegrees() % 360, 3), "bottom": f.IsFlipped(),
+                "locked": f.IsLocked(), "footprint": f.GetFPIDAsString(), "dnp": f.IsDNP(), "bom": f.IsExcludedFromBOM(),
+                "pos": f.IsExcludedFromPosFiles(), "nets": {p.GetNumber(): p.GetNetname() for p in f.Pads()}}
+        return got, _parity(board)
+
+    def holds(c, r):
+        got, parity = r
+        assert not parity, parity
+        assert set(got) == set(c["after"]), got
+        for ref, (x, y, angle, bottom, locked) in zip(c["after"], c["placed"]):
+            fp, flags, nets = c["after"][ref]
+            g = got[ref]
+            assert (g["at"], g["angle"], g["bottom"], g["locked"]) == ((iu(x), iu(y)), angle, bottom, locked), (ref, g)
+            assert g["footprint"] == fp, (ref, g)
+            # a test point's footprint is itself out of the BOM and the position file: the BOM is the schematic's to say
+            assert (g["dnp"], g["bom"], g["pos"]) == ("dnp" in flags, "bom" in flags, "pos" in flags or ref.startswith("TP")), (ref, g)
+            for n, net in enumerate(nets, 1):
+                is_net = g["nets"][str(n)]
+                assert is_net == net if net else is_net == "" or is_net.startswith("unconnected-("), (ref, n, g["nets"])
+        return True
+
+    P.postcondition(run, _gen, holds, seeds=range(12))

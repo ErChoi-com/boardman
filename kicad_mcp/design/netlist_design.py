@@ -17,7 +17,7 @@ Text form (one statement per line, '#' starts a comment, quotes for values with 
                                         for a capacitor on a rail with several chips; left out, it is worked out
     Pin names are matched as KiCad spells them, without its overbars and subscripts (~{WP}/IO_{2} is WP/IO2), by
     one half of a slashed name (IO2), and in any case; a footprint of - (or none) takes the symbol's own.
-    intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON, saved as intent.json
+    intent {"rails": {"+5V": 5}, "loads": {"+5V": 0.5}}     one line of JSON, saved as intent.json
 Dict form: {"parts": {ref: [symbol, value, footprint, sheet?]}, "nets": {name: [pins]}, "nc": [pins],
             "intent": {...}, "fields": {ref: {name: value}}}
 """
@@ -31,8 +31,9 @@ import shlex
 from collections import defaultdict
 from pathlib import Path
 
+from ..kicad.files import write_bytes, write_text
 from ..app import mcp, resolve_fp_lib
-from ..kicad.sexpr import GROUND, NEAR
+from ..kicad.sexpr import GROUND, NEAR, one_by_one as _one_by_one
 from ..kicad.workers import run_all
 
 SYM = {  # symbol aliases
@@ -343,17 +344,6 @@ def _transistor(word: str, footprint: str) -> str:
                      f"or {lib.split(':')[0]}:{kind}_ and its pins' letters in order")
 
 
-def _one_by_one(number: str) -> list[str]:
-    """The pads behind a pin number: KiCad 10 writes pins that stand in one place as one, [1,15,38-39]."""
-    if not re.fullmatch(r"\[.+\]", number):
-        return [number]
-    out = []
-    for x in number[1:-1].split(","):
-        m = re.fullmatch(r"\s*([A-Za-z]*)(\d+)-\1?(\d+)\s*", x)
-        out += [f"{m[1]}{k}" for k in range(int(m[2]), int(m[3]) + 1)] if m else [x.strip()]
-    return out
-
-
 def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path | None) -> str:
     """What to say when a pin on a net has no pad on the part's footprint, as the lettered pins of Device:Q_NMOS (G, D, S)
     on SOT-23's 1, 2, 3: the net would end in the drawing and nothing on the board would be joined. '' when all have."""
@@ -548,6 +538,12 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
             errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
     errs += filter(None, (_no_pad(ref, part, pins, stack.get(ref, {}), project_dir) for ref, part in parts.items()))
     _resolve_near(d["fields"], pins, errs)
+    from ..checks.design_check import load_intent
+    named = {r: {"pins": {n: {"name": x} for n, x in (pins.name_of.get(r) or {}).items()}} for r in d["parts"]}
+    try:                        # intent.json is what the checks read: refuse now what they would refuse later
+        load_intent(d.get("intent") or {}, "", known=(named, nets))
+    except (KeyError, TypeError, ValueError) as e:
+        errs.append(f"intent: {e.args[0] if e.args else e}".replace("intent: intent: ", "intent: "))
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
     return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked,
             "active_low": [f"{q} ({_plain(pins.name_of[q.split('.')[0]].get(q.split('.')[1], ''))})" for q in sorted(pins.low)]}, errs
@@ -565,7 +561,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
       +3V3~GND: C1 C2             two-pin parts: pin 1 to the first net, pin 2 to the second
       NC: U1.PC13 U1.PA* U2.*     no connects; * takes the pins left over, never a supply pin
       @power                      the parts below go on sheet "power" (none: one flat sheet)
-      intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON (check.board's help says what)
+      intent {"rails": {"+5V": 5}, "loads": {"+5V": 0.5}}     one line of JSON (check.board's help says what)
     or {"parts": {ref: [sym, value, fp?, sheet?]}, "nets": {...}, "nc": [...], "intent": {...},
         "fields": {ref: {name: value}}}. Fields (LCSC=C8734, MPN=...) go on the symbol and travel to the board.
     Aliases: symbols R C CP L FB D DS DZ TVS LED Y Y4 F SW TP NMOS PMOS NPN PNP MH; footprints 0402..2512
@@ -642,7 +638,7 @@ def _restore(out: Path, before: dict | None):
             q.rmdir() if q.is_dir() else q.unlink()
     for q, data in before.items():
         if data is not None and (not q.exists() or q.read_bytes() != data):
-            q.write_bytes(data)
+            write_bytes(q, data)
 
 
 def _draw(sheets: dict[str, dict]) -> dict:
@@ -675,7 +671,7 @@ def _number_power(paths) -> None:
             if r not in new:
                 n += 1
                 new[r] = f"#PWR0{n}"
-        Path(path).write_text(re.sub(r'"(#PWR\d+)"', lambda m: f'"{new.get(m[1], m[1])}"', text), encoding="utf-8")
+        write_text(path, re.sub(r'"(#PWR\d+)"', lambda m: f'"{new.get(m[1], m[1])}"', text))
 
 
 def draw_sheet(spec: dict) -> dict:
@@ -770,7 +766,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
         for s in sorted(flagged):       # a flag's text may stand where a part's does
             sch_autoplace.tidy_fields(str(files[s]))
     if d["intent"]:
-        (out / "intent.json").write_text(json.dumps(d["intent"], indent=1), encoding="utf-8")
+        write_text(out / "intent.json", json.dumps(d["intent"], indent=1))
     erc = run_erc(str(root))
     rep = json.loads(Path(erc["report"]).read_text(encoding="utf-8"))
     viol = [v for sh in rep.get("sheets", []) for v in sh.get("violations", [])]

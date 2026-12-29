@@ -6,6 +6,8 @@ shows up in the next caller's, or an edited file is answered with what it said b
 """
 from __future__ import annotations
 
+from quality import properties as P
+
 from kicad_mcp.kicad import sexpr as S
 
 TEXT = ('(kicad_sch\n\t(version 20250114)\n\t(paper "A4")\n\t(lib_symbols\n\t\t(symbol "a:(b" (pin "x)y"))\n\t)\n'
@@ -50,3 +52,20 @@ def test_an_unclosed_block_is_an_error():
         except ValueError:
             continue
         raise AssertionError(f"{bad!r} was taken as whole")
+
+
+def test_kicad_reads_back_the_field_that_was_written(work):
+    """Any text in a field, backslashes and quotes too, by KiCad's own netlist. Fails if one is not escaped in the file:
+    KiCad then reads C:\\new as C:, a line end and ew, or refuses the sheet."""
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.netlist import read as read_netlist
+    from kicad_mcp.sch import schematic as SC
+    sch = create_project(str(work / "p"), "t")["schematic"]
+    SC.add_symbol(sch, "Device:R", 101.6, 101.6, ref="R1")
+
+    def f(text):
+        SC.set_symbol_field(sch, "R1", "Note", text)
+        return read_netlist(sch)[0][0]["fields"]["Note"]
+
+    P.matches_reference(f, lambda text: text, lambda rng: "x" + "".join(rng.choice(["\\", "\\n", '"', "(", ")", " ", "a", "7", "Ω"])
+                                                                  for _ in range(rng.randrange(1, 9))) + "x", seeds=range(12))

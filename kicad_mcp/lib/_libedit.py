@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import KICAD_BIN, KICAD_SHARE, check_not_open
 
 Sym = S.Sym
@@ -237,8 +238,7 @@ def write(path: Path, text: str):
     """Write text (with \\n line ends) keeping the file's own line ends (CRLF stays CRLF)."""
     parse(text)  # never write something that does not parse
     guard_writable(path)
-    crlf = path.exists() and b"\r\n" in path.read_bytes()[:4096]
-    path.write_text(text, encoding="utf-8", newline="\r\n" if crlf else "\n")
+    write_text(path, text)
 
 
 def read(path: Path) -> str:

@@ -306,7 +306,7 @@ def test_the_preset_fits_the_copper_and_says_what_was_never_compared(work):
     _call(set_stackup, pcb, copper_thickness_mm=0.07)
     r = _call(RU.set_design_rules, pcb, preset="jlcpcb")
     assert r["min_track_width_mm"] == r["min_clearance_mm"] == 0.16, r
-    assert "never compared" in _call(RU.set_design_rules, pcb, preset="oshpark")["preset_source"]
+    assert "never compared" in _call(RU.set_design_rules, pcb, preset="pcbway")["preset_source"]
 
 
 def test_a_net_classes_wider_gap_is_not_the_fabs(work):

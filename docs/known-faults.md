@@ -8,43 +8,20 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 4. Regulator behind a fuse or ferrite: stress fails "no voltage known for VF" although VBUS has a range (main too).
 5. i2c_order: messages about pull-ups whose Value it can't read (R0402_4K7_1%): 44 on jetson, 8 on vme-wren.
 6. VDD typed passive passes when marked no-connect; ADuM1400's second ground pins too.
-7. LMR16020's 0.75 V (6cefa92) read only: look it up on ti.com.
-8. Windows CI: Pico SDK on the runner (RP2040 tests), circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
-11. Regulator reference values of MP1584, XL4015/4016, AMS1117, LD1117 are from search results: read the datasheets.
+8. Windows CI: circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
+11. XL4016's reference (1.25 V) has no limits in the table: its datasheet is not read, so ±1 % is taken and said. MP1584's, XL4015's and TPS562200's limits hold at 25 °C only.
 12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
 13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us. The firmware now runs as long, so it no longer adds up.
 
-## Saving
-- **A save cut off halfway can lose the design.** `Sch.save` (schematic.py) and most other writes of a design file empty
-  the file first and then write it, so a kill, a crash or a full disk in between leaves an empty or half file. Shown with
-  `survives_faults` on `Sch.save` ("with the process killed at step 2 of 3, it loads ''") and on `_write_pro`
-  (pcb_more.py: net colours; the project file is no longer valid JSON). The branch `storage-layer` writes beside the file
-  and then swaps. When it is in, add both to tests/test_survives.py.
-
-  ```python
-  from quality import failures as F
-  from kicad_mcp.sch.schematic import Sch
-
-  def save(folder, text):
-      p = folder / "t.kicad_sch"
-      p.touch()
-      sch = Sch(str(p)); sch.text = text; sch.save()
-
-  F.survives_faults(save, lambda folder: (folder / "t.kicad_sch").read_text(encoding="utf-8"),
-                    lambda rng: ("(kicad_sch (uuid a))", "(kicad_sch (uuid b))"))
-  ```
-
 ## From the whole-version audit of 1684ddf (none worse than main)
-- a 0 ohm link leaves the net and GND unknown in check_voltages
 - stale copper is judged twice, with different tolerances
-- set_design_rules gives 0.2 mm hole clearance, FAB_LIMITS 0.28; JLC limits stand in three tables; 1 oz is 0.0347 or 0.035 mm
+- set_design_rules gives JLCPCB boards 0.2 mm hole clearance where its limits ask 0.28 for part holes (data/fabs.json); 1 oz is 0.0347 or 0.035 mm
 - value parsing, ground lists and MOSFET handling exist twice
 - excluded ERC errors still count (same on main)
 - release notes: passed may be None; sublayers is a list; net_lengths raises on unknown nets; "1M" is mega; run_firmware refuses another chip's pin file
 
 ## From the audit of the simulation code (86d853b)
 The 14 serious ones are repaired, each with a test in tests/test_simulation_audit.py. None of these was seen on a real board.
-- SysTick on every chip but the STM32F0 runs at Renode's own figure unless the pin file gives the clock, and no result says so
 - a register table's `note` (what it doesn't model: LIS3DH acceleration, INA219 current, TCA9555 inputs) never reaches the user
 - LIS3DH BOOT and MCP9808 interrupt clear read back 1 instead of clearing themselves
 - generated I2C models: a second register pointer after a repeated START without a STOP is taken as data (read, not run)
@@ -68,6 +45,17 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - simulate(): nets /OUT and OUT are given as one
 - hid_report.py: a usage range followed by a single usage, a second range, and 4-byte usages give wrong names; a 16-bit maximum written 0x25 0xFF reads 65535
 
+## From the audit of draft pull request 43
+- own chips: an output of a module inside the chip that nothing drives and nobody reads stops the build as an undriven wire
+- the clock that a program sets (PLL) is held against the pin file's sysclk_hz in run_firmware on F0, F4, F7 and L0; not on an F1 (Renode doesn't give its RCC back) and not on the bench or in cosimulate
+- a design file that has a second name (a hard link): the other name keeps the old text
+- an STM32F1 as SPI slave with its inputs floating is judged as three dead lines (not reachable while Renode has no SPI for it), and a timer's input capture on an F1 is listed as set up otherwise
+- parts list: a part with a tolerance or an MPN among like ones without it goes into their line, or gets a line whose label doesn't say what differs; like parts whose references start with other letters (SW, RST_SW) get lines of their own
+- a program that slows its clock at the end of a run is told that its ticks are wrong (F0, F4, F7, L0; read, not run)
+- I2C address resistors: two whose Value was never filled in count as alike; 0 ohm and a wire, 10k and 10K0 don't
+- a step response with a slow part of 1000 runs gives rise and overshoot without a word (settling is refused)
+- "exclude from placement" set on the board alone, a pad's mask opening removed or a pad shrunk by hand: fab says nothing
+
 ## Left out of the connection fixes (0e40d2b)
 - router, autoplace and moving a part with its wires pass over a part whose drawing is missing, without naming it
 - all other schematic tools go by the Reference field: on a copied sheet (smps-com) "R9" is not found, "R2" gets the first of eight
@@ -89,15 +77,30 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
 
 ## Drawings (branch kicad-polish)
-- NodeX has 17 overlaps at 3705a66 (mcu 12, analog 2, motor 2, usb_can 1). Likely cause: the placer estimates text width, the check measures it.
+- the placer estimates text width, the check measures it: NodeX's sheets needed spacings tried by hand to have no overlaps
+- NodeX: C6 and C9 are joined to their chips by name only, C19, C20 and C46 are drawn 2 to 8 mm further from their pin than
+  the style allows, C7, C52 and C53 lie on their side
+- power_entry_late looks at one sheet: a header that takes +3V3 from another sheet is told off for bringing it
+  (NodeX J2, J9, JP1), and so is a test point on a rail (TP1)
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
-- a power track can't be wider than the room at the pin it goes to: the 0.45 mm pads of a DRV8833 (HTSSOP-16) leave 0.45 mm, and 1.5 A over 10 C wants 0.53 mm (benchmarks/boards/rover.net). route_board lays it thin there and at its width from where that fits, route_board and finish_board name such a stretch under power_too_thin, and check_copper fails it; 2 oz copper, or copper.temp_rise_c of 13 or more in the intent, settles it
+- a power track can't be wider than the room at the pin it goes to: the 0.45 mm pads of a DRV8833 (HTSSOP-16) leave 0.45 mm, and 1.5 A over 10 C wants 0.53 mm (benchmarks/boards/rover.net). route_board lays it thin there and at its width from where that fits; what is too thin for its current even so is named under power_too_thin
 - check_copper doesn't follow a converter's switch node, so it says nothing of a thin track there; route_board does (power_too_thin), by the net's whole current
-- check_copper says of a short thin stretch how warm it may get with the copper at its ends, and fails it all the same: that is a calculation, and no standard or measurement of one was found. A via passes on the same sum, up to twice its IPC-2221 current: that was measured (Brooks and Adam, Signal Integrity Journal, Nov 2019) and the sum puts all four of their vias warmer than they were
+- a stretch of track thinner than IPC-2221 asks passes where the copper at its ends keeps it within the rise allowed, up to twice its own IPC-2221 current, as a via does (sources in kicad_mcp/calc/copper_heat.py). A pour it ends in is not counted, though it cools it: such a stretch can fail and be fine
+- nobody was found who measured such a stretch: what backs it is a driver maker's word and product, the four vias Brooks and Adam measured, and a three-dimensional sum of the board (tests/test_copper_short.py)
+- each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
+- a narrow way through a pour is not held to a current: its volts are counted, its warmth isn't. check_copper names each supply net that has a pour (needs, "pour_current"); for ground it only says so in not_checked
+- a load that a transistor to ground switches is followed through one transistor and its sense resistor; a net a chip drives (a motor driver's output) is laid wide enough and named as not judged
+- a fresh sheet of twenty parts can have texts on top of each other, which check_board calls errors; tidy_schematic doesn't cure them all
+- a two-pin LED on a three-pad footprint is taken without a word
 - with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
-- the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3. The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
+- place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
+  other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out
+  clean with their parts left in place
+- measured before the router's search was rewritten: KiCad's interf_u demo (174 nets, two layers, tracks 0.4 mm) keeps 12 connections open at its own track width, where
+  the original has none; the net class the answer's `try` suggests (0.2 mm tracks) routes all of it with less track than the original
+- the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3 (options fill, smaller, grow and aspect change all of these). The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
 - finish_board uses the top side only unless given sides='both'. It adds copper layers only when asked: with 4, ground on In1 and the supply with the most pads on In2; from 6 on, ground on In1 and the last inner layer, the supply between them; the other supplies as tracks
 - auto_place(sides='both') keeps a part of 60 mm2 or more on top unless it finds no room there; a coil's height on the other side of a sensor is not looked at, only the distance in the plane
 - a crowded two-sided board (parts over 75 % of both sides, 158 parts on 36 x 36 mm) takes 2 to 4 minutes to place and 2 to 10 to route, as the router takes copper up and lays it again for as long as that gains; time_budget_s bounds each search, not the whole. Most of its silkscreen labels find no room: the assembly drawing (Fab layer) has them all

@@ -289,29 +289,6 @@ def _blocks(on, p, side=None) -> bool:
     return on is None or p.both or bool(p.through()) or on == (side or p.side)
 
 
-def _parts(snapshot, refs, keep, obstacles, two=False):
-    """Exactly what placer.auto_place builds: Parts, #OBST obstacles, keep / out-of-scope fixed, and bottom ones too
-    unless two."""
-    parts = [P.Part(d) for d in snapshot["footprints"]]
-    for i, o in enumerate(obstacles):
-        x0, y0, x1, y1 = o["bbox"]
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        ob = P.Part({"ref": f"#OBST{i + 1}", "x": cx, "y": cy, "rot": 0, "locked": True, "pad_list": [],
-                     "lbbox": [x0 - cx, y0 - cy, x1 - cx, y1 - cy], "footprint": o.get("kind", "")})
-        ob.role = "fixed"
-        ob.both, ob.side = o.get("side") is None, o.get("side") or "top"
-        parts.append(ob)
-    keep = set(keep or [])
-    if refs:
-        keep |= {p.ref for p in parts if p.ref not in set(refs)}
-    for p in parts:
-        if p.ref in keep:
-            p.fixed = True
-        if p.side == "bottom" and not p.fixed and not two:
-            p.fixed = True
-    return parts
-
-
 def _region_feasible(p, region, box, rects, polys, grid) -> bool:
     """Some grid position puts p's courtyard inside region and the board, clear of every keep-out
     (other parts ignored)."""
@@ -755,13 +732,19 @@ class Annealer:
         hmin = min(d(a, b) for i, a in enumerate(hot) for b in hot[i + 1:]) if len(hot) >= 2 else None
         return tog, apart, hmin
 
-    def run(self, effort: float) -> dict:
+    def run(self, effort: float, blind=None) -> dict:
         """Anneal from the greedy state. Without soft constraints: one chain on the wiring.
         With them: first a wiring-only chain (W), then a chain with the penalties (S); S wins only if its total cost
         is lower AND no soft measure is worse than W's, or further from what was asked than W's - so a soft constraint
         only ever moves the board its way. A distance beyond the one asked for is not held on to: parts that happened
-        to stand 19 mm apart where 9 was asked were locked by it. The greedy start is kept unless something beats it."""
+        to stand 19 mm apart where 9 was asked were locked by it. S starts from the greedy state, and again from W where
+        that led nowhere. The greedy start is kept unless something beats it.
+        blind: the greedy placement that didn't know the wishes. W then starts there, so that what comes out is held
+        against the board as it would have been without them."""
         start = self._state()
+        bare = start
+        if blind and {p.ref for p in self.mov} <= {p.ref for p in blind.parts if p.placed}:
+            bare = {p.ref: (q.x, q.y, q.rot, q.side, getattr(q, "edge", None), q.overhang) for p in self.mov for q in [blind.by_ref[p.ref]]}
         info = {"iterations": 0, "chains": 0}
         if not self.mov or effort <= 0:
             info["best_cost"] = round(self.cost(), 2)
@@ -778,27 +761,32 @@ class Annealer:
             return info
         # chain W: wiring (+ leash) only
         self.soft_on = False
-        self._restore(start)
+        self._restore(bare)
         start_w = self.cost()
         w = self._chain(iters)
         if self.cost() > start_w - 1e-9:
-            w = start
+            w = bare
             self._restore(w)
         w_tog, w_apart, w_hot = self.metrics()
         c = self.cons
         self.soft_on = True
         self._restore(w)
         w_cost = self.cost()
-        self._restore(start)
-        self._chain(iters)
-        s_cost = self.cost()
-        s_tog, s_apart, s_hot = self.metrics()
-        ok = (all(a <= b + 1e-6 for a, b in zip(s_tog, w_tog)) and all(a >= min(b, m) - 1e-6 for a, b, (_, _, m) in zip(s_apart, w_apart, c["apart"]))
-              and (s_hot is None or s_hot >= min(w_hot, c["hot_spacing"]) - 1e-6))
-        used = ok and s_cost < w_cost - 1e-9
+        # from the greedy start; where that ends no better than W, once more from W itself, which can only improve on it
+        used, chains = False, 1
+        for begin in (start, w):
+            self._restore(begin)
+            self._chain(iters)
+            chains += 1
+            s_tog, s_apart, s_hot = self.metrics()
+            ok = (all(a <= b + 1e-6 for a, b in zip(s_tog, w_tog)) and all(a >= min(b, m) - 1e-6 for a, b, (_, _, m) in zip(s_apart, w_apart, c["apart"]))
+                  and (s_hot is None or s_hot >= min(w_hot, c["hot_spacing"]) - 1e-6))
+            used = ok and self.cost() < w_cost - 1e-9
+            if used:
+                break
         if not used:
             self._restore(w)
-        info.update(iterations=2 * iters, chains=2, best_cost=round(self.cost(), 2), soft_chain_used=used)
+        info.update(iterations=chains * iters, chains=chains, best_cost=round(self.cost(), 2), soft_chain_used=used)
         return info
 
 
@@ -948,11 +936,15 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         b = k["bbox"]
         if k.get("side") is None and b[0] <= box[0] + TOL and b[1] <= box[1] + TOL and b[2] >= box[2] - TOL and b[3] >= box[3] - TOL:
             raise ValueError(f"keep-out {b} covers the whole board: nothing can be placed")
-    hard = bool(keepouts or polys or cons["regions"])
+    # what is printed in copper stays where it is and parts go round it, but a part left out would be worse than a text
+    # to move: then they may stand on it, and DRC names the text
+    texts = [{**t, "kind": "text"} for t in snapshot.get("copper_texts") or []
+             if two or t.get("side") != "bottom" or any(P.Part(d).through() for d in snapshot["footprints"])]
+    hard = bool(keepouts or polys or cons["regions"] or texts)
     if optimize == "greedy" and not hard and not two:
         res = P.auto_place(snapshot, refs=refs, keep=keep, spacing=spacing, edge_clearance=edge_clearance, grid=grid,
                            rules=rules)
-        parts = _parts(snapshot, refs, keep, [])
+        parts = P.build_parts(snapshot, refs, keep, [])
         mv = {m["ref"]: m for m in res["moves"]}
         for p in parts:
             if p.ref in mv:
@@ -962,7 +954,15 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         res["principles_report"] = principles_report(snapshot, res["moves"], rules)
         return res
 
-    parts = _parts(snapshot, refs, keep, keepouts, two)
+    def build(around=texts):
+        out = P.build_parts(snapshot, refs, keep, keepouts + around, two)
+        ref_of = {p.ref: p for p in out}
+        for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
+            ref_of[x].avoid.add(y)
+            ref_of[y].avoid.add(x)
+        return out
+
+    parts = build()
     by = {p.ref: p for p in parts}
     poly2 = [(bb, poly, on) for bb, poly, _, on in polys]
     for ref, s in cons["side"].items():
@@ -981,32 +981,32 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
                              "board clear of the keep-outs in any rotation")
     before = P.ratsnest(parts)
 
-    def start(head):
-        ps = _parts(snapshot, refs, keep, keepouts, two)
-        of = {p.ref: p for p in ps}
-        for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
-            of[x].avoid.add(y)
-            of[y].avoid.add(x)
-        got = ConstrainedPlacer(ps, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
-                                grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
-                                two_sided=two, want=cons["side"], together=cons["together"], apart=cons["apart"])
-        got.run(head)
-        return got
-    pl, head = start(()), []
-    while two and len(head) < TURNS:    # what goes down first takes the good place: a power stage torn apart goes before it next time
-        torn = [r for r, off in sorted(pl.missed()[1].items(), key=lambda x: -x[1]) if off > P.SPREAD_MM and r not in head]
-        if not torn:
+    def start(head, around, wishes=True):
+        return P.place_all(lambda first: ConstrainedPlacer(
+            build(around), ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance, grid=grid,
+            first=first, tracks=snapshot.get("track_segs") if refs else None, rules=rules, two_sided=two, want=cons["side"],
+            together=cons["together"] if wishes else (), apart=cons["apart"] if wishes else ()), head)
+
+    runs = []
+    for around in [texts, []] if texts else [[]]:
+        pl, head = start((), around), []
+        while two and len(head) < TURNS:    # what goes down first takes the good place: a power stage torn apart goes before it next time
+            torn = [r for r, off in sorted(pl.missed()[1].items(), key=lambda x: -x[1]) if off > P.SPREAD_MM and r not in head]
+            if not torn:
+                break
+            head.insert(0, torn[0])
+            pl = min(pl, start(head, around), key=lambda q: (len(set(q.unplaced_refs)), q.missed()[0]))
+        runs.append(pl)
+        if not pl.unplaced_refs:
             break
-        head.insert(0, torn[0])
-        other = start(head)
-        rank = lambda q: (len(q.unplaced_refs), q.missed()[0])  # noqa: E731
-        pl = min(pl, other, key=rank)
+    pl = min(runs, key=lambda r: len(set(r.unplaced_refs)))
     parts = pl.parts
     unplaced = sorted(set(pl.unplaced_refs))
     info = None
     if optimize == "anneal":
         greedy_rats = P.ratsnest(parts)
-        info = Annealer(pl, cons, random.Random(seed)).run(effort)
+        info = Annealer(pl, cons, random.Random(seed)).run(
+            effort, start((), [texts, []][runs.index(pl)], wishes=False) if not two and effort > 0 and (cons["together"] or cons["apart"]) else None)
         info["greedy_ratsnest_mm"] = greedy_rats
     rep = report(parts, cons, keepouts, polys, pl.placed_rects)
     if not rep["hard_ok"]:

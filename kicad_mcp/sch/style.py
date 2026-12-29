@@ -13,6 +13,7 @@ import json
 import math
 from pathlib import Path
 
+from ..kicad.files import write_text
 from ..app import mcp
 
 FILE = "kicad_mcp_style.json"
@@ -153,5 +154,5 @@ def set_schematic_style(path: str | None = None, settings: dict | None = None,
             cur.pop(k, None)
         else:
             cur[k] = _check(k, v)
-    f.write_text(json.dumps(cur, indent=2) + "\n", encoding="utf-8")
+    write_text(f, json.dumps(cur, indent=2) + "\n")
     return get_schematic_style(str(folder))
