@@ -333,3 +333,40 @@ def test_the_same_board_gives_the_same_file(crowded, tmp_path):
         assert not done.returncode, done.stderr[-2000:]
         got.append(Path(crowded).read_bytes())
     assert got[0] == got[1] and got[0].count(b"(segment") > 30
+
+
+def test_when_the_time_is_up_the_best_board_so_far_is_there(crowded, monkeypatch):
+    """Routers have to end when they are told to: on boards of 450 to 590 connections this one ran past half an hour and was stopped with nothing
+    saved. The clock only says where to stop: up to there it is the same search."""
+    was = Path(crowded).read_bytes()
+
+    def routed(limit):
+        Path(crowded).write_bytes(was)
+        forget(crowded)
+        out = route_board(crowded, plan=PLAN, time_limit_s=limit)
+        forget(crowded)
+        return out, Path(crowded).read_bytes()
+    whole, free = routed(None)
+    assert routed(10_000)[1] == free and "time_limit" not in whole
+    rounds = []
+    monkeypatch.setattr(together, "_clashes", lambda ctx, idxs, f=together._clashes: (rounds.append(1), len(rounds) > 20 and setattr(Budget, "stop_at", 0.0), f(ctx, idxs))[-1])
+    cut, _board = routed(10_000)
+    assert Budget.stop_at is None and cut["time_limit"]["seconds"] == 10_000 and cut["written"]
+    assert 0 < cut["routed"] < cut["total"] and cut["failed"] and not cut["drc"]["errors"], cut
+    assert cut["routed"] <= whole["routed"]
+
+
+def test_a_board_is_checked_once_in_each_state(board, monkeypatch):
+    """KiCad's check takes 5 to 10 seconds on a large board, and four fifths of a run went by waiting for it: it was asked about the same file again."""
+    from kicad_mcp._copper.pcb import board as kicads
+    asked, real = [], kicads.env.run
+    monkeypatch.setattr(kicads.env, "run", lambda args, **k: (asked.append(args[1]), real(args, **k))[-1])
+    pcb = Path(board)
+    first = kicads.report(pcb)
+    copy = pcb.with_name("copy.kicad_pcb")
+    copy.write_bytes(pcb.read_bytes())
+    copy.with_suffix(".kicad_pro").write_bytes(pcb.with_suffix(".kicad_pro").read_bytes())
+    assert kicads.report(copy)["violations"] == first["violations"] and asked == ["drc"]
+    B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R1", "1k", 110, 110)
+    B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", "R2", "1k", 110, 110)
+    assert len(kicads.report(pcb)["violations"]) > len(first["violations"]) and asked == ["drc", "drc"]

@@ -21,6 +21,7 @@ Bookkeeping shared with the engine lives in ``ctx.history['judge']`` (see ``_jst
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 import re
 import shutil
@@ -163,22 +164,26 @@ def marker_at(m: dict):
 
 
 def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
-    """Commit the whole state to the base board, let KiCad refill and judge. -> the check record."""
+    """Commit the whole state to the base board, let KiCad refill and judge. -> the check record. While j["like"] is set (pours_pass), KiCad only
+    fills and counts what is open, and its errors are taken to be those of that check."""
     j = _jst(ctx)
+    like = j.get("like")
     _ensure_base(ctx, scratch)
     _copy(j["base"], _pcb(scratch))
     tracks, vias, pids = ctx.state.export()
     # kio resets the scratch board from the project it is given (fresh=True): hand it the base file, never pr's
     # board (which may still hold the copper a rip-up removed)
-    res = kio.commit_and_check(_BaseRef(pr, j["base"]) if j["base"] else pr, scratch, tracks, vias, baseline_raw)
+    res = kio.commit_and_check(_BaseRef(pr, j["base"]) if j["base"] else pr, scratch, tracks, vias, baseline_raw, drc=like is None)
     j["commits"] += 1
-    every = sorted(res.get("new") or [], key=marker_key)
+    if like is not None:
+        res = {**res, "raw": like["raw"]}
+    every = like["every"] if like is not None else sorted(res.get("new") or [], key=marker_key)
     # KiCad's length / skew / pair / via-count markers are constraint verdicts, not copper errors: ripping a
     # connection up never makes a net longer or a pair better matched, so they are never blamed and never in the
     # score. They are read from the raw list (a `length (min ..)` rule already fails on the unrouted board with
     # "actual 0" and changes its text once routed) and reported per group
     new = [m for m in every if m.get("type") not in constraints.KICAD_TYPES]
-    chk = {"new": new, "raw": res.get("raw") or [], "unconnected": res.get("unconnected"), "stats": res.get("stats") or {},
+    chk = {"new": new, "every": every, "raw": res.get("raw") or [], "unconnected": res.get("unconnected"), "stats": res.get("stats") or {},
            "uuids": list(res.get("uuids") or []), "pids": list(pids), "ex": res.get("ex"),
            "cons": constraints.kicad_markers(res.get("raw") or []), "cons_new": len(every) - len(new)}
     s = ctx.state.score()
@@ -1205,6 +1210,41 @@ def _rip_phase(ctx: Ctx, pr, scratch, baseline_raw, budget: Budget, acc, rip, dr
 def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = None,
                reroute: Callable[[list[int], Budget], None] | None = None,
                rip: Callable | None = None, rip_budget: Budget | None = None) -> StageReport:
+    """``_pours``, and KiCad's full check once at its end instead of after each step: on a large board that is most of the time it takes. The steps
+    are nearly always clean, because the oracle allowed them; where the check finds more errors than before, all is undone and gone through
+    again with a check after each step."""
+    j = _jst(ctx)
+    start = j["last"]
+    if start is None or "every" not in start:
+        return _pours(ctx, pr, scratch, budget, connect, reroute, rip, rip_budget)
+    _ensure_base(ctx, scratch)
+    acc, board = _Accepted(ctx, scratch, start), _pcb(scratch).read_bytes()
+    j["like"] = start
+    try:
+        rep = _pours(ctx, pr, scratch, budget, connect, reroute, rip, rip_budget)
+    finally:
+        j["like"] = None
+    last = j["last"]
+    if last is start:
+        return rep
+    raw = kio.violations(scratch)
+    every = sorted(kio.new_markers(raw, j.get("baseline_raw") or []), key=marker_key)
+    new = [m for m in every if m.get("type") not in constraints.KICAD_TYPES]
+    if len(new) > len(start["new"]):
+        _pcb(scratch).write_bytes(board)
+        _copy(_pcb(scratch), j["best_file"])
+        acc.restore(ctx, scratch)
+        return _pours(ctx, pr, scratch, budget, connect, reroute, rip, rip_budget)
+    last.update(new=new, every=every, raw=raw, cons=constraints.kicad_markers(raw), cons_new=len(every) - len(new),
+                score=dataclasses.replace(last["score"], new_errors=len(new)))
+    ctx.state.new_errors = len(new)
+    rep.score = last["score"]
+    return rep
+
+
+def _pours(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = None,
+           reroute: Callable[[list[int], Budget], None] | None = None,
+           rip: Callable | None = None, rip_budget: Budget | None = None) -> StageReport:
     """Pour pads still unconnected after the refill get their reserved dog-bone / a new one
     (``power.place_dogbone``, first round) or a searched stub (``connect``, the engine's pours search): ≤ 2 rounds,
     because a stub can split a pour. A round that adds DRC errors loses the copper KiCad blames; a round that

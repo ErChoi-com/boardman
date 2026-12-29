@@ -15,7 +15,7 @@ from ... import project as projmod
 from ...mcp.registry import ToolError
 from .. import board as boardmod, boardfile as F
 from . import model, plan as planmod
-from ..core.types import WORK_PER_SECOND
+from ..core.types import WORK_PER_SECOND, Budget
 
 
 def load_board(pr, ripup: str = "none", nets: list[str] | None = None, with_before: bool = False):
@@ -118,7 +118,7 @@ def _rescue_pour_pads(pr, plan, out: dict, *, ripup: str, sel, progress=None, wh
     known = getattr(out.get("_cfg"), "nets", None) or {}
     cut = [e for e in out.get("failed") or [] if e.get("to") == "pour" and e.get("blocked_by")]
     nets = sorted({e["net"] for e in cut} | {n for e in cut for n in e["blocked_by"] if n in known})
-    if not cut or ripup == "none" or not set(nets) - {e["net"] for e in cut}:
+    if not cut or ripup == "none" or Budget.late() or not set(nets) - {e["net"] for e in cut}:
         return out
     if ripup == "nets" and not set(nets) <= set(sel or ()):
         return out
@@ -221,7 +221,7 @@ def _laid(pr, cfg, ex, before, *, ripup, rip_nets, ripped, dry_run, warnings, pr
         drc = None
         if judged and not reverted:
             prog(0.97, "final KiCad DRC")
-            drc = boardmod.drc(target, parity=True, refill=True)
+            drc = boardmod.drc(target, parity=False)
             drc.update({k: v for k, v in (out.get("drc") or {}).items()
                         if k in ("new_errors", "new_top", "constraint_errors")})
             if not drc.get("new_top"):

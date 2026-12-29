@@ -962,21 +962,16 @@ def _moves(ctx: Ctx, conn: ConnV2, win: Window, lays) -> tuple:
 def _soft_table(ctx: Ctx, conn: ConnV2, win: Window, soft_cost) -> dict:
     """Per-piece price (steps per halo cell) from a per-connection price in mm: a number, {conn idx: mm} or a
     callable(Piece) -> mm | None. Crossing a piece's halo costs about its connection's price in total."""
-    out = {}
-    p = win.pitch
+    out, each, p, net = {}, {}, win.pitch, conn.net
+    price = soft_cost if callable(soft_cost) else (lambda pc: soft_cost.get(pc.conn, soft_cost.get(None))) if isinstance(soft_cost, dict) \
+        else (lambda pc: float(soft_cost))
     for pc in ctx.state.pieces():
-        if pc.net == conn.net:
+        if pc.net == net or (mm := price(pc)) is None:
             continue
-        if callable(soft_cost):
-            mm = soft_cost(pc)
-        elif isinstance(soft_cost, dict):
-            mm = soft_cost.get(pc.conn, soft_cost.get(None))
-        else:
-            mm = float(soft_cost)
-        if mm is None:
-            continue
-        halo = max(1.0, (pc.w + win.width + 2 * win.clearance) / p)
-        out[pc.id] = mm / p / halo
+        key = mm, pc.w
+        if key not in each:
+            each[key] = mm / p / max(1.0, (pc.w + win.width + 2 * win.clearance) / p)
+        out[pc.id] = each[key]
     return out
 
 

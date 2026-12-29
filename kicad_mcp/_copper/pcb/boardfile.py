@@ -17,16 +17,14 @@ Marker format:
 """
 from __future__ import annotations
 
-import json
 import math
 import shutil
 import tempfile
 from pathlib import Path
 
 from .. import project as projmod
-from ..kicad import env
 from ..mcp.registry import ToolError
-from . import worker
+from . import board as boardmod, worker
 from .core import geom
 
 WORKER = "guided_board"
@@ -67,16 +65,10 @@ def scratch(pr):
 
 
 def violations(pr) -> list[dict]:
-    tmp = Path(tempfile.mkdtemp(prefix="copper-drc-"))
     try:
-        rep = tmp / "drc.json"
-        env.run(["pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones",
-                 "-o", str(rep), str(pr.pcb)], timeout=600)
-        if not rep.exists():
-            return []
-        return json.loads(rep.read_text(encoding="utf-8")).get("violations", [])
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        return boardmod.report(pr.pcb).get("violations", [])
+    except ToolError:
+        return []
 
 
 def _sig(v):

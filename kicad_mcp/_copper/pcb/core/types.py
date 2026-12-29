@@ -4,11 +4,12 @@ Units are millimetres as Python floats. Every coordinate that is laid goes
 through ``q()`` (1 nm, KiCad's internal unit) *before* the oracle checks it, so the
 checked geometry is the geometry KiCad stores.
 
-No clocks and no randomness anywhere in this module: ``Budget`` counts deterministic
-work units (``time_budget_s`` x 200 000).
+No randomness anywhere in this module, and no clock but the one that ends a run (``Budget.stop_at``): ``Budget`` counts
+deterministic work units (``time_budget_s`` x 200 000).
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -152,7 +153,8 @@ class StageReport:
 
 
 class Budget:
-    """Deterministic work units (time_budget_s x 200 000). No wall clock.
+    """Deterministic work units (time_budget_s x 200 000). The clock (stop_at) only says where to stop: all that is done before is what would
+    have been done without it.
 
     Charges: 1 per A* expansion (tile or cell); 4000 per window search started; 2000 per window
     build; 1 per 8 oracle checks; 200 per pattern attempt.
@@ -162,6 +164,7 @@ class Budget:
     rolls forward to whoever asks next. ``floor`` is a guaranteed minimum: the parent may go over.
     """
     __slots__ = ("total", "used", "parent")
+    stop_at: float | None = None        # of every budget: when the time is up (time.monotonic); None = never
 
     def __init__(self, total: int, parent: "Budget | None" = None):
         self.total = max(0, int(total))
@@ -178,14 +181,18 @@ class Budget:
             b = b.parent
 
     def left(self) -> int:
-        return max(0, self.total - self.used)
+        return 0 if self.late() else max(0, self.total - self.used)
 
     def sub(self, fraction: float, floor: int = 0) -> "Budget":
         share = min(int(self.total * fraction), self.left())
         return Budget(max(int(floor), share), parent=self)
 
     def spent_out(self) -> bool:
-        return self.used >= self.total
+        return self.used >= self.total or self.late()
+
+    @staticmethod
+    def late() -> bool:
+        return Budget.stop_at is not None and time.monotonic() >= Budget.stop_at
 
     def __repr__(self):
         return f"Budget({self.used}/{self.total})"

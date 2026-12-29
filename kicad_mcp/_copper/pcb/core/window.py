@@ -150,6 +150,13 @@ def _states(box, p, layers) -> int:
 
 def _origin(board, box, p) -> tuple[float, float]:
     """Dominant pad-centre residue (mode of x mod p and of y mod p over the pads in the box; ties: the smaller)."""
+    seen = board.__dict__.setdefault("_origins", {})
+    if (box, p) not in seen:
+        seen[box, p] = _residue(board, box, p)
+    return seen[box, p]
+
+
+def _residue(board, box, p) -> tuple[float, float]:
     x0, y0, x1, y1 = box
     pn = int(round(p * 1e6))
     cx, cy = {}, {}

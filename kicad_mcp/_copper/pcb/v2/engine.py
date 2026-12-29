@@ -1366,6 +1366,8 @@ def _few_vias(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress) -> 
     start, best = pcb.read_bytes(), None
     regions, costs = list(cfg.regions), (cfg.via_cost, {n: nc.via_cost for n, nc in cfg.nets.items()})
     for mult in VIA_FRUGAL_LADDER:
+        if best is not None and Budget.late():
+            break
         cfg.via_cost = costs[0] * mult
         for n, nc in cfg.nets.items():
             nc.via_cost = costs[1][n] * mult
@@ -1385,7 +1387,8 @@ def _few_vias(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress) -> 
             cfg.via_cost = costs[0]
             for n, nc in cfg.nets.items():
                 nc.via_cost = costs[1][n]
-        if out is None or not out.get("_judged") or _key(out) != (0, 0) or out.get("failed"):
+        cut = out is not None and out.get("_judged") and best is None and Budget.late()        # no time for another: what there is stands
+        if not cut and (out is None or not out.get("_judged") or _key(out) != (0, 0) or out.get("failed")):
             pcb.write_bytes(start)
             cfg.regions[:] = regions
             break                       # not easy at this multiple: a dearer via will not make it easier

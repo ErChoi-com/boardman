@@ -276,12 +276,16 @@ class ShapeIndex:
                     except ValueError:
                         pass
 
-    def near(self, lay, bbox, grow):
-        seen = set()
-        b = self.b
-        for x, y in self._keys(bbox, grow):
-            for s in b.get((lay, x, y), ()):
-                i = id(s)
-                if i not in seen:
-                    seen.add(i)
-                    yield s
+    def near(self, lay, bbox, grow) -> list:
+        """The shapes on this layer that may be nearer to the box than grow, each once, in the order of the cells."""
+        c, b, floor = self.cell, self.b, math.floor
+        x0, x1 = floor((bbox[0] - grow) / c), floor((bbox[2] + grow) / c)
+        y0, y1 = floor((bbox[1] - grow) / c), floor((bbox[3] + grow) / c)
+        if x0 == x1 and y0 == y1:
+            return list(b.get((lay, x0, y0), ()))
+        out: dict = {}
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                if here := b.get((lay, x, y)):
+                    out.update(dict.fromkeys(here))
+        return list(out)

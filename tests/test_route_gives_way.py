@@ -171,6 +171,40 @@ def test_a_pair_that_goes_first_leaves_the_pads_beside_it_room_for_a_via(board, 
     assert near < via - 0.3 <= far, (near, far)        # (its middle line keeps the whole of it: 0.3 mm from there to a track's edge)
 
 
+def test_a_clock_line_does_not_shut_in_the_pins_it_passes(board, monkeypatch):
+    """A processor's crystal stood round the corner, and its line, which goes first, ran close along the row of pins on the way there: 22 of the 25
+    connections an FPGA board ended without were those pins'."""
+    B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "cpu", 125, 120)
+    B.place_footprint(board, "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm", "Y1", "16MHz", 140, 112)
+    R.assign_net(board, "XI", ["U1.13", "Y1.1"])
+    R.assign_net(board, "XO", ["U1.14", "Y1.3"])
+    row = [str(k) for k in range(15, 37)]
+    for k in row:
+        R.assign_net(board, f"S{k}", [f"U1.{k}"])
+    was = Path(board).read_bytes()
+
+    def shut_in():          # pins with no place for a via straight out of the row, one track's room from the pad
+        Path(board).write_bytes(was)
+        forget(board)
+        assert G._delicate_first(board, None, None)["closed"] == 2
+        b = load(board)
+        u, tracks = b.FindFootprintByReference("U1"), list(b.GetTracks())
+        of = b.GetDesignSettings().m_NetSettings.GetEffectiveNetClass("S15")
+        n = 0
+        for k in row:
+            p = u.FindPadByNumber(k)
+            d, out = p.GetPosition() - u.GetPosition(), of.GetViaDiameter() // 2 + of.GetClearance()
+            flat = abs(d.x) > abs(d.y)
+            size = p.GetBoundingBox()
+            at = p.GetPosition() + (pcbnew.VECTOR2I(int((size.GetWidth() // 2 + out) * (1 if d.x > 0 else -1)), 0) if flat else
+                                    pcbnew.VECTOR2I(0, int((size.GetHeight() // 2 + out) * (1 if d.y > 0 else -1))))
+            n += any(t.HitTest(at, out) for t in tracks)
+        return n
+    assert shut_in() == 0
+    monkeypatch.setattr(G, "ASIDE", 1)
+    assert shut_in() >= 3
+
+
 def test_an_oscillators_supply_is_no_delicate_net_and_a_pair_is(board):
     """The oscillator's footprint has "crystal" kin in its name; its supply runs to many parts and waits its turn."""
     B.place_footprint(board, "Oscillator:Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm", "Y1", "25MHz", 120, 120)
