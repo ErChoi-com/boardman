@@ -193,7 +193,7 @@ def test_numbers_are_found_in_what_is_printed(lines, want):
 
 def test_figures_keep_their_size():
     """The page's own way of writing a number, run by Node. Catches: 1200.4 written as 12."""
-    code = (Path(kicad_mcp.__file__).parent / "sim" / "bench_ui" / "bench.js").read_text(encoding="utf-8")
+    code = (Path(kicad_mcp.__file__).parent / "sim" / "bench_ui" / "stage.js").read_text(encoding="utf-8")
     at = code.index("  function figure(")
     code = code[at:code.index("\n  }\n", at) + 5]
     asked = [(1200.4, "rpm"), (1500.25, "us"), (1000, "Hz"), (0.25, "V"), (100.04, ""), (12.5, "%"), (-2000.6, ""), (0, "V"), (3.3, "V")]

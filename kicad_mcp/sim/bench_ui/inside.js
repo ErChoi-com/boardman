@@ -17,11 +17,13 @@ export const span = (s) => s == null ? "" : Math.abs(s) >= 1 ? `${+s.toFixed(2)}
 export const often = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M/s` : n >= 1e3 ? `${+(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}k/s` : `${+n.toFixed(n < 10 ? 1 : 0)}/s`;
 const place = (st) => st.code ? "Firmware" : HERE[st.lit[0].split(":")[0]] || "Outside";
 
+// who answers: the bench's server, or a recording of a board that the page has brought along (demo/recording.js)
+const source = globalThis.Recorded || { fetch: (path) => fetch(path), url: (path) => path };
 const stories = new Map(), panes = [];
 let after = 0, starts = 0, last = {}, story = null, at = 0, playing = true, turned = 0, painted = null, idle = 0, wide = matchMedia("(min-width:900px)");
 
 async function get(path) {
-  const r = await fetch(path);
+  const r = await source.fetch(path);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
   return r;
 }
@@ -43,7 +45,7 @@ function show() {
   $("count").textContent = m.step ? `${at + 1} of ${m.steps.length}` : "";
   $("say").textContent = m.step ? said(m.step) : "";
   const from = m.step && m.step.after != null ? m.steps[m.step.after] : null;
-  $("why").textContent = !story ? "Press or change something on the bench: what it sets off shows here, step by step." : from ? `${m.step.how === "by" ? "because" : "right after"} ${said(from)}` : story.given ? "" : `comes again every ${span(story.every)}`;
+  $("why").textContent = !story ? "Press or change something on the board: what it sets off shows here, step by step." : from ? `${m.step.how === "by" ? "because" : "right after"} ${said(from)}` : story.given ? "" : `comes again every ${span(story.every)}`;
   $("play").textContent = playing ? "Pause" : at >= m.steps.length - 1 && story ? "Again" : "Play";
   $("back").disabled = !story || !at; $("on").disabled = !story || at >= m.steps.length - 1;
   paintSteps(m, other);
@@ -107,7 +109,7 @@ async function build(list) {
     $("panes").append(el);
     const [Draw, ground] = [(await import(`/panes/${p.name}.js`)).default, await json(`/api/inside/${p.name}`)];
     const pane = { ...p, el, tab: h("button", { role: "tab", text: p.title, onclick: () => open_(pane) }) };
-    pane.draw = new Draw({ body, side, file: (name) => `/api/inside/${p.name}/${encodeURIComponent(name)}`, get }, ground);
+    pane.draw = new Draw({ body, side, file: (name) => source.url(`/api/inside/${p.name}/${encodeURIComponent(name)}`), get }, ground);
     $("tabs").append(pane.tab);
     panes.push(pane);
   }
@@ -141,7 +143,7 @@ async function poll() {
       if (story && story.id === s.id) story = s;
     }
     if (trouble) complain(null);
-    if (fresh && (!story || !playing || at >= story.steps.length - 1)) { story = fresh; at = 0; playing = true; turned = performance.now(); }
+    if (fresh && (!story || !playing || at >= story.steps.length - 1 || story.given && fresh.at !== story.at)) { story = fresh; at = 0; playing = true; turned = performance.now(); }
     show(); paintStories();
   } catch (e) { complain(e); }
   setTimeout(poll, POLL_MS);
@@ -151,7 +153,7 @@ $("play").onclick = () => { if (!story) return; if (!playing && at >= story.step
 $("back").onclick = () => { playing = false; go(at - 1); };
 $("on").onclick = () => { playing = false; go(at + 1); };
 addEventListener("keydown", (e) => {
-  if (e.target.closest("select,input")) return;
+  if (e.defaultPrevented || e.target.closest("select,input")) return;
   if (e.key === "ArrowRight") $("on").click(); else if (e.key === "ArrowLeft") $("back").click(); else if (e.key === " " && e.target === document.body) $("play").click(); else return;
   e.preventDefault();
 });

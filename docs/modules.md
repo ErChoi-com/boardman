@@ -279,6 +279,7 @@ kicad_mcp/
     bench_signals.py     the addresses an element can be joined to, their units and ranges, and the numbers in printed text
     bench_circuit.py     the co-simulation behind the page, in a thread of its own, compiled (cosim_live.py) or exact (cosim.py)
     bench_web.py         serves the page (127.0.0.1 only): bench_ui/ and the board drawn from the PCB
+    demo.py              one HTML file of a board that anyone can open and work: each control's run recorded and played back. docs/bench.md
     inside/              the bench's inside view: what a press sets off in the circuit, the chip and the firmware. docs/bench.md
       events.py          one thing that happened, whoever tells it: when, where, what it changed, what it goes back to
       source.py          Source, what tells the events, and sources/: circuit.py (nets), outside.py (presses, lamps, reports, print),
@@ -454,6 +455,7 @@ tests/
                        page draws the board and only takes same-origin JSON
   test_bench_page.py   the bench's page: its elements and arrangement, a display compared with the firmware's memory, an encoder on
                        a chip of one's own, a character display, the circuit behind the same page
+  test_demo.py         the one HTML file of a board: against a fresh run, its playback in Node, another board, and a visitor in Chrome
   test_inside.py       the inside view: a source and a pane made up by the test; a press followed to the USB report in Renode; a
                        board whose pins and names are drawn by lot with its circuit; an interrupt from a pin on three kinds of chip
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
@@ -475,5 +477,6 @@ tests/
   pcb_extra_test.py    keep-out, stitching (no vias in keep-outs, no dangling), queries, array, replace, stackup
   tools_never_crash_test.py  calls every tool with schema-shaped and hostile arguments (seeded); each must
                        answer or raise a clean error, leave the server alive, and write no stray files
+  _demo_page.py        works such a file in Chrome and keeps pictures of it (.github/workflows/demo.yml)
   visual_check.py      Playwright before/after PNG of footprint moves (uses tests/_render.py)
 ```
