@@ -223,7 +223,7 @@ def _describe(text: str, name: str, file: Path) -> dict:
     block = text[s:e]
     own = LE.parse(block)
     ext = LE.kid(own, "extends")
-    body = block
+    body, line = block, [own]       # the symbol, what it extends, what that extends, ...
     if ext is not None:  # pins and graphics come from the root parent
         seen = {name}
         parent = LE.unesc(ext[1])
@@ -233,13 +233,14 @@ def _describe(text: str, name: str, file: Path) -> dict:
             seen.add(parent)
             ps, pe, _ = _sym_span(text, parent)
             body = text[ps:pe]
-            pext = LE.kid(LE.parse(body), "extends")
+            line.append(LE.parse(body))
+            pext = LE.kid(line[-1], "extends")
             if pext is None:
                 break
             parent = LE.unesc(pext[1])
     tree = LE.parse(body)
     props = {}
-    for src in ([tree, own] if ext is not None else [own]):
+    for src in reversed(line):
         for p in LE.kids(src, "property"):
             props[LE.unesc(p[1])] = _tilde(LE.unesc(p[2])) if len(p) > 2 and not isinstance(p[2], list) else ""
     flags_src = own if LE.kid(own, "in_bom") is not None else tree

@@ -1,4 +1,5 @@
 """KiCad MCP server package. Importing it registers every tool on `kicad_mcp.app.mcp`."""
+from . import installed  # noqa: F401  (first: the modules below read the environment)
 from .app import mcp
 from .design import project, batch, sync, checkpoints, netlist_design  # noqa: F401
 from .pcb import board, rules, routing, specctra, layout, live, live_edit, guided_route, pcb_extra, highspeed, board_shapes, pcb_vias_arcs, pcb_models_stackup, panelize, pcb_more, diff_pairs, board_repair, edge_check  # noqa: F401

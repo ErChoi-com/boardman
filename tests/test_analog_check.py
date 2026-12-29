@@ -181,6 +181,37 @@ def test_response_reads_a_high_pass_corner_below_the_passband():
                         seeds=range(30))
 
 
+def test_a_passband_at_the_end_of_the_sweep_is_where_the_sweep_ends():
+    """The same filter with the last sweep point a hair under, on or over the passband (a sweep's points are rounded).
+    Catches: no point at or over it taken for the first one, which made the corner 0 Hz."""
+    def gen(rng):
+        return {"fc": 10 ** rng.uniform(0, 5), "off": rng.choice([-1e-12, -1e-9, 0, 1e-12])}
+
+    def f(c):
+        fs = _grid(c["fc"] / 1000, c["fc"] * 1000)
+        fs[-1] = c["fc"] * 1000 * (1 + c["off"])
+        h = [(1j * x / c["fc"]) / (1 + 1j * x / c["fc"]) for x in fs]
+        return _A().response(fs, h, {"passband": c["fc"] * 1000})["f3db"]
+
+    P.matches_reference(f, lambda c: c["fc"] / math.sqrt(10 ** 0.3 - 1), gen, eq=lambda g, w: _rel(g, w, 2e-3),
+                        seeds=range(30))
+
+
+def test_response_phase_adds_up_over_all_poles_and_zeros():
+    """n first-order poles turn the phase by -atan(f / fc) each, n zeros by as much the other way: far past 180 degrees, where
+    a complex number alone cannot tell -200 from 160. Catches: a phase not unwrapped downwards or upwards, or by half a turn."""
+    def gen(rng):
+        return {"fc": [10 ** rng.uniform(2, 4) for _ in range(rng.randint(1, 6))], "way": rng.choice([1, -1]), "f": 10 ** rng.uniform(1, 5)}
+
+    def f(c):
+        fs = _grid(1, 1e6)
+        h = [math.prod((1 + 1j * x / fc) ** -c["way"] for fc in c["fc"]) for x in fs]
+        return _A().response(fs, h, {"passband": 1, "phase_deg": {c["f"]: (0, 0)}})[f"phase_deg@{c['f']:g}"]
+
+    P.matches_reference(f, lambda c: -c["way"] * sum(math.degrees(math.atan(c["f"] / fc)) for fc in c["fc"]), gen,
+                        eq=lambda g, w: abs(g - w) < 0.2, seeds=range(40))
+
+
 def test_a_subcircuit_part_keeps_its_ref():
     """kicad-cli names a part with a subcircuit model X<ref> (XU1): it is still U1, and other names
     are their own. Catches: XU1 read as an unknown part, so a vendor-modelled op-amp counts as

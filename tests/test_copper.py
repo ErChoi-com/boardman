@@ -153,7 +153,11 @@ def test_track_drop_and_current_are_the_hand_formula(work):
 def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
     L, w = 30.0, 0.5
     sch, pcb = _pair(work, w, 2.0, L)
-    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")  # a second, same path
+    for _ in range(2):          # drawn again on itself, the track is no more copper
+        add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")
+    once = _C().check_copper(sch, _intent({"i": 1.0, "drop_max": 0.05}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert _ap(once["drops"]["J2"]["rail_v"], _R(L, w, _t(pcb), TA + 10)) and _ap(_worst(once, "track_current", "+5V")["value"], 1.0)
+    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="B.Cu", net="+5V")  # a second one, on the other side
     c = {"i": 1.0, "temp_rise_c": 10.0, "drop_max": 0.05}
     T = TA + c["temp_rise_c"]
     t5, tg = _t(pcb), _t(pcb, "B.Cu")
@@ -189,6 +193,42 @@ def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
     assert not res["passed"]
     assert any(f["check"] == "copper_open" and "J2" in f["item"] and not f["ok"] for f in res["findings"]), res
+
+
+def test_an_inner_track_carries_half_and_a_curve_is_as_long_as_its_arc(work):
+    """+5V out on the top with a bend of r mm in it, the ground back on a layer of a 4-layer board. An outer track's limit
+    is 0.048 dT^0.44 A^0.725, an inner one's, wrapped in laminate, 0.024 ... (IPC-2221); a bend through an angle a is r a long.
+    Catches: inner layers rated as outer ones (twice what they carry), a bend counted as its chord, its radius alone or
+    its angle in degrees."""
+    from kicad_mcp.pcb.pcb_vias_arcs import add_arc_track
+    from kicad_mcp.pcb.routing import set_copper_layers
+
+    def gen(rng):
+        return {"back": rng.choice(["In1.Cu", "In2.Cu", "B.Cu"]), "wg": rng.choice([0.4, 0.8]), "r": rng.choice([3.0, 5.0, 8.0]),
+                "a": rng.choice([60, 90, 180, 250]), "i": rng.choice([0.6, 1.4])}
+
+    def check(c):
+        w, r, a = 0.5, c["r"], math.radians(c["a"])
+        # the bend's ends on y = 110, its middle above them; the straight tracks reach it from both sides
+        half, x0 = r * math.sin(a / 2), 124.0
+        cy, xe = 110 + r * math.cos(a / 2), x0 + 2 * half + 8
+        sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (112, 110), "J2": (xe, 110)})
+        set_copper_layers(pcb, 4)
+        add_track(pcb, [[112, 110], [x0, 110]], width_mm=w, layer="F.Cu", net="+5V")
+        add_arc_track(pcb, [x0, 110], [x0 + half, cy - r], [x0 + 2 * half, 110], width_mm=w, net="+5V")
+        add_track(pcb, [[x0 + 2 * half, 110], [xe, 110]], width_mm=w, layer="F.Cu", net="+5V")
+        add_track(pcb, [[112, 112.54], [xe, 112.54]], width_mm=c["wg"], layer=c["back"], net="GND")
+        it = {"temp_rise_c": 10.0, "drop_max": 0.05}
+        res = _C().check_copper(sch, _intent(it, {"+5V": {"J2": c["i"]}}, feeds={"+5V": "J1"}))
+        T, d = TA + 10.0, res["drops"]["J2"]
+        out = _R(x0 - 112 + r * a + 8, w, _t(pcb), T)
+        assert _ap(d["rail_v"], c["i"] * out), (d, c["i"] * out)
+        assert _ap(d["gnd_v"], c["i"] * _R(xe - 112, c["wg"], _t(pcb, c["back"]), T)), d
+        lim = _ipc(c["wg"] * _t(pcb, c["back"]), 10.0, K_OUTER if c["back"] == "B.Cu" else K_OUTER / 2)
+        f = _worst(res, "track_current", "GND")
+        assert _ap(f["limit"], lim) and f["ok"] == (c["i"] <= lim), (f, lim)
+        assert _ap(_worst(res, "track_current", "+5V")["limit"], _ipc(w * _t(pcb), 10.0))
+    P.for_all(gen, check, seeds=range(8))
 
 
 def test_an_unplaced_load_is_put_at_the_worst_consumer(work):
@@ -336,15 +376,16 @@ def test_unknowns_and_breaks_never_pass(work):
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 0.1}}))
     assert not res["passed"]
     assert any(n["check"] == "feed" and n["net"] == "+5V" for n in res["needs"]), res["needs"]
-    # two rails fed by two connectors, both with ground: which one is the return is a need, said once
-    sch2, pcb2 = _proj(work, [_hdr("J1"), _hdr("J2", "+3V3"), _hdr("J3")],
-                       {"J1": (110, 110), "J2": (130, 110), "J3": (120, 110)})
+    # two rails fed by two connectors, both with ground: named feeds, so each supply's own is its way back; said once
+    sch2, pcb2 = _proj(work, [_hdr("J1"), _hdr("J2", "+3V3"), _hdr("J3"), _hdr("J4", "+3V3")],
+                       {"J1": (110, 110), "J2": (130, 110), "J3": (120, 110), "J4": (140, 110)})
     add_track(pcb2, [[110, 112.54], [130, 112.54]], width_mm=1.0, layer="F.Cu", net="GND")
     rails = {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}, "+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}
-    res = _C().check_copper(sch2, _intent(c, {"+5V": {"J3": 0.1}}, feeds={"+5V": "J1", "+3V3": "J2"}, rails=rails))
-    gnd = [n for n in res["needs"] if n["check"] == "feed" and "GND" in n["net"]]
-    assert len(gnd) == 1 and "J1" in gnd[0]["why"] and "J2" in gnd[0]["why"], res["needs"]
-    assert not res["passed"]
+    res = _C().check_copper(sch2, _intent(c, {"+5V": {"J3": 0.1}, "+3V3": {"J4": 0.1}}, feeds={"+5V": "J1", "+3V3": "J2"}, rails=rails))
+    said = [w["why"] for w in res["warnings"] if w["check"] == "feed"]
+    assert len(said) == 1 and "J1" in said[0] and "J2" in said[0], res["warnings"]
+    assert not res["passed"]        # J4's ground isn't joined to anything
+    assert any(f["check"] == "copper_open" and "J4" in f["item"] and f["net"] == "GND" for f in res["findings"]), res["findings"]
     # the GND return removed: J2's ground is not connected to the feed's
     delete_tracks(pcb, net="GND")
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))

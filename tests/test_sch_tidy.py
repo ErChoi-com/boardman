@@ -286,7 +286,7 @@ def test_tidy_on_empty_and_trivial_sheets(work):
 
 def test_tidy_puts_passives_next_to_their_ic(work):
     """Readability: a resistor wired only to one IC pin ends up nearer that IC than any other part
-    of the sheet's ICs, and connectors sit left or right of every IC (at the edges)."""
+    of the sheet's ICs, or the answer names it; and connectors sit left or right of every IC (at the edges)."""
     def gen(rng):
         n = rng.randint(2, 5)
         parts = [{"op": "place", "lib_id": "MCU_Microchip_ATtiny:ATtiny85-20S", "ref": "U1", "at": at}
@@ -313,15 +313,16 @@ def test_tidy_puts_passives_next_to_their_ic(work):
 
     def f(case):
         sch = _build(work, case)
-        M.tidy_schematic(sch, verify=False)
-        return {r: b for r, u, b in _bodies(sch)}
+        nets = _partition(sch)      # a wire drawn across the sheet may have joined a part to the other IC as well
+        serves = {r: {q.split(".")[0] for n in nets if f"{r}.1" in n for q in n} & {"U1", "U2"} for r in case["owner"]}
+        out = M.tidy_schematic(sch, verify=False)
+        return {r: b for r, u, b in _bodies(sch)}, out.get("nearer_another_ic", []), serves
 
     def holds(case, boxes):
+        boxes, named, serves = boxes
         c = {r: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for r, b in boxes.items()}
-        for r, ic in case["owner"].items():
-            other = "U2" if ic == "U1" else "U1"
-            assert math.dist(c[r], c[ic]) < math.dist(c[r], c[other]), \
-                f"{r} (wired to {ic}) sits nearer {other}: {c[r]} vs {ic} {c[ic]}, {other} {c[other]}"
+        far = {r for r, ic in case["owner"].items() if serves[r] == {ic} and math.dist(c[r], c[ic]) >= math.dist(c[r], c["U2" if ic == "U1" else "U1"])}
+        assert far <= set(named) and len(named) <= 2, (far, named, c)   # where a side of the IC has more parts than room
         j = boxes["J1"]
         for ic in ("U1", "U2"):
             u = boxes[ic]
@@ -333,7 +334,11 @@ def test_tidy_puts_passives_next_to_their_ic(work):
 # ----------------------------------------------------------------------------- arrange
 def test_arrange_symbols_keeps_connectivity(work):
     """Arranging some parts in a row / column / grid keeps the nets, puts them in that order without
-    their bodies overlapping each other, and leaves every other symbol where it was."""
+    their bodies overlapping each other, and leaves every other symbol where it was. A page with no room for it (a
+    column of eight parts among the others on an A4) is refused with the sheet left as it was: no case of every run is,
+    and of new ones no more than one in four."""
+    refused = []
+
     def gen(rng):
         case = _gen_sheet(rng)
         refs = sorted({p["ref"] for p in case["parts"] if p["ref"][0] in "RCDJ"})
@@ -348,10 +353,18 @@ def test_arrange_symbols_keeps_connectivity(work):
         nets0 = _partition(sch)
         others0 = {(r, u): b for r, u, b in _bodies(sch) if r not in case["refs"]}
         kw = {"x_mm": case["at"][0], "y_mm": case["at"][1]} if case["at"] else {}
-        M.arrange_symbols(sch, case["refs"], layout=case["layout"], verify=False, **kw)
+        before = Path(sch).read_bytes()
+        try:
+            M.arrange_symbols(sch, case["refs"], layout=case["layout"], verify=False, **kw)
+        except ValueError as e:
+            assert P._seed_offset() and "no free spot on the page" in str(e) and Path(sch).read_bytes() == before, e
+            refused.append(case)
+            return None
         return sch, nets0, others0
 
     def holds(case, out):
+        if out is None:
+            return len(refused) <= 2
         sch, nets0, others0 = out
         nets1 = _partition(sch)
         assert nets1 == nets0, f"nets changed: lost {nets0 - nets1}, gained {nets1 - nets0}"

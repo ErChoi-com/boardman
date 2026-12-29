@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import hierarchy as H
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import check_not_open, cli, mcp
 from .schematic import Sch, _lib_file, _lib_key, _lib_pins, _prop, _resolve_symbol, _uuid
 
@@ -345,7 +346,7 @@ def _write_registry(schematic_path: str, reg: dict):
         return
     d.setdefault("kicad_mcp", {})["variants"] = reg
     check_not_open(pro)
-    pro.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+    write_text(pro, json.dumps(d, indent=2) + "\n")
 
 
 def _variant_blocks(text: str, path_start: int):
@@ -495,7 +496,7 @@ def set_variant_symbol(schematic_path: str, variant: str, refs: list[str], dnp: 
             else:
                 new_text = new_text[:s] + new + new_text[e:]
         if new_text != text:
-            f.write_text(new_text, encoding="utf-8")
+            write_text(f, new_text)
             changed += 1
     reg = _registry(schematic_path)
     if variant not in reg:
@@ -540,7 +541,7 @@ def delete_variant(schematic_path: str, name: str) -> dict:
                 ws -= 1
             text = text[:ws] + text[e:]
             removed += 1
-        f.write_text(text, encoding="utf-8")
+        write_text(f, text)
     if name in reg:
         del reg[name]
         _write_registry(schematic_path, reg)
@@ -648,7 +649,7 @@ def set_symbol_pin_type(schematic_path: str, symbol: str, pin: str, electrical_t
         else:
             raise KeyError(f"No symbol {name!r} in {lf.name}")
         check_not_open(lf)
-        lf.write_text(lt2, encoding="utf-8")
+        write_text(lf, lt2)
         from . import schematic as sc
         sc._lib_text.cache_clear()
         lib_done = str(lf)
@@ -824,7 +825,7 @@ def set_fields_bulk(schematic_path: str, field: str, value: str, refs: list[str]
         for f, text, edits in plans:
             for s, e, block in sorted(edits, reverse=True):
                 text = text[:s] + block + text[e:]
-            f.write_text(text, encoding="utf-8")
+            write_text(f, text)
     return {"field": field, "value": value, "changed": sorted(changed, key=_natkey),
             "unchanged": sorted(unchanged, key=_natkey),
             "not_found": sorted(want - seen, key=_natkey), "dry_run": dry_run}

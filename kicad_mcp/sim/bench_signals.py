@@ -241,8 +241,8 @@ class Signals:
     def nets(self) -> list[str]:
         """The board's nets that a circuit could tell the volts of."""
         if not hasattr(self, "_nets"):
-            from ..checks.design_check import _netlist
-            self._nets = sorted({n.lstrip("/") for n, pins in _netlist(self.bench.schematic)[1].items()
+            from ..sch.netlist import parts_and_nets
+            self._nets = sorted({n.lstrip("/") for n, pins in parts_and_nets(self.bench.schematic)[1].items()
                                  if len(pins) > 1 and not n.startswith("unconnected-") and n.lstrip("/").upper() != "GND"})
         return self._nets
 

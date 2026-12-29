@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -189,3 +190,38 @@ def test_the_workflow_runs_and_checks_the_same_parts():
     last = text[text.index("\n  all:"):]
     assert "\n    needs: [test, layout]\n    if: always()" in last, last
     assert '[ "${{ needs.test.result }}" = success ] && [ "${{ needs.layout.result }}" = success ]' in last, last
+
+
+def test_the_weekly_run_tries_new_cases_and_says_how_to_repeat_them(work):
+    """The real command on a planted suite: a file without random cases stays out, the number comes first, and a failure ends with
+    the command that repeats it. Catches: the plain run's cases tried again under another name, a failure nobody can repeat."""
+    tests = work / "tests"
+    tests.mkdir()
+    shutil.copy(C.__file__, tests)
+    (tests / "ci_times.json").write_text('{"here": {}}', encoding="utf-8")
+    (tests / "test_plain.py").write_text("def test_never(): assert False\n", encoding="utf-8")
+    (tests / "test_drawn.py").write_text(
+        "import os\n# drawn with for_all\ndef test_x(): assert os.environ['PROPERTY_SEED_OFFSET'] == '7'\n", encoding="utf-8")
+
+    def go(offset):
+        r = subprocess.run([sys.executable, str(tests / "ci_parts.py"), "random", "here", "1", "1"], cwd=work, capture_output=True,
+                           text=True, encoding="utf-8", timeout=120, env={**os.environ, "PROPERTY_SEED_OFFSET": offset})
+        return r.returncode, r.stdout + r.stderr
+    code, said = go("7")
+    assert code == 0 and "1 passed" in said and "test_plain" not in said and said.startswith("PROPERTY_SEED_OFFSET=7"), said
+    code, said = go("9000")
+    assert code == 1 and 'repeat with: PROPERTY_SEED_OFFSET=9000 python -m pytest "tests/test_drawn.py::test_x"' in said, said
+    assert all(go(o)[0] not in (0, None) for o in ("0", ""))
+
+
+def test_the_weekly_run_is_no_check_on_a_pull_request_and_runs_every_part():
+    """Catches: a trigger that makes new cases block somebody's change, a right to write, a part left out."""
+    text = (Path(C.__file__).parents[1] / ".github" / "workflows" / "new-cases.yml").read_text(encoding="utf-8")
+    asked_by = re.findall(r"^  (\w+):", text[text.index("\non:"):text.index("\npermissions:")], re.M)
+    assert asked_by == ["schedule", "workflow_dispatch"]
+    assert "\npermissions:\n  contents: read\n" in text and "write" not in text
+    parts = [int(x) for x in re.search(r"part: \[(.*)\]", text)[1].split(",")]
+    of = {int(n) for n in re.findall(r"part \$\{\{ matrix.part \}\} of (\d+)|matrix.part \}\} (\d+)'", text) for n in n if n}
+    assert of == {len(parts)} and parts == list(range(1, len(parts) + 1)), (parts, of)
+    drawn = C.random_files()
+    assert "tests/test_calculators.py" in drawn and len(drawn) > 60

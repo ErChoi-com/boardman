@@ -20,6 +20,7 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
+from kicad_mcp.sch import hierarchy as H
 from kicad_mcp.sch import sch_project_more as M
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.kicad import sexpr as S
@@ -131,6 +132,7 @@ def test_copied_symbol_has_the_source_pins_and_places(project):
     pins = lambda info: sorted((p["number"], p["name"], p["type"], p["unit"], p["x_mm"], p["y_mm"]) for p in info["pins"])
     P.matches_reference(f, ref, gen, eq=lambda a, b: pins(a) == pins(b) and a["units"] == b["units"]
                         and a["extends"] is None, seeds=range(10))
+    M.copy_library_symbol("Amplifier_Operational:LM358", project["project"], "copies", overwrite=True)
     info = M.get_symbol_info("copies:LM358", project["project"])
     assert info["units"] == 3
     M.copy_library_symbol("Device:R", project["project"], "copies", overwrite=True)
@@ -229,7 +231,7 @@ def test_stock_libraries_validate_and_planted_faults_are_found(project):
         return rng.choice(libs)
 
     P.postcondition(lambda lib: M.validate_symbol_library(lib),
-                    gen, lambda lib, out: out["errors"] == 0 or out["issues"][:3], seeds=range(6))
+                    gen, lambda lib, out: out["errors"] == 0, seeds=range(6))
     pd = Path(project["project"]).parent
     M.copy_library_symbol("Device:R", project["project"], "bad")
     M.copy_library_symbol("Device:C", project["project"], "bad")
@@ -250,7 +252,7 @@ def test_duplicates_are_grouped(project):
 
     def f(case):
         lib_id, names = case
-        lib = "dup" + _name(__import__("random").Random(hash(tuple(names))), 4)
+        lib = "dup" + _name(__import__("random").Random("+".join(names)), 4)
         for n in names:
             M.copy_library_symbol(lib_id, project["project"], lib, new_name=n)
             M.set_library_symbol_field(project["project"], lib, n, "MPN", "PART-1")
@@ -651,6 +653,27 @@ def test_rename_net_renames_exactly_that_net(project):
     P.postcondition(f, gen, holds, seeds=range(5))
 
 
+def test_a_global_net_is_renamed_on_every_sheet(project):
+    """One net over three sheets by its global labels, renamed from any of them. Catches: the label on another sheet left with the old name, so that the
+    net falls in two."""
+    sch = project["schematic"]
+    children = [H.add_sheet(sch, f"Sub{i}", 152.4, 50.8 + 40 * i, 30.48, 20.32)["file"] for i in range(2)]
+    for i, f in enumerate([sch, *children]):
+        SC.add_symbol(f, "Device:R", 60.96, 76.2, ref=f"R{50 + i}", value="1k", footprint="Resistor_SMD:R_0805_2012Metric")
+        SC.label_pin(f, f"R{50 + i}.1", "SHARED", kind="global")
+        SC.label_pin(f, f"R{50 + i}.2", "OWN")
+    now = ["SHARED"]
+
+    def run(c):
+        M.rename_net([sch, *children][c["from"]], now[0], c["new"])
+        now[0] = c["new"]
+        return _netlist(sch)
+
+    def holds(c, nets):
+        assert nets[c["new"]] == ["R50.1", "R51.1", "R52.1"] and len(nets) == 4, nets       # the others: each sheet's own
+    P.postcondition(run, lambda rng: {"from": rng.randrange(3), "new": "G" + _name(rng)}, holds, seeds=range(6))
+
+
 def test_unconnected_pins_match_erc(project):
     """list_unconnected_pins names exactly the pins ERC flags as 'pin not connected'."""
     sch = project["schematic"]
@@ -723,7 +746,8 @@ def test_netclass_directive_assigns_the_class(project):
         M.add_netclass_directive(sch, case[1], pin=case[0])
         return classes()
 
-    P.postcondition(f, gen, lambda case, cls: cls[case[0]] == case[1] or cls, seeds=range(4))
+    # a net flagged twice has both classes; the flag beside the pin and not on it gives none
+    P.postcondition(f, gen, lambda case, cls: case[1] in (cls[case[0]] or "").split(","), seeds=range(4))
 
 
 def test_backannotate_copies_board_footprints_and_is_idempotent(board, project):

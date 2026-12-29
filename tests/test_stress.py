@@ -41,10 +41,10 @@ def _new(work, name="s"):
     return create_project(str(work / f"{name}{_n[0]}"), name)["schematic"]
 
 
-def _chain(work, c2="220u 16V", c2_flipped=False, tvs="SMBJ16A"):
+def _chain(work, c2="220u 16V", c2_flipped=False, tvs="SMBJ16A", fuse="2A"):
     sch = _new(work, "chain")
     A = SC.add_symbol
-    A(sch, "Device:Polyfuse", 40, 40, ref="F1", value="2A", footprint="Fuse:Fuse_1812_4532Metric")
+    A(sch, "Device:Polyfuse", 40, 40, ref="F1", value=fuse, footprint="Fuse:Fuse_1812_4532Metric")
     SC.label_pin(sch, "F1.1", "VRAW")
     SC.connect_power(sch, "F1.2", "+12V")
     A(sch, "Device:D_TVS", 40, 90, ref="D2", value=tvs, footprint="Diode_SMD:D_SMB")
@@ -197,13 +197,10 @@ def test_unknown_power_path_rating_fails_unless_waived(work):
     """A power-path part with no rating fails the check (it is not quietly passed); waiving it with a
     reason removes the failure and lists the waiver. Off-path parts with no rating only warn.
     Catches: unknown ratings treated as fine, a waiver ignored, a waiver that hides other parts."""
-    chain = _chain(work)
+    chain = _chain(work, fuse="MF-MSMF200/16")      # a part number: "2A" would be its rating
     S = _S()
     base = {"i5": 0.2, "i3": 0.1, "fsw": 150e3, "eff": 0.8, "iq": 0.005, "th": 60.0, "if_avg": 3.0, "vf": 0.5,
             "isat": 6.0, "irms": 5.0, "rip_in": 2.0, "rip_out": 2.0, "ihold": 2.0}
-
-    def gen(rng):
-        return rng.choice([("L1", "isat"), ("L1", "irms"), ("F1", "ihold"), ("C2", "ripple_a")])
 
     def check(x):
         ref, key = x
@@ -221,7 +218,8 @@ def test_unknown_power_path_rating_fails_unless_waived(work):
         others = [f for f in out["findings"] if f["part"] == "U2"]
         assert others, "waiving one part hid the others"
 
-    P.for_all(gen, check, seeds=range(4))
+    for x in (("L1", "isat"), ("L1", "irms"), ("F1", "ihold"), ("C2", "ripple_a")):
+        check(x)
 
 
 def test_a_rail_with_no_load_fails(work):
@@ -645,3 +643,45 @@ def test_a_capacitors_type_is_read_from_what_states_it():
                 kind("10u/16V/Tant"), kind(Material="Tantalum", lib=alu), kind(lib=alu, Description="CAP TANT 10UF 10% 16V"),
                 kind(lib=alu, CapacitorType="Tantalum"), kind(lib=alu, Category="Tantalum Capacitors")):
         assert got == "tantalum", got
+
+
+def test_a_fuses_hold_current_is_read_from_its_value():
+    """A fuse's value as schematics write it, in A or mA, with what stands round it: the first current is the one it holds.
+    Without a unit nothing is made up. Catches: mA taken for A (a fuse a thousand times too strong), 24 V read as amps."""
+    from types import SimpleNamespace as NS
+
+    def gen(rng):
+        ma = rng.choice([50, 200, 500, 750, 1100, 2000, 5000])
+        amps = [f"{ma}mA", f"{ma} mA", f"{ma / 1000:g}A", f"{ma / 1000:g} A"]
+        return rng.choice(["{}", "{} 24V", "24V {}", "polyfuse {}", "{}/3A trip", "fast {} 1206"]).format(rng.choice(amps)), ma / 1000
+
+    def check(c):
+        d, src = _S()._data(NS(parts={"F1": {"value": c[0], "lib": "Device:Fuse"}}, it={"parts": {}}), "F1")
+        assert abs(d["ihold"] - c[1]) < 1e-9 and "value" in src["ihold"], (c, d)
+    P.for_all(gen, check, seeds=range(60))
+    for value in ("Fuse", "0.5", "24V", "MF-MSMF050"):
+        assert "ihold" not in _S()._data(NS(parts={"F1": {"value": value, "lib": "Device:Fuse"}}, it={"parts": {}}), "F1")[0], value
+
+
+def test_the_tables_ratings_are_the_datasheets_limits():
+    """Each regulator's figures as its datasheet guarantees them over temperature: TI SNVS124 and SNVS107 (switch saturation at 3 A, lowest
+    oscillator frequency), SLVS561 and SNOS412 (800 mA; dropout at 800 mA for the commercial and the I grade), ST LD1117 and AMS1117 (800 mA).
+    Catches: a typical figure, or a neighbour's (TLV1117 at 1 A, LM2576 at 1.5 V) called a maximum."""
+    from types import SimpleNamespace as NS
+    for value, want in {"LM2596S-ADJ": {"i_max": 3.0, "vdo": 1.5, "fsw": 110e3}, "LM2576T-5": {"i_max": 3.0, "vdo": 2.0, "fsw": 42e3},
+                        "TLV1117-33": {"i_max": 0.8, "vdo": 1.3}, "TLV1117IDCYR": {"i_max": 0.8, "vdo": 1.4}, "LM1117MP-3.3": {"i_max": 0.8, "vdo": 1.3},
+                        "LM1117IMP-ADJ": {"i_max": 0.8, "vdo": 1.4}, "LD1117S33TR": {"i_max": 0.8, "vdo": 1.3}, "AMS1117-3.3": {"i_max": 0.8, "vdo": 1.3},
+                        "LM317T": {"i_max": 1.5, "vdo": 3.0}}.items():
+        d, src = _S()._data(NS(parts={"U1": {"value": value}}, it={"parts": {}}), "U1")
+        assert {k: d[k] for k in want} == want and "table" in src["i_max"], (value, d)
+
+
+def test_whether_a_buck_needs_a_catch_diode_is_read_however_it_is_written():
+    """Descriptions in the words that KiCad's libraries and makers use. Catches: 'non synchronous' with a space read as synchronous, so a missing catch
+    diode isn't named; 'a synchronous buck' read as asynchronous."""
+    def gen(rng):
+        need = rng.random() < 0.5
+        word = rng.choice(["non-synchronous", "nonsynchronous", "non synchronous", "Non-Synchronous", "asynchronous", "not synchronous"] if need else ["synchronous", "a synchronous", "Synchronous"])
+        return {"need": need, "text": f"{rng.choice(['3A', '2MHz', '', '4.5 to 28V input,'])} {word} {rng.choice(['step-down', 'buck converter', 'Step Down Regulator'])}, SOT-23"}
+    P.matches_reference(lambda c: _S()._needs_catch({"value": "XYZ1", "description": c["text"]}), lambda c: c["need"], gen, seeds=range(60))
+    assert _S()._needs_catch({"value": "XYZ1", "description": "3A buck converter"}) is None

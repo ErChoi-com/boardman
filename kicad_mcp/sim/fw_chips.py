@@ -1,7 +1,7 @@
 """What a firmware project needs to know of its chip: flash and RAM, which pin carries which serial signal, and for an STM32
 ST's own start-up code and register names.
 
-STM32 facts are in data/firmware/stm32.json (written by modelgen/gen/fwdata.py from ST's repositories). ST's files (Apache-2.0)
+STM32 facts are in data/firmware/stm32.json (written by modelgen/gen/fwdata.py from ST's repositories), the clock enable bits among them. ST's files (Apache-2.0)
 aren't part of this project: vendor_files fetches a chip's eight or so from github.com/STMicroelectronics, once, each checked
 by its hash, into the folder that fwsim's simulators use. `python -m kicad_mcp.fw_chips` fetches them all, for a computer that
 will be offline.
@@ -99,6 +99,16 @@ def chip_of(names) -> Chip | None:
         return Chip("stm32", plain, flash * KB, ram * KB, note, line=m[1].upper(), header=header, series=line["family"], core=line["core"],
                     ram_at=line["ram_at"], pins=_stm32()["pins"][table])
     return None
+
+
+@functools.lru_cache
+def clock_enables(series: str) -> dict[str, tuple[str, int, int]]:
+    """{peripheral: (its RCC register, that one's offset, the bit)} of an STM32 family, from ST's headers: USART1 -> ("APB2ENR", 0x44, 4)."""
+    return {what: (reg, int(bits["at"], 16), bit) for reg, bits in _stm32()["clocks"][series].items() if reg != "rcc" for what, bit in bits.items() if what != "at"}
+
+
+def rcc_address(series: str) -> int:
+    return int(_stm32()["clocks"][series]["rcc"], 16)
 
 
 def limits_of(name: str | None) -> dict | None:

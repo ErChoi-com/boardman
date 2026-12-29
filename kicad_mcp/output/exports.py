@@ -29,9 +29,10 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import KICAD_CLI, check_not_open, layer_id, load, mcp
+from ..app import KICAD_CLI, check_not_open, layer_id, load, mcp, read_board
 from ..app import cli as _app_cli
 from ..app import run_cli
+from ..kicad.files import write_bytes
 
 
 def cli(*args: str, timeout: int = 300) -> str:
@@ -567,7 +568,7 @@ def export_fabrication(board_path: str, format: str, output: str | None = None, 
         ext = {"zip": ".zip", "tgz": ".tgz", "none": None}.get(comp, ".zip")
     if fmt == "ipc2581" and opts.get("compress") is True:
         ext = ".zip"
-    board = pcbnew.LoadBoard(str(src)) if any(spec.get(k, ("", ""))[1] == "layers" for k in opts) else None
+    board = read_board(str(src)) if any(spec.get(k, ("", ""))[1] == "layers" for k in opts) else None
     ctx = {"board": board, "src": src}
     args = _build(spec, opts, ctx)
     if variant is not None:
@@ -650,7 +651,7 @@ def export_board_plot(board_path: str, format: str = "pdf", layers: list[str] | 
     if md not in ("single", "separate", "multipage") or (md == "multipage" and fmt != "pdf"):
         raise ValueError("mode must be single or separate (or multipage for pdf)")
     src = _input(board_path, ".kicad_pcb")
-    board = pcbnew.LoadBoard(str(src))
+    board = read_board(str(src))
     if layers is None:
         cu = [board.GetStandardLayerName(l) for l in board.GetEnabledLayers().CuStack()]
         layers = cu + ["F.Silkscreen", "B.Silkscreen", "Edge.Cuts"]
@@ -1017,7 +1018,7 @@ def _file_version(p: Path) -> int | None:
 
 def _verify_loads(p: Path, kind: str, expect_fps: int | None) -> None:
     if kind == "pcb":
-        b = pcbnew.LoadBoard(str(p))
+        b = read_board(str(p))
         if b is None or (expect_fps is not None and len(b.GetFootprints()) != expect_fps):
             raise RuntimeError(f"{p.name} does not load the same after the upgrade")
     elif kind == "sch":
@@ -1073,7 +1074,7 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
     if in_place:
         check_not_open(src)
     before_ver = _file_version(src) if kind != "fp" else None
-    expect_fps = len(pcbnew.LoadBoard(str(src)).GetFootprints()) if kind == "pcb" else None
+    expect_fps = len(read_board(str(src)).GetFootprints()) if kind == "pcb" else None
     bak = None
     if in_place and backup and kind in ("pcb", "sch", "sym"):
         bdir = src.parent / "outputs" / "upgrade_backup" / time.strftime("%Y%m%d-%H%M%S")
@@ -1103,7 +1104,7 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
                 shutil.rmtree(src, ignore_errors=True)
                 shutil.copytree(bak, src)
             else:
-                shutil.copy2(bak, src)
+                write_bytes(src, bak.read_bytes())
         raise
     from ..app import forget
     forget()

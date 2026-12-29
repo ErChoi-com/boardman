@@ -452,8 +452,12 @@ def test_a_rule_that_compared_nothing_fails():
 
 
 def test_a_check_may_say_what_is_wrong():
-    """A returned string or an empty result is a failure; both used to count as a pass."""
+    """A returned string, an empty result or anything merely truthy is a failure; all once counted as a
+    pass, so `x == want or x` could never fail (four tests here were written that way)."""
     assert "R1 is missing" in _broken(P.for_all, ints, lambda x: "R1 is missing")
     assert "the check failed" in _broken(P.for_all, ints, lambda x: [])
     assert "fails the postcondition: too big" in _broken(P.postcondition, abs, ints, lambda x, out: "too big")
+    assert "neither True, None nor a string" in _broken(P.for_all, ints, lambda x: x < 0 or [x])
+    assert "neither True, None nor a string" in _broken(P.postcondition, abs, ints, lambda x, out: re.match("", "a"))
+    assert "neither True, None nor a string" in _broken(P.for_all, ints, lambda x: 1)
     assert "neither yes nor no" in _broken(P.metamorphic, abs, ints, change=lambda x: x, expect=lambda a, b: None)

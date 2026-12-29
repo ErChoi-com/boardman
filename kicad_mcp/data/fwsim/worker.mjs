@@ -6,6 +6,7 @@
 //   {"op":"supply", "avcc":V, "aref":V|null}       the ADC's supply and reference pins
 //   {"op":"uart", "name":..., "bytes":[...]}     typed into a serial port, as fast as it can take them
 //   {"op":"usbip", "port":n}  offers the chip's USB device on 127.0.0.1; {"op":"usbip_status"}
+//   {"op":"live", "do":..., ...}  a baked circuit on the pins (../bake/live.mjs, loaded only then)
 //   {"op":"write", "addr":n, "bytes":[...]}  {"op":"read", "addr":n, "n":n}     data memory
 // The simulators are separate MIT-licensed npm packages (avr8js, rp2040js); none of their code is here.
 import { createInterface } from 'node:readline';
@@ -43,6 +44,7 @@ const ops = {
   snap() { return chip.snapshot(); },
   set(m) { chip.set(m.pins ?? {}, m.volts ?? {}); return {}; },
   supply(m) { chip.supply(m); return {}; },
+  async live(m) { return (await import('../bake/live.mjs')).answer(chip, m); },
   uart(m) { chip.uart(m.name, m.bytes); return {}; },
   write(m) { chip.write(m.addr, m.bytes); return {}; },
   read(m) { return { bytes: chip.read(m.addr, m.n) }; },

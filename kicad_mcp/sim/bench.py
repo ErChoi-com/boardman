@@ -40,7 +40,7 @@ from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decod
 from .fwsim import chip_for
 from .usb_overlay import Summary, output_report
 from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode, p_channel,
-                       pin_name, read_firmware, renode_exe)
+                       pin_name, read_firmware, renode_root)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
 SLICE_S = 0.02                  # virtual seconds per step of the run loop (inputs apply between steps)
@@ -72,14 +72,12 @@ _BENCHES: dict = {}
 
 # ----------------------------------------------------------------------------- Renode's CPU files
 def renode_platform_dir() -> Path:
-    exe = renode_exe()
-    for base in (exe.parent, exe.parent.parent, exe.parent / "share" / "renode", Path("/opt/renode")):
-        if (base / "platforms" / "cpus").is_dir():
-            return base / "platforms" / "cpus"
-    raise FileNotFoundError(f"Renode's platforms/cpus folder not found next to {exe}")
+    return renode_root() / "platforms" / "cpus"
 
 
 _PERIPH = re.compile(r"^(\w+):\s*([\w.]+)\s*@\s*sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
+_PERIPH_AT = re.compile(r"^(\w+):\s*([\w.]+)\s*@\s*\{\s*$")            # its addresses on lines of their own, as the H7's
+_AT = re.compile(r"^\s+sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
 _EXTEND = re.compile(r"^(\w+):\s*$")
 _PROP = re.compile(r"^\s+(\w+):\s*(.+?)\s*(?://.*)?$")
 _CONN = re.compile(r"^\s+(\d+)\s*->\s*(.+)$")
@@ -96,7 +94,7 @@ def repl_info(cpu: str, folder: Path | None = None) -> dict:
         if path in seen or not path.is_file():
             return
         seen.add(path)
-        cur = None
+        cur = kind = None
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             m = re.match(r'^using\s+"(.+)"', line)
             if m:
@@ -108,9 +106,18 @@ def repl_info(cpu: str, folder: Path | None = None) -> dict:
                 cur = m.group(1)
                 info["periph"][cur] = {"type": m.group(2), "addr": int(m.group(3), 0), "props": {}}
                 continue
+            m = _PERIPH_AT.match(line)
+            if m:
+                cur, kind = m.groups()
+                continue
+            m = kind and _AT.match(line)
+            if m:
+                info["periph"][cur] = {"type": kind, "addr": int(m.group(1), 0), "props": {}}
+                kind = None
+                continue
             m = _EXTEND.match(line)
             if m:
-                cur = m.group(1)
+                cur, kind = m.group(1), None
                 continue
             if not line.strip() or not line[:1].isspace():
                 cur = None if line.strip() else cur
@@ -260,7 +267,7 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             out, _, to = line.partition("->")
             wired.update({(m[0], int(m[1])): (of, out.strip()) for m in re.findall(r"(gpioPort\w)@(\d+)", to)})
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
-    not_simulated = list(ex["not_modelled"])
+    not_simulated = [*ex["not_modelled"], *ex["clock"]]
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(board['usb_parts'])})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
@@ -273,6 +280,7 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             "timer_n_af": sorted(f"{port}#{pin}@{int(af)}" for port in ports for pin, *afs in
                                  (re.findall(r"\d+", x) for x in re.findall(r"\[([\d,\s]+)\]", periph[port]["props"].get("invertedAFPins", "")))
                                  for af in afs),
+            "timer_could": _f1_timers(S, board["pins"], set(periph)) if gpio_layout == "f1" else {},
             "uarts": uarts + ([ex["usb"]] if ex["usb"] else []),
             "firmware_uarts": ex["uarts"] + ([ex["usb"]] if ex["uarts"] and ex["usb"] else []),
             "not_simulated": not_simulated, "clock_hz": fw.get("sysclk_hz") or ex["systick_hz"], **(own := _board_parts(S, ex["attached"])),
@@ -317,6 +325,19 @@ def around(S: _Sch, board: dict, parts: list = ()) -> dict:
     return {"encoders": encoders, "kinds": {r: f"{i.get('lib', '')} {i.get('value', '')}" for r, i in S.parts.items() if not r.startswith("#")}}
 
 
+def _f1_timers(S: _Sch, pins: dict, has: set) -> dict:
+    """{pin: [(timer, channel, complementary)]} that an STM32F1's pin may carry, for those whose function the pin file doesn't say: its
+    registers have no alternate function number to tell it by. By the symbol's alternate functions."""
+    from ..sch.netlist import pin_alternates
+    alts = pin_alternates(S.schematic, str(S.parts[S.mcu].get("lib", "")))
+    out = {}
+    for pin, q in pins.items():
+        got = [m for f in sorted(alts.get(S.gpio[pin][0], ())) if (m := re.fullmatch(r"TIM(\d+)_CH(\d)(N?)", f)) and f"timer{m[1]}" in has]
+        if got and not q["timer"]:
+            out[pin] = [(f"timer{m[1]}", int(m[2]) - 1, bool(m[3])) for m in got]
+    return out
+
+
 def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_channel, has_adc: bool) -> dict:
     """The MCU's wired pins and what the board has on them, whichever simulator runs the firmware.
     ex_leds, ex_buttons: as _leds_buttons gives them; place(pin) -> (port, line) or None for a pin the
@@ -355,8 +376,8 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
     for pin, p in pins.items():
         if p["adc_channel"] is None or p["button"] or p["led"] or p["usb"] or p["timer"]:
             continue
-        if fw["pins"] and not re.search(r"ADC", p["function"] or "", re.I):
-            continue                    # a pin file says what each pin is: only its ADC pins get a voltage
+        if fw["pins"] and not re.search(r"ADC|ANALOG", p["function"] or "", re.I):
+            continue                    # a pin file says what each pin is: only its analog ones (ADC1_IN0, GPIO_Analog) get a voltage
         if not fw["pins"] and DIGITAL_NET.search(p["net"]):
             continue                    # no pin file: a net named as a switch, PWM, bus or LED line is digital
         owner = p["parts"][0] if p["parts"] else None

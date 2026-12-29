@@ -77,7 +77,7 @@ NO_MODEL = {"USB_DP", "USB_DN", "DP", "DN", "UART_TX", "UART_RX", "SWDIO", "SWCL
             "LED_K", "LED_A", "I2C_SDA", "I2C_SCL", "CC1", "CC2", "BTN"}
 # The design maths this board calls for (check, where), each worked out from datasheet values in the
 # intent (board.net's intent line says where each value comes from)
-MATHS = {("led_current", "D1"), ("crystal_load", "Y1"), ("osc_margin", "Y1"),
+MATHS = {("regulator_output", "U2"), ("led_current", "D1"), ("crystal_load", "Y1"), ("osc_margin", "Y1"),
          ("i2c_rise", "I2C_SCL"), ("i2c_sink", "I2C_SCL"), ("i2c_bus_capacitance", "I2C_SCL"),
          ("i2c_rise", "I2C_SDA"), ("i2c_sink", "I2C_SDA"), ("i2c_bus_capacitance", "I2C_SDA"),
          ("usb_cc_rd", "CC1"), ("usb_cc_rd", "CC2"), ("usb_pullup", "DP"), ("usb_pullup_rail", "+3V3"),

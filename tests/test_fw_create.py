@@ -336,6 +336,18 @@ def test_a_lin_transceivers_lines_are_a_serial_port():
         assert checked["passed"] is right, checked
 
 
+def test_an_led_on_a_line_that_another_chip_drives_is_not_the_programs():
+    """A CAN transceiver's receive line with an LED on it that shows the traffic. Mistake caught: the LED taken for the
+    microcontroller's own, so the first program drove the line against the transceiver (seen on examples/NodeX-F407)."""
+    can = {"U3": ("Interface_CAN_LIN:SN65HVD230", "SN65HVD230"), "R9": ("Device:R", "330"), "D9": ("Device:LED", "red")}
+    sch = B.board("MCU_ST_STM32F4:STM32F407VGTx", "STM32F407VGT6", {"CAN_RX": "PD0", "LED_R": "PA5"}, can,
+                  {"CAN_RX": "U3.4 D9.1", "LED_CAN": "D9.2 R9.1", "+3V3": "R9.2 U3.3", "GND": "U3.2"})
+    made = create_firmware(sch)
+    driven = {p["pin"] for p in made["pins"] if p["function"] == "GPIO_Output"}
+    assert driven == {"PA5"}, made
+    assert check_firmware_pins(sch, str(Path(made["dir"]) / "pins.json"))["passed"], made
+
+
 def test_a_watch_crystal_is_not_the_programs_clock():
     """32.768 kHz on an ATmega328P is Timer 2's (datasheet, Asynchronous Operation). Catches: a program timed for 32 kHz, and a fuse
     setting with which the chip stops answering."""
@@ -411,14 +423,14 @@ def test_what_each_stm32_pin_can_be_is_what_kicads_symbol_says():
     of the family where the chip differs from it (F103 without I2C2, F030F4 with a USART2)."""
     from kicad_mcp.sch import schematic as SC
     from kicad_mcp.sim.firmware import pin_name
-    from kicad_mcp.sim.renode_parts import _alternates
+    from kicad_mcp.sch.netlist import pin_alternates
     sch = B.create_project(str(B.DIR / "symbols"), "s")["schematic"]
     small = {"f030f4": ("F0:STM32F030F4Px", "STM32F030F4P6"), "f103ze": ("F1:STM32F103ZETx", "STM32F103ZET6"), "l072v": ("L0:STM32L072VBTx", "STM32L072VBT6")}
     for i, (name, (lib, value, *_)) in enumerate({**STM32, **small}.items()):
         lib = f"MCU_ST_STM32{lib}"
         SC.add_symbol(sch, lib, 40 + i % 5 * 80, 60 + i // 5 * 200, ref=f"U{i + 1}", value=value)
         pins = {p["number"]: pin_name(p["name"]) for p in B.get_symbol_info(lib)["pins"]}
-        want = {(m[1], m[2], pins[n]) for n, names in _alternates(sch, lib).items() for a in names
+        want = {(m[1], m[2], pins[n]) for n, names in pin_alternates(sch, lib).items() for a in names
                 if pins.get(n) and (m := re.fullmatch(r"(US?ART\d|I2C\d|SPI\d)_(TX|RX|SCL|SDA|SCK|MISO|MOSI)", a))}
         got = {(unit, line, p) for p in set(filter(None, pins.values())) for unit, line, _ in fw_chips.chip_of([value]).functions(p) if not unit.startswith("LP")}
         no_number = {("I2C2", "SCL", "PF6"), ("I2C2", "SDA", "PF7")} if name == "f030" else set()      # ST's own files give them no function number

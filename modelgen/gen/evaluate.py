@@ -20,11 +20,17 @@ from common import read_pairs
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())  # noqa: E402
 G.PROBE = json.loads((Path(__file__).parent / "class_probe.json").read_text())["chips"]  # noqa: E402
 
-_read_svd = functools.lru_cache(maxsize=None)(G.read_svd)   # each SVD is read once per process, not once per chip
+_plain_read_svd = G.read_svd
+
+
+@functools.lru_cache(maxsize=None)              # each SVD is read once per process, not once per chip
+def _read_svd(path, _size, _time):              # a file that was written again is read again
+    return _plain_read_svd(path)
 
 
 def _cached_svd(path):
-    return copy.deepcopy(_read_svd(Path(path)))
+    s = Path(path).stat()
+    return copy.deepcopy(_read_svd(Path(path), s.st_size, s.st_mtime_ns))
 
 
 G.read_svd = _cached_svd

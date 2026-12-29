@@ -6,8 +6,12 @@
   sources  the Verilog files, in this folder or below it
   clock    {pin, hz}: the input that is the chip's clock, and its frequency
   reset    optional {pin, active: low | high}: held active for the chip's first clocks
+  must     optional {"R1": what the chip must do, in a sentence, "R2": ...}. A test says in its name which it is about,
+           test_r1_a_press_counts_once; one without a test keeps the chip from passing
   spi      optional {sck, mosi, miso, cs, mode: 0..3, hz}: the pins of an SPI peripheral and the clock rate the chip is
            simulated at (or just below, in whole clocks of the chip). cs is active low
+  blocks   optional: the ready blocks it is made of; registers, number and events are what boardman made of them (blocks.py)
+  block    of a chip that is itself such a block: what of it goes where (blocks.py)
   kit      optional: the chip kit that a layout uses, by LibreLane's name for it (gf180mcuD, sky130A, ihp-sg13g2 ...), and
   cells    optional: the cell library in it. Left out: DEFAULT_KIT, and the library that the kit itself starts with
   maker    optional: who makes the whole chip, and its size: "wafer.space", "Tiny Tapeout:1x2" (see makers.py)
@@ -29,6 +33,7 @@ SPI_PINS = ("sck", "mosi", "miso", "cs")
 SUFFIXES = (".v", ".sv")
 MAX_HZ = 1_000_000_000
 DEFAULT_KIT = "gf180mcuD"       # 5 V logic, as most boards with a microcontroller of 3.3 to 5 V can use without a level shifter
+NUMBER = re.compile(r"R[1-9][0-9]{0,2}")          # of a sentence in must
 KIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")     # it becomes a folder's name and a program's argument
 
 
@@ -53,6 +58,12 @@ class Description:
     reset: str | None
     reset_active: int
     spi: Spi | None
+    must: dict = field(default_factory=dict, hash=False)
+    blocks: dict = field(default_factory=dict, hash=False)
+    registers: dict = field(default_factory=dict, hash=False)
+    events: dict = field(default_factory=dict, hash=False)
+    number: int = 0
+    block: dict = field(default_factory=dict, hash=False)
     layout: dict = field(default_factory=dict, hash=False)
     fpga: dict = field(default_factory=dict, hash=False)
     kit: str = DEFAULT_KIT
@@ -120,6 +131,12 @@ def _spi(v, hz: int) -> Spi:
     return spi
 
 
+def _must(v) -> dict:
+    if not isinstance(v, dict) or any(not NUMBER.fullmatch(k) or not isinstance(t, str) or not t.strip() for k, t in v.items()):
+        raise ValueError(f'must is an object of numbered sentences, such as {{"R1": "a press counts once the pin has been still for 5 ms"}}, got {v!r}')
+    return v
+
+
 def _fpga(v) -> dict:
     _object(v, "fpga", (), ("device", "pins", "made_from"))
     pins = v.get("pins", {})
@@ -136,7 +153,7 @@ def load(path) -> Description:
     if not path.is_file():
         raise FileNotFoundError(f"no chip description at {path}")
     try:
-        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "spi", "layout", "kit", "cells", "maker", "fpga"))
+        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "must", "blocks", "registers", "number", "events", "block", "spi", "layout", "kit", "cells", "maker", "fpga"))
         if not isinstance(d["part"], str) or not PART.fullmatch(d["part"]):
             raise ValueError(f"part must be 4 to 32 letters and digits, a letter first, got {d['part']!r}")
         clock = _object(d["clock"], "clock", ("pin", "hz"))
@@ -147,7 +164,8 @@ def load(path) -> Description:
         out = Description(
             path=path, part=d["part"], top=_name(d["top"], "top"), sources=_sources(d["sources"], path.parent),
             clock=_name(clock["pin"], "clock.pin"), hz=hz, reset=_name(reset["pin"], "reset.pin") if reset else None,
-            reset_active=int(bool(reset) and reset["active"] == "high"), spi=_spi(d["spi"], hz) if d.get("spi") is not None else None,
+            reset_active=int(bool(reset) and reset["active"] == "high"), spi=_spi(d["spi"], hz) if d.get("spi") is not None else None, must=_must(d.get("must") or {}),
+            **{k: d.get(k) or {} for k in ("blocks", "registers", "events", "block")}, number=d.get("number") or 0,
             layout=d.get("layout") or {}, fpga=_fpga(d.get("fpga") or {}), kit=d.get("kit") or DEFAULT_KIT, cells=d.get("cells"), maker=d.get("maker"))
         for key in ("kit", "cells"):
             if (v := getattr(out, key)) is not None and not (isinstance(v, str) and KIT_NAME.fullmatch(v)):

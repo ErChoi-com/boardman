@@ -456,9 +456,10 @@ def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> li
         body.append(ln)
     if not any(ln.strip() and not ln.lstrip().startswith(("*", ".")) for ln in body[1:]):
         raise ValueError("The schematic has no simulatable parts (the SPICE netlist is empty)")
-    # KiCad names the ground net GND; ngspice's ground is node 0. Rename unless 0 is already used.
-    has0 = any(re.search(r"\s0(\s|$)", ln) for ln in body[1:])
-    if not has0:
+    # KiCad names the ground net GND; ngspice's ground is node 0. Rename unless a net is called 0 already; a value of 0
+    # (a 0 ohm resistor, a source's DC 0) is no node.
+    from .check_voltages import _elements
+    if not any("0" in nodes for _, _, nodes, _ in _elements(body[1:])):
         body = [body[0]] + [re.sub(r"(?<=\s)GND(?=\s|$)", "0", ln) for ln in body[1:]]
     if not body or not body[0].lstrip().startswith((".title", "*")):
         body.insert(0, ".title kicad-mcp")

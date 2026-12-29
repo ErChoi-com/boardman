@@ -296,6 +296,19 @@ def test_led_current_matches_ohms_law(work):
     P.matches_reference(f, ref, gen, eq=close, seeds=range(6), min_cases=3)
 
 
+def test_an_led_voltage_nobody_gave_is_told_as_a_guess(work):
+    """The gamepad's green LED passed at a guessed 2.2 V; the part ordered needs 3.3 V typically and would have been nearly
+    dark on 3.3 V. Catches: a guess that reads as this part's figure, and the note staying once the intent gives one."""
+    sch = _new(work)
+    _led(sch, "+3V3", "680", value="green")
+    f = _one(_D().check_design(sch, {}), "led_current", "D1")
+    assert f["ok"] is True and "leds.D1.vf" in f["guessed"], f
+    warned = _D().check_board(sch, {})["sections"]["design"]["warnings"]
+    assert any("D1" in w and "guess" in w for w in warned), warned
+    f = _one(_D().check_design(sch, {"leds": {"D1": {"vf": 3.3}}}), "led_current", "D1")
+    assert f["ok"] is False and "guessed" not in f, f
+
+
 def test_led_past_max_current_fails(work):
     """With vf 2.0 +-0.1 and want 1-20 mA (intent leds.default), ok is True exactly when the worst
     case [(V-2.1)/(R*1.01), (V-1.9)/(R*0.99)] lies inside [1, 20]; cases near the edge are skipped.
@@ -414,6 +427,35 @@ def test_filter_corner_matches_one_over_two_pi_rc(work):
     P.matches_reference(f, ref, gen, eq=close, seeds=range(4))
 
 
+def test_filter_corner_counts_every_resistor_the_capacitor_sees(work):
+    """A divider with a capacitor, or a line with a pull-up and one: the capacitor sees the resistors in parallel, f = 1/(2 pi (R1||R2) C).
+    Catches: the resistor to ground left out (15.9 Hz passed for 74.9), or one to a supply refused."""
+    def gen(rng):
+        return {"r1": rng.choice(_E24[20:]), "r2": rng.choice(_E24[20:]), "c": rng.choice(["1n", "10n", "100n"]), "to": rng.choice(["GND", "+3V3"]),
+                "from": rng.choice(["+12V", "IN"])}
+
+    def f(c):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=c["r1"], footprint=_RFP)
+        SC.add_symbol(sch, "Device:R", 100, 60, ref="R2", value=c["r2"], footprint=_RFP)
+        SC.add_symbol(sch, "Device:C", 60, 100, ref="C1", value=c["c"], footprint=_CFP)
+        (SC.connect_power if c["from"] == "+12V" else SC.label_pin)(sch, "R1.1", c["from"])
+        for pin in ("R1.2", "R2.1", "C1.1"):
+            SC.label_pin(sch, pin, "FILT")
+        SC.connect_power(sch, "R2.2", c["to"])
+        SC.connect_power(sch, "C1.2", "GND")
+        return _one(_D().check_design(sch, {"filters": {"FILT": [0, 1e9]}}), "filter_corner")
+
+    def ref(c):
+        a, b, cap = _val(c["r1"]), _val(c["r2"]), _val(c["c"])
+        return [(1 / a + 1 / b) / (2 * math.pi * cap), (1 / a + 1 / b) / 1.01 / (2 * math.pi * cap * 1.1 if cap > 1e-9 else 2 * math.pi * cap * 1.05)]
+
+    def close(got, want):
+        assert {"R1", "R2", "C1"} == set(got["parts"]), got
+        return _rel(got["value"], want[0], 1e-4) and _rel(got["range"][0], want[1], 1e-4)
+    P.matches_reference(f, ref, gen, eq=close, seeds=range(4))
+
+
 # ----------------------------------------------------------------------------- worst_case
 
 def test_worst_case_divider_matches_analytic_corners(work):
@@ -508,6 +550,53 @@ def test_adc_headroom_against_the_worst_case_max(work):
         assert out["passed"] is (hi <= 3.3), out
 
     P.postcondition(f, gen, holds, seeds=range(5), min_cases=3)
+
+
+def test_adc_input_below_ground_fails(work):
+    """A sensor that swings from vmin to 3 V, divided into an ADC: a converter reads 0 V to its full scale, and a pin more than
+    a little below ground draws current through its clamp. ok only when the lowest the pin gets, vmin times the largest share
+    of the divider, is not under 0. Catches: only the top of the range judged, the lowest not given."""
+    def gen(rng):
+        return {"vmin": rng.choice([-5.0, -0.5, -0.1, 0.0, 0.4]), "r1": rng.choice(["10k", "47k"]), "r2": rng.choice(["10k", "22k"])}
+
+    def check(c):
+        sch = _new(work)
+        _divider(sch, "VBUS", c["r1"], c["r2"], net="SENSE")
+        out = _D().worst_case(sch, {"rails": {"VBUS": {"nom": 1.0, "min": c["vmin"], "max": 3.0}}, "adc": {"SENSE": {"full_scale": 3.3}}})
+        r1, r2, a = 1e3 * float(c["r1"][:-1]), 1e3 * float(c["r2"][:-1]), out["adc"]["SENSE"]
+        shares = [r2 * (1 + t) / (r1 * (1 - t) + r2 * (1 + t)) for t in (0.01, -0.01)]
+        low = min(c["vmin"] * s for s in shares)
+        assert abs(a["min"] - low) < 0.003 * abs(low) + 1e-4, (a, low)
+        assert a["ok"] is out["passed"] is (c["vmin"] >= 0), (c, a)
+    P.for_all(gen, check, seeds=range(8))
+
+
+def test_a_part_between_two_rails_is_judged_at_its_true_corners(work):
+    """VBUS -> R1 -> MID -> R2 -> +5V: whichever rail is the higher decides which way a resistor's tolerance hurts, and with rails
+    that overlap that changes between the lowest and the highest corner. Against every combination of the four edges.
+    Catches: the bad edge of each part taken at the nominal voltages only (up to a few per cent short of the worst)."""
+    import itertools
+
+    def gen(rng):
+        return {"v": sorted(rng.uniform(1, 9) for _ in range(3)), "w": sorted(rng.uniform(3, 7) for _ in range(3)),
+                "r1": rng.choice([10e3, 47e3]), "r2": rng.choice([10e3, 22e3]), "t": rng.choice([0.01, 0.05, 0.1])}
+
+    def check(c):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=f"{c['r1'] / 1e3:g}k", footprint=_RFP)
+        SC.add_symbol(sch, "Device:R", 60, 100, ref="R2", value=f"{c['r2'] / 1e3:g}k", footprint=_RFP)
+        SC.connect_power(sch, "R1.1", "VBUS")
+        SC.connect_power(sch, "R2.2", "+5V")
+        SC.label_pin(sch, "R1.2", "MID")
+        SC.label_pin(sch, "R2.1", "MID")
+        rail = lambda v: {"min": v[0], "nom": v[1], "max": v[2]}       # noqa: E731
+        got = _D().worst_case(sch, {"rails": {"VBUS": rail(c["v"]), "+5V": rail(c["w"])}, "tolerance": {"R": c["t"]},
+                                    "nets": {"MID": [0, 10]}})["nets"]["MID"]
+        t = c["t"]
+        all_ = [(a * r2 + b * r1) / (r1 + r2) for a, b, r1, r2 in itertools.product(
+            (c["v"][0], c["v"][2]), (c["w"][0], c["w"][2]), (c["r1"] * (1 - t), c["r1"] * (1 + t)), (c["r2"] * (1 - t), c["r2"] * (1 + t)))]
+        assert _rel(got["min"], min(all_), 1e-4) and _rel(got["max"], max(all_), 1e-4), (got, min(all_), max(all_))
+    P.for_all(gen, check, seeds=range(12))
 
 
 # ----------------------------------------------------------------------------- hostile intents
@@ -926,3 +1015,86 @@ def test_vref_is_the_parts_own_or_none():
         assert v(n) is None, (n, v(n))
     assert v("LM2596", "Regulator_Switching:LM2596S-5") is None and v("LM2596", "Regulator_Switching:LM2596S-ADJ") == 1.23
     assert v("LM317", "Regulator_Linear:LM317_SOT-89") == 1.25
+
+
+def test_a_reference_has_its_own_datasheets_spread(work):
+    """The range of an output runs over the reference's limits from its datasheet, and the answer says which they are. Limits of LM317
+    1.2 to 1.3 V (TI SLVS044), LM1117 1.225 to 1.27 V (SNOS412), AMS1117 1.225 to 1.27 V. Catches: 1 % taken for every part, so that an
+    LM317 at 3.3 V passed with 3.228..3.375 V; a spread nobody knows taken without saying so; a spread the intent gives left unused."""
+    limits = {"LM317": (1.2, 1.3, 50e-6), "LM1117-ADJ": (1.225, 1.27, 60e-6), "AMS1117-ADJ": (1.225, 1.27, 55e-6), "XYZ9000": (1.25 * 0.99, 1.25 * 1.01, 0)}
+
+    def f(c):
+        sch = _new(work)
+        _regulator(sch, "+3V3", "240", "390", vin="+5V", value=c["part"])
+        rails = {"+3V3": {"nom": 3.3, "min": c["want"][0], "max": c["want"][1]}, "+5V": 5}
+        regs = {"U1": {**({"vref": 1.25} if c["part"] == "XYZ9000" else {}), **({"vref_tol": c["tol"]} if c["tol"] else {})}}
+        return _one(_D().check_design(sch, {"rails": rails, "regulators": regs}), "regulator_output")
+
+    def holds(c, got):
+        lo, hi, iadj = limits[c["part"]]
+        if c["tol"]:
+            lo, hi = 1.25 * (1 - float(c["tol"][:-1]) / 100), 1.25 * (1 + float(c["tol"][:-1]) / 100)
+        out = [v * (1 + 390 * (1 + s * 0.01) / (240 * (1 - s * 0.01))) + iadj * 390 * (1 + s * 0.01) for v, s in ((lo, -1), (hi, 1))]
+        assert _rel(got["range"][0], out[0], 1e-4) and _rel(got["range"][1], out[1], 1e-4), (got, out)
+        assert got["ok"] is (c["want"][0] <= out[0] and out[1] <= c["want"][1]), got
+        said = f"±{c['tol'][:-1]} %" if c["tol"] else "1 % taken" if c["part"] == "XYZ9000" else f"{lo:g} to {hi:g} V"
+        assert said in got["formula"], got["formula"]
+    P.postcondition(f, lambda rng: {"part": rng.choice(sorted(limits)), "tol": rng.choice([None, None, "2%"]), "want": rng.choice([(3.135, 3.465), (3.0, 3.6)])},
+                    holds, seeds=range(6))
+
+
+def test_a_spread_past_a_target_nobody_gave_is_asked_about_not_failed(work):
+    """An LM317 at 3.3 V: right by its divider, 3.13 to 3.47 V by its reference, and +3V3 with no limits. Catches: a failure on the ±5 % this
+    check takes by itself; and a pass that leaves the spread out. A wrong divider still fails."""
+    sch = _new(work)
+    _regulator(sch, "+3V3", "240", "390", vin="+5V")
+    out = _D().check_design(sch, {})
+    assert out["passed"] is None and any(n["check"] == "regulator_output" and "3.13" in n["why"] and "rails.+3V3" in n["why"] for n in out["needs"]), out
+    sch = _new(work)
+    _regulator(sch, "+3V3", "240", "470", vin="+5V")
+    assert _D().check_design(sch, {})["passed"] is False
+
+
+def test_a_regulator_with_next_to_no_load_is_named(work):
+    """An LM317 regulates from about 3.5 mA on. Catches: 100 k and 150 k around it passed without a word though only 12 uA flow; asked again
+    when the intent gives a load that is enough."""
+    sch = _new(work)
+    _regulator(sch, "+3V3", "100k", "150k", vin="+5V")
+    it = {"regulators": {"U1": {"want": [0, 20]}}}
+    assert "needs 3.5 mA of load" in _one(_D().check_design(sch, it), "regulator_output")["formula"]
+    (need,) = _D().check_design(sch, {**it, "loads": {"+3V3": 0.001}})["needs"]
+    assert (need["check"], need["part"]) == ("min_load", "U1") and "3.5 mA" in need["why"], need
+    assert not _D().check_design(sch, {**it, "loads": {"+3V3": 0.05}})["needs"]
+
+
+def test_the_voltage_of_a_fixed_regulator_is_read_from_its_name():
+    """Catches: a version's voltage read from the wrong place: the input rating, the current, a neighbour's, the symbol's where the Value names
+    another. Descriptions as KiCad 10's libraries have them."""
+    ld, sw = "Regulator_Linear:", "Regulator_Switching:"
+    for value, lib, said, want in (
+            ("AMS1117-3.3", ld + "AMS1117-3.3", "1A Low Dropout regulator, positive, 3.3V fixed output, SOT-223", 3.3),
+            ("AMS1117-1.8", ld + "AMS1117-3.3", "1A Low Dropout regulator, positive, 3.3V fixed output, SOT-223", 1.8),
+            ("LM7805", ld + "LM7805_TO220", "Positive 1A 35V Linear Regulator, Fixed Output 5V, TO-220", 5),
+            ("7805", ld + "LM7805_TO220", "Positive 1A 35V Linear Regulator, Fixed Output 5V, TO-220", 5),
+            ("AP2112K-3.3TRG1", ld + "AP2112K-3.3", "600mA low dropout linear regulator, with enable pin, 3.8V-6V input voltage range, 3.3V fixed positive output", 3.3),
+            ("LM2596S-5", sw + "LM2596S-5", "5V 3A Step-Down Voltage Regulator, TO-263", 5),
+            ("MCP1700T-3302E/TT", ld + "MCP1700x-330xxTT", "250mA Low Quiscent Current LDO, 3.3V output, SOT-23", 3.3),
+            ("TPS73018DBV", ld + "TPS73018DBV", "Low Noise, High PSRR, 200mA Low Drop 1.8V Regulator, SOT-23-5", 1.8),
+            ("LM7912", ld + "LM7912_TO220", "Negative 1A 35V Linear Regulator, Fixed Output -12V, TO-220", -12),
+            ("XC6206P332MR", ld + "XC6206PxxxMR", "Positive 60-250mA Low Dropout Regulator, Fixed Output, SOT-23", 3.3),
+            ("LM2596S-ADJ", sw + "LM2596S-ADJ", "Adjustable 3A Step-Down Voltage Regulator, TO-263", None),
+            ("HT7550-1", ld + "HT75xx-1-SOT89", "100mA Low Dropout Voltage Regulator, Fixed Output, SOT89", 5),
+            ("ABC1233", ld + "AMS1117-3.3", "1A Low Dropout regulator, positive, 3.3V fixed output, SOT-223", None),
+            ("TPS54302", sw + "TPS54302", "3A, 4.5 to 28V Input, EMI Friendly integrated switch synchronous step-down regulator, pulse-skipping", None),
+            ("L79L08_SO8", ld + "L79L08_SO8", "Negative 100mA -30V Linear Regulator, Fixed Output -5V, SO-8", -8),      # the library's own slip
+            ("LT8610", sw + "LT8610", "42V, 2.5A Synchronous Step-Down Regulator with 2.5uA Quiescent Current, MSOP-16", None),
+            ("MAX38912ATA+", ld + "MAX38912ATA+", "500mA LDO Linear Regulator, 1.7V-5.5Vin, 0.6V-5Vout, TDFN-8", None),
+            ("LM27313XMF", sw + "LM27313XMF", "1A, 28Vout Boost Voltage Regulator, 1.6MHz Frequency, SOT-23-5", None),
+            ("BD70GA5", ld + "LDO", "40V LDO", None), ("", "", "", None)):
+        assert _D()._fixed_volts({"value": value, "lib": lib, "description": said}) == want, value
+
+
+def test_every_reference_lies_inside_its_own_limits():
+    """Catches: a slip of the pen in the table (limits of another row, min and max swapped)."""
+    for p, typ, lo, hi, *_ in _D()._VREF:
+        assert (lo is None and hi is None) or 0.9 * typ < lo < typ < hi < 1.1 * typ, p.pattern

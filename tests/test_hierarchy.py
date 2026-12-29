@@ -50,8 +50,8 @@ def _build(copies, symbol_first, wiring=None):
 
 def _check(root, copies):
     """Per copy: one distinct CHILD part, whose pin 1 shares a net with ROOTk.1 and no other copy."""
-    from kicad_mcp.design.sync import _read_netlist
-    comps, nets = _read_netlist(root)
+    from kicad_mcp.sch.netlist import read as read_netlist
+    comps, nets = read_netlist(root)
     refs = [c["ref"] for c in comps]
     assert len(refs) == len(set(refs)), f"duplicate references across sheet copies: {sorted(refs)}"
     child = {c["ref"] for c in comps if c["value"] == "CHILD"}
@@ -80,3 +80,23 @@ def test_reused_sheet_check_catches_crossed_wiring(work):
     """The check must not pass by counting parts alone: wire both root parts to copy 0 and it fails."""
     P.catches(lambda root: _check(root, 2), lambda rng: _build(2, rng.random() < 0.5),
               break_it=lambda root: _build(2, True, wiring=[0, 0]), seeds=range(1))
+
+
+def test_new_parts_get_numbers_that_no_copy_has(work):
+    """Parts without a number on a project whose sheet is used two or three times. Catches: annotate giving a new part the number that a second copy's part
+    has, which its symbol doesn't show: two parts, one reference."""
+    from kicad_mcp.sch.netlist import read as read_netlist
+    from kicad_mcp.sch import schematic as sc, schematic_extra as SX
+
+    def run(c):
+        root = _build(c["copies"], True)
+        for i in range(c["new"]):
+            sc.add_symbol(root, "Device:R", 50.8 + 12.7 * i, 152.4, ref=f"R9{i}", value="NEW", footprint=R_FP)
+            text = Path(root).read_text(encoding="utf-8")
+            Path(root).write_text(text.replace(f'"R9{i}"', '"R?"'), encoding="utf-8")
+        SX.annotate_schematic(root)
+        return [x["ref"] for x in read_netlist(root)[0]]
+
+    def holds(c, refs):
+        assert len(refs) == len(set(refs)) == 2 * c["copies"] + c["new"] and not any("?" in r for r in refs), sorted(refs)
+    P.postcondition(run, lambda rng: {"copies": rng.choice([2, 3]), "new": rng.randint(1, 3)}, holds, seeds=range(4))

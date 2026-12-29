@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
 G.PROBE = json.loads((Path(__file__).parent / "class_probe.json").read_text())["chips"]  # noqa: E402
-from common import local_path, read_pairs
+from common import local_path, missing_inputs, read_pairs
 from loadcheck import load
 
 MAX_REPAIRS = 12        # blocks a load may drop before the chip counts as not loading
@@ -111,28 +111,55 @@ def classes(text: str) -> dict:
     return {m.group(1): m.group(2) for m in re.finditer(r"^(\w+)\s*:\s*([\w.]+)\s*@", text, re.M)}
 
 
+# a Renode class written for one register layout of a block that ST gave a new one later: (a register that only the new layout has, what
+# that means). Names from ST's reference manuals, the classes' layouts from Renode's sources
+OLD_LAYOUT = {"I2C.STM32F1_I2C": ("TIMINGR", "no part on the bus answers"), "UART.STM32_UART": ("ISR", "nothing is sent or received"),
+              "SPI.STM32SPI": ("CFG1", "nothing is sent or received")}
+
+
+def not_modelled(text: str, svd: dict) -> list[str]:
+    """What a model that loads still can't do, told from its own text and the chip's SVD (G.read_svd's)."""
+    at = {p["base"]: {G._unprefixed(r, n, p.get("group")) for r in p["regs"] if "." not in r} for n, p in svd["peripherals"].items()}
+    wrong: dict = {}
+    fixed: dict = {}
+    for m in re.finditer(r"^(\w+)\s*:\s*([\w.]+)\s*@\s*sysbus\s*<?\s*(0x[0-9A-Fa-f]+)[^\n]*\n((?:[ \t]+[^\n]*\n)*)", text, re.M):
+        name, cls, base, body = m[1], m[2], int(m[3], 16), m[4]
+        if cls in OLD_LAYOUT and OLD_LAYOUT[cls][0] in at.get(base, ()):
+            wrong.setdefault(cls, []).append(name)
+        if cls == "Timers.STM32_Timer" and (hz := re.search(r"^\s+frequency:\s*(\d+)", body, re.M)):
+            fixed.setdefault(int(hz[1]), []).append(name)
+    out = [f"{', '.join(names)}: not modelled. {cls} has another register layout than this chip's (which has {OLD_LAYOUT[cls][0]}): {OLD_LAYOUT[cls][1]}"
+           for cls, names in wrong.items()]
+    out += [f"{', '.join(names)}: count at a fixed {hz / 1e6:g} MHz, taken from a chip that Renode ships, whatever this one's clock is" for hz, names in fixed.items()]
+    if m := re.search(r"^// (systickFrequency not set [^\n]*)", text, re.M):
+        out.append(m[1])
+    return out
+
+
 def run(R, pairs, specs, out, chips=(), svd_override=None):
     R, out = Path(R).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     cat = json.loads((Path(__file__).parent / "classes.json").read_text())
-    known = G.learn(read_pairs(pairs, R / "platforms" / "cpus"))
+    wanted = [s for s in json.loads(Path(specs).read_text())["chips"] if not chips or s["chip"] in chips]
+    paired = read_pairs(pairs, R / "platforms" / "cpus")
+    if gone := missing_inputs([s for _, s in paired] + [(svd_override or {}).get(s["chip"]) or local_path(s["svd"]) for s in wanted]):
+        sys.exit(gone)
+    known = G.learn(paired)
     report = {}
-    for spec in json.loads(Path(specs).read_text())["chips"]:
-        if chips and spec["chip"] not in chips:
-            continue
+    for spec in wanted:
         svd = (svd_override or {}).get(spec["chip"])
         model, missing, text = model_for(spec, known, cat, svd)
         verdict, text, dropped = load_with_repairs(R, text, out / f"{spec['chip']}.repl", out / f"{spec['chip']}.log")
-        got = classes(text)
+        got, read = classes(text), G.read_svd(Path(svd) if svd else local_path(spec["svd"]))
         report[spec["chip"]] = {
             "verdict": verdict, "svd": str(svd or spec["svd"]),
-            "svd_peripherals": len(G.read_svd(Path(svd) if svd else local_path(spec["svd"]))["peripherals"]),
+            "svd_peripherals": len(read["peripherals"]),
             "blocks": {n: c for n, c in got.items() if not c.startswith(("Memory.", "CPU.", "IRQControllers.NVIC"))},
             "left_out": missing, "dropped_at_load": [{"block": b, "error": e} for b, e in dropped],
-            "irqs_dropped": model.get("irqs_dropped", 0), "notes": model.get("notes", []) + model.get("memory_notes", [])}
+            "irqs_dropped": model.get("irqs_dropped", 0), "notes": not_modelled(text, read) + model.get("notes", []) + model.get("memory_notes", [])}
         r = report[spec["chip"]]
         print(f"{spec['chip']:10s} {verdict[:90]}  blocks {len(r['blocks'])}, left out {len(missing)}, "
-              f"dropped at load {len(dropped)}, irq lines dropped {r['irqs_dropped']}", flush=True)
+              f"dropped at load {len(dropped)}, irq lines dropped {r['irqs_dropped']}, notes {len(r['notes'])}", flush=True)
     (out / "newchip.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     return report
 
