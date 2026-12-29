@@ -63,32 +63,45 @@ def test_the_name_of_a_wired_net_goes_where_its_text_is_clear(work):
     assert not _issues(sch, "text_overlap")
 
 
+def _ports_by_pin(sch, ref, names):
+    """Each pin of `ref` -> the port labels straight out from it, by name: [(name, how far off the pin's row, mm)]."""
+    s, labels = SC.Sch(sch), D._wires_and_labels(SC.Sch(sch).tree)[1]
+    out = {}
+    for n in range(1, len(names) + 1):
+        y = SC._pin_xy(s, f"{ref}.{n}")["y_mm"]
+        x = SC._pin_xy(s, f"{ref}.{n}")["x_mm"]
+        out[n] = sorted((abs(xy[0] - x), text, round(xy[1] - y, 2)) for _, text, xy, _ in labels if abs(xy[1] - y) < 1.27)
+    return {n: near[0][1:] for n, near in out.items() if near}
+
+
 def test_a_port_with_a_pull_up_leaves_its_neighbours_their_rows(work):
     """Mistake caught: the port label of a net with a pull-up went back before those of the pins beside it and stood in
     their rows, so that they stepped aside or were drawn over it."""
     sch = _fresh(work)
     SC.add_symbol(sch, "Connector_Generic:Conn_01x05", 101.6, 101.6, ref="J1")
-    y = {n: SC._pin_xy(SC.Sch(sch), f"J1.{n}")["y_mm"] for n in range(1, 6)}
-    SC.add_symbol(sch, "Device:R", 71.12, y[2], ref="R1", rotation_deg=90)
-    pin = min(("R1.1", "R1.2"), key=lambda p: -SC._pin_xy(SC.Sch(sch), p)["x_mm"])
-    ports = [("global", "PULLED_UP", "bidirectional", pin)] + [("global", f"NEIGHBOUR{n}", "bidirectional", f"J1.{n}") for n in (1, 2, 3, 4)]
-    A._reattach_ports(sch, ports, {"PULLED_UP": [pin, "J1.5"], **{f"NEIGHBOUR{n}": [f"J1.{n}"] for n in (1, 2, 3, 4)}})
-    at = {text: xy for _, text, xy, _ in D._wires_and_labels(SC.Sch(sch).tree)[1]}
-    assert {n: at[f"NEIGHBOUR{n}"][1] for n in (1, 2, 3, 4)} == {n: round(y[n], 2) for n in (1, 2, 3, 4)}, at
+    SC.add_symbol(sch, "Device:R", 71.12, 101.6, ref="R1", rotation_deg=90)
+    SC.label_pin(sch, "R1.1", "PULLED_UP", kind="global")
+    for n in (1, 2, 3, 4):
+        SC.label_pin(sch, f"J1.{n}", f"NEIGHBOUR{n}", kind="global")
+    A.auto_layout_schematic(sch, {"PULLED_UP": ["R1.1", "J1.5"]}, power={"+3V3": ["R1.2"]})
+    at = _ports_by_pin(sch, "J1", range(5))
+    assert {n: at.get(n) for n in (1, 2, 3, 4)} == {n: (f"NEIGHBOUR{n}", 0) for n in (1, 2, 3, 4)}, at
+    assert "PULLED_UP" in [lb[1] for lb in D._wires_and_labels(SC.Sch(sch).tree)[1]]
     assert not _issues(sch, "text_overlap", "wire_through_part")
 
 
-def test_room_is_kept_at_both_chips_a_port_net_is_on(work, monkeypatch):
+def test_room_is_kept_at_both_chips_a_port_net_is_on(work):
     """Mistake caught: 5 mm kept free before the pins of a second chip on a net to another sheet, whose labels are as long
     as the first one's: a part was put there and the labels were drawn over each other."""
+    names = [f"A_LONG_NAME{i}" for i in range(1, 5)]
     net = f"@a\nJ1 {CON.format(4)}\nJ2 {CON.format(4)}\n@b\nJ3 {CON.format(4)}\n" + "\n".join(
-        f"A_LONG_NAME{i}: J1.{i} J2.{i} J3.{i}" for i in range(1, 5))
-    seen, layout = [], A._layout
-    monkeypatch.setattr(ND, "OWN_PROCESS", 99)
-    monkeypatch.setattr(A, "_layout", lambda parts, *a, **k: seen.append(parts) or layout(parts, *a, **k))
-    _design(work, net)
-    room = {p.ref: p.room for parts in seen for p in parts}
-    assert all(len(room[r]) == 4 and min(room[r].values()) > len("A_LONG_NAME1") * 1.27 * 0.8 for r in ("J1", "J2")), room
+        f"{n}: J1.{i} J2.{i} J3.{i}" for i, n in enumerate(names, 1))
+    root = Path(_design(work, net))
+    sheet = next(f for f in root.parent.glob("*.kicad_sch") if '"J2"' in f.read_text(encoding="utf-8"))
+    for ref in ("J1", "J2"):
+        at = _ports_by_pin(sheet, ref, names)
+        assert at == {i: (n, 0) for i, n in enumerate(names, 1)}, (ref, at)
+    assert not _issues(sheet), _issues(sheet)
 
 
 def test_a_ground_stub_keeps_off_the_rows_of_the_pins_below(work):
