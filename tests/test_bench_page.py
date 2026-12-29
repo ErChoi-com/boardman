@@ -371,17 +371,19 @@ def test_the_circuit_behind_the_same_page(work):
 
 
 def test_a_circuit_that_cannot_start_says_so(work, monkeypatch):
-    from kicad_mcp.sim import bench_circuit
+    from kicad_mcp.sim import bench_circuit, cosim_live
     board, elf = _copy(work)
     b = _open(board, elf)
 
     def no(*_, **__):
         raise RuntimeError("no ngspice here")
     monkeypatch.setattr(bench_circuit, "Cosim", no)
+    monkeypatch.setattr(cosim_live, "LiveCosim", no)
     try:
-        assert "no ngspice" in _fails(lambda: T.bench(b.id, mode="circuit", run_s=0.01), RuntimeError)
-        s = _get(b.url, "api/samples?after=0&mode=live")
-        assert s["mode"] == "circuit" and s["state"] == "failed" and "no ngspice" in s["failed"] and "error" not in s
+        for engine in ("circuit", "exact"):
+            assert "no ngspice" in _fails(lambda: T.bench(b.id, mode=engine, run_s=0.01), RuntimeError)
+            s = _get(b.url, "api/samples?after=0&mode=live")
+            assert s["mode"] == "circuit" and s["state"] == "failed" and "no ngspice" in s["failed"] and "error" not in s
         assert T.bench(b.id, mode="live", run_s=0.01)["t"] > 0
     finally:
         T.bench_close(b.id)

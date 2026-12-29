@@ -24,6 +24,7 @@ button { cursor:pointer; }
 #top { display:flex; align-items:center; gap:8px 20px; flex-wrap:wrap; padding:12px var(--edge) 8px; }
 #top h1 { font-size:17px; line-height:1.2; margin:0; font-weight:650; }
 .name { margin-right:auto; min-width:0; flex:1 1 300px; } #how { color:var(--mat-dim); font-size:12px; }
+#top #engine { background:none; border:0; height:auto; padding:0 2px; font-size:12px; color:var(--mat-dim); text-decoration:underline; text-underline-offset:3px; }
 #clock { font-variant-numeric:tabular-nums; white-space:nowrap; font-size:13px; } #clock.past { color:#fff; background:var(--hot); border-radius:4px; padding:3px 8px; }
 #top button,#top select,#dockbar button:not([role=tab]),#dockbar select,#tools button { background:var(--tool); border:1px solid var(--tool-edge); border-radius:5px; padding:0 12px; height:34px; color:var(--mat-text); }
 #top button:hover,#tools button:hover { background:var(--tool-over); }
