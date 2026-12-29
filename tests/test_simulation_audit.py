@@ -19,7 +19,7 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp.sim import backend_renode as BR
 from kicad_mcp.sim import bench as B
 from kicad_mcp.sim import cosim as C
-from kicad_mcp.checks import design_check as DC
+from kicad_mcp.sch import netlist as NL
 from kicad_mcp.sim import firmware as F
 from kicad_mcp.generated_tests import fw_props as FP
 from kicad_mcp.sim import renode_parts as RP
@@ -49,7 +49,8 @@ def use(monkeypatch, parts):
     for ref, p in parts.items():
         for n, d in p["pins"].items():
             nets.setdefault(d["net"], []).append((ref, n, d["type"]))
-    monkeypatch.setattr(DC, "_netlist", lambda _: (parts, nets))
+    for module in (NL, C):
+        monkeypatch.setattr(module, "parts_and_nets", lambda _: (parts, nets))
 
 
 def plan(pins=None, **more):
@@ -342,7 +343,7 @@ def test_kicads_own_transistors_say_their_channel(work):
             "Q4": ("Transistor_BJT:MMBT3906", True), "Q5": ("Transistor_BJT:MMBT3904", False)}
     for i, (ref, (lib, _)) in enumerate(want.items()):
         SC.add_symbol(sch, lib, 60 + 30 * i, 100, ref=ref, value=lib.split(":")[1])
-    parts, _ = DC._netlist(sch)
+    parts, _ = NL.parts_and_nets(sch)
     assert {r: F.p_channel(parts[r]) for r in want} == {r: p for r, (_, p) in want.items()}, {r: parts[r]["fields"] for r in want}
 
 

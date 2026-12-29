@@ -52,6 +52,9 @@ kicad_mcp/
     sch_graphics_variants.py  schematic rectangles / circles / arcs / polylines, assembly variants (KiCad 10 native,
                          per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
                          bulk field edits
+    netlist.py           the netlist as kicad-cli exports it, read in one place: as KiCad lists it, or by part and net
+                         (kept until a sheet changes) for the checks and the simulation
+    sheets.py            which sheets a project has: its root, the tree of sheet files, the references on them; reading only
     hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
     sch_project_more.py  library tables (list / create / register / remove / re-point), library symbols and
                          footprints (list, inspect, copy, rename, delete, fields, validate, duplicates);

@@ -187,8 +187,8 @@ def _order_fields_differ(b, sch: Path) -> list[str]:
     """Parts whose part number, or rotation or position correction, is not the same in the schematic and on
     the board. These fields go into the order files, so they are compared whatever severity the project gives
     KiCad's own field comparison. A text variable is left to KiCad."""
-    from ..checks.design_check import _netlist
-    parts, _ = _netlist(str(sch))
+    from ..sch.netlist import parts_and_nets
+    parts, _ = parts_and_nets(str(sch))
     out = []
     for fp in b.GetFootprints():
         drawn = parts.get(fp.GetReference())
