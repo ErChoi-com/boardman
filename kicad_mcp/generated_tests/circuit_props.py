@@ -80,8 +80,9 @@ class Board:
     """Every part of the schematic either gets a circuit model or is left out with a reason."""
 
     def __init__(self, schematic: str, it: dict):
-        from ..checks.design_check import _DEFAULT_TOL, _netlist
-        self.parts, knets = _netlist(schematic)
+        from ..checks.design_check import _DEFAULT_TOL
+        from ..sch.netlist import parts_and_nets
+        self.parts, knets = parts_and_nets(schematic)
         self.it, self.missing, self.left_out, self.models = it, [], {}, {}
         self.nets = {n.lstrip("/") for n in knets}
         self.tol = {**_DEFAULT_TOL, **it.get("tolerance", {})}

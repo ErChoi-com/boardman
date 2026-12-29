@@ -23,6 +23,7 @@ import pcbnew
 
 from ..answer import first
 from ..app import FOOTPRINT_DIR, _lib_table, cli, forget, iu, load, mcp, mm, save
+from ..pcb.fabs import fab as fab_entry, fabs, order
 from ..checks.verdict import unchecked, verdict
 
 DATA = Path(__file__).parents[1] / "data"
@@ -30,18 +31,6 @@ _NATIVE_LIB = re.compile(r"^(?:copper-lcsc|easyeda2kicad|easyeda|lcsc|jlcpcb|jlc
 _PART_FIELDS = ("LCSC", "LCSC Part", "LCSC Part #", "LCSC#", "JLCPCB Part", "JLC Part")
 _ROT_FIELDS = ("JLC Rotation Offset", "JLCPCB Rotation Offset", "JLC_ROT", "JLC Rotation")
 _POS_FIELDS = ("JLC Position Offset", "JLCPCB Position Offset", "JLC_POS")
-
-PROFILES = {
-    "jlcpcb": {"bom": ["Comment", "Designator", "Footprint", "LCSC Part #"],
-               "cpl": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"],
-               "layers": {"top": "Top", "bottom": "Bottom"}, "rotations": True,
-               "notes": ["Upload the zip at jlcpcb.com/quote, enable PCB Assembly, upload the BOM and CPL, and check "
-                         "every part's orientation in JLC's placement preview before paying."]},
-    "generic": {"bom": ["Comment", "Designator", "Footprint", "Part Number"],
-                "cpl": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"],
-                "layers": {"top": "top", "bottom": "bottom"}, "rotations": False, "notes": []},
-}
-
 
 MANIFEST = "fab-manifest.json"  # which board a package was made from
 PLACEMENT_NOTE = "PLACEMENT.txt"  # how each part was turned, to compare with the fab's preview
@@ -84,14 +73,14 @@ def _foreign(out: Path) -> list[str]:
         made = made if isinstance(made, dict) else {}
     except (OSError, ValueError):
         made = {}
-    fabs = "|".join(re.escape(f.upper()) for f in PROFILES)
+    known = "|".join(re.escape(f.upper()) for f in {*fabs(out.parent), *([str(made["fab"])] if made.get("fab") else [])})
     if isinstance(made.get("files"), list):
         ours = {*made["files"], MANIFEST, OLD_NOTE}.__contains__
     else:
-        zips = [m.group(1) for n in there if (m := re.fullmatch(rf"([^/]+)-(?:{fabs})\.zip", n))]
+        zips = [m.group(1) for n in there if (m := re.fullmatch(rf"([^/]+)-(?:{known})\.zip", n))]
         stem = re.escape(Path(str(made["board"])).stem if made.get("board") else zips[0] if zips else "")
-        ours = re.compile(rf"{re.escape(MANIFEST)}|{re.escape(OLD_NOTE)}|{re.escape(PLACEMENT_NOTE)}|{stem}-(?:{fabs})\.zip|"
-                          rf"{stem}-(?:BOM|CPL)-(?:{fabs})\.csv|gerbers/{stem}-[^/]+\.(?:g[a-z0-9]{{1,3}}|gbrjob|drl)", re.I).fullmatch if stem else \
+        ours = re.compile(rf"{re.escape(MANIFEST)}|{re.escape(OLD_NOTE)}|{re.escape(PLACEMENT_NOTE)}|{stem}-(?:{known})\.zip|"
+                          rf"{stem}-(?:BOM|CPL)-(?:{known})\.csv|gerbers/{stem}-[^/]+\.(?:g[a-z0-9]{{1,3}}|gbrjob|drl)", re.I).fullmatch if stem else \
             {}.get
     return [n for n, p in there.items() if p.is_symlink() or not (n == "gerbers" if p.is_dir() else ours(n))]
 
@@ -198,8 +187,8 @@ def _order_fields_differ(b, sch: Path) -> list[str]:
     """Parts whose part number, or rotation or position correction, is not the same in the schematic and on
     the board. These fields go into the order files, so they are compared whatever severity the project gives
     KiCad's own field comparison. A text variable is left to KiCad."""
-    from ..checks.design_check import _netlist
-    parts, _ = _netlist(str(sch))
+    from ..sch.netlist import parts_and_nets
+    parts, _ = parts_and_nets(str(sch))
     out = []
     for fp in b.GetFootprints():
         drawn = parts.get(fp.GetReference())
@@ -282,7 +271,7 @@ def _placement(fp, rules, profile) -> dict:
     x, y = _pads_center(fp)
     ox, oy = _on_board(fp, *off)
     return {"ref": fp.GetReference(), "x": round(x + ox, 4), "y": round(-y - oy, 4), "rotation": round((base + corr) % 360, 2),
-            "layer": profile["layers"]["bottom" if bottom else "top"], "correction": corr, "source": source,
+            "layer": profile["sides"]["bottom" if bottom else "top"], "correction": corr, "source": source,
             "kicad_rotation": round(rot % 360, 2), "footprint": name, "offset": off, "check": "; ".join(check) or None}
 
 
@@ -404,7 +393,7 @@ FAB_LIMIT_CHECKS = frozenset({"clearance", "hole_clearance", "hole_to_hole", "co
 
 # a plated hole a part's lead goes through; a thermal via drawn as a pad is marked so (below_fab_limits)
 _PART_HOLE = "{0}.Type == 'Pad' && {0}.Pad_Type == 'Through-hole' && {0}.Fabrication_Property != 'Heatsink pad'"
-_LIMIT_RULES = {    # rules.FAB_LIMITS key -> (KiCad constraint, condition, layers): the last that fits counts
+_LIMIT_RULES = {    # data/fabs.json limit -> (KiCad constraint, condition, layers): the last that fits counts
     "min_clearance_mm": ("clearance", "", ""),      # besides the board minimum: in place of the net classes' own, often wider
     "part_ring_mm": ("annular_width", _PART_HOLE.format("A"), ""),
     "part_hole_to_hole_mm": ("hole_to_hole", f"{_PART_HOLE.format('A')} && {_PART_HOLE.format('B')}", ""),
@@ -432,7 +421,7 @@ def _is_via(pad) -> bool:
 
 
 def below_fab_limits(board_path: str, fab: str) -> list[dict]:
-    """DRC errors on a copy of the board held to the fab's own limits (rules.FAB_LIMITS), without the
+    """DRC errors on a copy of the board held to the fab's own limits (data/fabs.json), without the
     project's custom rules file and with KiCad's default severities: the spacing, width and hole
     errors (FAB_LIMIT_CHECKS) the project's DRC doesn't report, because a rule or a severity was
     lowered or because KiCad has no setting for them. [] for a board there are no limits on record for."""
@@ -532,7 +521,7 @@ def _limit_spots(b, limits: dict, found: list[dict]) -> list[dict]:
         if d["type"] == "annular_width" and parts:
             m = re.search(r"actual ([\d.e+-]+) mm", str(d["description"]))
             rings.setdefault(parts[0], []).append(float(m[1]) if m else -1.0)
-    advice = {ref: _ring_advice(fps[ref][0], limits["part_ring_mm"], limits["min_clearance_mm"], got) for ref, got in rings.items()}
+    advice = {ref: _ring_advice(fps[ref][0], limits["part_ring_mm"], limits.get("min_clearance_mm", 0.0), got) for ref, got in rings.items()}
     out = [{"name": str(fps[ref][0].GetFPID().GetLibItemName()) or "no footprint name", "text": text, "parts": [ref]}
            for ref, text in advice.items() if text]
     for d, items, parts in seen:
@@ -592,7 +581,9 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     gaps: dict[str, str] = {}   # check -> why it could not be made
     b = load(board_path)
     bb = b.GetBoardEdgesBoundingBox()
-    facts["size_mm"] = [mm(bb.GetWidth()), mm(bb.GetHeight())]
+    from ..pcb.layout import _outline
+    x0, y0, x1, y1 = (_outline(b) or {}).get("bbox") or [mm(v) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom())]
+    facts["size_mm"] = [round(x1 - x0, 3), round(y1 - y0, 3)]       # the edge itself: no half line width each side
     facts["layers"] = b.GetCopperLayerCount()
     facts["footprints"] = len(b.GetFootprints())
     if bb.GetWidth() <= 0:
@@ -670,12 +661,12 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     if drc["unconnected"]:
         blockers.append({"code": "unrouted", "why": f"{drc['unconnected']} unrouted connection(s)",
                          "fix": "route_board, or waive=['unrouted']"})
-    from ..pcb.rules import FAB_SOURCES, fab_limits
+    from ..pcb.rules import fab_limits
     limits, held_to = fab_limits(board_path, fab)
     if limits is None:
         gaps["fab_limits"] = held_to
     else:
-        facts["fab_limits"] = {"held_to": held_to, "source": FAB_SOURCES[fab]}
+        facts["fab_limits"] = {"held_to": held_to, "source": fab_entry(fab, board_path).get("source", "not given")}
         seen = {_key(d) for d in errs}  # a spot lowered to a warning is still hidden
         hidden = [d for d in below_fab_limits(board_path, fab) if _key(d) not in seen]
         if hidden:
@@ -700,7 +691,9 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     placement (CPL) CSV in the fab's upload format, and PLACEMENT.txt (each part's angle in KiCad and in the CPL, and why).
     left_out names the footprints that are not placed, and why.
     fab: 'jlcpcb' (Protel Gerbers, 'Comment,Designator,Footprint,LCSC Part #' BOM, JLC CPL with the
-    community rotation-correction table; EasyEDA/LCSC-library footprints are left unrotated) or 'generic'.
+    community rotation-correction table; EasyEDA/LCSC-library footprints are left unrotated), 'oshpark' (no assembly:
+    Gerbers alone), 'pcbway', 'generic' (plain formats, no limits checked), or a fab described in boardman_fabs.json
+    beside the board (fields as in kicad_mcp/data/fabs.json).
     Part numbers come from an 'LCSC' field on the symbol/footprint (set_symbol_field(ref,'LCSC','C25804')).
     Per-part fixes: 'JLC Rotation Offset' (degrees) / 'JLC Position Offset' ('x,y' mm from the middle of its pads, as the
     footprint is drawn: x right, y down; it turns with the part) fields, or a
@@ -716,9 +709,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     these stops the package: tell the user about all three. Writes fab-manifest.json with the design's hashes and the same
     lists; check_board flags a package under <project>/fab/ once the board changes. A refusal names the earlier
     packages still on disk in old_packages and puts a note into each one made from another version."""
-    if fab not in PROFILES:
-        raise ValueError(f"fab must be one of {list(PROFILES)}")
-    prof = PROFILES[fab]
+    entry = fab_entry(fab, board_path)
+    fab, prof = fab.lower(), order(entry)
     w = set(waive or [])
     if "all" in w:
         w = set(CHECKS)
@@ -785,7 +777,9 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     if missing_layers or not any(f.suffix.lower() in (".drl", ".xln") for f in files):
         res["warning"] = f"check the Gerber set: missing {missing_layers or 'drill file'}"
 
-    if assembly:
+    if assembly and not prof["assembly"]:
+        res["notes"].append(f"No BOM or placement file: {entry['name']} has no assembly service on record.")
+    elif assembly:
         rules = _rules(pcb.parent)
         groups = bom_lines(b)
         no_part = sorted((r for (_, _, part), refs in groups.items() if not part for r in refs), key=_natkey)
@@ -828,8 +822,9 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
                                             "not_checked": unchecked(checks), "check_board": reviewed,
                                             "made_from": made_from,
                                             "files": sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())}, indent=1), encoding="utf-8")
-    if facts["size_mm"][0] > 100 or facts["size_mm"][1] > 100:
-        res["notes"].append("Board is larger than 100x100 mm: outside JLCPCB's cheapest price tier.")
+    cheap = prof.get("cheapest_up_to_mm")
+    if cheap and max(facts["size_mm"]) > cheap:
+        res["notes"].append(f"Board is larger than {cheap:g}x{cheap:g} mm: outside {entry['name']}'s cheapest price tier.")
     return res
 
 

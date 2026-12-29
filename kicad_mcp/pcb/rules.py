@@ -12,6 +12,7 @@ from pathlib import Path
 import pcbnew
 
 from ..app import find_net, iu, load, mcp, mm, save
+from .fabs import fab as fab_entry, fabs
 
 # How each regex character of a net name is written so KiCad's matcher reads it literally.
 _NETCLASS_LITERAL = {c: "\\" + c for c in "\\.^|?*+()[]"}
@@ -208,44 +209,13 @@ def get_design_rules(board_path: str) -> dict:
     return {arg: mm(getattr(ds, attr)) for arg, attr in _RULE_FIELDS.items()}
 
 
-# What set_design_rules' preset gives a project: what a fab makes at its normal price, with some room.
-FAB_PRESETS = {
-    "jlcpcb": dict(min_clearance_mm=0.127, min_track_width_mm=0.127, min_via_diameter_mm=0.45,
-                   min_via_annular_width_mm=0.075, min_through_hole_mm=0.3, min_hole_to_hole_mm=0.5,
-                   min_copper_edge_clearance_mm=0.3, min_hole_clearance_mm=0.2),
-    "pcbway": dict(min_clearance_mm=0.1, min_track_width_mm=0.1, min_via_diameter_mm=0.45,
-                   min_via_annular_width_mm=0.15, min_through_hole_mm=0.2, min_hole_to_hole_mm=0.5,
-                   min_copper_edge_clearance_mm=0.3, min_hole_clearance_mm=0.2),
-    "oshpark": dict(min_clearance_mm=0.1524, min_track_width_mm=0.1524, min_via_diameter_mm=0.508,
-                    min_via_annular_width_mm=0.127, min_through_hole_mm=0.254, min_hole_to_hole_mm=0.5,
-                    min_copper_edge_clearance_mm=0.381, min_hole_clearance_mm=0.2),
-}
-
-# What each fab can make at all, by (copper layers, copper weight in oz); 4 layers stand for more too. fab_package holds
-# every board to these, whatever rules the project sets; what is not here is not checked. The first eight are KiCad's
-# board minimums, the via's ring among them. KiCad has no setting of its own for the others:
+# What each fab can make at all is in data/fabs.json, by copper layers and weight; fab_package holds every board to it,
+# whatever rules the project sets. The min_ keys are KiCad's board minimums. KiCad has no setting of its own for the others:
 #   part_ring_mm           ring of a plated hole a part's lead goes through
 #   part_hole_to_track_mm  such a hole to another net's track; part_hole_to_inner_mm to any inner copper
 #   part_hole_to_hole_mm   between two such holes, where vias may be closer. KiCad only warns about holes this close, and
 #                          fab_package reads its errors: no hole to hole value here refuses a board yet
 #   smd_pad_gap_mm         between surface-mount pads of different nets
-# JLCPCB: https://jlcpcb.com/capabilities/pcb-capabilities as read on 2026-12-22, rigid FR-4. Stricter than the page, from
-# before: on 2 layers 0.127 for track and gap (page 0.10), 0.5 hole to hole (0.2 vias, 0.45 parts), 0.3 to the edge (0.2),
-# and the smallest via that costs nothing extra, 0.45 with a 0.2 hole. On 4, checked only since then, the smallest it makes.
-_JLC_2 = dict(min_via_diameter_mm=0.45, min_through_hole_mm=0.2, min_via_annular_width_mm=0.075, min_hole_clearance_mm=0.2,
-              min_hole_to_hole_mm=0.5, min_copper_edge_clearance_mm=0.3, part_hole_to_track_mm=0.28)
-_JLC_4 = dict(min_via_diameter_mm=0.25, min_through_hole_mm=0.15, min_via_annular_width_mm=0.05, min_hole_clearance_mm=0.2,
-              min_hole_to_hole_mm=0.2, min_copper_edge_clearance_mm=0.2, part_hole_to_track_mm=0.28,
-              part_hole_to_inner_mm=0.3, part_hole_to_hole_mm=0.45)
-FAB_LIMITS = {
-    "jlcpcb": {
-        (2, 1): dict(_JLC_2, min_clearance_mm=0.127, min_track_width_mm=0.127, smd_pad_gap_mm=0.15, part_ring_mm=0.18),
-        (2, 2): dict(_JLC_2, min_clearance_mm=0.16, min_track_width_mm=0.16, smd_pad_gap_mm=0.16, part_ring_mm=0.254),
-        (4, 1): dict(_JLC_4, min_clearance_mm=0.09, min_track_width_mm=0.09, smd_pad_gap_mm=0.15, part_ring_mm=0.15),
-        (4, 2): dict(_JLC_4, min_clearance_mm=0.15, min_track_width_mm=0.15, smd_pad_gap_mm=0.15, part_ring_mm=0.254),
-    },
-}
-FAB_SOURCES = {"jlcpcb": "https://jlcpcb.com/capabilities/pcb-capabilities, read on 2026-12-22"}    # a preset not here: never compared
 OZ_MM = 0.035       # KiCad's 1 oz
 
 
@@ -253,7 +223,8 @@ def fab_limits(board_path: str, fab: str) -> tuple[dict | None, str]:
     """(the limits `fab` holds this board to, what they are for), or (None, why there are none). The copper weight is
     the heaviest layer's in the board's stackup."""
     from .pcb_models_stackup import get_stackup_layers
-    if not (table := FAB_LIMITS.get(fab)):
+    entry = fabs(board_path).get(fab.lower(), {})
+    if not (table := entry.get("limits")):
         return None, f"no limits on record for fab {fab!r}"
     st = get_stackup_layers(board_path)
     n, thick = st["copper_layers"], [x.get("thickness_mm") for x in st["layers"] if x["type"] == "copper"]
@@ -262,11 +233,21 @@ def fab_limits(board_path: str, fab: str) -> tuple[dict | None, str]:
     oz = max(thick) / OZ_MM
     weight = next((w for w in (1, 2) if abs(oz - w) <= 0.2 * w), 1 if oz < 1 else None)
     what = f"{n} copper layers, {oz:.2g} oz copper" + ("" if st["has_stackup"] else " (assumed: the board has no stackup)")
-    limits = table.get((min(n, 4), weight))
-    if limits is None:
-        known = ", ".join(f"{a} layers{' and more' * (a > 2)} at {w} oz" for a, w in table)
+    if n > entry.get("most_layers", n):
+        return None, f"{fab} makes up to {entry['most_layers']} copper layers, this board has {n}"
+    most = max((x["layers"] for x in table if x["layers"] <= n), default=None)
+    fits = next((x for x in table if x["layers"] == most and x["oz"] == weight), None)
+    if fits is None:
+        known = ", ".join(f"{x['layers']} layers{' and more' * (x['layers'] > 2)} at {x['oz']} oz" for x in table)
         return None, f"no limits on record for {fab} with {what}, only for {known}"
+    limits = {k: v for k, v in fits.items() if k.endswith("_mm")}
     return limits, what
+
+
+def preset_rules(board_path: str, fab: str) -> dict[str, float]:
+    """The rules set_design_rules gives this board for a fab; {} when the fab has none on record."""
+    needs = fab_limits(board_path, fab.lower())[0] or {}
+    return {k: max(v, needs.get(k, 0)) for k, v in fab_entry(fab, board_path).get("preset", {}).items()}
 
 
 @mcp.tool()
@@ -278,15 +259,13 @@ def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
                      min_silk_clearance_mm: float | None = None, preset: str | None = None) -> dict:
     """Set board-wide minimum rules checked by run_drc. preset fills in a fab's typical limits first:
     'jlcpcb' (0.127 mm track/space, 0.3 mm via drill, 0.45 mm via; on 2 oz copper what JLCPCB needs there), 'pcbway',
-    'oshpark'. fab_package holds the board to the fab's own limits besides.
+    'oshpark', or a fab described in boardman_fabs.json beside the board. fab_package holds the board to the fab's own limits besides.
     Explicit arguments override the preset. Saved in the .kicad_pro."""
     _require_project(board_path)
     values = {}
     if preset:
-        if preset.lower() not in FAB_PRESETS:
-            raise ValueError(f"Unknown preset {preset!r}; choose from {sorted(FAB_PRESETS)}")
-        needs = fab_limits(board_path, preset.lower())[0] or {}
-        values.update({k: max(v, needs.get(k, 0)) for k, v in FAB_PRESETS[preset.lower()].items()})
+        entry = fab_entry(preset, board_path, needs="preset")
+        values.update(preset_rules(board_path, preset))
     args = locals()
     values.update({k: args[k] for k in _RULE_FIELDS if args[k] is not None})
     if not values:
@@ -297,7 +276,7 @@ def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
         setattr(ds, _RULE_FIELDS[k], iu(v))
     save(b, board_path)
     return {**{arg: mm(getattr(ds, attr)) for arg, attr in _RULE_FIELDS.items()},
-            **({"preset_source": FAB_SOURCES.get(preset.lower(), "older values, never compared with the fab's own page")} if preset else {})}
+            **({"preset_source": entry.get("source", "older values, never compared with the fab's own page")} if preset else {})}
 
 
 @mcp.tool()

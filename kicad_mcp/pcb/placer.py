@@ -234,6 +234,8 @@ RULES = {
     "reg_bulk_bonus": (8.0, "weight", 0, 1000, "decap assignment: pull of a regulator's first bulk cap per rail"),
     "reg_small_penalty": (12.0, "weight", 0, 1000, "decap assignment: push of small / extra caps away from regulators"),
     "big_part_ratio": (0.04, "ratio", 0, 1, "a part with more than this share of the board area is placed early"),
+    "retry_unplaced": (4, "count", 0, 50, "how often to start over when a part finds no room, with that part "
+                                          "choosing its place first"),
     "refine_min_gain": (0.5, "weight", 0, 100, "refinement re-places a part only if its cost drops by more"),
     "lookahead_sites": (10, "count", 1, 100, "candidate spots tried for a regulator with its power stage"),
     "lookahead_first": (3, "count", 0, 20, "candidate spots tried for a cluster's first member"),
@@ -521,6 +523,9 @@ ESD_RE = re.compile(r"(ESD|TVS|USBLC|PRTR\d|TPD\d|SRV05|SP05\d|IP42\d\d|PESD|RCL
 XTAL_FN = re.compile(r"(X(TAL)?_?(IN|OUT|I|O)\b|XI\b|XO\b|OSC|XTAL|HSE|LSE|XIN|XOUT|CLKIN)", re.I)
 
 
+CONNECTOR_PREFIXES = ("J", "P", "CN", "CON", "USB")   # J and P are IEEE 315's jack and plug; X is a crystal as often
+
+
 def classify(parts: list[Part], stages_out: list | None = None, rules: dict | None = None):
     """Roles: connector / crystal / ic / mcu / regulator / esd / switch, and the anchor (part + pin) that
     decoupling caps, crystal load caps, pull-ups, series parts and ESD arrays should hug. Fixed parts
@@ -538,8 +543,8 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
         if p.ref.startswith("#OBST") or _holes.is_hole(p.fpid) or pre in ("H", "MH"):
             p.role = "fixed"
             p.fixed = True
-        elif pre in ("J", "P", "CN", "USB", "X") and len(p.pads) >= 2 and ("conn" in fpl or "usb" in fpl or "header" in fpl
-                                                                         or "jst" in fpl or "terminal" in fpl or pre in ("J", "CN", "USB")):
+        elif len(p.pads) >= 2 and (pre in CONNECTOR_PREFIXES or
+                                   pre == "X" and any(w in fpl for w in ("conn", "usb", "header", "jst", "terminal"))):
             p.role = "connector"
         elif pre in ("Y",) or "crystal" in fpl or "oscillator" in fpl or "resonator" in fpl:
             p.role = "crystal"
@@ -698,8 +703,9 @@ def _root(p):
 # ── the placer ────────────────────────────────────────────────────────────
 class Placer:
     def __init__(self, parts, outline, spacing=None, edge=0.5, grid=0.5, ground_weight=None, tracks=None,
-                 rules=None):
+                 rules=None, first=()):
         self.parts = parts
+        self.first = frozenset(first)   # refs that found no room last time: they choose before the rest do
         self.rules = validate_rules(rules)
         self.stages = []
         self.mcu = classify(parts, self.stages, self.rules)   # also marks mounting holes etc. as fixed obstacles
@@ -1012,7 +1018,7 @@ class Placer:
     # ── connectors on the edges ────────────────────────────────────────
     def place_connectors(self, conns, power_in):
         b = self.box
-        order = sorted(conns, key=lambda p: (0 if p in power_in else 1, -len(p.pads), p.ref))
+        order = sorted(conns, key=lambda p: (p.ref not in self.first, 0 if p in power_in else 1, -len(p.pads), p.ref))
         edges = ["left", "right", "top", "bottom"]
         slots = {e: [] for e in edges}
         for i, p in enumerate(order):
@@ -1205,7 +1211,10 @@ class Placer:
         # RF modules: antenna on a board edge, pointing out (before anything else takes the edges)
         for p in sorted([q for q in parts if q.antenna and not q.placed], key=lambda q: -q.area()):
             self._place_antenna(p)
-        order = []
+        for p in sorted([q for q in parts if q.ref in self.first and not q.placed], key=lambda q: (-q.area(), q.ref)):
+            r = self.search(p)
+            if r:
+                self.commit(p, r[0], r[1], r[2])
         if mcu is not None and not mcu.fixed and not mcu.placed:
             b = self.box
             cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
@@ -1387,14 +1396,11 @@ def _pip(poly, x, y):
     return c
 
 
-def auto_place(snapshot: dict, refs: list[str] | None = None, keep: list[str] | None = None,
-               spacing: float | None = None, edge_clearance: float = 0.5, grid: float = 0.5, rules=None) -> dict:
-    """Compute an automatic placement. Returns {'moves': [...], 'score_before', 'score_after', ...}."""
-    ol = snapshot.get("outline")
-    if not ol:
-        raise ValueError("no outline")
-    parts = [Part(d) for d in snapshot["footprints"]]
-    for i, o in enumerate(snapshot.get("obstacles") or []):
+def build_parts(snapshot: dict, refs=None, keep=None, obstacles=None) -> list[Part]:
+    """The board's Parts plus an #OBST part per obstacle (default: the snapshot's own). Parts in keep, outside
+    refs or on the bottom side are fixed. A part takes the room of its courtyard and of its printed marks."""
+    parts = [Part({**d, "lbbox": d["room"]} if d.get("room") else d) for d in snapshot["footprints"]]
+    for i, o in enumerate((snapshot.get("obstacles") or []) if obstacles is None else obstacles):
         x0, y0, x1, y1 = o["bbox"]
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         ob = Part({"ref": f"#OBST{i + 1}", "x": cx, "y": cy, "rot": 0, "locked": True, "pad_list": [],
@@ -1405,14 +1411,38 @@ def auto_place(snapshot: dict, refs: list[str] | None = None, keep: list[str] | 
     if refs:
         keep |= {p.ref for p in parts if p.ref not in set(refs)}
     for p in parts:
-        if p.ref in keep:
+        if p.ref in keep or p.side == "bottom":
             p.fixed = True
-        if p.side == "bottom" and not p.fixed:
-            p.fixed = True   # bottom-side parts are left alone by the auto placer
-    before = ratsnest(parts)
-    pl = Placer(parts, ol, spacing=spacing, edge=edge_clearance, grid=grid,
-                tracks=snapshot.get("track_segs") if refs else None, rules=rules)   # partial placement keeps routing
-    pl.run()
+    return parts
+
+
+def place_all(build):
+    """Run the placer build(first) makes; while some part finds no room, start over with those parts
+    choosing first (rules' retry_unplaced times). Returns the run that left the fewest out."""
+    first, best = [], None
+    while True:
+        pl = build(first)
+        pl.run()
+        if best is None or len(set(pl.unplaced_refs)) < len(set(best.unplaced_refs)):
+            best = pl
+        tried = 0 if not first else tried + 1
+        left = [r for r in pl.unplaced_refs if r not in first]
+        if not left or tried >= pl.rules["retry_unplaced"]:
+            return best
+        first += left
+
+
+def auto_place(snapshot: dict, refs: list[str] | None = None, keep: list[str] | None = None,
+               spacing: float | None = None, edge_clearance: float = 0.5, grid: float = 0.5, rules=None) -> dict:
+    """Compute an automatic placement. Returns {'moves': [...], 'score_before', 'score_after', ...}."""
+    ol = snapshot.get("outline")
+    if not ol:
+        raise ValueError("no outline")
+    before = ratsnest(build_parts(snapshot, refs, keep))
+    pl = place_all(lambda first: Placer(
+        build_parts(snapshot, refs, keep), ol, spacing=spacing, edge=edge_clearance, grid=grid, first=first,
+        tracks=snapshot.get("track_segs") if refs else None, rules=rules))   # partial placement keeps routing
+    parts = pl.parts
     unplaced = sorted(set(pl.unplaced_refs))
     after = ratsnest(parts)
     moves = [{"ref": p.ref, "x": p.x, "y": p.y, "rot": p.rot % 360, "side": "top"}
