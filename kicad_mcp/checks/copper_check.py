@@ -19,9 +19,10 @@ solved as a resistor network: the feed pad is the reference, every other pad tha
 - ground: each load's current comes back at its ground pins, a linear regulator's iq at its GND,
   a buck's diode takes Iout (1 - D) and its IC Iin - Iout D; the feed's ground pin is the reference.
 Checks: 'track_current', 'via_current', 'spoke_current' (IPC-2221 at temp_rise_c, outer / inner
-constant by layer; a via over it still passes where the tracks it joins keep it within that rise:
-copper_heat.py), 'ir_drop' (per load: rail drop from its source + ground rise against its
-source's ground, each averaged over the part's pins, at most drop_max x the rail's nominal),
+constant by layer, for a long track; a via or a short thin stretch over it still passes where the
+copper at its ends keeps it within that rise: copper_heat.py), 'ir_drop' (per load: rail drop from
+its source + ground rise against its source's ground, each averaged over the part's pins, at most
+drop_max x the rail's nominal),
 'copper_open' (a pad that must pass current and is not joined to its feed), 'zone_fill' (a fill
 that a refill would change: the copper checked is not the copper that would be made).
 """
@@ -1156,12 +1157,10 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                 e = mine[idx]
                 if e["ok"] or t > dT:
                     continue
-                if e["check"] == "via_current" and e["value"] <= MOST_OVER * e["limit"]:
-                    e.update(ok=True, formula=f"{e['formula']} for a long one; a via is about as warm as its tracks "
-                                              f"(Brooks and Adam, measured): +{t:.1f} C")
-                else:           # the same sum, but nobody has measured a neck in a track: it stays a failure
-                    e["formula"] += (f"; so short a stretch may stay at +{t:.1f} C by the copper at its ends (a calculation, "
-                                     "not a standard or a measurement, so it isn't passed)")
+                if e["value"] <= MOST_OVER * e["limit"]:
+                    why = "a via is about as warm as its tracks (Brooks and Adam, measured)" if e["check"] == "via_current" else \
+                        "a short thin stretch gives its heat to the copper at its ends (MPS, motor driver layout guidelines)"
+                    e.update(ok=True, formula=f"{e['formula']} for a long one; {why}: +{t:.1f} C")
         elements_res += mine.values()
 
     # ---- drops at each load: rail from its source + ground against its source's ground

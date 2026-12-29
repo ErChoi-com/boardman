@@ -3,7 +3,10 @@
 IPC-2221 gives the current of a long track, and check_copper takes a via's barrel for one. Measured, a via is about as
 warm as the tracks it joins: 95.6 to 109.9 % of their temperature over 27 and 200 mil tracks at 4.75 to 8.55 A through
 one 10 mil via (D. Brooks and J. Adam, "Vias are cooler than we think", Signal Integrity Journal, Nov 2019), as its
-heat leaves by them. This is that sum for a net: each track is a fin that makes I^2 R, loses to the board what makes its
+heat leaves by them. A short thin stretch of track is the same thing lying down: Monolithic Power Systems ("Motor-driver
+PCB layout guidelines, part 1") says IPC-2221 is for a long trace of constant width, that a short section at a pin gives
+its heat to the wider copper, and shows a driver whose 0.4 mm pads pass 3 A all the time, 2.4 times what IPC-2221 gives
+0.4 mm of 1 oz copper. How short is short enough is what the sum answers. This is that sum for a net: each track is a fin that makes I^2 R, loses to the board what makes its
 own IPC-2221 current give the allowed rise, and passes the rest along the copper. A long track comes out exactly at its
 IPC-2221 figure; pads, parts and fills are left out, though they can only cool it. Heat that enters a wide track from a
 thin one has to spread across it first, and the current with it, which makes heat of its own there:
@@ -15,7 +18,7 @@ import math
 import numpy as np
 
 K_CU = 385.0        # W/(m K), copper: what passes heat along a track
-MOST_OVER = 2.0     # times its IPC-2221 current a via may carry on this sum's word; measured up to 3.4 times
+MOST_OVER = 2.0     # times its IPC-2221 current a via or stretch may carry on this sum's word: vias were measured at 3.4
 MAX_NODES = 3000
 
 
