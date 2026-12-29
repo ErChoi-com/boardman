@@ -258,7 +258,7 @@ def test_parts_that_find_no_place_name_the_regions_that_overlap():
 
 def test_the_same_choices_go_to_the_placer_that_takes_conditions(tmp_path):
     """Catches: a big choice that the new placer never hears of, or an entry that its list refuses."""
-    from kicad_mcp.pcb import board_conditions, choices, conditions
+    from kicad_mcp.pcb import arrange_choices as choices, board_conditions, conditions
     from kicad_mcp.pcb.arrange import arrange
     from kicad_mcp.pcb.layout import snapshot
     pcb = _chip_board(tmp_path)

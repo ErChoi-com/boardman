@@ -213,13 +213,21 @@ def layout_worker(spec: dict) -> dict:
             steer = spec.get("steer") or {}
             if spec["place"] is True:
                 _bare(pcb)
-            r = auto_place(pcb, seed=spec["seed"], refs=refs, sides=spec["sides"], **{k: v for k, v in steer.items() if v})
-            out["unplaced"] = r.get("unplaced") or []
-            out["limits_missed"] = len(r["principles_report"]["limits_missed"])
-            if r.get("loosened"):
-                out["loosened"] = r["loosened"]
-            if spec.get("until") == "place":
-                out["wires_mm"] = r["ratsnest_after_mm"]
+            if os.environ.get("BM_PLACER") == "new":
+                from ..pcb.arrange_choices import placed
+                rl = dict(steer.get("rules") or {})
+                r = placed(pcb, steer.get("constraints"), spec["sides"], refs, steer.get("keep"), spec["seed"], mend=rl.pop("start", "") == "here")
+                out["unplaced"], out["limits_missed"], out["wires_mm"] = r["unplaced"], len(r["missed"]), r["wire_mm"]
+                if spec.get("until") != "place":
+                    del out["wires_mm"]
+            else:
+                r = auto_place(pcb, seed=spec["seed"], refs=refs, sides=spec["sides"], **{k: v for k, v in steer.items() if v})
+                out["unplaced"] = r.get("unplaced") or []
+                out["limits_missed"] = len(r["principles_report"]["limits_missed"])
+                if r.get("loosened"):
+                    out["loosened"] = r["loosened"]
+                if spec.get("until") == "place":
+                    out["wires_mm"] = r["ratsnest_after_mm"]
     out["place_s"] = round(time.time() - t0, 1)
     if spec.get("until") == "place":
         out.update(_not_routed(pcb))

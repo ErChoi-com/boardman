@@ -21,6 +21,8 @@ class Body:
     at: tuple | None = None         # (x, y, turn, side): it stays there
     lines: tuple = ()               # (axis, value, turn): its origin has to lie on one of these, turned so, and it may reach over the border there
     inside: tuple | None = None     # the box it has to stay in
+    open: tuple = ()                # (x, y) points under it, on the other side, that are better left free,
+    clear: float = 0.0              # ... with so much round them
 
 
 @dataclass
@@ -50,7 +52,9 @@ class Problem:
     border: list | None = None      # corners of the area to stay in, where that is no rectangle
     step: float = 0.5               # origins lie on a grid this fine
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
-    through: float = 0.0            # ... and a net that is on both sides
+    through: float = 0.0            # ... a net that is on both sides
+    tight: float = 1.0              # ... each mm that is missing of a wished gap,
+    shuts: float = 0.0              # ... and each open point that a body covers
 
 
 def turned(xy, turn: int, side: int = 0) -> np.ndarray:
@@ -106,17 +110,19 @@ def order(pb: Problem) -> list[int]:
         seen = [(rank[k], tuple(nets.get(n, ()) for n, *_ in b.pins), tuple(sorted(tied[k]))) for k, b in enumerate(pb.bodies)]
 
 
-def arrange(pb: Problem, seed: int = 0) -> dict:
-    """{"at": {name: (x, y, turn, side)}, "left": [names that found no place], "off": [(rule, value, how far outside)], "wire", "crossings"}.
-    The same problem and seed give the same answer, whatever the bodies are called and whichever comes first. Seed 0 starts from the
-    nets' own picture (rest.starts); any other from random places."""
+def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int = 50) -> dict:
+    """{"at": {name: (x, y, turn, side)}, "left": [names that found no place], "off": [(rule, value, how far outside)], "wire", "crossings",
+    "rank": what the better of two answers has less of}.
+    The same problem, seed and effort give the same answer, whatever the bodies are called and whichever comes first. Seed 0 starts from the
+    nets' own picture (rest.starts); any other from a chance mix of it. effort: tries for each body in the last step; twice as many take
+    twice as long. places, {name: (x, y, turn, side)}: nothing is made anew, that layout is worked on."""
     from .layout import Layout
-    from .refit import refit
+    from .redo import redo
     from .rest import settle, starts
     from .setdown import set_down
     to = order(pb)
     ix = np.ix_(to, to)
     pb = replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
-    down = [set_down(pb, at) for at in settle(pb, starts(pb, seed))]
+    down = [set_down(pb, at) for at in ([[places[b.name] for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
     best = min(down, key=lambda at: Layout(pb, at).rank())
-    return Layout(pb, refit(pb, best)).answer()
+    return Layout(pb, redo(pb, best, seed, effort * len(to))).answer()

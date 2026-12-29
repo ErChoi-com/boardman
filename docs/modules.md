@@ -103,13 +103,16 @@ kicad_mcp/
     via_room.py          the via places under ball-grid chips, and which pads are left without one
     trouble.py           what is wrong with a board as it stands: what is open or missed, what is in the way, how much room is missing
     arrange_board.py     arrange_board: a board placed by the small core to a list of conditions; layout_conditions: that list
+    layout_seeds.py      one layout problem from several seeds side by side, and the best answer
+    arrange_route.py     arrange_and_route: the loop round it and the router: make room where the router got stuck, then the next seed
     conditions.py        the list itself: quantities, bounds, reading and checking, ranges that only narrow
     board_conditions.py  a board as that list and as bodies: which capacitor serves which pin, what belongs where, by the formulas in bounds.py
-    arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), refit.py (lift some
-                         and set them down better), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
+    arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), redo.py (lift a few
+                         and set them down better, over and over), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
     pairs.py             which nets are the two lines of a pair, and the parts that stand in both alike
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
     choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps
+    arrange_choices.py   the same choices as entries of the list of conditions, for arrange_board
     picture.py           a flat picture of a layout to look at (render_board)
     placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where

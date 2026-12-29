@@ -64,7 +64,7 @@ _family("set", """Change a setting or property. Of a part on a board: footprint_
             "fit_board_outline": "fit_board_outline", "layers": "configure_layers", "layout_rules": "layout_rules",
             "diff_pair": "define_diff_pair", "net": "assign_net", "drc_violations": "exclude_drc_violations",
             "drawing_sheet": "assign_drawing_sheet"}),
-        retired={k: f"set_{k}" for k in ("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline")})
+        retired={k: f"set_{k}" for k in ("footprint_value", "footprint_side", "footprint_locked", "variant_dnp", "board_outline")} | {"layout_conditions": "layout_conditions"})
 _family("delete", """Delete or remove items; the file is saved, so take a checkpoint first if unsure. items: anything on a board, by uuid;
     tracks: all of them, or those of a net or layer; track_at: the one nearest a point. Schematic kinds take schematic_path, library kinds
     a library. Example: delete(footprint={'board_path': ..., 'ref': 'R7'}).""",
@@ -108,8 +108,8 @@ _family("place", """Put footprints on a board: board (all of its parts, or some,
     routes each and keeps the best), footprint (one from a library), footprint_array (a grid of copies),
     near (beside another part, e.g. a decoupling cap by its IC), duplicate (a copy of a placed one).
     Example: place(near={'board_path': ..., 'ref': 'C1', 'anchor': 'U1'}).""",
-        _kinds("place_", but=("and_route",), extra={"duplicate": "duplicate_footprint"}), retired={"and_route": "place_and_route", "arrange": "arrange_board",       # until the new placer takes over place(board=...)
-                                                                                              "conditions": "layout_conditions"})
+        _kinds("place_", but=("and_route",), extra={"duplicate": "duplicate_footprint"}), retired={"and_route": "place_and_route", "arrange_board": "arrange_board",       # until the new placer takes over place(board=...)
+                                                                                              "arrange_and_route": "arrange_and_route"})
 _family("import", """Bring outside data in: dxf_outline (board outline from DXF), svg_logo (silkscreen
     art), image_to_footprint and image_to_symbol (a bitmap as artwork), ses (an autorouter's session), board (another EDA
     tool's board), from_pcb (footprints changed on the board, back into the schematic). Example:

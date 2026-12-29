@@ -18,6 +18,7 @@ from . import bounds as B
 from . import conditions as C
 from . import part as P
 from . import part_gaps as G
+from . import via_room as V
 from .arrange.data import Body, Problem, Rule, box_at
 from .pairs import lines
 from .place_rules import RULES
@@ -371,7 +372,7 @@ def rules(bd, conditions) -> tuple[list, list]:
     out, held = [], []
     for g in C.overlap(conditions):
         c, q = g.first, C.QUANTITIES[g.first.quantity]
-        if q.on not in ("distance", "gap"):
+        if q.on not in ("distance", "gap") or "*" in c.of:        # what holds against all other parts goes into the gaps between every two
             continue
         lo, hi = (q.mm(bd, c.of, v) if v is not None and v < math.inf else None for v in (g.lower if g.low else None, g.upper))
         lo, hi = (hi, lo) if q.falls else (lo, hi)
@@ -416,6 +417,9 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
                            back=_behind(i), sides=sides, turns=(0,) if len(i.pads) < 2 else (0, 1, 2, 3),
                            lines=_lines(i, out, box) if (i.plug or i.d.get("antenna")) and i.ref not in regions else (), inside=regions.get(i.ref),
                            at=(i.d["x"], i.d["y"], round(i.d.get("rot", 0) / 90) % 4, side) if i.fixed else None))
+        got = V.Under(P.Part(i.d), tech)        # a grid of balls gets its inner ones out by vias, whose places the other side should leave open
+        if got.want:
+            bodies[-1].open, bodies[-1].clear = tuple(got.places[k] for k in sorted(got.useful)), got.near
         if i.fixed and i.d.get("rot", 0) % 90:          # it stands askew: its box as it lies there
             xy = [P.tf(x, -y if side else y, i.d["rot"]) for x in i.box[::2] for y in i.box[1::2]]
             bodies[-1].box, bodies[-1].at = (min(x for x, _ in xy), min(y for _, y in xy), max(x for x, _ in xy), max(y for _, y in xy)), (i.d["x"], i.d["y"], 0, 0)
@@ -432,8 +436,31 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
             use = 0.0 if not i.pads or not j.pads else min(even, bd.beside(i, j)) if own else min(even, B.of_use(pins[a], pins[b], tech, bd.fig["label_mm"]))
             want[a, b] = want[b, a] = max(need[a, b], use)
     shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in snapshot.get("keepouts") or ()] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside]
+    for g in C.overlap(conditions):
+        if g.first.quantity == "gap" and "*" in g.first.of:
+            a = next(k for k, i in enumerate(bd.items) if i.ref in g.first.of)
+            for b, j in enumerate(bd.items):
+                if b != a and j.pads and bd.items[a].ref not in (bd.served.get(j.ref, (j,))[0].ref, j.ref) and bd.served.get(bd.items[a].ref, (None,))[0] is not j:
+                    m = need if g.first.hard else want
+                    m[a, b] = m[b, a] = max(m[a, b], g.lower)
     via = B.copper_room(True, tech)
     poly = ol.get("polygon")
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
-    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via)
+    # a track that finds no room between two parts has to change sides to get past, as one that meets another does
+    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
+
+
+def too_much(pb: Problem) -> list[str]:
+    """Where more is asked for than there is, found before anything is placed: an area, the whole board or the one some parts have to stay in,
+    that is smaller than the parts that have no other place. No search can mend that. An empty list proves nothing: parts don't pack."""
+    out, wide = [], lambda b: (b[2] - b[0]) * (b[3] - b[1])       # noqa: E731
+    for area in dict.fromkeys([None, *(b.inside for b in pb.bodies if b.inside)]):
+        box = area or pb.box
+        there = [b for b in pb.bodies if area in (None, b.inside) and not (b.at or b.lines)]
+        sides = {s for b in there for s in ((0, 1) if b.back else b.sides)}
+        needs = sum(wide(b.box) + (wide(b.back) if b.back else 0) for b in there)
+        if needs > wide(box) * len(sides):
+            out.append(f"{len(there)} parts take {needs:.0f} mm² and have to stand in {wide(box) * len(sides):.0f} mm²"
+                       + (f" ({', '.join(b.name for b in there[:6])}{' ...' if len(there) > 6 else ''}: their area condition)" if area else f" ({'both sides' if len(sides) > 1 else 'one side'} of the board)"))
+    return out

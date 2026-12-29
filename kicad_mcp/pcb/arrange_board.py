@@ -8,18 +8,25 @@ import pcbnew
 
 from ..app import iu, load, mcp, save
 from . import board_conditions, bounds, conditions as C
-from .arrange import arrange
+from .layout_seeds import side_by_side
 
 
 @mcp.tool()
 def arrange_board(board_path: str, conditions: list | None = None, sides: str = "top", keep: list | None = None, seed: int = 0, grid_mm: float = 0.5,
-                  edge_clearance_mm: float = 0.5, apply: bool = True) -> dict:
+                  edge_clearance_mm: float = 0.5, apply: bool = True, mend: bool = False, effort: int = 50, seeds: int = 1) -> dict:
     """Place every part that isn't locked, to a list of conditions: the board's own, worked out by formula from its circuit, those saved with
     the project (layout_conditions), and `conditions`, in the same form: {"quantity": "gap", "of": ["Y1", "L1"], "lower": 10, "why": "..."}.
     Each is a quantity with a lower or an upper bound or both; several on the same things hold together, and those that leave no range are
-    refused by name. sides "top" or "both". keep: parts that stay. The same board, conditions and seed give the same layout; another seed
-    starts from other places. Answers {ok, unplaced, missed: [...], conditions: each with its range, who set it, the value reached and the
+    refused by name, as is a board or an area too small for the parts it has to hold. sides "top" or "both". keep: parts that stay. The same board, conditions and seed give the same layout; another seed
+    starts from other places. mend: work on the layout as it stands. effort: how many tries each part gets; twice as many take twice as long. seeds: so
+    many from `seed` on are tried side by side, and the best layout stays. Answers {ok, unplaced, missed: [...], conditions: each with its range, who set it, the value reached and the
     margin, wire_mm, crossings}. ok: every part has a place and every hard condition holds."""
+    return arranged(board_path, conditions, sides, keep, seed, grid_mm, edge_clearance_mm, apply, mend, effort, seeds)
+
+
+def arranged(board_path, conditions=None, sides="top", keep=None, seed=0, grid_mm=.5, edge_clearance_mm=.5, apply=True, mend=False, effort=50, seeds=1,
+             shape=None, together=()) -> dict:
+    """arrange_board's work. shape(problem): the last word on how its bodies may stand; together: groups of parts to be drawn to each other."""
     if sides not in ("top", "both"):
         raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
     from .layout import _tech, flip, snapshot
@@ -28,8 +35,13 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     if not snap["outline"]:
         raise ValueError("No board outline. Call set_board_outline first.")
     snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path)
-    pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both=sides == "both", edge=edge_clearance_mm, step=grid_mm, keep=keep or ())
-    got = arrange(pb, seed)
+    pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both=sides == "both", edge=edge_clearance_mm, step=grid_mm, together=together, keep=keep or ())
+    if shape:
+        shape(pb)
+    if full := board_conditions.too_much(pb):
+        raise ValueError("More area is asked for than there is: " + "; ".join(full))
+    here = {d["ref"]: (d["x"], d["y"], round(d.get("rot", 0) / 90) % 4, int(d.get("side") == "bottom")) for d in snap["footprints"]} if mend else None
+    got, tried = side_by_side(pb, range(seed, seed + max(seeds, 1)), here, effort)
     if apply:
         by = {f.GetReference(): f for f in b.GetFootprints()}
         still = {i.name for i in pb.bodies if i.at}
@@ -45,7 +57,7 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     bd = board_conditions.Board(snap)
     rows = [r.tag.row(bd, v) for r, v in got["values"] if v is not None]
     missed = [r for r in rows if not r["ok"] and r["hard"]]
-    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": seed}
+    return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **({"seeds": tried} if tried else {})}
 
 
 @mcp.tool()

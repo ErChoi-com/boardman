@@ -66,6 +66,17 @@ def test_the_same_seed_gives_the_same_layout_and_names_and_order_do_not_matter()
     assert arrange(pb, seed=1)["at"] == arrange(_boxes(), seed=1)["at"] != got
 
 
+def test_what_stands_behind_leaves_the_open_points_free():
+    """A small body behind a big one, on a net to its middle, goes beside the points that should stay open."""
+    def behind(**kw):
+        chip = Body("chip", (-5, -5, 5, 5), [("n", 0, 0)], at=(12, 9, 0, 0), open=((-1, 0), (0, 0), (1, 0)), clear=.5)
+        x, y, *_ = arrange(Problem((0, 0, 24, 18), [chip, Body("small", (-1, -1, 1, 1), [("n", 0, 0)], sides=(1,))], **kw))["at"]["small"]
+        return abs(x - 12), abs(y - 9)
+    assert behind() == (0, 0)
+    dx, dy = behind(shuts=3)
+    assert dy >= 1.5 or dx >= 2.5
+
+
 def test_what_is_fixed_stays_and_what_has_a_line_stands_on_it():
     pb = _boxes()
     pb.bodies[0].at, pb.bodies[1].lines = (12, 9, 0, 0), ((0, 1.0, 0),)
@@ -128,3 +139,34 @@ def test_heat_in_kelvin_becomes_a_gap_in_mm():
     row = rule.tag.row(BC.Board(snap), rule.lower)
     assert rule.lower > 0 and math.isclose(row["value"], 5, rel_tol=.02) and row["ok"]
     assert not rule.tag.row(BC.Board(snap), rule.lower / 2)["ok"]
+
+
+def test_room_asked_for_round_a_part_is_a_wish_against_all_others():
+    snap = _snap(_board(4))
+    pb = BC.problem(snap, C.read([{"quantity": "gap", "of": ["C0", "*"], "lower": 5, "hard": False}]))
+    a = [b.name for b in pb.bodies].index("C0")
+    assert pb.want[a].max() == 5 and pb.need[a].max() < 5
+
+
+def test_a_layout_can_be_worked_on_from_where_it_stands():
+    pb = _boxes()
+    got = arrange(pb)
+    assert arrange(_boxes(), places=got["at"])["at"].keys() == got["at"].keys()
+
+
+def test_an_area_too_small_for_its_parts_is_named_before_placing():
+    pb = _boxes()
+    assert BC.too_much(pb) == []
+    for b in pb.bodies[:4]:
+        b.inside = (0, 0, 4, 4)
+    said, = BC.too_much(pb)
+    assert "4 parts" in said and "16 mm²" in said and "b0" in said
+
+
+def test_seeds_side_by_side_give_what_they_give_alone():
+    from kicad_mcp.pcb.layout_seeds import side_by_side
+    pb = _boxes()
+    best, tried = side_by_side(pb, range(0, 3), None, 5)
+    alone = [arrange(pb, s, effort=5) for s in range(3)]
+    assert [t["rank"] for t in tried] == [a["rank"] for a in alone]
+    assert best["at"] == alone[best["seed"]]["at"] and best["rank"] == min(a["rank"] for a in alone)
