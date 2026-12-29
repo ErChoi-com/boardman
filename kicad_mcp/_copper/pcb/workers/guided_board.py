@@ -73,6 +73,14 @@ def _chain_pts(chain):
     return [[tomm(chain.CPoint(i).x), tomm(chain.CPoint(i).y)] for i in range(chain.PointCount())]
 
 
+def _whole(ps):
+    """The same area with every hole joined to its outline by a cut of no width: one ring says it all, so nobody can
+    read the outline and miss the hole (a "no tracks" frame along the board edge would close the whole board)."""
+    ps = P.SHAPE_POLY_SET(ps)
+    ps.Fracture()
+    return ps
+
+
 def _polyset(ps):
     """SHAPE_POLY_SET -> [{'o': [[x,y],...], 'h': [[[x,y],...], ...]}]"""
     out = []
@@ -471,6 +479,7 @@ def op_extract(b, a, ctx):
             try:
                 ps = P.SHAPE_POLY_SET()
                 g.TransformShapeToPolygon(ps, mlay, 0, 20000, P.ERROR_OUTSIDE)
+                ps = _whole(ps)
                 polys = [_chain_pts(ps.Outline(i)) for i in range(ps.OutlineCount())]
             except Exception:  # noqa: BLE001
                 polys = []
@@ -535,7 +544,7 @@ def op_extract(b, a, ctx):
         on = [lidx[l] for l, _n in lays if ls.Contains(l)]
         if not on:
             return
-        d = {"name": z.GetZoneName(), "layers": on, "polys": _polyset(z.Outline())}
+        d = {"name": z.GetZoneName(), "layers": on, "polys": _polyset(_whole(z.Outline()) if z.GetIsRuleArea() else z.Outline())}
         if ref:
             d["ref"] = ref
         if z.GetIsRuleArea():

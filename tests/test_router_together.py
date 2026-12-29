@@ -21,7 +21,8 @@ from kicad_mcp._copper.pcb.core import pieces, together, way, window
 from kicad_mcp._copper.pcb.v2 import engine, power, room
 from kicad_mcp._copper.pcb.v2.constraints import Stackup
 from kicad_mcp._copper.pcb.core.types import Budget, Score
-from kicad_mcp.pcb.guided_route import route_board
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.guided_route import _pr, route_board
 from kicad_mcp._copper.project import Project
 
 PLAN = {"global": {"time_budget_s": 20}}
@@ -379,3 +380,44 @@ def test_a_way_round_a_long_forbidden_area_is_found(board):
     R.assign_net(board, "S", ["R1.2", "R2.1"])
     out = route_board(board, plan={"global": {"time_budget_s": 10}, "regions": [{"rect": [116, 108, 118, 134], "forbid": True}]})
     assert not out["failed"] and out["nets"]["S"][0] > 25 and not out["drc"]["errors"], out
+
+
+def test_a_no_tracks_frame_along_the_edge_leaves_the_middle_open(board):
+    """A forbidden area drawn as a frame closes the frame and nothing else, and so does a mask opening drawn as
+    one. Read by its outline alone it closed the whole board: not one connection of a 745-connection board was
+    laid."""
+    import pcbnew as P
+    from kicad_mcp._copper.pcb import boardfile
+    from kicad_mcp._copper.pcb.core.board import Board
+    for ref, x in (("R1", 110), ("R2", 140)):
+        B.place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "1k", x, 120)
+    R.assign_net(board, "A", ["R1.2", "R2.1"])
+    b = P.LoadBoard(board)
+    pt = lambda x, y: P.VECTOR2I(P.FromMM(x), P.FromMM(y))                                          # noqa: E731
+    z = P.ZONE(b)
+    z.SetIsRuleArea(True)
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowVias(True)
+    z.SetLayerSet(P.LSET.AllCuMask(2))
+    frame = P.SHAPE_POLY_SET()
+    for hole, d in ((False, 0.2), (True, 2.0)):
+        (frame.NewHole if hole else frame.NewOutline)()
+        for x, y in ((100 + d, 100 + d), (150 - d, 100 + d), (150 - d, 140 - d), (100 + d, 140 - d)):
+            frame.Append(pt(x, y).x, pt(x, y).y, 0, 0 if hole else -1)
+    z.SetOutline(frame)
+    z.thisown = False
+    b.Add(z)
+    c = P.PCB_SHAPE(b)
+    c.SetShape(P.SHAPE_T_CIRCLE)
+    c.SetLayer(P.F_Mask)
+    c.SetCenter(pt(125, 120))
+    c.SetEnd(pt(135, 120))
+    c.SetWidth(P.FromMM(0.3))
+    b.Add(c)
+    P.SaveBoard(board, b)
+    brd = Board(boardfile.extract(_pr(board)))
+    shut = [s for s in brd.shapes if s.cls in ("kt", "kv")]
+    assert shut and min(s.dist_pt(125, 118) for s in shut) > 5
+    assert any(s.dist_pt(125, 101) < 0 for s in shut)
+    r = route_board(board, plan={"global": {"time_budget_s": 10}})
+    assert r["failed"] == [] and run_drc(board)["unconnected"] == 0
