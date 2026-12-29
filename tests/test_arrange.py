@@ -66,6 +66,17 @@ def test_the_same_seed_gives_the_same_layout_and_names_and_order_do_not_matter()
     assert arrange(pb, seed=1)["at"] == arrange(_boxes(), seed=1)["at"] != got
 
 
+def test_what_stands_behind_leaves_the_open_points_free():
+    """A small body behind a big one, on a net to its middle, goes beside the points that should stay open."""
+    def behind(**kw):
+        chip = Body("chip", (-5, -5, 5, 5), [("n", 0, 0)], at=(12, 9, 0, 0), open=((-1, 0), (0, 0), (1, 0)), clear=.5)
+        x, y, *_ = arrange(Problem((0, 0, 24, 18), [chip, Body("small", (-1, -1, 1, 1), [("n", 0, 0)], sides=(1,))], **kw))["at"]["small"]
+        return abs(x - 12), abs(y - 9)
+    assert behind() == (0, 0)
+    dx, dy = behind(shuts=3)
+    assert dy >= 1.5 or dx >= 2.5
+
+
 def test_what_is_fixed_stays_and_what_has_a_line_stands_on_it():
     pb = _boxes()
     pb.bodies[0].at, pb.bodies[1].lines = (12, 9, 0, 0), ((0, 1.0, 0),)

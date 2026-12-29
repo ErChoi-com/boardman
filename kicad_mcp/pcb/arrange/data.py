@@ -21,6 +21,8 @@ class Body:
     at: tuple | None = None         # (x, y, turn, side): it stays there
     lines: tuple = ()               # (axis, value, turn): its origin has to lie on one of these, turned so, and it may reach over the border there
     inside: tuple | None = None     # the box it has to stay in
+    open: tuple = ()                # (x, y) points under it, on the other side, that are better left free,
+    clear: float = 0.0              # ... with so much round them
 
 
 @dataclass
@@ -51,7 +53,8 @@ class Problem:
     step: float = 0.5               # origins lie on a grid this fine
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
     through: float = 0.0            # ... a net that is on both sides
-    tight: float = 1.0              # ... and each mm that is missing of a wished gap
+    tight: float = 1.0              # ... each mm that is missing of a wished gap,
+    shuts: float = 0.0              # ... and each open point that a body covers
 
 
 def turned(xy, turn: int, side: int = 0) -> np.ndarray:

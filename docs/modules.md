@@ -102,6 +102,7 @@ kicad_mcp/
     via_room.py          the via places under ball-grid chips, and which pads are left without one
     trouble.py           what is wrong with a board as it stands: what is open or missed, what is in the way, how much room is missing
     arrange_board.py     arrange_board: a board placed by the small core to a list of conditions; layout_conditions: that list
+    arrange_route.py     arrange_and_route: the loop round it and the router: make room where the router got stuck, then the next seed
     conditions.py        the list itself: quantities, bounds, reading and checking, ranges that only narrow
     board_conditions.py  a board as that list and as bodies: which capacitor serves which pin, what belongs where, by the formulas in bounds.py
     arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), refit.py (lift some

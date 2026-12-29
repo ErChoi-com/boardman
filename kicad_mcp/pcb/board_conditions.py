@@ -18,12 +18,11 @@ from . import bounds as B
 from . import conditions as C
 from . import part as P
 from . import part_gaps as G
+from . import via_room as V
 from .arrange.data import Body, Problem, Rule, box_at
 from .pairs import lines
 from .place_rules import RULES
 
-import os
-TIGHT = float(os.environ.get('TIGHT', 1))
 GUARD = re.compile(r"ESD|TVS|USBLC|PRTR\d|TPD\d|SRV05|SP05\d|IP42\d\d|RCLAMP|SM[FBA]J?\d|NUP\d", re.I)     # what clamps a plug's lines
 EDGES = {"left": (0, 0, (-1, 0)), "right": (0, 2, (1, 0)), "top": (1, 1, (0, -1)), "bottom": (1, 3, (0, 1))}      # axis, corner of the box, way out
 
@@ -418,6 +417,9 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
                            back=_behind(i), sides=sides, turns=(0,) if len(i.pads) < 2 else (0, 1, 2, 3),
                            lines=_lines(i, out, box) if (i.plug or i.d.get("antenna")) and i.ref not in regions else (), inside=regions.get(i.ref),
                            at=(i.d["x"], i.d["y"], round(i.d.get("rot", 0) / 90) % 4, side) if i.fixed else None))
+        got = V.Under(P.Part(i.d), tech)        # a grid of balls gets its inner ones out by vias, whose places the other side should leave open
+        if got.want:
+            bodies[-1].open, bodies[-1].clear = tuple(got.places[k] for k in sorted(got.useful)), got.near
         if i.fixed and i.d.get("rot", 0) % 90:          # it stands askew: its box as it lies there
             xy = [P.tf(x, -y if side else y, i.d["rot"]) for x in i.box[::2] for y in i.box[1::2]]
             bodies[-1].box, bodies[-1].at = (min(x for x, _ in xy), min(y for _, y in xy), max(x for x, _ in xy), max(y for _, y in xy)), (i.d["x"], i.d["y"], 0, 0)
@@ -446,4 +448,4 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
-    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via, tight=TIGHT * 2 * via / (tech["track"] + tech["clearance"]))
+    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))

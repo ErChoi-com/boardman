@@ -47,6 +47,7 @@ class Layout:
         self.box = [np.array([box_at(b.box, *w) for w in ways]) for b in bs]
         self.back = [np.array([box_at(b.back, *w) for w in ways]) if b.back else None for b in bs]
         self.area = [(b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) for b in bs]
+        self.open = {i: np.array([turned(b.open, *w) for w in ways]) for i, b in enumerate(bs) if b.open}
         self.fixed = [b.at is not None for b in bs]
         self.falling = sorted((i for i in range(n) if not self.fixed[i]), key=lambda i: (-round(self.area[i], 3), i))
         self.grids: dict = {}
@@ -99,6 +100,10 @@ class Layout:
         for k in nets if self.pb.through else ():
             total += self.pb.through * (len({self.at[j][3] for j, _ in self.nets[k] if self.at[j] and self.back[j] is None}) > 1)
         total += sum(self.weight[k] * self.missed(k) for k in sorted({k for i in some for k in self.rules_of[i]}))
+        for j in self.open:         # open points are few bodies': all that cover some of them are counted when that body moves, else those that move
+            if self.at[j]:
+                for i in range(self.n) if j in some else some:
+                    total += float(self._covers(i, j)) if i != j and self.at[i] else 0.0
         others = [j for j in range(self.n) if self.at[j]]
         for i in some:
             if self.at[i]:
@@ -112,6 +117,20 @@ class Layout:
         was, self.weight = self.weight, [0.0 if r[4].hard else w for r, w in zip(self.rules, self.weight)]
         cost, self.weight = self.share(range(self.n)), was
         return sum(a is None for a in self.at), round(off, 3), round(cost, 4)
+
+    def _covers(self, i, j, boxes=None):
+        """What it costs that body i, where it stands or in each of `boxes` {side: 4 arrays, whether it is there}, covers open points of body j."""
+        x, y, t, s = self.at[j]
+        r, p = self.pb.bodies[j].clear, self.open[j][2 * t + s] + (x, y)
+        if boxes is None:
+            b = self.boxes(i, self.at[i]).get(1 - s)
+            if b is None:
+                return 0.0
+            boxes = {1 - s: ([np.array([v]) for v in b], np.array([True]))}
+            return self._covers(i, j, boxes)[0]
+        b, there = boxes[1 - s]
+        a = [np.asarray(v)[:, None] for v in b]
+        return self.pb.shuts * there * ((p[:, 0] > a[0] - r) & (p[:, 0] < a[2] + r) & (p[:, 1] > a[1] - r) & (p[:, 1] < a[3] + r)).sum(1)
 
     def _wires(self, nets) -> np.ndarray:
         return np.concatenate([self.wires[k] for k in sorted(nets)] or [np.zeros((0, 4))])
@@ -173,6 +192,11 @@ class Layout:
                 sides = {self.at[j][3] for j, _ in on}
                 if self.pb.through and len(sides) == 1 and self.back[i] is None and not any(self.back[j] is not None for j, _ in on):
                     cost += self.pb.through * (s != sides.pop())
+        for j in self.open:
+            if j != i and self.at[j]:
+                back = moved(self.back[i][2 * t + s].T, x, y) if self.back[i] is not None else box
+                far = 1 - self.at[j][3]
+                cost += self._covers(i, j, {far: ([np.where(s == far, u, v) for u, v in zip(box, back)], (s == far) | (self.back[i] is not None))})
         for k in self.rules_of[i]:
             a, pa, b, pb, rule = self.rules[k]
             j, mine, its = (b, pa, pb) if a == i else (a, pb, pa)
