@@ -200,7 +200,7 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
                         continue                # what lay across it has gone somewhere else
                     rp.rip(ctx, i)
                     queue += [j for j in rp.cascade(ctx, [i], {}) if j not in queue]
-                while not rp.route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, near), record=False, over=True)["ok"] \
+                while not rp.route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, near), over=True)["ok"] \
                         and reach[i] < far and not budget.spent_out():
                     reach[i] *= 2               # the way round something fixed is further out
             clashes = _clashes(ctx, signals)

@@ -77,7 +77,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                 ctx.history["aim"] = aim(ctx, c.width)
                 tried += 1
                 state.rip_conn(i)
-                r = rp.route(ctx, c, budget, record=False, lateral=max(FARTHEST * rp.lane(ctx), 0.5 * (LONGER ** 2 - 1) ** 0.5 * length), via_limit=vias)
+                r = rp.route(ctx, c, budget, lateral=max(FARTHEST * rp.lane(ctx), 0.5 * (LONGER ** 2 - 1) ** 0.5 * length), via_limit=vias)
                 now = state.score()
                 if r["ok"] and now.longer_only(was, max(SUM_NOISE, (LONGER - 1) * length)) and all(state.connected(m) for m in (i, *mates)):
                     state.commit(mark)
@@ -122,11 +122,11 @@ def shorter(ctx: Ctx, budget: Budget) -> StageReport:
             state.rip_conn(i)
             tried += 1
             lateral = max(FARTHEST * rp.lane(ctx), 0.5 * (long ** 2 - (long - away) ** 2) ** 0.5)       # (the ellipse of that length)
-            ok = rp.route(ctx, c, budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
+            ok = rp.route(ctx, c, budget, lateral=lateral, pitch_scale=FINER)["ok"]
             for m in mates if ok else ():           # what hung on the old way goes to the new one, or where it likes
                 if not state.connected(m):
                     state.rip_conn(m)
-                    ok = ok and m in may and rp.route(ctx, mem.conn(ctx, m), budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
+                    ok = ok and m in may and rp.route(ctx, mem.conn(ctx, m), budget, lateral=lateral, pitch_scale=FINER)["ok"]
             now = state.score()
             if ok and cost(i, *mates) < old - saves and now.opens <= was.opens and now.necked_mm < was.necked_mm + SUM_NOISE \
                     and all(state.connected(m) for m in (i, *mates)):

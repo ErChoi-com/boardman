@@ -91,21 +91,6 @@ def _prog(ctx: Ctx, f: float, msg: str) -> None:
             pass
 
 
-def fail_of(state, idx: int) -> dict | None:
-    """The failure record stored by set_status(conn, 'failed', fail) (§9 has no getter: interface notes W2.2)."""
-    for name in ("fail", "failure"):
-        f = getattr(state, name, None)
-        if callable(f):
-            try:
-                return f(idx)
-            except Exception:  # noqa: BLE001
-                return None
-    d = getattr(state, "fails", None)
-    if isinstance(d, dict):
-        return d.get(idx)
-    return None
-
-
 def is_target(ctx: Ctx, net: str) -> bool:
     """Does this run route the net? Not skipped by the plan, or classify made connections for it anyway
     (a ground without a pour that S0 routes as power). The engine pins the set in ctx.history['targets']."""
@@ -640,7 +625,7 @@ def _mark_removed(ctx: Ctx, key, v: dict, note: str = "") -> None:
     j["removed"][key] = (v["net"], v["why"])
     if v["conn"] >= 0:
         c = ctx.conns[v["conn"]] if 0 <= v["conn"] < len(ctx.conns) and ctx.conns[v["conn"]].idx == v["conn"] else None
-        old = fail_of(ctx.state, v["conn"]) if ctx.state.status(v["conn"]) == "failed" else None
+        old = ctx.state.fail(v["conn"]) if ctx.state.status(v["conn"]) == "failed" else None
         fail = dict(old or {})
         reason = "routed, then removed: " + v["why"]
         if note:

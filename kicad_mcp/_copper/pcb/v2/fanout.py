@@ -49,7 +49,6 @@ VIA_DEPTHS = 3              # via rows in front of / behind a pad row
 THERMAL_PRICE = 6.0         # x (w + cl) per thermal spoke a stub crosses (design §4.4: priced x6)
 LANE_TOL = TOL_MM           # lanes are compared with the oracle's tolerance (pad positions are only exact to 1 nm)
 SMD_KINDS = ("smd", "conn")
-SIDE_VEC = {"n": (0.0, -1.0), "s": (0.0, 1.0), "e": (1.0, 0.0), "w": (-1.0, 0.0)}   # board y grows downwards
 _S2 = math.sqrt(0.5)
 
 
@@ -327,18 +326,6 @@ def registry(ctx: Ctx) -> dict:
         except AttributeError:
             reg = _FALLBACK.setdefault(id(ctx), reg)
     return reg
-
-
-def escape_of(ctx: Ctx, pad: str, x: float | None = None, y: float | None = None) -> dict | None:
-    """The current escape record of a pad ('U3.4'; x, y pick one of several pads sharing a name), or None."""
-    best, bd = None, None
-    for k in sorted(registry(ctx)["by_pad"]):
-        if k[0] != pad:
-            continue
-        d = 0.0 if x is None else math.hypot(k[1] - x, k[2] - y)
-        if bd is None or d < bd:
-            best, bd = registry(ctx)["by_pad"][k], d
-    return best
 
 
 def _conn_by_idx(ctx) -> dict:
@@ -1538,128 +1525,6 @@ def _boxed_fail(ctx, job, blockers) -> dict:
 
 
 # ── re-escape (repair rescue) ─────────────────────────────────────────────
-def _avoided(o, pad, avoid) -> bool:
-    if not avoid:
-        return False
-    d = o["desc"]
-    if avoid in ("out", "in"):
-        return (d.get("dir") == "in") == (avoid == "in") if o["kind"] == "via" else avoid == "out"
-    if avoid in ("left", "right"):                         # -t / +t of the row
-        s = d.get("dir") if o["kind"] == "ring" else d.get("shift")
-        return s == (-1 if avoid == "left" else 1)
-    v = SIDE_VEC.get(avoid)
-    if v is None:
-        return False
-    ex, ey = o["end"][0] - pad.x, o["end"][1] - pad.y
-    ln = math.hypot(ex, ey)
-    return ln > 0 and (ex * v[0] + ey * v[1]) > 0.38 * ln
-
-
-def re_escape(ctx: Ctx, conn: ConnV2, end: str, avoid_side: str) -> bool:
-    """Give the pad at ``conn.<end>`` ('a' | 'b') another escape (repair rescue: "alternate fan-out side").
-
-    ``avoid_side``: 'n' | 'e' | 's' | 'w' (an escape that does not head that way), 'left' | 'right' (the row
-    direction of a leg, -t / +t), 'out' | 'in' (ring or outward via / inward via), or '' (anything but the
-    current one). The side is a preference: when no legal escape avoids it, any escape other than the current
-    one is taken. The old stub is replaced in one state transaction. False (nothing changed) when no other
-    legal escape exists or another connection is already routed onto the current stub. The connection itself
-    must not be routed on the old stub (rip it first)."""
-    if end not in ("a", "b"):
-        raise ValueError("end must be 'a' or 'b'")
-    board = ctx.board
-    term = getattr(conn, end)
-    if term.pad is None:
-        return False
-    rec = escape_of(ctx, term.pad, term.x, term.y) if term.escape else None
-    if rec is not None and (abs(rec["terminal"].x - term.x) > 1e-6 or abs(rec["terminal"].y - term.y) > 1e-6):
-        rec = None
-    conns = _conn_by_idx(ctx)
-    if rec is not None:
-        pad = _find_pad(board, rec["key"][0], rec["key"][1], rec["key"][2])
-        users = [(conns[ci], e) for (ci, e) in sorted(rec["orig"]) if ci in conns]
-        for c, _e in users:
-            if c is not conn and _status(ctx, c) == "routed":
-                return False
-    elif term.escape:
-        return False                                        # an escape terminal this module does not know
-    else:
-        pad = _find_pad(board, term.pad, term.x, term.y)
-        users = [(conn, end)]
-    if pad is None or not pad.net or len(pad.layers) != 1 and pad.kind not in SMD_KINDS:
-        return False
-    # the job, rebuilt from the connections that end on this pad
-    jobs = _jobs(ctx)
-    j = _Job()
-    net = board.net_by_id[pad.net]
-    j.pad, j.key, j.net = pad, _key(pad), net.name
-    j.conns = users
-    j.width = conn.width or net.width
-    j.neck = min(conn.pin_neck or conn.neck or net.width, j.width)
-    j.cl = conn.clearance or 0.0
-    j.clr = max(ctx.oracle.clearance(net.name), j.cl)
-    j.via = tuple(conn.via) if conn.via and conn.via[0] > 0 else (net.via, net.drill)
-    j.layer = pad.layers[0]
-    _layer_width(ctx, j)
-    other = conn.b if end == "a" else conn.a
-    j.partner = (other.x, other.y)
-    j.offlayer, j.near, j.has_copper, j.options, j.result, j.blocker = False, 0.0, False, [], None, None
-    j.all_options = []
-    jobs = dict(jobs)
-    pj = jobs.pop(j.key, None)
-    if rec is None and pj is not None:                      # every connection still to route from this pad moves
-        j.conns = list(pj.conns)
-        if not any(c is conn for c, _e in j.conns):
-            j.conns.append((conn, end))
-    row = _row_of(board, pad)
-    ignore = frozenset(rec["pieces"]) if rec is not None else frozenset()
-    cur = (rec["kind"], tuple(sorted(rec["desc"].items()))) if rec is not None else None
-    chosen = None
-    geo = None
-    lanes = cands = probe = None
-    if row is not None and not row.grid:
-        jobs_geo = dict(jobs)
-        if rec is None:
-            jobs_geo[j.key] = j
-        geo = _row_geo(ctx, row, jobs_geo)
-        lanes = _row_lanes(ctx, row, geo, jobs, j.key)
-        d0 = _lean(j, geo) or 1
-        cands = [(1, 1, 0)] + [(a, b, d) for d in (d0, -d0) for a, b in ((1, 2), (1, 3), (2, 3))]
-        probe = (geo.n, geo.t, geo.rs)
-    vias = None
-    # first an escape that does not head ``avoid_side``; without one, any escape but the current
-    for avoid in ((avoid_side, "") if avoid_side else ("",)):
-        if cands is not None:
-            for a, b, d in cands:
-                for w in _widths(j):
-                    o = _ring_option(j, geo, a, b, d, w)
-                    if (o["kind"], tuple(sorted(o["desc"].items()))) == cur or _avoided(o, pad, avoid):
-                        break
-                    if not _lane_ok(o["lane"], lanes, geo.rs):
-                        continue
-                    if _check(ctx, j, o, ignore, probe) is None:
-                        chosen = o
-                        break
-                if chosen is not None:
-                    break
-        if chosen is None:
-            if vias is None:
-                vias = _via_options(ctx, j, row, geo)
-            hard = _hard_lanes(ctx, row, geo, jobs, {j.key}) if geo is not None else ()
-            for o in sorted(vias, key=lambda o: (o["cost"], o["seq"])):
-                if (o["kind"], tuple(sorted(o["desc"].items()))) == cur or _avoided(o, pad, avoid):
-                    continue
-                if hard and o["desc"]["dir"] == "out" and any(
-                        _closes(_via_lat(geo, o["via"]), j.via[0] / 2, j.clr, lt, lw, lc) for lt, lw, lc in hard):
-                    continue
-                if _legal_width(ctx, j, o, ignore) is None:
-                    chosen = o
-                    break
-        if chosen is not None:
-            break
-    if chosen is None:
-        return False
-    _place(ctx, j, chosen, ignore_rec=rec)
-    return True
 
 
 # ── the stage ─────────────────────────────────────────────────────────────

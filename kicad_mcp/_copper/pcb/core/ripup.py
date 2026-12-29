@@ -9,7 +9,6 @@ from .pieces import is_open
 from .types import PROTECT_FACTOR, Budget, ConnV2, Ctx, Piece, StageReport
 
 BASE_RIP_MM = 4.0          # price of ripping one connection of minimum width that runs straight
-LOG_MAX = 400
 CONTEST_PRICE = 80.0       # rip-up over the whole board (``contest``): factor on a connection's rip price at first ...
 CONTEST_STEP = 1.3         # ... and what it is multiplied by each time the connection had to move
 CONTEST_PATIENCE = 6       # ... turns without a better board, per connection still open, before it goes back to the best one
@@ -18,30 +17,11 @@ SPOT = 0.5                 # ... and its size, in lanes: at a whole one the pric
 CONTEST_EFFORT = 12.0      # ... and how much more a search may look at: at these prices it looks everywhere before it rips
 
 
-# ── memory that survives between calls on one board (ctx.history['repair']) ──────────────────────────
+# ── look-ups that stay the same for a board (ctx.history['lookups']) ───────────────────────────────
 class Memory:
-    """Tabu list, rip history and what each ladder found. One per Ctx, kept in ``ctx.history['repair']``."""
+    """The connections by their number, the pads by their name, and the narrowest width."""
 
     def __init__(self):
-        self.tabu: set = set()            # (conn, frozenset(victims)) and ('perm', frozenset(cluster))
-        self.blame: dict = {}             # tabu key -> victims that could not be re-routed
-        self.rip_hist: dict = {}          # victim conn (or ('res', net)) -> mm
-        self.ripped: dict = {}            # conn -> times ripped as a victim
-        self.mincut: dict = {}            # conn -> [victim conn, ...] in discovery order
-        self.contested: dict = {}         # conn -> [conn, ...] second-level blockers (what the victims fight)
-        self.spots: dict = {}             # conn -> [(x, y, layer), ...] where it crossed its victims
-        self.tried: dict = {}             # conn -> [ladder step, ...]
-        self.probe: dict = {}             # conn -> probe()
-        self.channel: dict = {}           # conn -> {'conns': [...], 'nets': [...]} exhausted permutation
-        self.static_cut: set = set()      # conns with no path even through every rippable piece
-        self.starved: set = set()         # conns whose ladder was cut short by the budget
-        self.fails: dict = {}             # conn -> last hard-search fail record (when the state keeps none)
-        self.chain = {"rips": set(), "ripped": {}}   # kept chains this run: (ripper, ripped) pairs, conn -> moves
-        self.feedback_loops = 0
-        self.piece_info = None            # does detail report crossed piece ids? None = not known yet
-        self.stats = {"route_calls": 0, "soft_searches": 0, "rips": 0, "accepted": 0, "rollbacks": 0,
-                      "tabu_hits": 0, "perm_orders": 0, "perm_solved": 0, "rescued": 0, "feedback_gain": 0}
-        self.log: list = []               # what each rung did, newest last (bounded; StageReport.data['log'])
         self._conns = None
         self._map: dict = {}
         self._pads = None
@@ -67,28 +47,11 @@ class Memory:
             self._pads = {p.name: p for p in getattr(ctx.board, "pads", ())}
         return self._pads.get(name) if name else None
 
-    def event(self, kind: str, conn: int, **kw) -> None:
-        if len(self.log) < LOG_MAX:
-            e = {"step": kind, "conn": conn}
-            e.update(kw)
-            self.log.append(e)
-
-    def note(self, idx: int, step: str) -> None:
-        t = self.tried.setdefault(idx, [])
-        if step not in t:
-            t.append(step)
-
-    def push(self, table: dict, idx: int, items) -> None:
-        lst = table.setdefault(idx, [])
-        for it in items:
-            if it not in lst:
-                lst.append(it)
-
 
 def memory(ctx: Ctx) -> Memory:
-    m = ctx.history.get("repair")
+    m = ctx.history.get("lookups")
     if not isinstance(m, Memory):
-        m = ctx.history["repair"] = Memory()
+        m = ctx.history["lookups"] = Memory()
     return m
 
 
@@ -109,30 +72,6 @@ def rank(c: ConnV2):
     return (c.rank, c.idx)
 
 
-def fail_of(ctx: Ctx, idx: int):
-    """The fail record of a connection: RouteState has no getter in design §9, so every likely spelling is tried."""
-    st = ctx.state
-    f = getattr(st, "fail", None)
-    if callable(f):
-        try:
-            r = f(idx)
-            if r:
-                return r
-        except Exception:  # noqa: BLE001
-            pass
-    for name in ("fails", "fail_info", "failed"):
-        d = getattr(st, name, None)
-        if isinstance(d, dict) and d.get(idx):
-            return d[idx]
-    return memory(ctx).fails.get(idx)
-
-
-def set_failed(ctx: Ctx, idx: int, fail: dict | None) -> None:
-    ctx.state.set_status(idx, "failed", fail)
-    if fail is not None:
-        memory(ctx).fails[idx] = fail
-
-
 def save(ctx: Ctx, idxs, into: dict | None = None) -> dict:
     """Status, fail record and terminals of connections about to be touched (rollback() need not restore them)."""
     mem = memory(ctx)
@@ -143,7 +82,7 @@ def save(ctx: Ctx, idxs, into: dict | None = None) -> dict:
         c = mem.conn(ctx, i)
         if c is None:
             continue
-        into[i] = (ctx.state.status(i), fail_of(ctx, i), c.a, c.b, ctx.corridors.get(i))
+        into[i] = (ctx.state.status(i), ctx.state.fail(i), c.a, c.b, ctx.corridors.get(i))
     return into
 
 
@@ -158,31 +97,27 @@ def restore(ctx: Ctx, saved: dict) -> None:
         elif ctx.corridors.get(i) is not cor:
             ctx.corridors[i] = cor
         if st == "failed":
-            set_failed(ctx, i, fail)
+            ctx.state.set_status(i, "failed", fail)
         elif ctx.state.status(i) != st:
             ctx.state.set_status(i, st)
 
 
-def route(ctx: Ctx, conn: ConnV2, budget: Budget, *, record: bool = True, **kw) -> dict:
+def route(ctx: Ctx, conn: ConnV2, budget: Budget, **kw) -> dict:
     """way.route_conn, normalised. A hard success marks the connection routed."""
-    mem = memory(ctx)
-    mem.stats["route_calls"] += 1
     r = dict(way.route_conn(ctx, conn, budget, **kw) or {})
     r["ok"] = bool(r.get("ok"))
     r["crossed"] = {int(k): v for k, v in (r.get("crossed") or {}).items()}
     r.setdefault("pieces", [])
     if r["ok"] and not r["crossed"]:
         ctx.state.set_status(conn.idx, "routed")
-    elif record and not kw.get("soft_cost") and r.get("fail"):
-        mem.fails[conn.idx] = r["fail"]
     return r
 
 
-def rip(ctx: Ctx, idx: int, also=frozenset()) -> list:
-    """Remove the unprotected pieces of a connection (escape stubs stay unless named in ``also``)."""
+def rip(ctx: Ctx, idx: int) -> list:
+    """Remove the unprotected pieces of a connection."""
     out = []
     for p in sorted(ctx.state.pieces(conn=idx), key=lambda p: p.id):
-        if p.protected and p.id not in also:
+        if p.protected:
             continue
         ctx.state.remove(p.id)
         out.append(p)
@@ -228,7 +163,7 @@ def cascade(ctx: Ctx, ripped: list[int], saved: dict) -> list[int]:
 # ── rip price ───────────────────────────────────────────────────────────────────────────────────────
 def rip_price(ctx: Ctx, victim: int, piece: Piece | None = None) -> float:
     """mm of detour the failed connection may spend to avoid ripping ``victim`` (design §4.9 step 1):
-    ``4 mm x (w / w_min) x (8 if protected) / max(1, routed_len / est) + history``.
+    ``4 mm x (w / w_min) x (8 if protected) / max(1, routed_len / est)``.
     ``piece``: price this piece of the victim (its ``protected`` flag counts); needed for reservations
     (``victim < 0``), which have no connection."""
     mem = memory(ctx)
@@ -240,42 +175,32 @@ def rip_price(ctx: Ctx, victim: int, piece: Piece | None = None) -> float:
         if c.est > 0:
             ln = sum(p.length for p in ctx.state.pieces(conn=victim))
             ratio = max(1.0, ln / c.est)
-        hist = mem.rip_hist.get(victim, 0.0)
     else:
         w = piece.w if piece is not None and piece.kind == "seg" else wmin
         ratio = 1.0
-        hist = mem.rip_hist.get(("res", piece.net if piece is not None else ""), 0.0)
     price = BASE_RIP_MM * max(1.0, w / wmin)
     if piece is not None and piece.protected:
         price *= PROTECT_FACTOR
-    return price / ratio + hist
+    return price / ratio
 
 
-def soft_table(ctx: Ctx, conn: ConnV2, protected_ok: bool, hard: frozenset = frozenset()) -> dict:
-    """piece id -> rip price for every piece the failed connection may cross. Pieces left out stay hard:
-    its own net, plan-protected nets, reservations nobody can re-place, and the connections in ``hard``."""
-    prices: dict = {}
-    table: dict = {}
-    prot: dict = {}
+def soft_table(ctx: Ctx, conn: ConnV2) -> dict:
+    """piece id -> rip price for every piece the failed connection may cross. Pieces left out stay hard: its own net, protected nets, and what
+    nobody can put elsewhere."""
+    prices, table, prot = {}, {}, {}
     for p in ctx.state.pieces():
-        if p.net == conn.net or p.conn in hard:
+        if p.net == conn.net:
             continue
         if p.net not in prot:
             prot[p.net] = held(ctx, p.net)
-        if prot[p.net]:
-            continue
-        if p.protected:
-            if not protected_ok or not ctx.others.may_move(p):
-                continue
-        elif p.conn < 0:
+        if prot[p.net] or not (ctx.others.may_move(p) if p.protected else p.conn >= 0):
             continue
         if p.conn < 0:
             table[p.id] = rip_price(ctx, -1, p)
             continue
-        base = prices.get(p.conn)
-        if base is None:
-            base = prices[p.conn] = rip_price(ctx, p.conn)
-        table[p.id] = base * PROTECT_FACTOR if p.protected else base
+        if p.conn not in prices:
+            prices[p.conn] = rip_price(ctx, p.conn)
+        table[p.id] = prices[p.conn] * PROTECT_FACTOR if p.protected else prices[p.conn]
     return table
 
 
@@ -284,12 +209,11 @@ def pricer(table: dict):
     return lambda piece: table.get(piece.id)
 
 
-def contest(ctx: Ctx, budget: Budget) -> StageReport:
+def contest(ctx: Ctx, budget: Budget, only=None) -> StageReport:
     """Rip-up and re-route over the whole board (Freerouting's batch pass, PathFinder's rising prices).
 
-    Every rung above keeps a change only when it leaves no more open than before, so a board where ten connections
-    crowd one channel stays as it is: each single repair opens another. Here the open connections stand in a queue;
-    the next one takes the cheapest way, through other nets' copper where going round is dearer, and what it pushed
+    Keeping a change only when it leaves no more open than before gets nowhere where ten connections crowd one channel: each single repair opens
+    another. Here the open connections (``only`` these, else all that go from pad to pad) stand in a queue; the next one takes the cheapest way, through other nets' copper where going round is dearer, and what it pushed
     aside is laid again at once or goes to the end of the queue. Moving a connection gets dearer each time it had to
     move, and a spot gets dearer for everybody each time it was fought over, so nets with another way take it and the
     crowd thins out. The number of open connections may rise on the way: the best board seen is
@@ -300,15 +224,14 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
     state = ctx.state
     rep = StageReport(name="contest")
     used0 = budget.used
-    signals = [c for c in ctx.conns if not is_open(c.b)]
-    pours = frozenset(c.idx for c in ctx.conns if is_open(c.b))     # a pad's way into its plane: no search lays it again
+    out_of_it = {c.idx for c in ctx.conns if state.status(c.idx) != "routed" and (is_open(c.b) if only is None else c.idx not in only)}
 
     def missing():
-        return [c.idx for c in sorted(signals, key=rank) if state.status(c.idx) != "routed"]
+        return [c.idx for c in sorted(ctx.conns, key=rank) if state.status(c.idx) != "routed" and c.idx not in out_of_it]
 
     queue = missing()
     out = rep.data = {"before": len(queue), "after": len(queue), "turns": 0, "moved": 0, "restarts": 0}
-    how = {"lateral": via_worth(ctx), "record": False}
+    how = {"lateral": via_worth(ctx)}
     spot, dearer = SPOT * lane(ctx), HEAT * via_worth(ctx)
     price: dict = {}                    # connection -> factor on its rip price
     idle = last = 0
@@ -330,7 +253,7 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
             out["turns"] += 1
             save(ctx, [idx], saved)
             soft = {pid: v * price.get(state.piece(pid).conn, CONTEST_PRICE)
-                    for pid, v in soft_table(ctx, c, True, pours).items() if pid not in walls}
+                    for pid, v in soft_table(ctx, c).items() if pid not in walls}
             rs = route(ctx, c, budget, soft_cost=pricer(soft), **how)
             crossed = sorted(i for i in rs["crossed"] if i >= 0 and mem.conn(ctx, i) is not None)
             if not rs["ok"] and not rs["crossed"]:

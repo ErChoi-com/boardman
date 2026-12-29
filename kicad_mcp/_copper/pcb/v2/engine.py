@@ -33,7 +33,7 @@ from ...mcp.registry import ToolError
 from ..core import geom
 from ..guided import model, plan as planmod
 from .supply_vias import SupplyVias
-from ..core import way
+from ..core import ripup, way
 from ..core.types import WORK_PER_SECOND, Budget, ConnV2, Ctx, StageReport, Terminal
 
 # stage shares of the search budget (unused share rolls forward)
@@ -368,7 +368,7 @@ class _Run:
             # are laid together again (or, when that is refused, each on its own — reported as uncoupled)
             ids = [i for i in pmod.with_partners(ctx, ids) if st.status(i) != "routed"]
         ids0 = list(ids)
-        chain = (lambda b, only: _module("detail").run(ctx, b, only=only), lambda b, only: _module("repair").run(ctx, b, only=only),
+        chain = (lambda b, only: _module("detail").run(ctx, b, only=only), lambda b, only: ripup.contest(ctx, b, set(only)),
                  lambda b, only: self.join_pads(ctx, [i for i in only if _is_open_conn(ctx, i)], b))
         saved = ctx.progress
         ctx.progress = None
@@ -472,7 +472,7 @@ class _Run:
         def ladder():
             ids, b = left(), rest(STAGE_SHARE["repair"])
             if ids and b.total > 0:
-                self.stage("repair", lambda b: _module("repair").run(ctx, b, only=ids), b, "score")
+                self.stage("repair", lambda b: ripup.contest(ctx, b, set(ids)), b, "score")
 
         def together():
             # a floor of its own: what is open now is open because the stages before found no way within theirs
@@ -648,7 +648,6 @@ class _Run:
         turns it off."""
         ctx, st = self.ctx, self.ctx.state
         total = self.total
-        repair = _module("repair")
         if not self.x.plane_rescue:
             return
         planes = self.plane_layers()
@@ -672,7 +671,7 @@ class _Run:
                 nc.layer_cost[l] = max(nc.layer_cost.get(l, 1.0), PLANE_COST)
         try:
             b2 = Budget(int(PLANE_LADDER_SHARE * total.total), parent=total)
-            self.stage("planes-ladder", lambda bb: repair.run(ctx, bb, only=left), b2, "score")
+            self.stage("planes-ladder", lambda bb: ripup.contest(ctx, bb, set(left)), b2, "score")
         finally:
             for nc, ok0, lc0 in saved:
                 nc.layers_ok, nc.layer_cost = ok0, lc0
@@ -1193,7 +1192,6 @@ class _Run:
 
     def _failed(self, unc) -> list[dict]:
         """failed[]: every connection that is not routed, with a reason (no silent loss)."""
-        from . import judge as judgemod
         ctx, state = self.ctx, self.ctx.state
         diag = _module("diag")
         out = {}
@@ -1205,7 +1203,7 @@ class _Run:
                 continue
             frm = c.a.pad or f"({round(c.a.x, 2)}, {round(c.a.y, 2)})"
             to = c.b.pad or f"({round(c.b.x, 2)}, {round(c.b.y, 2)})"
-            fail = dict(judgemod.fail_of(state, c.idx) or self.failed_seen.get((c.net, frm, to)) or {})
+            fail = dict(state.fail(c.idx) or self.failed_seen.get((c.net, frm, to)) or {})
             if still is not None and not pieces_is_open(c.b) and ctx.board.nets[c.net].has_pour:
                 # a pad-to-pad connection of a poured net (local fill routed with the signals): whether its pads
                 # are apart is the refilled board's verdict, and the pours pass's records list exactly those
@@ -1348,8 +1346,7 @@ class _Run:
         tok = st.begin()
         status, fail0 = st.status(c.idx), None
         try:
-            from . import judge as judgemod
-            fail0 = judgemod.fail_of(st, c.idx)
+            fail0 = st.fail(c.idx)
             r = detail.route_conn(ctx, c, Budget(DIAG_WORK), widen=2, extra_vias=2, soft_cost=1.0)
         except ToolError:
             raise
