@@ -16,6 +16,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from ..kicad.files import write_text
 from ..app import config_dir, kicad_vars, mcp
 
 KICAD_VERSION = (10, 0)
@@ -73,7 +74,7 @@ def _installed(settings: Path) -> list:
 
 def _write_installed(settings: Path, pkgs: list) -> None:
     settings.mkdir(parents=True, exist_ok=True)
-    _installed_file(settings).write_text(json.dumps({"packages": pkgs}, indent=2), encoding="utf-8")
+    write_text(_installed_file(settings), json.dumps({"packages": pkgs}, indent=2))
 
 
 def _clean(identifier: str) -> str:
@@ -119,7 +120,7 @@ def _table_add(table: Path, kind: str, entries: list[tuple[str, str]], descr: st
     lines = "".join(f'\t(lib (name "{n}") (type "KiCad") (uri "{u}") (options "") (descr {json.dumps(descr)}))\n'
                     for n, u in entries if n not in taken)
     i = text.rstrip().rfind(")")
-    table.write_text(text[:i].rstrip("\n") + "\n" + lines + ")\n", encoding="utf-8")
+    write_text(table, text[:i].rstrip("\n") + "\n" + lines + ")\n")
 
 
 def _table_remove(table: Path, uri_part: str) -> list[str]:
@@ -133,7 +134,7 @@ def _table_remove(table: Path, uri_part: str) -> list[str]:
         else:
             keep.append(ln)
     if gone:
-        table.write_text("".join(keep), encoding="utf-8")
+        write_text(table, "".join(keep))
     return gone
 
 

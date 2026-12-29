@@ -367,11 +367,14 @@ def test_soft_constraints_pull_their_way(work):
         assert abs(rh["hot_min_distance_mm"] - h1) <= 4.0, \
             f"hot_min_distance_mm {rh['hot_min_distance_mm']} far from the measured {h1:.2f} mm"
 
-    P.postcondition(f, gen, holds, seeds=range(3))
+    # 1000000 (as found with an offset): a board on which the chain with the penalties found nothing from the greedy
+    # start and the constraint was dropped without a word
+    P.postcondition(f, gen, holds, seeds=(0, 1, 1000000))
     for k, v in stats.items():
         print(f"    {k}: mean gain {sum(v) / len(v):.2f} mm over {len(v)} boards {[round(x, 1) for x in v]}")
     for k, v in stats.items():
         assert sum(v) > 0, f"soft constraint {k!r} made no difference on average: gains {v}"
+    assert all(g > 0 for g in stats["together"]), stats
 
 
 # ----------------------------------------------------------------------------- 4. deterministic

@@ -43,7 +43,7 @@ def _gamepad(work) -> tuple[str, Path]:
 
 
 def _order(pcb, *waive):
-    return _call(F.fab_package, pcb, waive=["unsourced", *waive])   # the example's own, unrelated block
+    return _call(F.fab_package, pcb, waive=list(waive))
 
 
 def _codes(res):
@@ -146,11 +146,11 @@ def test_the_untouched_example_still_ships_with_every_check_made(work):
     res = _order(pcb)
     assert res["ok"] is True and res["placed_parts"] == 47, res
     assert _judge(pcb) == [] and res["not_checked"] == [] and "parts_without_part_number" not in res, res
-    assert [a["code"] for a in res["accepted"]] == ["unsourced"], res["accepted"]
+    assert res["accepted"] == [], res["accepted"]     # nothing waived: the example can be ordered as it is
     bom, _ = _files(res)
     assert len(bom) == 47 and all(bom.values()), bom
     assert set(res["checks"]) == set(F.CHECKS)
-    assert {c for c, v in res["checks"].items() if v["status"] != "passed"} == {"unsourced"}
+    assert {c for c, v in res["checks"].items() if v["status"] != "passed"} == set()
 
 
 def test_a_part_missing_from_the_board_stops_the_order(work):
@@ -377,7 +377,7 @@ def test_a_four_layer_board_is_checked_and_a_copper_weight_without_limits_is_sai
 
 def test_a_fab_with_no_limits_on_record_is_said(work):
     pcb, _ = _gamepad(work)
-    res = _call(F.fab_package, pcb, fab="generic", waive=["unsourced"], assembly=False)
+    res = _call(F.fab_package, pcb, fab="generic", assembly=False)
     assert res["ok"] is True and [n.split(":")[0] for n in res["not_checked"]] == ["fab_limits"], res
 
 

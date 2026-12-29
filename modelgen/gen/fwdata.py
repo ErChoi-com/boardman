@@ -4,7 +4,8 @@
 
 The folder holds STMicroelectronics' repositories, each at the tag in REPOS: STM32_open_pin_data (BSD-3-Clause: which pin
 carries which serial signal, flash and RAM sizes) and cmsis_core, cmsis_device_<family> (Apache-2.0: the files themselves
-stay out of this repository, only their hashes go in, so that a download can be checked).
+stay out of this repository, only their hashes go in, so that a download can be checked, and from the headers which bit of the
+RCC switches each peripheral's clock on).
 """
 import hashlib
 import json
@@ -89,6 +90,35 @@ def of_chip(mcu, table: dict, f1: bool, name: str) -> dict:
     return out
 
 
+def enables(headers: list[str]) -> dict:
+    """{"rcc": base address, register: {"at": offset, peripheral: bit}} of the clock enables that a family's headers define."""
+    out: dict = {}
+    for h in headers:
+        value = {m[1]: m[2] for m in re.finditer(r"^#define\s+(\w+_BASE)\s+(.+?)\s*(?:/\*.*)?$", h, re.M)}
+
+        def base(text: str) -> int:
+            return sum(base(value[t]) if t in value else int(re.sub("[ULul]+$", "", t), 0) for t in re.findall(r"\w+", re.sub(r"\(uint32_t\)", "", text)))
+        rcc = re.search(r"typedef struct\s*\{([^}]*)\}\s*RCC_TypeDef;", h)[1]
+        offset, at = {}, 0
+        for name, many in re.findall(r"uint32_t\s+(\w+)(?:\[(\d+)[^\]]*\])?\s*;", rcc):
+            if re.fullmatch(r"(AHB|APB|IOP)\d?[LH]?ENR", name):
+                offset[name] = hex(at)
+            at += 4 * int(many or 1)
+        found = {"rcc": hex(base("RCC_BASE")), **{r: {"at": at} for r, at in offset.items()}}
+        for reg, what, bit in re.findall(r"^#define\s+RCC_(\w+?ENR)_(\w+?)EN_Pos\s+\((\d+)U\)", h, re.M):
+            if reg in offset:
+                found[reg]["GPIO" + what[3] if re.fullmatch("IOP[A-K]", what) else what] = int(bit)
+        for reg, at in found.items():
+            if reg == "rcc":
+                if out.setdefault(reg, at) != at:
+                    sys.exit("the family's RCC is at two addresses")
+                continue
+            for what, bit in at.items():
+                if out.setdefault(reg, {}).setdefault(what, bit) != bit:
+                    sys.exit(f"{reg} {what}: {out[reg][what]} in one header of the family, {bit} in another")
+    return {k: v for k, v in out.items() if k == "rcc" or len(v) > 1}
+
+
 def main(root: Path, target: Path) -> None:
     for repo, tag in REPOS.items():
         have = subprocess.run(["git", "-C", str(root / repo), "describe", "--tags", "--exact-match"], capture_output=True, text=True).stdout.strip()
@@ -133,9 +163,15 @@ def main(root: Path, target: Path) -> None:
             files.setdefault(repo, {})[p] = sha(root, repo, p)
         for p in [f"Include/{n}" for n in CORE[core]] + ["LICENSE.md"]:
             files.setdefault("cmsis_core", {})[p] = sha(root, "cmsis_core", p)
+    clocks = {f: enables([(root / f"cmsis_device_{f[5:]}" / p).read_text(encoding="utf-8", errors="replace") for p in sorted(files[f"cmsis_device_{f[5:]}"])
+                          if re.fullmatch(rf"Include/{f}\d\w*\.h", p)]) for f in sorted({ln["family"] for ln in lines.values()})}
     out = {"source": "STMicroelectronics on GitHub, " + ", ".join(f"{r} {t}" for r, t in REPOS.items())
            + ". Written by modelgen/gen/fwdata.py", "tags": {r: t for r, t in REPOS.items() if r in files},
-           "lines": lines, "pins": tables, "files": {r: dict(sorted(v.items())) for r, v in sorted(files.items())}}
+           "lines": lines, "pins": tables, "clocks": clocks, "files": {r: dict(sorted(v.items())) for r, v in sorted(files.items())}}
+    write(out, target)
+
+
+def write(out: dict, target: Path) -> None:
     # one line for each chip line, signal and file: a change reads well in a diff
     text = json.dumps(out, indent=1)
     text = re.sub(r"\{([^{}]*)\}", lambda m: "{" + re.sub(r"\s*\n\s*", " ", m[1]).strip() + "}" if len(m[1]) < 4000 and ".h" not in m[1] else m[0], text)

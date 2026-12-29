@@ -8,10 +8,11 @@ Formulas:
 - IPC-2221 (fig. 6-4 curve fit): I = k * dT^0.44 * A^0.725, A in mil^2, k = 0.048 outer, 0.024 inner.
 - Microstrip, method 'wadell' (default): Hammerstad & Jensen (1980) with Wheeler's strip-thickness
   correction as given in Wadell, "Transmission Line Design Handbook" (1991) sec. 3.5; within about
-  1% of field solvers for 0.05 < w/h < 20. Method 'ipc2141': 87/sqrt(er+1.41) ln(5.98h/(0.8w+t)),
-  only meant for 0.1 < w/h < 2.
+  1% of the field solution (line_field.py) for a strip no thicker than it is wide, 0.01 < w/h < 100, er to 128.
+  Method 'ipc2141': 87/sqrt(er+1.41) ln(5.98h/(0.8w+t)), only meant for 0.1 < w/h < 2.
+  What lies outside is computed and said (out_of_range): impedance_outside.
 - Stripline, 'wadell': Wheeler's (1978) finite-thickness formula (Wadell sec. 3.6), centred strip
-  between planes b apart. 'ipc2141': 60/sqrt(er) ln(4b / (0.67 pi (0.8w + t))). A strip nearer one plane
+  between planes b apart. 'ipc2141': 60/sqrt(er) ln(4b / (0.67 pi (0.8w + t))), for w < 0.35 (b - t). A strip nearer one plane
   (to_plane_mm): the field solution in line_field.py; no 'ipc2141'.
 - Differential (edge coupled), 'wadell': 2 Z0 times the field solution's Zodd / Z0 (line_field.py). 'ipc2141':
   the IPC-2141 coupling factors, Zdiff = 2 Z0 (1 - 0.48 e^(-0.96 s/h)) for microstrip and
@@ -133,7 +134,7 @@ def _check_geom(w, h, er, t):
     h = _pos(h, "height_mm", hi=1000)
     er = _pos(er, "er", lo=1, hi=200, inclusive=True)
     t = _pos(t, "thickness_mm", lo=0, hi=10, inclusive=True)
-    return w, h, er, t
+    return w, h, er, t if t >= 1e-9 else 0.0     # thinner than an atom: flat, and 1e-300 is no number for the formulas
 
 
 def _hj_z01(u: float) -> float:
@@ -246,6 +247,22 @@ def differential(kind: str, width_mm: float, height_mm: float, spacing_mm: float
 
 
 _KINDS = ("microstrip", "stripline", "diff_microstrip", "diff_stripline")
+
+
+def impedance_outside(kind: str, w: float, h: float, er: float, t: float, method: str = "wadell") -> str | None:
+    """Why this geometry is outside what the method's formula was made for (None when it is inside): its answer is then a guess."""
+    ratio, why = w / h, []
+    if t > w:
+        why.append(f"the track is thicker ({t:g} mm) than it is wide ({w:g} mm)" + (": the real impedance is up to a few % higher" if method == "wadell" else ""))
+    if kind.endswith("microstrip"):
+        lo, hi = (0.1, 2) if method == "ipc2141" else (0.01, 100)
+        if not lo * (1 - 1e-9) <= ratio <= hi * (1 + 1e-9):
+            why.append(f"width / height is {ratio:.3g}, and method {method!r} is for {lo:g} to {hi:g}")
+        if method == "wadell" and er > 128:
+            why.append(f"er {er:g} is above the formula's 128")
+    elif method == "ipc2141" and w > 0.35 * (h - t):
+        why.append(f"width / (height - thickness) is {w / (h - t):.3g}, and method 'ipc2141' is for less than 0.35")
+    return "; ".join(why) + ("; use method='wadell'" if method == "ipc2141" else "") if why else None
 
 
 def impedance(kind: str, width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: float = 0.035,
@@ -517,7 +534,7 @@ def calc_impedance(width_mm: float, kind: str = "microstrip", height_mm: float |
     diff_stripline (edge-coupled pair, spacing_mm gap). method 'wadell' (Hammerstad-Jensen /
     Wheeler, accurate) or 'ipc2141' (the classic rough formulas). With board_path + layer, height,
     er, copper thickness and microstrip-vs-stripline come from the board's stackup ('diff' kept); er_note says
-    how a combined er was made, assumed what the stackup leaves out."""
+    how a combined er was made, assumed what the stackup leaves out, out_of_range where the formula wasn't made for this shape."""
     kind, h, e, t, near, said = _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm)
     if kind.startswith("diff_"):
         if spacing_mm is None:
@@ -532,7 +549,7 @@ def calc_impedance(width_mm: float, kind: str = "microstrip", height_mm: float |
     return {"kind": kind, "method": method, "width_mm": width_mm, "height_mm": _r(h), "er": _r(e),
             "thickness_mm": _r(t), **({"to_plane_mm": _r(near)} if near is not None else {}),
             **({"spacing_mm": spacing_mm} if spacing_mm is not None else {}),
-            **{k: _r(v) for k, v in r.items()}, **said}
+            **{k: _r(v) for k, v in r.items()}, **({"out_of_range": why} if (why := impedance_outside(kind, width_mm, h, e, t, method)) else {}), **said}
 
 
 @mcp.tool()
@@ -547,4 +564,5 @@ def calc_width_for_impedance(target_ohm: float, kind: str = "microstrip", height
     w = width_for_impedance(target_ohm, kind, h, e, t, spacing_mm, method, to_plane_mm=near)
     return {"width_mm": _r(w, 5), "width_mil": _r(w / MIL), "kind": kind, "height_mm": _r(h), "er": _r(e),
             "thickness_mm": _r(t), **({"to_plane_mm": _r(near)} if near is not None else {}),
-            "impedance_ohm": _r(impedance(kind, w, h, e, t, spacing_mm, method, near)), **said}
+            "impedance_ohm": _r(impedance(kind, w, h, e, t, spacing_mm, method, near)),
+            **({"out_of_range": why} if (why := impedance_outside(kind, w, h, e, t, method)) else {}), **said}

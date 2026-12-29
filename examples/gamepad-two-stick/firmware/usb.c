@@ -138,7 +138,7 @@ static const uint8_t dev_desc[18] = {
 
 #define CFG_LEN (9 + 9 + 9 + 7 + 7)
 static const uint8_t cfg_desc[CFG_LEN] = {
-    9, 2, CFG_LEN, 0, 1, 1, 0, 0x80, 50,          /* config: bus powered, 100 mA (rumble motor included) */
+    9, 2, CFG_LEN, 0, 1, 1, 0, 0x80, 100,         /* config: bus powered, 200 mA (units of 2 mA; about 160 with rumble at full) */
     9, 4, 0, 0, 2, 3, 0, 0, 0,                   /* interface 0: HID, 2 endpoints */
     9, 0x21, 0x11, 0x01, 0, 1, 0x22, sizeof(hid_report_desc), 0, /* HID descriptor */
     7, 5, 0x81, 3, 64, 0, 1,                     /* EP1 IN interrupt, 1 ms */

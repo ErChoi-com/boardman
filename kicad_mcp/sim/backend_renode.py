@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe, watch_owner
+from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, nothing_at, renode_args, renode_exe, watch_owner
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -40,8 +40,6 @@ COMMAND_S = 60.0                # wall-clock allowance for one monitor command (
 
 EM_ARM = 40
 UNKNOWN_LINES = 2000            # warnings in one step after which Renode is told to stop giving them
-NO_PERIPHERAL = re.compile(r"(?:\[cpu: (0x[0-9A-Fa-f]+)\] )?(?:\(tag: '([^']+)'\) )?\w+ (?:from|to) non existing "
-                           r"peripheral at (0x[0-9A-Fa-f]+)")
 
 
 class RenodeError(BackendError):
@@ -290,7 +288,8 @@ def _snap():
     ev = ','.join(['"%s"' % e for e in _led_ev])
     del _led_ev[:]
     usb = _m['sysbus.' + USB].Drain() if USB else '[]'
-    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s}' % (t, regs, leds, ','.join(uarts), ev, usb))
+    hz = ','.join(['"%s":%d' % (n, int(_m['sysbus.' + n].Frequency)) for n in TIMERS])     # an H7's change with its clock registers
+    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s,"hz":{%s}}' % (t, regs, leds, ','.join(uarts), ev, usb, hz))
 '''
 
 
@@ -383,14 +382,15 @@ class RenodeBackend(Backend):
             for name, off in layout:
                 self._reg_index.append((port, name))
                 self._addrs.append(p["ports"][port] + off)
-        timers = {q["timer"][0] for q in p["pins"].values() if q["timer"]}
+        timers = {q["timer"][0] for q in p["pins"].values() if q["timer"]} | {t for could in p.get("timer_could", {}).values() for t, *_ in could}
         for key, (timer, _) in p["timer_af"].items():
             port, rest = key.split("#")
             line = int(rest.split("@")[0])
             if any(q["port"] == port and q["line"] == line for q in p["pins"].values()):
                 timers.add(timer)
         self._moe = [t for t in sorted(timers) if t in p["timers"] and t in MOE_TIMERS]
-        for timer in sorted(t for t in timers if t in p["timers"]):
+        self._timers = sorted(t for t in timers if t in p["timers"])
+        for timer in self._timers:
             for name, off in TIMER_REGS + ((("BDTR", BDTR),) if timer in self._moe else ()):
                 self._reg_index.append((timer, name))
                 self._addrs.append(p["timers"][timer] + off)
@@ -445,7 +445,7 @@ class RenodeBackend(Backend):
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\n"
+        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\nTIMERS = {self._timers!r}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
@@ -563,6 +563,8 @@ class RenodeBackend(Backend):
         regs: dict = {}
         for (owner, name), v in zip(self._reg_index, s["regs"]):
             regs.setdefault(owner, {})[name] = v
+        for timer, hz in s["hz"].items():
+            regs[timer]["HZ"] = hz              # what it counts at, before its prescaler
         events = []
         for e in s["ev"]:
             t, ref, on = e.split()
@@ -584,15 +586,14 @@ class RenodeBackend(Backend):
         seen, self._r.warned = self._r.warned, []
         notes = []
         for line in seen if self._unknown is not None else ():
-            m = NO_PERIPHERAL.search(line)
-            if not m:
+            if not (hit := nothing_at(line)):
                 continue
-            pc, tag, at = m[1], m[2], m[3]
-            what = tag or f"{int(at, 16) & ~0x3FF:#010x}"
-            if pc and int(pc, 16) == int(at, 16):
-                what = f"{pc} as code"
+            pc, tag, at = hit
+            what = tag or f"{at & ~0x3FF:#010x}"
+            if pc == at:
+                what = f"{pc:#x} as code"
                 if what not in self._unknown:
-                    errors.append(f"The firmware jumped to {pc}, where there is no memory: a real chip stops at a HardFault.")
+                    errors.append(f"The firmware jumped to {pc:#x}, where there is no memory: a real chip stops at a HardFault.")
                     self._unknown.add(what)
             elif what not in self._unknown:
                 self._unknown.add(what)
@@ -614,6 +615,13 @@ class RenodeBackend(Backend):
                 at = f"{q['port']}#{q['line']}@{d['af']}"
                 t = p["timer_af"].get(at)
                 timer, n = tuple(t) if t else None, at in p.get("timer_n_af", ())
+            if timer is None and d.get("mode") == "af" and pin in p.get("timer_could", ()):
+                on = [(t, ch, inverse) for t, ch, inverse in p["timer_could"][pin] if timer_duty(regs[t], ch, inverse) is not None]
+                if len(on) == 1:
+                    timer, n = on[0][:2], on[0][2]
+                elif on:
+                    d["off"] = (f"{' and '.join(f'{t} ch{ch + 1}' + 'n' * inverse for t, ch, inverse in on)} both run, and which of them this pin "
+                                "carries can't be read on an STM32F1: give its function in the pin file")
             if d.get("mode") == "af" and timer and timer[0] in regs:
                 d["timer"] = f"{timer[0]} ch{timer[1] + 1}{'n' if n else ''}"
                 d["duty"] = timer_duty(regs[timer[0]], timer[1], n)

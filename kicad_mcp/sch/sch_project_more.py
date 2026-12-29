@@ -35,6 +35,7 @@ from pathlib import Path
 from . import hierarchy as H
 from . import schematic as SC
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..answer import first
 from ..app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, cli, mcp
 
@@ -150,7 +151,7 @@ def _write_table(project_dir: Path, kind: str, text: str):
     S.parse(text)  # never write a table that does not parse
     t = _table_path(project_dir, kind)
     check_not_open(t)
-    t.write_text(text, encoding="utf-8")
+    write_text(t, text)
     _clear_lib_cache()
 
 
@@ -206,8 +207,8 @@ def create_library(project: str, kind: str, name: str, description: str = "") ->
     if path.exists():
         raise FileExistsError(f"{path} already exists; use register_library to add it")
     if k == "sym":
-        path.write_text('(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "kicad_mcp")\n'
-                        '\t(generator_version "10.0")\n)\n', encoding="utf-8")
+        write_text(path, '(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "kicad_mcp")\n'
+                               '\t(generator_version "10.0")\n)\n')
     else:
         path.mkdir()
     try:
@@ -342,11 +343,14 @@ def list_library_symbols(library: str, project: str | None = None, query: str | 
     text = SC._lib_text(str(path))
     words = (query or "").lower().split()
     nick = library if Path(library).suffix != ".kicad_sym" else Path(library).stem
-    out = []
-    for s, e, name in _symbols(text):
-        t = S.parse(text[s:e])
-        pr = _props(t)
+    out, trees = [], {name: S.parse(text[s:e]) for s, e, name in _symbols(text)}
+    for name, t in trees.items():
         ext = S.first(t, "extends")
+        pr, line = _props(t), [name]
+        while (up := S.first(t, "extends")) and up[1] in trees and up[1] not in line:   # pins and power are the root symbol's
+            line.append(up[1])
+            t = trees[up[1]]
+            pr = _props(t) | pr
         row = {"name": name, "lib_id": f"{nick}:{name}", "description": pr.get("Description", ""),
                "keywords": pr.get("ki_keywords", ""), "pins": len(_pins(t)), "units": _units(t),
                "extends": ext[1] if ext else None, "power": S.first(t, "power") is not None}
@@ -382,7 +386,7 @@ def get_symbol_info(lib_id: str, project: str | None = None) -> dict:
 def _write_lib(path: Path, text: str):
     S.parse(text)
     check_not_open(path)
-    path.write_text(text, encoding="utf-8")
+    write_text(path, text)
     _clear_lib_cache()
 
 
@@ -517,7 +521,7 @@ def rename_library_symbol(project: str, library: str, name: str, new_name: str,
                 st = st[:ls] + lib_part + st[le:]
             st = st.replace(f"(lib_id {S.q(old_id)})", f"(lib_id {S.q(new_id)})")
             S.parse(st)
-            f.write_text(st, encoding="utf-8")
+            write_text(f, st)
             sheets_changed.append(f.name)
     _write_lib(path, text)
     return {"renamed": f"{old_id} -> {new_id}", "sheets_changed": sheets_changed}
@@ -758,11 +762,11 @@ def copy_library_footprint(footprint: str, project: str, dest_library: str, new_
     if not datasheet_of(text) and lib not in _lib_table(pd / "fp-lib-table", pd):
         text = _name_source(text, footprint)  # drawn in a library elsewhere: say which, for fab_package
     old = out.read_text(encoding="utf-8") if out.exists() else None
-    out.write_text(text, encoding="utf-8")
+    write_text(out, text)
     try:
         _check_fp_loads(dest, new)
     except Exception:
-        out.write_text(old, encoding="utf-8") if old is not None else out.unlink()
+        write_text(out, old) if old is not None else out.unlink()
         raise
     return {"footprint": f"{dest_library}:{new}", "name": new, "path": str(out)}
 
@@ -1200,7 +1204,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     every pin of the net in the project (net_pins), and the labels involved. When things meet at the
     point without connecting (a pin end on the middle of a wire, with no junction) the pin's net is
     reported and the others are listed in not_connected_here. Nothing there: net is null."""
-    from ..design.sync import _read_netlist
+    from .netlist import read
     x, y = _num(x_mm, "x_mm"), _num(y_mm, "y_mm")
     sch = _sch(schematic_path)
     c = _Conn(sch, by_name=True, refs=_kicad_refs(sch))
@@ -1219,7 +1223,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
                     and c.find(nm) == comp})
     others = sorted({p["pin"] for p, node, pw in c.pins
                      if not pw and c.find(node) != comp and any(c.find(h) == c.find(node) for h in here)})
-    _, nets = _read_netlist(str(sch.path))
+    _, nets = read(str(sch.path))
     net = None
     for p in pins:
         net = _net_of(nets, pin=p)
@@ -1699,7 +1703,7 @@ def _define_netclass(sch: SC.Sch, name: str) -> bool:
     new = {**default, "name": name, "priority": sum(1 for c in classes if c.get("name") != "Default")}
     classes.append(new)
     check_not_open(pro)
-    pro.write_text(json.dumps(data, indent=2) + ("\n" if raw.endswith("\n") else ""), encoding="utf-8")
+    write_text(pro, json.dumps(data, indent=2) + ("\n" if raw.endswith("\n") else ""))
     return True
 
 

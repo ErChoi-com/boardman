@@ -60,11 +60,14 @@ def _has(res, check, net=None, part=None, where="findings"):
 
 
 def test_a_higher_supply_driving_a_lower_input_fails_unless_it_tolerates_it(work):
+    """The driver's supply at its highest against the receiver's at its highest plus the margin, or against vin_max.
+    Catches: the driver judged at its supply's nominal or lowest voltage, vin_max left out."""
     sch = _gates(work)
 
     def gen(rng):
-        hi = {"nom": 5.0, "min": 4.75, "max": rng.choice([3.5, 3.7, 3.71, 3.75, 5.25])}
-        hi["min"] = min(hi["min"], hi["max"]); hi["nom"] = min(hi["nom"], hi["max"])
+        top = rng.choice([3.5, 3.7, 3.71, 3.75, 5.25])
+        low = top * rng.choice([1.0, 0.95, 0.8, 0.65])          # judged at its highest, however low it may fall
+        hi = {"nom": (top + low) / 2, "min": low, "max": top}
         vin = rng.choice([None, 3.6, 5.5])
         return {"hi": hi, "vin_max": vin}
 
@@ -82,7 +85,7 @@ def test_a_higher_supply_driving_a_lower_input_fails_unless_it_tolerates_it(work
             assert f["driver"] == "U1.4" and f["receiver"] == "U2.2"
             assert abs(f["value"] - c["hi"]["max"]) < 1e-9 and abs(f["limit"] - limit) < 1e-9, f
         assert res["passed"] == (not bad)
-    P.for_all(gen, check, seeds=range(10))
+    P.for_all(gen, check, seeds=range(20))
 
 
 def test_a_low_high_level_into_a_higher_threshold_warns(work):
@@ -102,6 +105,20 @@ def test_a_low_high_level_into_a_higher_threshold_warns(work):
     sch = _gates(work, lo_rail="+5V")
     res = _S().check_signals(sch, _it(rails=("+5V",)))
     assert not _has(res, "logic_level", where="warnings") and not _has(res, "cross_domain"), res
+
+
+def test_a_high_level_is_judged_at_the_drivers_lowest_supply(work):
+    """Supplies and thresholds drawn at random. Catches: the level taken at the nominal supply, so a 3.0 to 3.6 V part passes into a 3.15 V threshold."""
+    sch = _gates(work)
+
+    def gen(rng):
+        nom = rng.choice([3.0, 3.3])
+        return {"low": {"nom": nom, "min": round(nom * rng.choice([0.9, 0.95, 1]), 3), "max": round(nom * 1.05, 3)}, "vih": rng.choice([2.0, 2.8, 2.9, 3.0, 3.05, 3.2, 3.5])}
+
+    def warned(c):
+        w = _has(_S().check_signals(sch, {"rails": {"+5V": R5, "+3V3": c["low"]}, "parts": {"U1": {"vih": c["vih"]}}}), "logic_level", "BACK", where="warnings")
+        return [x["value"] for x in w]
+    P.matches_reference(warned, lambda c: [c["low"]["min"]] if c["low"]["min"] < c["vih"] else [], gen, seeds=range(30))
 
 
 def _drv(work, tie=("9", "10"), extra=None, grounded=()):

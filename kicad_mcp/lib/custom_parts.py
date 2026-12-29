@@ -13,6 +13,7 @@ from pathlib import Path
 import pcbnew
 
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import load_footprint, mcp
 
 _PIN_TYPES = {"input", "output", "bidirectional", "tri_state", "passive", "free", "unspecified", "power_in",
@@ -43,7 +44,7 @@ def _register(table: Path, kind: str, lib: str, uri: str):
         return False
     entry = f'\t(lib (name "{lib}") (type "KiCad") (uri "{uri}") (options "") (descr "Project library"))\n'
     i = text.rstrip().rfind(")")
-    table.write_text(text[:i] + entry + text[i:], encoding="utf-8")
+    write_text(table, text[:i] + entry + text[i:])
     return True
 
 
@@ -55,7 +56,7 @@ def _eff(size=1.27, hide=False, justify=None):
 
 def _auto_side(p: dict) -> str:
     n, t = p.get("name", "").upper(), p.get("type", "passive")
-    if t == "power_in" and re.match(r"^(GND|VSS|AGND|DGND|PGND|GNDA|GNDD|EP|PAD)", n):
+    if t in ("power_in", "power_out") and re.match(r"^(GND|VSS|AGND|DGND|PGND|GNDA|GNDD|EP|PAD)", n):
         return "bottom"
     if t in ("power_in", "power_out") or re.match(r"^(VCC|VDD|V\+|VIN|VBAT|AVDD|DVDD|VDDA|VDDIO)", n):
         return "top"
@@ -166,7 +167,7 @@ def create_symbol(project: str, name: str, pins: list[dict] | str, library: str 
             break
     i = text.rstrip().rfind(")")
     text = text[:i].rstrip("\n") + "\n" + block + "\n" + text[i:]
-    lib_file.write_text(text, encoding="utf-8")
+    write_text(lib_file, text)
     registered = _register(pd / "sym-lib-table", "sym", library, f"${{KIPRJMOD}}/{library}.kicad_sym")
     from ..sch import schematic as sc
     sc._lib_text.cache_clear()
@@ -326,6 +327,10 @@ def create_footprint(project: str, name: str, pads: list[dict] | str | None = No
     if p1 is not None:  # pin-1 dot outside the silk outline, nearest pad 1's corner
         mx = sx0 - 0.5 if float(p1.get("x_mm", 0)) <= (x0 + x1) / 2 else sx1 + 0.5
         my = sy0 - 0.5 if float(p1.get("y_mm", 0)) <= (y0 + y1) / 2 else sy1 + 0.5
+        px, py = float(p1.get("x_mm", 0)), float(p1.get("y_mm", 0))
+        if any(math.dist((mx, my), (float(p.get("x_mm", 0)), float(p.get("y_mm", 0)))) < math.dist((mx, my), (px, py)) - 0.001 for p in pads):
+            # pad 1 in the middle of a side (a PLCC): at the corner the dot would mark the pad there, so it goes straight out from pad 1
+            mx, my = (mx, py) if min(px - sx0, sx1 - px) <= min(py - sy0, sy1 - py) else (px, my)
         marker = (f'\t(fp_circle (center {S.fmt(mx)} {S.fmt(my)}) (end {S.fmt(mx + 0.15)} {S.fmt(my)}) '
                   f'(stroke (width 0.12) (type solid)) (fill yes) (layer "F.SilkS") (uuid "{uuid.uuid4()}"))')
         cx0, cy0 = min(cx0, round(mx - 0.4, 2)), min(cy0, round(my - 0.4, 2))
@@ -350,7 +355,7 @@ def create_footprint(project: str, name: str, pads: list[dict] | str | None = No
     f = lib_dir / f"{name}.kicad_mod"
     if f.exists() and not overwrite:
         raise FileExistsError(f"{library}:{name} exists; pass overwrite=True to replace it")
-    f.write_text(txt, encoding="utf-8")
+    write_text(f, txt)
     registered = _register(pd / "fp-lib-table", "fp", library, f"${{KIPRJMOD}}/{library}.pretty")
     try:
         fp = load_footprint(f"{library}:{name}", pd)

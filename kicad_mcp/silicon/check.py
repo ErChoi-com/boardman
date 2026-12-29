@@ -6,6 +6,7 @@ In a process of its own (_child), since the chip's Verilog and its tests can han
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import re
 import subprocess
@@ -52,6 +53,18 @@ def about(must: dict, tests: list[str]) -> dict[str, list[str]]:
     return {n: [t for t in tests if n.lower() in re.split(r"_+", t.lower())] for n in must}
 
 
+def _call(test, chip) -> None:
+    """Runs one test. A test tells by an exception; one that gives something back told nothing, so it hasn't passed."""
+    said = test(chip)
+    if said is None:
+        return
+    if inspect.isgenerator(said) or inspect.iscoroutine(said) or inspect.isasyncgen(said):
+        if not inspect.isasyncgen(said):
+            said.close()
+        raise AssertionError("nothing in it ran, since it has a yield or is an async def: write it as a plain function")
+    raise AssertionError(f"it returned {said!r:.100}, which says nothing here: write what must hold as an assert")
+
+
 def run_tests(desc: Description) -> list[dict]:
     """[{test, passed, why?, waves?}]. passed is None for one that never looked at an output of the chip: it can't tell anything."""
     built, traced, out = build(desc), None, []
@@ -60,7 +73,7 @@ def run_tests(desc: Description) -> list[dict]:
         try:
             for seed in WAKES:
                 with ChipSim(built, seed=seed) as chip:
-                    test(chip)
+                    _call(test, chip)
                     looked = looked or chip.looked
             out.append({"test": name, "passed": True if looked else None})
         except Exception as e:
@@ -69,7 +82,7 @@ def run_tests(desc: Description) -> list[dict]:
             traced = traced or build(desc, trace=True)
             try:
                 with ChipSim(traced, trace=waves, seed=seed) as chip:
-                    test(chip)
+                    _call(test, chip)
             except Exception:
                 pass                        # the same failure again: this run is for the file
             other = "" if seed == WAKES[0] else "only when its registers wake up with other values, so something needs a reset: "
@@ -163,9 +176,9 @@ def check(path, stage: str = "test", kit: str | None = None, maker: str | None =
     if stage == "chip":
         by, size = M.chosen(maker or desc.maker, desc.kit)
         return whole_chip(desc, by, size)
-    built = build(desc)
-    if stage != "test":
+    if stage != "test":                 # before anything can go wrong: what is there is of an earlier state
         (clear if stage == LAYOUT else clear_fpga)(desc)
+    built = build(desc)
     tests = _proven(desc, seconds, faults)
     out = {"part": desc.part, **tests, "symbol_pins": symbol_pins(built)}
     if stage == "test":

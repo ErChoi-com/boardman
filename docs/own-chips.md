@@ -86,7 +86,8 @@ A chip is a folder. `examples/chips/` has four that work:
   ```
 
   `reset`, `spi`, the sentences under `must` and the settings for [a layout](#layout) and [an FPGA](#on-an-fpga) can be left out. `kicad_mcp/silicon/description.py` lists every field.
-- **`test.py`:** functions named `test_...`, each given the chip fresh out of its reset.
+- **`test.py`:** functions named `test_...`, each given the chip fresh out of its reset. What must hold stands in an `assert`; a test that
+  returns something, or that has a `yield` or is `async`, fails and says so.
 
   ```python
   def test_counts_up(chip):
@@ -126,11 +127,11 @@ every change of an output comes back, however short. The microcontroller waits w
 | Covered | Not covered |
 |---|---|
 | Logic, clock by clock | Delays inside the chip, so whether it is fast enough: the layout stage says that |
-| SPI in all four modes; a wrong mode or bit order in the firmware is an error (STM32 except H7) | The firmware's SPI clock rate: the chip sees the `hz` of its `chip.json` |
+| SPI in all four modes; a wrong mode or bit order in the firmware is an error (STM32 except H7; elsewhere `not_modelled` says that it isn't compared) | The firmware's SPI clock rate: the chip sees the `hz` of its `chip.json` |
 | The wires: SPI pins crossed on the schematic, or not on the bus, are told and not simulated away | Two parts of your own on one bus both drive MISO on a real board: it needs a tri-state buffer (this is told) |
 | Plain pins to and from the microcontroller | Pins to other parts: LEDs, buttons and other chips on the board. Set such inputs with `inputs` |
 | A register that starts unknown: it starts random, the same in each run | I2C, UART and `inout` pins |
-| `$stop`, `$finish`, failed assertions: errors | Two-level logic only: no `x` or `z` |
+| `$stop`, `$finish`, failed assertions, a wire that is read and that nothing drives: errors | Two-level logic only: no `x` or `z` |
 
 - An output is passed on at once when the firmware or a pin made it change, and otherwise within 0.1 ms: a pulse is never lost, but
   its time can be that much late. Don't measure a PWM by it.
@@ -161,7 +162,7 @@ tests and the firmware stay as they are.
 | fits the FPGA | Yosys makes logic cells of the Verilog, nextpnr places and wires them |
 | clock speed | nextpnr's slowest path between registers, for every clock, against the `hz` of `chip.json` |
 | its own tests on the bitstream (iCE40) | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
-| its own tests on the wired design (ECP5) | the one program that makes Verilog of an ECP5's file (Project Trellis's `ecp_vlog.py`) leaves RAM blocks out and is in no package, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. The file itself is then "not checked", and the result is "partly checked" at best, not passed |
+| its own tests on the wired design (ECP5) | the one program that makes Verilog of an ECP5's file (Project Trellis's `ecp_vlog.py`) leaves RAM blocks out and is in no package, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. (`ecpunpack` reads the file back as settings, but gives many of the same bits other names than nextpnr does, so comparing the two would need Project Trellis's tables.) The file itself is then "not checked", and the result is "partly checked" at best, not passed |
 
 | Example | Needs | ICE40UP5K | ICE40HX4K | LFE5U-85F, speed grade 6 |
 |---|---|---|---|---|
@@ -173,8 +174,8 @@ tests and the firmware stay as they are.
 
 - **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs what was fitted in place of the Verilog. The part
   on the board can be your chip's own symbol, or KiCad's of the FPGA, such as `FPGA_Lattice:ICE40UP5K-SG48ITR` or `FPGA_Lattice:LFE5U-85F-6BG381x`, wired at the pins the result gives, every unit of it
-  placed. If the Verilog or a file it reads has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; `not_modelled` says
-  which of the two it was. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
+  placed. If the Verilog, a file it reads or a fitted file has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; when
+  it was what was fitted, `not_modelled` says so. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
 - **Which FPGA, which pins:** in `chip.json`, both optional:
 
   ```json
@@ -236,7 +237,10 @@ folder.
 - **The kit is a choice:** `kit` in `chip.json`, or `kit=` in the call to try the same chip in another. It is any kit that LibreLane knows and that
   is installed; the examples pass every check in `gf180mcuD` (180 nm, 5 V) and `sky130A` (130 nm, 1.8 V). Left out, it is `gf180mcuD`: its 5 V
   logic joins most boards without a level shifter. Cells, corners and rules come from the kit's own files.
-- The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default.
+- The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default. If SCK itself clocks
+  registers, it is a second clock with the `hz` of `spi`, and signals between the two are "not checked". So are setup and hold time when a register
+  runs on any other clock, such as one divided inside the chip: the result names it. For such a chip, write the clocks into a constraint file of your
+  own and name it under `layout` (below) as `PNR_SDC_FILE` and `SIGNOFF_SDC_FILE`.
 - LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room. The result
   repeats them as `own_settings`, since some change what is checked; a check that one of them switches off is "not checked".
 - The layout and its files are always this run's: the last ones are deleted first. boardman answers nothing else while it runs.

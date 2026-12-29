@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 
+from . import fw_pin_rules
 from .bench_worker import CRYSTAL
 from ..checks.check_voltages import _rail_volts
 from .firmware import CONNECTOR_PREFIXES, _bus_class, _entry, _ground, _head, _leds_buttons, _Sch, pin_name
@@ -53,10 +54,11 @@ def _volts(rail: str) -> float | None:
 
 class Plan:
     """pins: {pin: {name, function, net, pull, on, rest (an output's level at the start), why, unit, line, how, open_drain}}; left: {pin: why}; undecided: {pin: {net, why}};
-    problems: what is wrong on the board or can't be done."""
+    yours: {pin: {function, label, pull}} that the program sets up, for the pin file alone; problems: what is wrong on the board or can't be done."""
     def __init__(self):
         self.pins: dict = {}
         self.left: dict = {}
+        self.yours: dict = {}
         self.undecided: dict = {}
         self.problems: list[str] = []
         self.select_free = True                     # an AVR's own select pin may be driven
@@ -165,10 +167,20 @@ class _Reader:
             return
         can = self.chip.functions(pin)
         hit = next((f for f in can if d["role"] == (f[0], f[1])), None)
+        if not hit and self._has(pin, d["function"]):
+            self.plan.left[pin] = f"{d['function']}: yours to set up in src/main.c"
+            self.plan.yours[pin] = {k: d[k] for k in ("function", "label", "pull") if d[k]}
+            return
         if not hit:
             raise ValueError(f"pins.{raw}: {self.chip.name} has no {want.get('function')} there; it can be GPIO_Output, GPIO_Input, GPIO_Analog"
                              + "".join(f", {u}_{ln}" for u, ln, _ in can))
         self._bus_pin(pin, hit, "you said so", **{k: v for k, v in more.items() if v is not None and k != "on"})
+
+    def _has(self, pin: str, function: str) -> bool:
+        """Whether the chip has this function there, though board.c sets up none of its kind (a timer's channel, an ADC input)."""
+        from ..sch.netlist import pin_alternates
+        has = fw_pin_rules.functions(self.S, pin_alternates(self.schematic, str(self.S.parts[self.S.mcu].get("lib", ""))))
+        return fw_pin_rules.has(self.S, has, pin, function)
 
     def _settled_output(self, pin: str, more: dict, says_on: bool) -> None:
         """An output that the caller settles still starts where the board rests, and what speaks against it is said."""
@@ -203,7 +215,8 @@ class _Reader:
     def _leds_buttons(self) -> None:
         leds, buttons = _leds_buttons(self.S, lambda pin: pin)
         for ref, d in sorted(leds.items()):
-            if self._open(d["pin"]):
+            shows_another = any(f["type"] in (*DRIVES, *OPEN) for f in self.far[d["pin"]] if not f["connector"])    # that chip's line, not ours
+            if self._open(d["pin"]) and not shows_another:
                 self.take(d["pin"], "GPIO_Output", f"{ref} lights when {d['active']}", on=int(d["active"] == "high"), part=ref, kind="led")
         for ref, d in sorted(buttons.items()):
             pin = d["pin"]
@@ -382,9 +395,9 @@ class _Reader:
         sim = CHIPS.get(self.chip.name.lower())
         if sim:
             return pin in sim["adc"]["channels"]
-        from .renode_parts import _alternates
+        from ..sch.netlist import pin_alternates
         info = self.S.parts[self.S.mcu]
-        return any(str(a).startswith("ADC") for a in _alternates(self.schematic, str(info.get("lib", ""))).get(self.S.gpio[pin][0], ()))
+        return any(str(a).startswith("ADC") for a in pin_alternates(self.schematic, str(info.get("lib", ""))).get(self.S.gpio[pin][0], ()))
 
     def _check_buses(self) -> None:
         bare: dict = {}

@@ -175,19 +175,22 @@ def test_bus_connects_members_across_sheets(work):
             M.add_bus(sch, [[x, y], [ps[0], y], list(ps)])
         M.add_bus_fanout(sch, bus, *ps, side=case["side"], members=mem, pins=pp, label_bus=False,
                          pitch_mm=case["pitch"])
-        return list(zip(mem, pp, cp)), get_netlist(sch), (_erc_types(sch) if case["with_bus"] else set())
+        apart = []
+        for s in (sch, child):      # a name that is no member of the bus stays with its own sheet
+            apart.append(SC.add_symbol(s, "Device:R", 25.4, 114.3)["ref"] + ".1")
+            SC.label_pin(s, apart[-1], "NO_MEMBER")
+        return list(zip(mem, pp, cp)), apart, get_netlist(sch), (_erc_types(sch) if case["with_bus"] else set())
 
     def holds(case, out):
-        pairs, nl, erc = out
+        pairs, apart, nl, erc = out
         where = _net_of(nl)
+        # KiCad joins a label to the member of its name on a bus pin of the same sheet, with the bus drawn or not
         for m, a, b in pairs:
-            if case["with_bus"]:
-                assert where[a] == where[b], f"{m}: parent {a} on {where[a]}, child {b} on {where[b]}"
-                assert where[a].rsplit("/", 1)[-1] == m, (m, where[a])
-            else:
-                assert where[a] != where[b], f"{m} connected with no bus between the sheets"
+            assert where[a] == where[b], f"{m}: parent {a} on {where[a]}, child {b} on {where[b]}"
+            assert where[a].rsplit("/", 1)[-1] == m, (m, where[a])
+        assert where[apart[0]] != where[apart[1]], apart
         assert not (erc & BAD_ERC), erc & BAD_ERC
-        assert erc <= {"pin_not_connected"}, erc
+        assert erc <= {"pin_not_connected", "isolated_pin_label"}, erc      # NO_MEMBER is on one pin a sheet
 
     P.postcondition(f, _gen_hier_bus, holds, seeds=range(5))
 

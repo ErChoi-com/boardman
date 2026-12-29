@@ -13,5 +13,6 @@ board_path = sys.argv[1]
 b = pcbnew.LoadBoard(board_path)
 zones = b.Zones()
 pcbnew.ZONE_FILLER(b).Fill(zones)
-pcbnew.SaveBoard(board_path, b)
+if not pcbnew.SaveBoard(board_path, b):
+    sys.exit(f"KiCad could not save {board_path} (disk full, or the file open or read-only?)")
 os.write(_out, f"FILLED {len(list(zones))}\n".encode())

@@ -172,6 +172,14 @@ def wrap(maker: Maker, job: Job) -> tuple[str, str, dict]:
     return wrapper, _shell(maker, job, ports, count, at), at
 
 
+def ports(maker: Maker, pad: str, output: bool) -> list[str]:
+    """The finished chip's own ports of a pad that wrap() gave a pin, inputs[3], as its maker calls them: input_PAD[3]. First the one that the
+    pin's level is on."""
+    bank, _, i = pad.partition("[")
+    nets = {maker.clock: ["{clock}"], maker.reset: ["{reset}"]}.get(pad) or [f"pads_{bank}{end}" for end in (("_o", "", "_d") if output else ("", "_o", "_d"))]
+    return [m[1] + _ + i for n in nets if (m := re.search(rf"\.(\w+)\({re.escape(n)}\)", maker.instance))]
+
+
 def _shell(maker: Maker, job: Job, ports: dict, count: dict, at: dict) -> str:
     """A module with the chip's own name and pins, and the maker's finished chip in it. A pad that both sides drive is an error."""
     desc, banks = job.desc, dict((b.name, b) for b, _ in maker.banks(job))

@@ -169,6 +169,9 @@ def test_minimum_order_and_short_stock_are_priced_and_named(work):
     C.record_price("C9", "lcsc", [[100, 0.5], [1000, 0.4]], "x", stock=150, store=store)
     (r,) = C.lookup_price("C9", quantity=1, store=store)["found"]
     assert (r["buy_qty"], r["unit_price"], r["cost"]) == (100, 0.5, 50.0) and "short_stock" not in r
+    C.record_price("C10", "lcsc", [[1, 0.5]], "x", stock=0, store=store)       # sold out is the shortest stock there is
+    (r,) = C.lookup_price("C10", quantity=1, store=store)["found"]
+    assert r["short_stock"] == 0
     (r,) = C.lookup_price("C9", quantity=200, store=store)["found"]
     assert (r["buy_qty"], r["cost"], r["short_stock"]) == (200, 100.0, 150)
 

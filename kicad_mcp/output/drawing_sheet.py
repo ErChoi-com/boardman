@@ -17,11 +17,11 @@ from __future__ import annotations
 import base64
 import json
 import math
-import os
 import re
 from pathlib import Path
 
 from ..kicad import sexpr as S
+from ..kicad.files import write_bytes, write_text
 from ..app import KICAD_SHARE, mcp
 
 TEMPLATE_DIR = KICAD_SHARE / "template"
@@ -357,8 +357,7 @@ class _Sheet:
         return "\n".join(lines) + "\n)\n"
 
     def save(self):
-        with open(self.path, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(self.text())
+        write_text(self.path, self.text(), newline="\n")
 
     def index(self, i) -> int:
         if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(self.items):
@@ -423,9 +422,9 @@ def create_drawing_sheet(path: str, paper: str | None = None, base: str = "defau
         raise FileExistsError(f"{out} exists (pass overwrite=True)")
     out.parent.mkdir(parents=True, exist_ok=True)
     if src is None:
-        out.write_text("(kicad_wks)\n", encoding="utf-8")
+        write_text(out, "(kicad_wks)\n")
     else:
-        out.write_bytes(src.read_bytes())
+        write_bytes(out, src.read_bytes())
     sheet = _Sheet(str(out))
     _canonical(sheet)
     sheet.save()
@@ -587,7 +586,5 @@ def assign_drawing_sheet(target: str, wks_path: str, apply_to: str = "both") -> 
         raise ValueError(f"{pro} is not valid JSON: {exc}") from None
     for k in keys:
         data.setdefault(k, {})["page_layout_descr_file"] = rel
-    tmp = pro.with_suffix(".kicad_pro.tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, pro)
+    write_text(pro, json.dumps(data, indent=2) + "\n")
     return {"project": str(pro), "drawing_sheet": rel, "apply_to": list(keys)}
