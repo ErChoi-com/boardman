@@ -9,7 +9,7 @@ kicad_mcp/
   installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
   app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
-  _copper/             copper-kicad-mcp's guided/v2 router, vendored unchanged, plus small shims
+  _copper/             copper-kicad-mcp's guided/v2 router, changed here since, plus small shims
   _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
   compact.py           the short forms of an answer's rows and texts
@@ -27,6 +27,9 @@ kicad_mcp/
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
+    copper_heat.py       how warm a track or via gets with the heat its copper leads away (check_copper judges vias by it)
+    choices.py           what a tool decides by itself as a table of defaults, each changed by name
+                         (finish_board options, route_board pour_vias)
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
@@ -51,6 +54,9 @@ kicad_mcp/
     sch_graphics_variants.py  schematic rectangles / circles / arcs / polylines, assembly variants (KiCad 10 native,
                          per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
                          bulk field edits
+    netlist.py           the netlist as kicad-cli exports it, read in one place: as KiCad lists it, or by part and net
+                         (kept until a sheet changes) for the checks and the simulation
+    sheets.py            which sheets a project has: its root, the tree of sheet files, the references on them; reading only
     hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
     sch_project_more.py  library tables (list / create / register / remove / re-point), library symbols and
                          footprints (list, inspect, copy, rename, delete, fields, validate, duplicates);
@@ -88,6 +94,8 @@ kicad_mcp/
     place_anneal.py      auto_place's optimiser: greedy start, then seeded simulated annealing (moves, swaps,
                          rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                          the board's footprint rule areas) and per-part regions are never violated
+    fabs.py              the board fabs as data (data/fabs.json): limits, preset, order formats; a project's own
+                         boardman_fabs.json beside the board adds one or changes one name by name
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
@@ -343,6 +351,7 @@ tests/
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
                        flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
+  test_example_play.py  the README's example prints what the README shows
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its

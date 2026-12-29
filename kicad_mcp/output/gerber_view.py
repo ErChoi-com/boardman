@@ -21,7 +21,7 @@ import math
 import re
 from pathlib import Path
 
-from ..app import mcp
+from ..app import mcp, read_board
 
 MM_PER_INCH = 25.4
 ARC_TOL_MM = 0.002            # max distance between an arc and its polyline
@@ -1005,7 +1005,7 @@ def _paint(g: Gerber, d, mask, P, s):
 # ============================================================================= compare
 def _board_facts(board_path: str) -> dict:
     import pcbnew
-    b = pcbnew.LoadBoard(board_path)
+    b = read_board(board_path)
     poly = pcbnew.SHAPE_POLY_SET()
     outline = None
     try:

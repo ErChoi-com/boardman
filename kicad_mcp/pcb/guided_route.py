@@ -10,6 +10,8 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from ..app import check_not_open, forget, load, mcp
+from ..calc.choices import chosen
+from .pour_vias import OPTIONS as POUR_VIAS
 from .._copper.mcp.registry import ours
 from .._copper.project import Project
 
@@ -40,7 +42,7 @@ def _pr(board_path: str) -> Project:
 
 @mcp.tool()
 def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "none", plan: dict | None = None,
-                dry_run: bool = False, pour_vias: bool = True) -> dict:
+                dry_run: bool = False, pour_vias: bool | dict = True) -> dict:
     """Autoroute with the built-in router (pure Python, nothing to install). Routes every unrouted
     connection; tracks already on the board are kept. KiCad's DRC checks the result and any copper it
     rejects is removed again, so what's left is clean.
@@ -57,30 +59,38 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     (run_drc(refill_zones=True) lists the rest as unconnected). A pad
     the run's own tracks close in from its pour is routed once more together with those nets
     (pour_rescue in the answer); with ripup='none' copper already on the board is never moved.
-    Two things happen by themselves. A net whose current the intent's loads give (a rail, what feeds it through a
-    fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class says a width
-    (widths_for_current). And each surface-mount pad of a poured net gets a via of its own down to the pour, in
-    place of the tracks this run strung between such pads (pour_vias; false leaves them).
+    Three things happen by themselves. A pad with a hole whose thermal relief a wire would leave a spoke short is joined
+    to its pour solidly instead of giving the wire up (solid_pads). A net whose current the intent's loads give (a rail,
+    what feeds it through a fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class
+    says a width (widths_for_current). And each surface-mount pad of a poured net gets a via of its own down to the
+    pour, in place of the tracks this run strung between such pads (pour_vias; false leaves them; an object changes how:
+    gap_mm, reach_mm, step_mm, two_from_mm2, three_from_mm2, centre_pad_mm2, centre_pitch_mm,
+    centre_most).
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
     unrouted, also where the board is too full and what to try.
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
     from .._copper.pcb.guided import session
     check_not_open(board_path)
+    how = chosen(POUR_VIAS, None if isinstance(pour_vias, bool) else pour_vias, "pour_vias")
     plan, wide = _with_current_widths(board_path, plan)
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
     try:
-        early = _vias_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
+        first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
+            if ripup == "none" and not dry_run else {}
+        early = _vias_first(board_path, nets, how) if pour_vias is not False and ripup == "none" and not dry_run else {}
         out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
+        if out.get("written") and not dry_run:
+            _make_solid(board_path, plan, out)
         out.update(wide)
-        if early:
-            out["checkpoint"], out["written"] = early["checkpoint"], True
-            out["routed"] += early["closed"]
-            out["total"] += early["closed"]
+        for before in filter(None, (early, first)):
+            out["checkpoint"], out["written"] = before["checkpoint"], True
+            out["routed"] += before["closed"]
+            out["total"] += before["closed"]
         if out.get("written"):
             forget(board_path)
-            if pour_vias:
-                out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
+            if pour_vias is not False:
+                out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0), how))
             n = remove_dangling(board_path)
             if n:
                 out["dangling_stubs_removed"] = n
@@ -97,6 +107,38 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         for k in _ADVICE:
             out.pop(k, None)
     return out
+
+
+def _make_solid(board_path: str, plan: dict | None, out: dict) -> None:
+    """The router gives up a wire that leaves a ground pad's thermal relief a spoke short. Where that pad has a hole, it
+    is joined to its pour solidly and those nets are routed once more; out is brought up to date, solid_pads names the
+    pads. Any other pad keeps its relief: a small one needs it to be soldered evenly."""
+    import pcbnew
+    from .._copper.pcb.guided import session
+    from ..app import iu, save
+    for _ in range(2):          # a wire that fits now can crowd the next pad
+        b, solid = load(board_path), []
+        at = [f["where"] for f in out.get("failed") or [] if "starved_thermal" in str(f.get("reason")) and f.get("where")]
+        for fp in b.GetFootprints():
+            for p in fp.Pads():
+                if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and p.GetLocalZoneConnection() != pcbnew.ZONE_CONNECTION_FULL \
+                        and any((p.GetPosition() - pcbnew.VECTOR2I(iu(x), iu(y))).EuclideanNorm() < iu(0.02) for x, y in at):
+                    p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
+                    solid.append(f"{fp.GetReference()}.{p.GetNumber()}")
+        if not solid:
+            return
+        save(b, board_path)
+        forget(board_path)
+        nets = sorted({f["net"] for f in out["failed"]})
+        more = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
+        forget(board_path)
+        out["solid_pads"] = sorted({*out.get("solid_pads", ()), *solid})
+        out["routed"] = out["total"] - (more["total"] - more["routed"])
+        out["failed"] = more["failed"]
+        out["nets"] = {**(out.get("nets") or {}), **(more.get("nets") or {})}
+        for k in ("unrouted_after", "drc", "revision"):
+            if more.get(k) is not None:
+                out[k] = more[k]
 
 
 def _names(pattern: str, net: str) -> bool:
@@ -123,6 +165,19 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
     return {**(plan or {}), "nets": {**mine, **add}}, {"widths_for_current": {n: wide[n] for n in add}}
 
 
+def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str] | None) -> dict:
+    """The nets with a stated current, routed at their full width or not at all while the board is still empty; what
+    doesn't go is left for the main run, which may use thinner track. {} when that closed nothing."""
+    from .._copper.pcb.guided import session
+    mine = [n for n, w in wide.items() if isinstance(w, dict) and (nets is None or any(_names(p, n) for p in nets))]
+    if not mine:
+        return {}
+    full = {n: {**plan["nets"][n], "neck": False} for n in mine}
+    out = session.route(_pr(board_path), plan={**plan, "nets": {**plan["nets"], **full}}, ripup="none", nets=mine)
+    forget(board_path)
+    return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
+
+
 def _widened(board_path: str, had: set, wide: dict) -> int:
     """The router draws a net at one width and gives the whole of a stretch up to a thin one where part of it doesn't
     fit; here this run's tracks get back what does fit. Undone if DRC then finds an error more. Returns the pieces."""
@@ -146,7 +201,7 @@ def _poured(b) -> set:
     return {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea() and not z.IsTeardropArea()}
 
 
-def _vias_first(board_path: str, nets: list[str] | None) -> dict:
+def _vias_first(board_path: str, nets: list[str] | None, how: dict | None = None) -> dict:
     """Before anything is routed: a via to its pour for each surface-mount pad that no copper reaches yet, while there
     is room for it. {} when there is none to add."""
     from .._copper import project as projmod
@@ -161,7 +216,7 @@ def _vias_first(board_path: str, nets: list[str] | None) -> dict:
     _fill(board_path)           # so that what the pours reach by themselves isn't counted as closed here
     forget(board_path)
     open0 = _open(board_path)
-    new = add_pad_vias(board_path, want, untouched=True)
+    new = add_pad_vias(board_path, want, untouched=True, options=how)
     forget(board_path)
     if not new["uuids"]:
         Path(board_path).write_bytes(was)       # not even its fill has changed
@@ -177,14 +232,14 @@ def _open(board_path: str) -> int:
     return b.GetConnectivity().GetUnconnectedCount(False)
 
 
-def _join_pours(board_path: str, had: set, routed: set, early: int = 0) -> dict:
+def _join_pours(board_path: str, had: set, routed: set, early: int = 0, how: dict | None = None) -> dict:
     """Vias for the surface-mount pads of the poured nets this run routed (see pour_vias). early: pads given one
     before the run."""
     from .pour_vias import join_pour_pads
     b = load(board_path)
     poured = _poured(b) & routed
     mine = {t.m_Uuid.AsString() for t in b.GetTracks()} - had
-    late = join_pour_pads(board_path, poured, mine) if poured and mine else {"pads_joined": 0}
+    late = join_pour_pads(board_path, poured, mine, how) if poured and mine else {"pads_joined": 0}
     if not early and "vias" not in late and not late.get("no_room"):
         return {}
     return {"pour_vias": {**late, "pads_joined": late["pads_joined"] + early}}

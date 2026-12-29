@@ -317,7 +317,7 @@ def test_ground_symbol_follows_the_project_style(work):
     """set_schematic_style picks the ground graphic every tool draws; the net stays GND either way.
     Mistakes: a tool ignoring the config (hard-coded symbol), the setting renaming the net."""
     from kicad_mcp.sch import style as ST
-    from kicad_mcp.checks.check_voltages import _kicad_netlist
+    from kicad_mcp.sch.netlist import parts_and_nets
 
     def f(c):
         _n[0] += 1
@@ -327,7 +327,7 @@ def test_ground_symbol_follows_the_project_style(work):
         SC.connect_power(sch, "R1.2", "GND")
         SC.connect_power(sch, "R1.1", "+3V3")
         libs = re.findall(r'\(lib_id "(power:[^"]+)"\)', Path(sch).read_text(encoding="utf-8"))
-        nets = _kicad_netlist(sch, Path(sch).parent)[1]
+        nets = parts_and_nets(sch, fresh=True)[1]
         return libs, nets
 
     def holds(c, out):

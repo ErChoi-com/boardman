@@ -80,6 +80,7 @@ _FRACTIONS = tuple(k for k in DERATING if k not in ("tj_margin_c", "theta_ja_sca
 AMBIENT_C_MAX = 40.0                   # °C, inside an enclosure
 CORNER_RAILS_MAX = 4                   # rails varied in every combination (2^n DC runs in one ngspice call)
 L_TOL_DEFAULT = 0.2                    # inductor tolerance when nothing says
+SWITCHED_R_MAX = 100.0                 # Ω: a resistor this small from a rail to a switched net is a load, not a pull-up
 SERIES_R_MAX = 1.0                     # Ω: a resistor this small between two non-signal nets carries a rail
 ZENER_TOL = {"A": 0.01, "B": 0.02, "C": 0.05, "D": 0.10}  # BZT52C10: 'C' = ±5 %
 
@@ -397,6 +398,14 @@ def _cap_rating(info):
     return float(m.group(1)) if m else None
 
 
+def _ohms(b, ref) -> float | None:
+    return SIM.kicad_value(b.parts[ref].get("value", ""), "R")
+
+
+def which_supply(nets: list[str]) -> str:
+    return f"power could enter on {' or '.join(nets)}: each has a connector. List the one it enters by in the intent's sources"
+
+
 # ----------------------------------------------------------------------------- the power tree
 class _Tree:
     def __init__(self, b, nominal: bool = False):
@@ -439,6 +448,7 @@ class _Tree:
                 if r:
                     self.regs[ref] = r
         sw_nets = {r["sw"] for r in self.regs.values() if r["sw"]}
+        self.switched = self._switched(sw_nets)
         self.links = {}           # ref -> (net a, net b, kind)
         for ref, info in sorted(b.parts.items()):
             if ref.startswith("#") or ref in self.regs:
@@ -497,6 +507,48 @@ class _Tree:
                         "switch": ref}
         return None
 
+    def _switched(self, sw_nets) -> dict:
+        """{net: {rail, by, enters, exits, sense, home}} for each net a transistor to ground switches: the loaded rail whose
+        current comes back by it, the parts that current leaves the rail by, where it enters the net and leaves it (as
+        (ref, pin)), {net: (enters, exits)} of a sense resistor's net behind the transistor, and where it meets ground.
+        A load between a rail and such a net (a strip, a motor, a relay on a connector or on the board) has no ground pin."""
+        b, out = self.b, {}
+        at = lambda r, net: [(r, p) for p, n in b.pins.get(r, {}).items() if n == net]  # noqa: E731
+        for ref, info in sorted(b.parts.items()):
+            fn = {k: v.lstrip("/") for k, v in (info.get("pinfn", {}) or {}).items() if v}
+            hot, cold = (fn.get(k) or fn.get(j) for k, j in (("D", "C"), ("S", "E")))
+            if ref[:1] != "Q" or ref in self.regs or not hot or not cold or b.ground(hot) or hot in sw_nets or b.rail(hot) is not None:
+                continue
+            sense = [] if b.ground(cold) else [r for r, o in b.on(cold, "R") if b.ground(o) and (_ohms(b, r) or 1e9) <= SERIES_R_MAX]
+            if not b.ground(cold) and not sense:
+                continue
+            if hot in out:                          # transistors side by side share it
+                out[hot]["exits"] += at(ref, hot)
+                (out[hot]["sense"][cold][0] if cold in out[hot]["sense"] else out[hot]["home"]).extend(at(ref, cold))
+                continue
+            here = [r for r in dict.fromkeys(r for r, _ in b.nets.get(hot, [])) if r != ref and not r.startswith(("#", "Q", "C", "TP"))]
+            for rail in sorted((n for n, a in self.loads.items() if a > 0), key=lambda n: -self.loads[n]):
+                both = [r for r in here if at(r, rail)]
+                back = [r for r in both if r[:1] == "D" and not _is_led(r, b.parts[r])]       # a flyback diode: names the rail
+                direct = [r for r in both if r not in back and (r[:1] != "R" or (_ohms(b, r) or 1e9) <= SWITCHED_R_MAX)]
+                lone = [r for r in here if r[:1] == "J" and r not in both]
+                off = direct or [r for r in dict.fromkeys(r for r, _ in b.nets.get(rail, [])) if r[:1] == "J"
+                                 and not any(b.ground(n) for n in b.pins[r].values())]
+                into = direct or (lone if back else [])
+                if into and off:
+                    out[hot] = {"rail": rail, "by": ref, "off": off, "enters": [x for r in into for x in at(r, hot)],
+                                "exits": at(ref, hot),
+                                "sense": {cold: (at(ref, cold), [x for r in sense for x in at(r, cold)])} if sense else {},
+                                "home": [(r, p) for r in sense for p, n in b.pins[r].items() if b.ground(n)] or at(ref, cold)}
+                    break
+        return out
+
+    def switched_amps(self, net) -> float:
+        """The most a switched net carries: the load on its rail, or the shares of the parts it leaves the rail by."""
+        x = self.switched[net]
+        shares = (self.b.it.get("load_parts") or {}).get(x["rail"])
+        return sum(shares.get(r, 0.0) for r in x["off"]) if shares else self.loads.get(x["rail"], 0.0)
+
     def _link_kind(self, ref, info, sw_nets):
         b = self.b
         pins = b.pins.get(ref, {})
@@ -527,7 +579,7 @@ class _Tree:
             return (ns[0], ns[1], "inductor")
         if ref[:1] == "D" and not (_is_zener(info) or _is_tvs(info) or _is_led(ref, info)):
             a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
-            if a and k and not (self._signal_net(a) or self._signal_net(k)):
+            if a and k and a not in self.switched and not (self._signal_net(a) or self._signal_net(k)):
                 return (a, k, "diode")
         return None
 
@@ -542,15 +594,36 @@ class _Tree:
 
     # supplies and currents
     def supply(self, comp):
-        """The nets where power enters this component: regulator outputs, else intent sources, else
-        the one net with a connector pin."""
+        """The nets where power enters this component: regulator outputs, else intent sources and nets whose feed is named
+        as a connector (copper.feeds), else those with a connector pin (see unsure)."""
         outs = sorted({r["vout"] for r in self.regs.values() if self.comp_of.get(r["vout"]) == comp})
         if outs:
             return outs
-        src = sorted(n for n in self.b.it["sources"] if self.comp_of.get(n) == comp)
+        fed = {n for n, r in ((self.b.it.get("copper") or {}).get("feeds") or {}).items() if r[:1] == "J" and not self.b.ground(n)}
+        src = sorted(n for n in {*self.b.it["sources"], *fed} if self.comp_of.get(n) == comp)
         if src:
             return src
-        return sorted({n for n in comp if any(r[:1] == "J" for r, _ in self.b.nets.get(n, []))})
+        return sorted(n for n in comp if self.inlets(n))
+
+    def inlets(self, net, loaded: bool = False) -> list[str]:
+        """The connectors on a net that power may come in by: not one whose current comes back by a transistor, nor, but
+        for loaded, one that the intent gives a load there."""
+        out = {r for x in self.switched.values() if x["rail"] == net for r in x["off"]}
+        out |= set() if loaded else set((self.b.it.get("load_parts") or {}).get(net) or ())
+        return sorted({r for r, _ in self.b.nets.get(net, []) if r[:1] == "J" and r not in out})
+
+    def unsure(self, comp) -> list[str]:
+        """The nets of this component that each have a connector, where more than one does and nothing says which of them
+        power enters by. [] when that is known, or when the component carries nothing."""
+        it, sup = self.b.it, self.supply(comp)
+        fed = ((it.get("copper") or {}).get("feeds") or {})
+        if len(sup) < 2 or any(self.comp_of.get(n) == comp for n in it["sources"]) or any(n in fed for n in comp) \
+                or any(self.comp_of.get(r["vout"]) == comp for r in self.regs.values()):
+            return []
+        try:
+            return sup if self.comp_demand(comp) > 0 else []
+        except ValueError:
+            return sup
 
     def demand(self, net) -> float:
         """Current drawn at one net: its load plus the input current of every regulator on it."""
@@ -607,6 +680,8 @@ class _Tree:
                         todo.append(m)
             return seen
         side_a, side_c = reach(a), reach(c)
+        if sup & side_a and sup & side_c and (two := self.unsure(comp)):
+            raise ValueError(which_supply(two))
         down = side_c if sup & side_a else side_a if sup & side_c else None
         if down is None:
             raise ValueError(f"no supply found on either side of {ref} ({a} / {c}): give intent sources")
@@ -625,6 +700,35 @@ class _Tree:
             if v is not None:
                 return v
         return None
+
+
+def driven_currents(tree) -> dict[str, float]:
+    """{net: amps at most} for the nets a chip passes a rail's load on to, as a motor driver or a load switch does: each
+    power output of a part fed by the rail that is no regulator, and each of its pins with a sense resistor to ground,
+    may carry the rail's whole load (or the part's own share, where the intent gives loads per part)."""
+    b, out = tree.b, {}
+    for ref, info in b.parts.items():
+        pins = [p for p in (info.get("pins") or {}).values() if p.get("net") and not b.ground(p["net"].lstrip("/"))]
+        fed = {p["net"].lstrip("/") for p in pins if p["type"] == "power_in"}
+        shares = b.it.get("load_parts") or {}
+        amps = max((shares.get(n, {}).get(ref, tree.loads.get(n, 0.0)) for n in fed), default=0.0)
+        driven = {p["net"].lstrip("/") for p in pins if p["type"] == "power_out"} - fed
+        if not amps or not driven or ref in tree.regs:
+            continue
+        for net in driven | {p["net"].lstrip("/") for p in pins if _senses(b, p["net"].lstrip("/"))}:
+            out[net] = max(out.get(net, 0.0), amps)
+    return out
+
+
+def _senses(b, net: str) -> bool:
+    """A resistor of an ohm or less stands between net and ground."""
+    for r, other in b.on(net, "R"):
+        try:
+            if b.ground(other) and b.value(r) <= 1.0:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 # ----------------------------------------------------------------------------- the checks
