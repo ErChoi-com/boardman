@@ -244,14 +244,19 @@ def guards(bd):
             yield bd.near(e, i, j, k, B.related(True, bd.fig, bd.tech)["at_most_mm"], "protection stands at the plug")
 
 
+def _drives(u, k) -> bool:
+    """Whether the pin sends: by its kind, or as the one of an oscillator, a crystal with a supply."""
+    return u.pads[k].get("pt") == "output" or u.crystal and any(P.is_power(n) for n in u.nets)
+
+
 def related(bd):
     """What is left with two pins belongs to the signal pin it is joined to: a series or pull resistor, a filter, a light and its resistor."""
     f, to = bd.fig, {}
     left = [i for i in bd.items if len(i.pads) == 2 and i.kind in ("R", "C", "L", "FB", "D") and i.ref not in bd.served]
     for i in left:
-        ends = [(i.sheet != u.sheet, len(bd.nets[n]), u.ref, k, a) for n in sorted(i.nets) if not P.is_ground(n) and not P.is_power(n) for a in i.on(n)[:1] for u, k in bd.nets[n] if u.chip or u.crystal]
+        ends = [(i.sheet != u.sheet, len(bd.nets[n]), not _drives(u, k), u.ref, k, a) for n in sorted(i.nets) if not P.is_ground(n) and not P.is_power(n) for a in i.on(n)[:1] for u, k in bd.nets[n] if u.chip or u.crystal]
         if ends:
-            away, _, u, k, a = min(ends)
+            away, *_, u, k, a = min(ends)         # one that lies in a line stands at its source: only there does it damp
             to[i.ref] = not away and (bd.by[u], k, a)
     for i in left:
         if i.ref not in to:             # joined to such a part alone

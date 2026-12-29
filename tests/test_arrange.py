@@ -233,3 +233,11 @@ def test_two_pins_of_one_part_are_never_asked_nearer_than_both_can_come():
     for c in asked:
         c.upper += more
     assert BC._beyond(bd, "C1", "U1", asked) == 0
+
+
+def test_a_resistor_in_a_line_stands_at_the_pin_that_sends():
+    r = _two("R1", 20, 20, "CLK_A", "CLK", "33", fp="Resistor_SMD:R_0402_1005Metric")
+    a, b = (_board(0)[0] | {"ref": ref, "x": x} for ref, x in (("U1", 10), ("U2", 30)))
+    a, b = ({**u, "pad_list": [{**p, "net": n if k == 4 else None, "pt": pt if k == 4 else "passive"} for k, p in enumerate(u["pad_list"])]} for u, n, pt in ((a, "CLK", "input"), (b, "CLK_A", "output")))
+    got, = BC.related(BC.Board(_snap([r, a, b])))
+    assert got.of[1].startswith("U2") and got.of[0] == "R1.1"
