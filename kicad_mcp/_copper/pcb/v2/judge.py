@@ -61,11 +61,6 @@ _SPOKES_RE = re.compile(r"min spoke count (\d+); actual (\d+)")
 _LAYER_RE = re.compile(r"layer ([^;)]+)")
 
 
-def _copper_types() -> set:
-    from ..guided import session        # lazy: session imports the engine lazily too
-    return session.COPPER_TYPES
-
-
 # ── shared bookkeeping ────────────────────────────────────────────────────
 def _jst(ctx: Ctx) -> dict:
     """ctx.history['judge']:
@@ -414,10 +409,9 @@ def _protect_pad(ctx: Ctx, pad, net: str, rect, spokes: bool = True) -> None:
                 ctx.oracle.harden(sid)
             return
         from . import power
-        if not getattr(power, "STUB", False):
-            for sh in power.thermal_spokes(ctx.board, pad) or []:
-                for lay in (getattr(sh, "layers", None) or (-1,)):
-                    ctx.oracle.harden(ctx.oracle.add_soft("thermal", net, lay, sh))
+        for sh in power.thermal_spokes(ctx.board, pad) or []:
+            for lay in (getattr(sh, "layers", None) or (-1,)):
+                ctx.oracle.harden(ctx.oracle.add_soft("thermal", net, lay, sh))
     except Exception:  # noqa: BLE001 — the regions above already carry the constraint
         pass
 
@@ -445,8 +439,6 @@ def _spoke_crowd(ctx: Ctx, pad, net: str, m: dict, by_id: dict):
         return None
     try:
         from . import power
-        if getattr(power, "STUB", False):
-            return None
         spokes = list(power.thermal_spokes(ctx.board, pad) or [])
     except Exception:  # noqa: BLE001 — no geometry: the rectangle rule applies
         return None
@@ -527,7 +519,7 @@ def _blame(ctx: Ctx, chk: dict, fine: bool = False) -> tuple[dict, list]:
     state, j = ctx.state, _jst(ctx)
     by_id = _pieces_by_id(state)
     uu = set(chk["uuids"])
-    copper = _copper_types()
+    copper = kio.COPPER_TYPES
     victims, unblamed = {}, []
 
     def add(p: Piece, m, at, starved=None, spokes=None):
@@ -1239,20 +1231,14 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
 
     ``connect(board2, budget) -> (piece ids added to ctx.state, failed dicts in v1's format)``: ``board2`` is
     the ``guided.model.Board`` of the committed, refilled scratch board; the new pieces are ``conn == -1``.
-    ``dogbones``: use ``power.place_dogbone`` first (default: when the power module is built; the engine passes
+    ``dogbones``: use ``power.place_dogbone`` first (default; the engine passes
     False when the plan's stages leave 'power' out). Dog-bones that do not help are undone and the search runs."""
     j = _jst(ctx)
     state = ctx.state
     used0 = budget.used
     rep = StageReport(name="pours")
     _ensure_base(ctx, scratch)
-    have_power = False
-    if dogbones is not False:
-        try:
-            from . import power
-            have_power = not getattr(power, "STUB", False)
-        except Exception:  # noqa: BLE001
-            have_power = False
+    from . import power
     dru = model.dru_minimums(Path(pr.dir) / f"{pr.name}.kicad_dru") if getattr(pr, "dir", None) else {}
     baseline_raw = j.get("baseline_raw") or []
     acc = _Accepted(ctx, scratch, j["last"])
@@ -1268,7 +1254,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
             break
         nets = sorted({n for n, _p in clusters})
         _prog(ctx, rnd / float(limit), f"connecting {', '.join(nets[:4])} pads the pour does not reach")
-        bones = have_power and rnd == 0
+        bones = dogbones is not False and rnd == 0
         if bones:
             added, n = _dogbones(ctx, clusters)
             failed = []
@@ -1458,7 +1444,7 @@ def _pair_rules_worse(ctx: Ctx, chk: dict, acc, tune) -> dict:
         return out
     now, was = flagged(chk), flagged(acc.chk)
     cons = getattr(ctx.x, "cons", None)
-    if not now or cons is None or not hasattr(cons, "pair_of"):
+    if not now or cons is None:
         return {}
     edits = (ctx.history.get("tune") or {}).get("edits") or {}
     out = {}
@@ -1492,7 +1478,7 @@ def tune_pass(ctx: Ctx, pr, scratch, budget: Budget, tune=None) -> StageReport:
     if tune is None:
         from . import tune as tune                  # noqa: PLW0127 — the built module
     cons = getattr(ctx.x, "cons", None)
-    skew = cons.skew_pairs() if cons is not None and hasattr(cons, "skew_pairs") else ()
+    skew = cons.skew_pairs() if cons is not None else ()
     if j["last"] is None or cons is None or not (cons.tuned() or skew):
         rep.score = (j["last"] or {}).get("score") or ctx.state.score()
         rep.data = _data(ctx)

@@ -208,7 +208,7 @@ def jobs(ctx: Ctx) -> list:
     """Coupled pairs whose connections pair up end for end (both terminals of the P connection next to the two
     of an N connection). Tees, open (pour) ends and a net with no partner connection stay sequential."""
     cons = getattr(ctx.x, "cons", None)
-    if cons is None or not hasattr(cons, "coupled_pairs"):
+    if cons is None:
         return []
     by_net = {}
     for c in ctx.conns:
@@ -309,15 +309,6 @@ def with_partners(ctx: Ctx, ids) -> list:
     return ids
 
 
-def report(ctx: Ctx) -> dict:
-    """{P net: {'gap': laid gap, 'coupled': connections laid as lanes, 'of': connections looked at, 'why'}}."""
-    out = {}
-    for p, rec in sorted((ctx.history.get("pairs") or {}).items()):
-        cs = rec.get("conns") or {}
-        why = next((r.get("why") for _i, r in sorted(cs.items()) if not r.get("coupled") and r.get("why")), None)
-        out[p] = {"gap": rec.get("gap"), "coupled": sum(1 for r in cs.values() if r.get("coupled")), "of": len(cs),
-                  "why": why}
-    return out
 
 
 # ── the fan-in at one end ─────────────────────────────────────────────────

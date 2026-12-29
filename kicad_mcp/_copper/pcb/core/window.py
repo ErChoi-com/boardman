@@ -54,21 +54,11 @@ class Window:
                  "net", "net_id", "width", "clearance", "via", "soft", "points", "col_tile", "row_tile", "tile_t", "key",
                  "shapes", "last_reject", "ends", "_undo", "_vundo", "__weakref__")
 
-    def cell(self, x: float, y: float, layer: int) -> int:
-        """Search state of the cell nearest to (x, y) on board layer ``layer``."""
-        g = self.grid
-        ix, iy = g.cell(x, y)
-        return self.lidx[layer] * g.G + iy * g.W + ix
-
     def xy(self, state: int) -> tuple[float, float, int]:
         """-> (x mm, y mm, board layer) of a search state; coordinates are on the 1 nm grid."""
         g = self.grid
         i = state % g.G
         return g.mx(i % g.W), g.my(i // g.W), self.layers[state // g.G]
-
-    def free(self, state: int) -> bool:
-        o = self.cm.occ[state]
-        return o == 0 or o == self.net_id
 
     def block(self, cells) -> None:
         """Close search states for every later search in this window (an emitted segment through them failed

@@ -44,7 +44,6 @@ RESERVE_REACH = 6.0                   # mm: a plan reserve site serves the neare
 SHARE_REACH = 5.0                     # mm of stub: a pad without a site of its own may use a neighbour's dog-bone via
 
 LANE_LENGTH = 2.0                     # mm: how far the exit lane of a pad reaches beyond the pad edge
-LANE_TEST = 0.45                      # mm beyond the pad edge the straight way out must stay legal (open_lanes)
 LANE_SLACK = 0.2                      # mm of free track-centre positions an exit channel must keep to count as open
 LANE_PENALTY = 3.0                    # mm-equivalent: the via would sit in another pad's exit lane
 CUT_PENALTY = 3.0                     # ... or in the gap between two neighbouring pads
@@ -241,10 +240,9 @@ def pour_at_risk(ctx: Ctx, pad) -> bool:
         w = max(board.rules["default"].get("width") or 0.2, board.rules["track_width"])
         cl = board.default_clr
         fine = set()
-        if not getattr(fanout, "STUB", False):
-            for r in fanout.footprint_rows(board, pad.ref):
-                if not r.grid and r.pitch < 2 * (w + cl) + r.pad_w - 1e-9:
-                    fine.update((p.ref, p.name, q(p.x), q(p.y)) for p in r.pads)
+        for r in fanout.footprint_rows(board, pad.ref):
+            if not r.grid and r.pitch < 2 * (w + cl) + r.pad_w - 1e-9:
+                fine.update((p.ref, p.name, q(p.x), q(p.y)) for p in r.pads)
         rows[pad.ref] = fine
     return key in rows[pad.ref]
 
@@ -585,10 +583,6 @@ def pour_penalty(board, net_name: str, x: float, y: float, radius: float) -> flo
             if best == 0.0:
                 return 0.0
     return best
-
-
-def necked_length(spans: list[tuple], width: float) -> float:
-    return sum(math.hypot(s[2] - s[0], s[3] - s[1]) for s in spans if s[4] < width - 1e-9)
 
 
 # ── pattern router (decoupling stubs, reserve-site stubs) ─────────────────
@@ -997,40 +991,6 @@ def _share_via(ctx: Ctx, pad, net, info, exclude) -> list[Piece] | None:
         h["why"].pop(key, None)
         return pieces
     return None
-
-
-def replace_dogbone(ctx: Ctx, pad_name: str) -> list[Piece] | None:
-    """The reservation rip rule (§4.4): move the dog-bone of ``pad_name`` (a key of
-    ``ctx.history['power']['dogbones']``) to another legal candidate inside one transaction. None (and nothing
-    changed) when there is no other legal site, or when other pads share this dog-bone's via."""
-    h = _book(ctx)
-    rec = h["dogbones"].get(pad_name)
-    pad = pad_by_key(ctx.board, pad_name)
-    if pad is None or any(r.get("shares") == pad_name for r in h["dogbones"].values()):
-        return None
-    st = ctx.state
-    tok = st.begin()
-    tried = frozenset()
-    if rec:
-        tried = frozenset(rec.get("tried", ())) | {tuple(rec["site"])}
-        live = {p.id for p in st.pieces(net=rec["net"])}
-        for pid in rec["pieces"]:
-            if pid in live:
-                st.remove(pid)
-        _drop_spokes(ctx, rec)
-        del h["dogbones"][pad_name]
-    new = place_dogbone(ctx, pad, exclude=tried)
-    if new is None:
-        st.rollback(tok)
-        if rec:
-            h["dogbones"][pad_name] = rec
-            via = next((p for p in st.pieces(net=rec["net"]) if p.id == rec["pieces"][-1] and p.kind == "via"), None)
-            if via is not None and not rec.get("shares"):
-                rec["spokes"] = _via_spokes(ctx, pad, ctx.board.nets[rec["net"]], tuple(rec["site"]), rec["size"])
-        return None
-    st.commit(tok)
-    h["dogbones"][pad_name]["tried"] = sorted(tried)
-    return new
 
 
 # ── thermal spokes ────────────────────────────────────────────────────────

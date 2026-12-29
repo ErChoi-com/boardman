@@ -34,7 +34,7 @@ In `kicad_mcp/`, highest first:
 - `kicad/`: KiCad itself: where it is, kicad-cli, the file format, jobs side by side in processes of their own.
 - `app.py`: the MCP server object, tool groups and families, and the open board. `answer.py`, `compact.py`: how much of an
   answer is sent, and its short form.
-- `_copper/`, `_mixelpixx/`: other projects' code, unchanged (THIRD_PARTY_NOTICES.md). `legacy/`: the archived Freerouting runner.
+- `_copper/`: the router, begun as copper-kicad-mcp's and reworked here. `_mixelpixx/`: another project's code, unchanged (THIRD_PARTY_NOTICES.md). `legacy/`: the archived Freerouting runner.
 - `bench.py`, `fw_chips.py`, `fwsim.py`, `design_check.py`: addresses that people's commands and files use; they only forward.
 
 Beside it: `modelgen/` makes Renode models of whole chips, as plain scripts. `partscore/` scores parts, on its own.

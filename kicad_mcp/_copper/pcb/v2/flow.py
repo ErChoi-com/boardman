@@ -150,29 +150,3 @@ def min_cost_flow(n: int, edges: list[tuple[int, int, int, float]], s: int, t: i
             total += per_edge[i] * edges[i][3]
     return flow, total, per_edge
 
-
-def assignment(costs: list[list[float | None]], capacity: list[int] | None = None) -> tuple[list[int], float]:
-    """Convenience on top of min_cost_flow: rows -> columns, ``costs[r][c]`` = price or None (not allowed),
-    each row at most once, column ``c`` at most ``capacity[c]`` times (default 1). Returns (column per row or
-    -1, total cost): as many rows as possible are assigned, at minimum cost for that number."""
-    nr = len(costs)
-    nc = max((len(r) for r in costs), default=0)
-    edges = []
-    owner = []
-    for r in range(nr):
-        edges.append((0, 2 + r, 1, 0.0))
-        owner.append(None)
-    for r, row in enumerate(costs):
-        for c, w in enumerate(row):
-            if w is not None:
-                edges.append((2 + r, 2 + nr + c, 1, w))
-                owner.append((r, c))
-    for c in range(nc):
-        edges.append((2 + nr + c, 1, 1 if capacity is None else int(capacity[c]), 0.0))
-        owner.append(None)
-    _f, total, per = min_cost_flow(2 + nr + nc, edges, 0, 1, nr)
-    out = [-1] * nr
-    for i, f in enumerate(per):
-        if f and owner[i] is not None:
-            out[owner[i][0]] = owner[i][1]
-    return out, total

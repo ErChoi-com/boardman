@@ -277,15 +277,6 @@ def _conn_parts(pieces):
     return segs, vias
 
 
-def polylines(state, conn: int) -> list[list[Piece]]:
-    """The segments of one connection as polylines: maximal runs of segments joined end to end on one layer,
-    in path order, broken at vias, at junctions (three or more segments at a point) and at open ends.
-    Closed loops without such a node are not returned. Deterministic."""
-    segs, vias = _conn_parts(state.pieces(conn=conn))
-    chains, _adj = _walk(segs, lambda layer, key, lst: len(lst) != 2 or key in vias)
-    return [pieces for _layer, _keys, pieces in chains]
-
-
 # ── per-net attachment index ──────────────────────────────────────────────
 class _NetIndex:
     """Where copper of one net attaches to other copper of that net: end points of every piece (with the

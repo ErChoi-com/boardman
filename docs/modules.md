@@ -7,7 +7,8 @@ server.py              entry point (stdio); keeps pcbnew's C++ prints off the MC
 kicad_mcp/
   app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
-  _copper/             copper-kicad-mcp's guided/v2 router, vendored unchanged, plus small shims
+  _copper/             the router, grown out of copper-kicad-mcp's guided/v2: pcb/core/ is the algorithm on plain data (no KiCad, no
+                       part kinds), pcb/v2/ its stages, pcb/guided/ the plan, pcb/boardfile.py reads and writes the board
   _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
   compact.py           the short forms of an answer's rows and texts
@@ -74,6 +75,7 @@ kicad_mcp/
                          track and via sizes default to the net class
     specctra.py          export_dsn, import_ses: hand a board to an external autorouter and read its session back
     guided_route.py      route_board, route_analyze: built-in autorouter; removes dangling stubs afterwards
+    route_conditions.py  route_board: the conditions a board is routed under, quantities with a lower and an upper bound as data
     pcb_extra.py         keep-outs, list/delete zones, stitching vias, net at point, items in region, via report,
                          bulk track edits, duplicate / array / replace footprints, groups, origins, stackup,
                          board thickness, library footprint info (feature list after mixelpixx)

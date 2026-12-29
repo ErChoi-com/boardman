@@ -204,11 +204,6 @@ def _hist(ctx: Ctx) -> dict:
     return h
 
 
-def tuned_conns(ctx: Ctx) -> set:
-    """Connections that carry meanders: polish and the via pass leave them exactly as they are."""
-    return {p.conn for p in ctx.state.pieces() if p.stage == STAGE}
-
-
 class _Run:
     """One candidate run: a straight state segment and what the tuner needs to know about it."""
     __slots__ = ("piece", "p0", "u", "len", "P", "soft0", "net", "layer")
@@ -624,7 +619,7 @@ class _Tuner:
     def _hop_width(self, R: _Run, lay: int) -> float:
         """The width of the run's net on ``lay``: a per-layer width rule's, else the run's own."""
         cons = getattr(self.ctx.x, "cons", None)
-        if cons is not None and hasattr(cons, "lay_width"):
+        if cons is not None:
             try:
                 full = self.state.conn(R.piece.conn).width
             except (KeyError, AttributeError):
@@ -1101,7 +1096,7 @@ def forget(ctx: Ctx, nets) -> None:
 def _skew_pairs(ctx: Ctx, T: "_Tuner", h: dict, only, grouped: set, changed: set) -> None:
     """Bring every pair with a skew limit inside it (the shorter net gets the bumps)."""
     cons = getattr(ctx.x, "cons", None)
-    pairs = sorted(cons.skew_pairs(), key=lambda p: p.p) if cons is not None and hasattr(cons, "skew_pairs") else []
+    pairs = sorted(cons.skew_pairs(), key=lambda p: p.p) if cons is not None else []
     for pair in pairs:
         if any(n in grouped for n in (pair.p, pair.n)):
             continue                                # its nets belong to a tuned length group: their length is set there
@@ -1141,7 +1136,7 @@ def run(ctx: Ctx, budget: Budget, only=None, cal: dict | None = None) -> StageRe
     rep = StageReport(name=STAGE)
     used0 = budget.used
     cons = getattr(ctx.x, "cons", None)
-    groups = sorted(cons.tuned(), key=lambda g: g.name) if cons is not None and hasattr(cons, "tuned") else []
+    groups = sorted(cons.tuned(), key=lambda g: g.name) if cons is not None else []
     h = _hist(ctx)
     changed, gdata = set(), {}
     T = _Tuner(ctx, budget, cal)
@@ -1181,7 +1176,7 @@ def run(ctx: Ctx, budget: Budget, only=None, cal: dict | None = None) -> StageRe
             if n in h["banned"]:
                 h["nets"][n] = dict(base, why=h["banned"][n])
                 continue
-            pair = cons.pair_of(n) if hasattr(cons, "pair_of") else None
+            pair = cons.pair_of(n)
             if pair is not None and getattr(pair, "coupled", False):
                 h["nets"][n] = dict(base, why="one net of a coupled differential pair: a pair is not tuned net by "
                                               "net (meanders of a pair as a pair are not in this build)")
@@ -1239,6 +1234,6 @@ def capacity(ctx: Ctx, net: str) -> float:
     """mm the free straight runs of the net could add now, every slot at its largest amplitude (a report figure:
     nothing is changed)."""
     cons = getattr(ctx.x, "cons", None)
-    g = cons.group_of(net) if cons is not None and hasattr(cons, "group_of") else None
+    g = cons.group_of(net) if cons is not None else None
     T = _Tuner(ctx, Budget(10 ** 9))
     return sum(gain(a, R.P.c) for R in T.runs(net, getattr(g, "amp", None)) for _s, _d, a in T.slots(R))

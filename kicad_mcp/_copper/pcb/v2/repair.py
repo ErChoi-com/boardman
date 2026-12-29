@@ -21,8 +21,7 @@ one a cheap rung repairs):
                 mincut_nets, probe, tried, suggest.
 
 Everything goes through the sibling interfaces of design §9 (``pieces.RouteState``, ``detail.route_conn``,
-``fanout.re_escape`` / ``registry`` / ``sync``, ``power.place_dogbone``, ``tiles.Tiles``, ``globalroute.run``); a
-sibling that is still a stub switches its rung off. ``DEPS`` lets the engine or a test inject a replacement.
+``fanout.re_escape`` / ``registry`` / ``sync``, ``power.place_dogbone``, ``tiles.Tiles``, ``globalroute.run``).
 What every rung did is in ``StageReport.data['log']``.
 
 No clock, no randomness, no iteration over unordered containers: same state in, same copper out.
@@ -60,18 +59,10 @@ NEG_MOVES = 8              # connections one chain may move at most (victims and
 NEG_RIP_LIMIT = 3          # a connection moved this often by kept chains (in one repair run) stays where it is
 NEG_TRY_MIN = 400_000      # work units one connection's turn gets at least (a starved soft search finds nothing)
 
-DEPS: dict = {}            # {'detail'|'fanout'|'power'|'globalroute': module-like}: overrides the sibling module
-
 
 def _dep(name: str):
-    """The sibling module, or None while it is a stub / not importable (its rung is then skipped)."""
-    if name in DEPS:
-        return DEPS[name]
-    try:
-        m = importlib.import_module(f"{__package__}.{name}")
-    except Exception:  # noqa: BLE001
-        return None
-    return None if getattr(m, "STUB", False) else m
+    """The sibling module, looked up when it is needed: they use each other."""
+    return importlib.import_module(f"{__package__}.{name}")
 
 
 def _free_layers(ctx: Ctx, conn: ConnV2) -> bool:
@@ -253,14 +244,11 @@ def probe(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> dict:
 def _escape_users(ctx: Ctx, pmap: dict, p: Piece):
     """([(conn idx, end), ...], [piece ids]) of the escape stub ``p`` is part of: from fanout's book when it has one
     (its stubs are ``conn = -1`` pieces shared by every connection of the pad), else the stub's own connection."""
-    fan = _dep("fanout")
-    reg = getattr(fan, "registry", None)
-    if callable(reg):
-        by_pad = reg(ctx).get("by_pad") or {}
-        for key in sorted(by_pad):
-            rec = by_pad[key]
-            if p.id in (rec.get("pieces") or ()):
-                return sorted(rec.get("orig") or ()), [i for i in rec["pieces"] if i in pmap]
+    by_pad = _dep("fanout").registry(ctx).get("by_pad") or {}
+    for key in sorted(by_pad):
+        rec = by_pad[key]
+        if p.id in (rec.get("pieces") or ()):
+            return sorted(rec.get("orig") or ()), [i for i in rec["pieces"] if i in pmap]
     if p.conn >= 0:
         c = memory(ctx).conn(ctx, p.conn)
         if c is not None:
@@ -270,9 +258,7 @@ def _escape_users(ctx: Ctx, pmap: dict, p: Piece):
 
 def _fan_sync(ctx: Ctx) -> None:
     """After a rollback that crossed a re_escape: let fanout re-align its book and the terminals with the state."""
-    sync = getattr(_dep("fanout"), "sync", None)
-    if callable(sync):
-        sync(ctx)
+    _dep("fanout").sync(ctx)
 
 
 def _escape_side(ctx: Ctx, conn: ConnV2, end: str) -> str:
@@ -339,13 +325,13 @@ def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Bud
         if p.stage == "power":
             pad, group = _dogbone_of(ctx, pmap, p)
             seen.update(g.id for g in group)
-            if pad is None or _dep("power") is None:
+            if pad is None:
                 return fail([-1], "dog-bone without a pad")
             bones.append((pad, frozenset((q(g.x1), q(g.y1)) for g in group if g.kind == "via"), group))
         else:
             users, ids = _escape_users(ctx, pmap, p)
             seen.update(ids)
-            if not users or _dep("fanout") is None:
+            if not users:
                 return fail([-1], "escape stub nobody can move")
             for ci, _end in users:
                 uc = mem.conn(ctx, ci)
@@ -460,8 +446,6 @@ def mincut_rip(ctx: Ctx, conn: ConnV2, budget: Budget, tabu: set) -> bool:
     """Design §4.9 step 1. True when ``conn`` is routed afterwards (and every connection routed before still is)."""
     mem = memory(ctx)
     state = ctx.state
-    if _dep("detail") is None:
-        return False
     mem.note(conn.idx, "mincut")
     protected_ok = mem.piece_info is not False
     hard: set = set()
@@ -592,7 +576,7 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
     mem = memory(ctx)
     state = ctx.state
     conns = sorted(conns, key=_rank)[:CLUSTER_MAX]
-    if len(conns) < 2 or _dep("detail") is None:
+    if len(conns) < 2:
         return False
     for c in conns:
         mem.note(c.idx, "permute")
@@ -717,7 +701,7 @@ def rescue(ctx: Ctx, conn: ConnV2, budget: Budget) -> bool:
     fan-out side (only this connection's own escape is moved)."""
     mem = memory(ctx)
     state = ctx.state
-    if _dep("detail") is None or _hopeless(ctx, conn):
+    if _hopeless(ctx, conn):
         return False
     mem.note(conn.idx, "rescue")
     saved = _save(ctx, [conn.idx])
@@ -774,14 +758,13 @@ def rescue(ctx: Ctx, conn: ConnV2, budget: Budget) -> bool:
                                                      extra_vias=1):
         return True
     fan = _dep("fanout")
-    if fan is not None:
-        for end in ("a", "b"):
-            if not (conn.a if end == "a" else conn.b).escape:
-                continue
-            side = _escape_side(ctx, conn, end)
-            if attempt("escape " + end, pre=lambda end=end, side=side: bool(fan.re_escape(ctx, conn, end, side)),
-                       widen=2):
-                return True
+    for end in ("a", "b"):
+        if not (conn.a if end == "a" else conn.b).escape:
+            continue
+        side = _escape_side(ctx, conn, end)
+        if attempt("escape " + end, pre=lambda end=end, side=side: bool(fan.re_escape(ctx, conn, end, side)),
+                   widen=2):
+            return True
     return False
 
 
@@ -813,7 +796,7 @@ def _feedback(ctx: Ctx, failed: list[ConnV2], budget: Budget) -> int:
     state = ctx.state
     tiles = ctx.tiles
     g = _dep("globalroute")
-    if tiles is None or g is None or _dep("detail") is None:
+    if tiles is None:
         return 0
     booked = []
     pairs = []
@@ -1171,9 +1154,7 @@ def certificate(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> dict:
     decisive = any(k in reason for k in ("boxed in", "outside the board outline", "max_")) or _hopeless(ctx, conn)
     if not decisive:
         t = conn.a if enclosed == "a" else conn.b
-        if _dep("detail") is None:
-            reason = reason or "not repaired: the detail stage is unavailable"
-        elif conn.idx in mem.starved or not (set(tried) - {"route", "probe"}):
+        if conn.idx in mem.starved or not (set(tried) - {"route", "probe"}):
             reason = "time budget used up before this connection could be repaired" + (f" ({reason})" if reason else "")
         elif ch:
             reason = "these nets cannot share this channel: " + ", ".join(ch["nets"][:6])
@@ -1410,7 +1391,7 @@ def negotiate(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> dict:
     mem = memory(ctx)
     state = ctx.state
     out = {"passes": 0, "routed": [], "tried": 0, "accepted": 0, "tried_ids": []}
-    if _dep("detail") is None or not conns:
+    if not conns:
         return out
     memo = mem.chain
     open0 = sorted({c.idx for c in conns})
@@ -1462,25 +1443,20 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     if not todo:
         rep.score = state.score()
         return rep
-    have_detail = _dep("detail") is not None
-    if not have_detail:
-        rep.notes.append("detail stage unavailable: nothing repaired, certificates only")
-    fb = (ctx.tiles is not None and bool(ctx.corridors) and _dep("globalroute") is not None
-          and have_detail and mem.feedback_loops < FEEDBACK_LOOPS)
+    fb = (ctx.tiles is not None and bool(ctx.corridors) and mem.feedback_loops < FEEDBACK_LOOPS)
     ladder = budget.sub(1.0 - FEEDBACK_SHARE) if fb else budget
-    neg_on, rungs = have_detail, ladder
     for c in todo:
         mem.starved.discard(c.idx)
     mem.chain = {"rips": set(), "ripped": {}}      # no-ping-pong pairs and move counts hold for one run
     reached: set = set()
-    passes = _passes() if have_detail else []
+    passes = _passes()
     for n, (rung, frac) in enumerate(passes):
         # a pass may use its own share plus what the passes before it left over; the last one everything
         if n == len(passes) - 1:
-            pool = rungs
+            pool = ladder
         else:
             due = frac + sum(f for _r, f in passes[:n])
-            pool = rungs.sub(due - rungs.used / max(1, rungs.total))
+            pool = ladder.sub(due - ladder.used / max(1, ladder.total))
         open_ = [c for c in todo if state.status(c.idx) != "routed"]
         for i, c in enumerate(open_):
             if state.status(c.idx) == "routed":          # repaired as part of a rip or a cluster
@@ -1496,7 +1472,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
             if not rung(ctx, c, share) and share.spent_out() and state.status(c.idx) != "routed":
                 mem.starved.add(c.idx)
     neg = None
-    if neg_on and not ladder.spent_out():
+    if not ladder.spent_out():
         stuck = [c for c in todo if state.status(c.idx) != "routed" and not _hopeless(ctx, c)
                  and not _static_only(ctx, c) and c.idx not in mem.static_cut]
         if stuck:
@@ -1505,7 +1481,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
             for c in stuck:
                 if state.status(c.idx) == "routed":
                     mem.starved.discard(c.idx)
-    skipped = sum(1 for c in todo if c.idx not in reached and state.status(c.idx) != "routed") if have_detail else 0
+    skipped = sum(1 for c in todo if c.idx not in reached and state.status(c.idx) != "routed")
     while fb and mem.feedback_loops < FEEDBACK_LOOPS and not budget.spent_out():
         failed = [c for c in todo if state.status(c.idx) != "routed" and not _hopeless(ctx, c)]
         if not failed:

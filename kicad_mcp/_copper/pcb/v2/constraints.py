@@ -1088,15 +1088,6 @@ def preview(cons: Constraints | None, limit: int = PREVIEW_MAX) -> dict:
     return out
 
 
-def expected_set(cons: Constraints | None) -> dict:
-    """The detected set in the shape the benchmark's ``meta.constraints`` uses (names only)."""
-    if cons is None:
-        return {"groups": [], "pairs": [], "short": []}
-    return {"groups": sorted(sorted(g.nets) for g in cons.groups),
-            "pairs": sorted([p.p, p.n] for p in cons.pairs),
-            "short": sorted(cons.short)}
-
-
 # ── length, exactly as KiCad's DRC counts it (design §14.5) ───────────────
 @dataclass(frozen=True)
 class LenParts:

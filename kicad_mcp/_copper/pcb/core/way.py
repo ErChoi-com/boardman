@@ -19,7 +19,6 @@ Nothing here looks at a clock for a decision; ``time.perf_counter`` only feeds t
 """
 from __future__ import annotations
 
-import dataclasses
 import math
 import time
 
@@ -27,7 +26,7 @@ from . import astar, geom
 from . import search as srch
 from . import window as wnd
 from .oracle import neck_split
-from .types import (CHARGE_PATTERN, CHARGE_SEARCH, CHARGE_WINDOW, ORACLE_CHECKS_PER_UNIT, Blocker, Budget, ConnV2, Ctx, Terminal, q)
+from .types import (CHARGE_PATTERN, CHARGE_WINDOW, ORACLE_CHECKS_PER_UNIT, Blocker, Budget, ConnV2, Ctx, q)
 from .window import Window
 
 PROBE_LIMIT = 2000            # expansions of the target-side flood
@@ -757,7 +756,7 @@ def layer_width(ctx: Ctx, conn: ConnV2, layer: int, width: float) -> float:
     classes") and ``width`` is the connection's full width — the search ran at the widest of the layers, so the
     narrower layer width is legal wherever the path is."""
     cons = getattr(ctx.x, "cons", None)
-    if cons is None or abs(width - conn.width) > 1e-9 or not hasattr(cons, "lay_width"):
+    if cons is None or abs(width - conn.width) > 1e-9:
         return width
     wl = cons.lay_width(conn.net, layer, conn.width)
     return width if wl == conn.width else q(wl)
@@ -1430,60 +1429,6 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
     return out
 
 
-def route_span(ctx: Ctx, conn: ConnV2, a, b, layer: int, budget: Budget, *, width: float | None = None,
-               margin: float = 1.5) -> list[tuple] | None:
-    """A single-layer route for ``conn``'s net between two points (no vias): ``[(x, y), ...]`` from ``a`` to ``b``,
-    every segment oracle-legal at ``width`` (default the connection's), or None. NOTHING is added to the state —
-    this is the window search as a service for polish (e.g. re-laying the span between two vias on one layer).
-    The window is the box of both points grown by 10 % + ``margin`` mm (3 x ``margin`` once more when the search
-    ran into the window border); the connection's own copper is no obstacle (same net)."""
-    w = width or conn.width
-    ta = Terminal(q(a[0]), q(a[1]), (layer,))
-    tb = Terminal(q(b[0]), q(b[1]), (layer,))
-    dx, dy = abs(ta.x - tb.x), abs(ta.y - tb.y)
-    c = dataclasses.replace(conn, a=ta, b=tb, tree_target=False, est=max(dx, dy) + 0.41421356 * min(dx, dy))
-    if dx < 1e-6 and dy < 1e-6:
-        return [(ta.x, ta.y)]
-    orc = ctx.oracle
-    for grow in (margin, 3 * margin):                  # one wider try when the first window was too small
-        if budget.left() < CHARGE_WINDOW + CHARGE_SEARCH + 1:
-            return None
-        win = wnd.build(ctx, c, None, _terminal_box(c, 0.1, grow), width=w, layers=(layer,))
-        budget.charge(CHARGE_WINDOW)
-        checks = orc.checks
-        src = _term_cells(ctx, c, win, ta, w, (layer,), False)
-        tgt = {s: v[1] for s, v in _term_cells(ctx, c, win, tb, w, (layer,), False).items()}
-        _charge_checks(ctx, budget, checks)
-        sources = {s: v[0] for s, v in src.items()}
-        if not sources or not tgt:
-            return None
-        win.ends = ({s: v[1] for s, v in src.items()}, tgt)
-        p = win.pitch
-        turn = astar.turn_table(_cfg(ctx, "bend_cost", 0.3) / p)
-        moves = _moves(ctx, c, win, (layer,))
-        wider = False
-        for _attempt in range(RESEARCH + 1):
-            if not sources or not tgt:
-                break
-            path, info = srch.search(win, win.net_id, sources, tgt,
-                                     h=srch.heuristic(win, tgt, None, _cfg(ctx, "hweight", 1.15)), turn=turn,
-                                     via_cost=None, layers_ok=(layer,), cmul=win.cmul, hist=win.hist,
-                                     limit=_limit(ctx, c, p), budget=budget, moves=moves)
-            if path is None:
-                wider = info["reason"] == "exhausted" and info["open"]
-                break
-            checks = orc.checks
-            out = emit(ctx, c, win, path, w)
-            _charge_checks(ctx, budget, checks)
-            if isinstance(out, Blocker):
-                _block_reject(win, path, out, sources, tgt)
-                continue
-            if not out:
-                return None
-            return [(out[0]["x1"], out[0]["y1"])] + [(d["x2"], d["y2"]) for d in out]
-        if not wider:
-            return None
-    return None
 
 
 # ── the stage ─────────────────────────────────────────────────────────────

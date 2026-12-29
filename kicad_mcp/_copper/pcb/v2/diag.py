@@ -1,20 +1,14 @@
 """Diagnostics a model can act on (design §6.2, §6.3): stage table, congestion, cuts, failure
-certificates, critique, ready plan patches, and overlay primitives + a Pillow painter.
+certificates, critique and ready plan patches.
 
 Everything here is read-only on the routing state and deterministic (no clock, no randomness,
-sorted iteration). Text is primary; pictures are the same facts drawn.
+sorted iteration).
 
-    stages(ctx)                      -> [{name, routed, failed, score, work, notes}]
     failure(ctx, conn, fail)         -> the failed[] entry (v1 keys + cut, static_share, mincut_nets, probe, tried)
     congestion(ctx)                  -> {tile_mm, cell_mm, origin, cols, rows, layers: {name: [[util %]]}, hot, ...}
     cuts(ctx, top=10)                -> [{a, b, layer, capacity_mm, demand_mm, nets, overflow_mm, at}]
     critique(ctx, reference=None)    -> [{kind, net, value, limit, where}]
-    suggest(ctx, failed, crit)       -> [{why, patch}]      patch = plan fragment (planx.merge_patch) or {'move': ...}
-    overlays(ctx, kind, conn=None)   -> line / rect / text primitives in board mm ('congestion' | 'sketch' | 'failure')
-    overlay_set(ctx, failed)         -> {'congestion', 'sketch', 'failures'}: what the tool turns into pictures
-    draw(img, to_px, prims)          -> paints primitives on a Pillow image
-    render(board, prims, path, ...)  -> a PNG of the board with the primitives (crops to a 'view' primitive)
-    build(ctx, fails=None, ...)      -> every §6.2 key in one dict (+ '_overlays'), for the engine
+    suggest(ctx, failed, crit)       -> [{why, patch}]      patch = plan fragment or {'move': ...}
 
 Imports from v2: types (tiles only through ctx.tiles, by its §9 interface). Where §9 gives no accessor
 (tile origin, booked demand, the global paths) this module measures instead: the origin is read from
@@ -30,7 +24,6 @@ wants through (or where a stage / a certificate named one).
 from __future__ import annotations
 
 import math
-from typing import Callable
 
 from .planx import TIME_BUDGET_MAX_S
 from ..core.types import Blocker, ConnV2, Ctx, Cut  # noqa: F401
@@ -42,11 +35,9 @@ NECKED_LIMIT = 0.25           # share of a net's length below its target width
 ODD_ANGLE_LIMIT = 0.05        # share of segments that are neither axial nor 45°
 MAX_SUGGEST = 12
 MAX_PER_KIND = 8              # critique rows per kind (worst first; the last kept row says how many more)
-MAX_FAILURE_IMAGES = 6
 _EPS = 1e-9
 
 KINDS = ("vias_over_budget", "necked_share", "detour", "bus_unbundled", "power_thinner_than_pad", "odd_angle_share")
-OVERLAY_KINDS = ("congestion", "sketch", "failure")
 
 
 # ── small accessors that tolerate a half-built context ────────────────────
@@ -121,25 +112,6 @@ def _r(v, n=3):
     return round(float(v), n)
 
 
-def stages(ctx: Ctx) -> list[dict]:
-    """One row per stage that ran, in order."""
-    out = []
-    for r in ctx.reports or []:
-        s = r.score
-        out.append({"name": r.name, "routed": int(r.routed), "failed": int(r.failed),
-                    "score": {"new_errors": s.new_errors, "opens": s.opens, "necked_mm": _r(s.necked_mm, 2),
-                              "vias": s.vias, "length_mm": _r(s.length_mm, 1), "bends": s.bends},
-                    "work": int(r.work), "notes": [str(n) for n in (r.notes or [])][:6]})
-    return out
-
-
-def auto(ctx: Ctx) -> dict:
-    """Everything the router decided on its own (for veto through the plan)."""
-    a = getattr(ctx.x, "auto", None) or {}
-    return {"roles": dict(sorted((a.get("roles") or {}).items())), "buses": list(a.get("buses") or []),
-            "widths": dict(sorted((a.get("widths") or {}).items())),
-            "layer_dirs": {_layer_name(ctx, k): v for k, v in sorted((a.get("layer_dirs") or {}).items(),
-                                                                     key=lambda kv: str(kv[0]))}}
 
 
 # ── the tile view: real Tiles when the global stage ran, an estimate otherwise ──
@@ -227,7 +199,7 @@ def _view(ctx) -> _View:
         except Exception:  # noqa: BLE001
             v.real = False
     if not v.real:
-        t = getattr(ctx.x, "tile_mm", None) or 1.0
+        t = 1.0
         bw, bh = b.bbox[2] - b.bbox[0], b.bbox[3] - b.bbox[1]
         while (math.ceil(bw / t) + 1) * (math.ceil(bh / t) + 1) * b.L > 60_000:
             t *= 2
@@ -662,7 +634,7 @@ def _corridor_cut(ctx, conn) -> dict | None:
 def failure(ctx: Ctx, conn: ConnV2, fail: dict) -> dict:
     """The failed[] entry of one connection: v1's keys (net, from, to, reason, where, blocked_by) plus the
     certificate (cut, static_share, mincut_nets, probe, tried). Also remembered in ctx.history['diag_failed']
-    so cuts(), suggest() and the failure overlay can use it."""
+    so cuts() and suggest() can use it."""
     fail = dict(fail or {})
     a, b = conn.a, conn.b
     reason = str(fail.get("reason") or "not routed")
@@ -874,7 +846,7 @@ def _critique(ctx: Ctx, reference: dict | None = None) -> list[dict]:
     for c in conns.values():
         role.setdefault(c.net, c.role)
     from .planx import pad_minor
-    pwf = getattr(x, "power_width_factor", 2.0) or 2.0
+    pwf = 2.0
     for n in sorted(by_net):
         if role.get(n) not in ("power", "plane") or n not in ctx.board.nets:
             continue
@@ -954,12 +926,9 @@ def _cut_patch(ctx, cut, net):
 
 
 def suggest(ctx: Ctx, failed: list[dict], crit: list[dict]) -> list[dict]:
-    """[{why, patch}] — each patch is a ready plan fragment (merge it with planx.merge_patch, or by hand) or
+    """[{why, patch}] — each patch is a ready plan fragment or
     {'move': {'ref', 'by': [dx, dy]}} for pcb_place. Derived only from the certificates and the critique;
-    most specific first, at most 12.
-
-    Side effect (so the pictures of §6.3 need nothing from the caller): being the last diagnosis of a run, it
-    leaves ``overlay_set(ctx, failed)`` on ``ctx.x.overlays``, where tools/route_tools.py finds it (cfg.x)."""
+    most specific first, at most 12."""
     cfg, x = ctx.cfg, ctx.x
     out, seen = [], set()
 
@@ -1042,295 +1011,9 @@ def suggest(ctx: Ctx, failed: list[dict], crit: list[dict]) -> list[dict]:
                             {"nets": {n: {"prefer": [c["layer"]]}}})
         elif k == "power_thinner_than_pad":
             add(f"{net} runs at {c['value']} mm where its pads allow {c['limit']} mm", {"nets": {net: {"width": c["limit"]}}})
-        elif k == "odd_angle_share" and x is not None and not getattr(x, "polish", True):
-            add(f"{int(round(100 * c['value']))} % of the segments are at odd angles and polish is off",
-                {"global": {"polish": True}})
     done = {repr(s["patch"]) for s in out}
     for cut in cuts(ctx, top=3):
         s = _cut_patch(ctx, cut, (cut["nets"] or ["?"])[0])
         if s and repr(s["patch"]) not in done:
             add(s["why"], s["patch"])
-    if x is not None and hasattr(x, "overlays"):
-        try:
-            x.overlays = overlay_set(ctx, failed)
-        except Exception:  # noqa: BLE001 — a picture must never cost the diagnosis
-            x.overlays = None
     return out[:MAX_SUGGEST]
-
-
-# ── overlays (primitives in board mm) ─────────────────────────────────────
-def _heat(u):
-    t = min(1.0, max(0.0, u / 150.0))
-    return [int(60 + 195 * t), int(170 - 120 * t), int(60 - 30 * t), int(50 + 140 * t)]
-
-
-def _clip(ctx, x, y):
-    b = ctx.board.bbox
-    return [min(b[2], max(b[0], float(x))), min(b[3], max(b[1], float(y)))]
-
-
-def _clip_rect(ctx, x0, y0, x1, y1):
-    a, b = _clip(ctx, x0, y0), _clip(ctx, x1, y1)
-    return [a[0], a[1], b[0], b[1]]
-
-
-_LAYER_RGB = ((235, 70, 60), (70, 120, 240), (60, 190, 90), (240, 160, 40), (170, 90, 220), (60, 200, 210))
-
-
-def _lrgb(ctx, layer):
-    L = ctx.board.L
-    i = 0 if layer == 0 else (1 if layer == L - 1 else 2 + (layer - 1) % 4)
-    return list(_LAYER_RGB[i])
-
-
-def _cut_prims(ctx, cut, label=True):
-    at = cut.get("at")
-    if not at:
-        return []
-    pa, pb = _pad(ctx, cut["a"]), _pad(ctx, cut["b"])
-    if pa is not None and pb is not None:
-        pts = [_clip(ctx, pa.x, pa.y), _clip(ctx, pb.x, pb.y)]
-    else:
-        h = _view(ctx).t / 2
-        vertical = cut["a"].endswith("|E")
-        pts = [_clip(ctx, at[0], at[1] - h), _clip(ctx, at[0], at[1] + h)] if vertical else \
-              [_clip(ctx, at[0] - h, at[1]), _clip(ctx, at[0] + h, at[1])]
-    out = [{"type": "line", "pts": pts, "color": [255, 40, 40, 255], "width": 4}]
-    if label:
-        out.append({"type": "text", "at": _clip(ctx, at[0] + 0.3, at[1] + 0.3), "color": [255, 220, 220],
-                    "text": f"{cut['a']} | {cut['b']}: needs {cut['demand_mm']}, fits {cut['capacity_mm']} mm"})
-    return out
-
-
-def overlays(ctx: Ctx, kind: str, conn: int | None = None) -> list[dict]:
-    """Primitives in board mm, all inside the board's bounding box:
-
-        {'type': 'rect', 'rect': [x0, y0, x1, y1], 'fill': [r, g, b, a] | None, 'outline': [r, g, b] | None}
-        {'type': 'line', 'pts': [[x, y], ...], 'color': [r, g, b, a], 'width': px}  (or 'width_mm')
-        {'type': 'text', 'at': [x, y], 'text': str, 'color': [r, g, b]}
-        {'type': 'view', 'rect': [...]}     not drawn: the area a renderer should crop to
-
-    kind 'congestion': heat of the worst layer per cell + the top cuts labelled.
-    kind 'sketch': one polyline per connection through its planned tile centres (straight and dashed-looking
-        thin when no global path exists) + overflowed borders in red.
-    kind 'failure' (conn = its index; failure() must have been called for it): both terminals, the frontier
-        reached from each end, the named cut and the blocking nets labelled."""
-    if kind not in OVERLAY_KINDS:
-        raise ValueError(f"overlay kind must be one of {OVERLAY_KINDS}, got {kind!r}")
-    v = _view(ctx)
-    prims = []
-    if kind == "congestion":
-        cg = congestion(ctx)
-        cell = cg["cell_mm"]
-        worst = {}
-        for name in sorted(cg["layers"]):
-            for j, row in enumerate(cg["layers"][name]):
-                for i, u in enumerate(row):
-                    if u > worst.get((i, j), 0):
-                        worst[(i, j)] = u
-        for (i, j) in sorted(worst):
-            u = worst[(i, j)]
-            if u >= 25:
-                prims.append({"type": "rect", "rect": _clip_rect(ctx, v.ox + i * cell, v.oy + j * cell,
-                                                                 v.ox + (i + 1) * cell, v.oy + (j + 1) * cell),
-                              "fill": _heat(u), "outline": None})
-        for c in cuts(ctx, top=5):
-            prims += _cut_prims(ctx, c)
-        return prims
-    if kind == "sketch":
-        paths = _paths(ctx)
-        for c in sorted(ctx.conns or [], key=lambda c: c.idx):
-            path = paths.get(c.idx)
-            cor = (ctx.corridors or {}).get(c.idx)
-            dl = cor.layers[0] if cor is not None and cor.layers else (c.a.layers[0] if c.a.layers else 0)
-            if path:
-                pts = [_clip(ctx, c.a.x, c.a.y)] + [_clip(ctx, *v.centre(t[0], t[1])) for t in path] + [_clip(ctx, c.b.x, c.b.y)]
-                lay = path[0][2] if len(path[0]) > 2 else dl
-                prims.append({"type": "line", "pts": pts, "color": _lrgb(ctx, lay) + [200], "width": 2, "net": c.net})
-            else:
-                prims.append({"type": "line", "pts": [_clip(ctx, c.a.x, c.a.y), _clip(ctx, c.b.x, c.b.y)],
-                              "color": [230, 230, 230, 110], "width": 1, "net": c.net})
-        if v.real:
-            dem = _demand(ctx)
-            for key in sorted(dem):
-                (_layer, tx, ty, side), e = key, dem[key]
-                mm, cap = _load(v, key, e)
-                if e[1] > 0 and mm > cap + 1e-6:
-                    mx, my = v.edge_mid(tx, ty, side)
-                    h = v.t / 2
-                    pts = [_clip(ctx, mx, my - h), _clip(ctx, mx, my + h)] if side == "E" else \
-                          [_clip(ctx, mx - h, my), _clip(ctx, mx + h, my)]
-                    prims.append({"type": "line", "pts": pts, "color": [255, 40, 40, 255], "width": 4})
-        for c in cuts(ctx, top=5):
-            prims += [p for p in _cut_prims(ctx, c) if p["type"] == "text"]
-        return prims
-    # failure
-    e = (ctx.history.get("diag_failed") or {}).get(conn)
-    if e is None:
-        raise ValueError(f"no failure certificate for connection {conn!r}: call diag.failure(ctx, conn, fail) first")
-    (ax, ay), (bx, by) = e["_a"], e["_b"]
-    wx, wy = e["where"]
-    m = 3.0
-    x0, y0, x1, y1 = min(ax, bx, wx) - m, min(ay, by, wy) - m, max(ax, bx, wx) + m, max(ay, by, wy) + m
-    if e.get("cut") and e["cut"].get("at"):
-        cx, cy = e["cut"]["at"]
-        x0, y0, x1, y1 = min(x0, cx - m), min(y0, cy - m), max(x1, cx + m), max(y1, cy + m)
-    view = _clip_rect(ctx, x0, y0, x1, y1)
-    prims.append({"type": "view", "rect": view})
-    prims.append({"type": "line", "pts": [_clip(ctx, ax, ay), _clip(ctx, bx, by)], "color": [255, 235, 60, 200], "width": 2})
-    fr = e.get("_frontier")
-    if isinstance(fr, dict):
-        ends = [("a", fr.get("a") or [], [90, 220, 255, 150]), ("b", fr.get("b") or [], [255, 150, 230, 150])]
-    else:
-        ends = [("a", fr or [], [90, 220, 255, 150])]
-    for _end, pts, col in ends:
-        for p in list(pts)[:400]:
-            if isinstance(p, (list, tuple)) and len(p) >= 2 and view[0] <= p[0] <= view[2] and view[1] <= p[1] <= view[3]:
-                prims.append({"type": "rect", "rect": _clip_rect(ctx, p[0] - 0.06, p[1] - 0.06, p[0] + 0.06, p[1] + 0.06),
-                              "fill": col, "outline": None})
-    blockers = set(e.get("blocked_by") or []) | set(e.get("mincut_nets") or [])
-    labelled = set()
-    for p in _pieces(ctx):
-        if p.net not in blockers or p.kind != "seg":
-            continue
-        mx, my = (p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2
-        if not (view[0] <= mx <= view[2] and view[1] <= my <= view[3]):
-            continue
-        prims.append({"type": "line", "pts": [_clip(ctx, p.x1, p.y1), _clip(ctx, p.x2, p.y2)],
-                      "color": [255, 140, 40, 230], "width_mm": p.w})
-        if p.net not in labelled and p.length >= 0.5:
-            labelled.add(p.net)
-            prims.append({"type": "text", "at": _clip(ctx, mx, my), "text": p.net, "color": [255, 190, 120]})
-    if e.get("cut"):
-        prims += _cut_prims(ctx, e["cut"])
-    for (px, py), name, enc in (((ax, ay), e["from"], "a"), ((bx, by), e["to"], "b")):
-        boxed = e["probe"]["enclosed"] == enc
-        prims.append({"type": "rect", "rect": _clip_rect(ctx, px - 0.35, py - 0.35, px + 0.35, py + 0.35), "fill": None,
-                      "outline": [255, 60, 60] if boxed else [255, 235, 60]})
-        prims.append({"type": "text", "at": _clip(ctx, px + 0.45, py - 0.6), "color": [255, 235, 60],
-                      "text": f"{name}" + (" (boxed in)" if boxed else "")})
-    s = 0.3
-    prims.append({"type": "line", "pts": [_clip(ctx, wx - s, wy - s), _clip(ctx, wx + s, wy + s)], "color": [255, 235, 60, 255], "width": 3})
-    prims.append({"type": "line", "pts": [_clip(ctx, wx - s, wy + s), _clip(ctx, wx + s, wy - s)], "color": [255, 235, 60, 255], "width": 3})
-    rest = sorted(blockers - labelled)
-    label = e["net"] + ": " + e["reason"][:60] + (f" · blocked by {', '.join(rest[:4])}" if rest else "")
-    prims.append({"type": "text", "at": _clip(ctx, view[0] + 0.2, view[1] + 0.2), "text": label, "color": [255, 255, 255]})
-    return prims
-
-
-def overlay_set(ctx: Ctx, failed: list[dict] | None = None) -> dict:
-    """{'congestion': prims, 'sketch': prims | None, 'failures': [{'net', 'conn', 'prims'}]} for the tool's
-    renderer. 'sketch' only when no copper was routed (a stage-limited dry run); one crop per failure that has a
-    certificate (failure() was called for it), at most 6."""
-    ov = {"congestion": overlays(ctx, "congestion"), "sketch": None, "failures": []}
-    if not any(p.kind == "seg" for p in _pieces(ctx)):
-        ov["sketch"] = overlays(ctx, "sketch")
-    known = ctx.history.get("diag_failed") or {}
-    for e in failed or []:
-        if len(ov["failures"]) >= MAX_FAILURE_IMAGES:
-            break
-        idx = e.get("conn") if isinstance(e, dict) else None
-        if isinstance(e, dict) and _untried(str(e.get("reason") or "")):
-            continue                                   # never tried: there is nothing to show yet
-        if idx in known:
-            ov["failures"].append({"net": e.get("net"), "conn": idx, "prims": overlays(ctx, "failure", idx)})
-    return ov
-
-
-def draw(img, to_px: Callable, prims: list[dict]) -> None:
-    """Paint primitives on a Pillow image. ``to_px(x, y) -> (px, py)`` maps board mm to pixels."""
-    from PIL import ImageDraw, ImageFont
-    d = ImageDraw.Draw(img, "RGBA")
-    (ux, _uy), (vx, _vy) = to_px(0.0, 0.0), to_px(1.0, 0.0)
-    scale = abs(vx - ux) or 1.0
-    size = int(max(11, min(20, scale * 0.8)))
-    try:
-        font = ImageFont.load_default(size)
-    except TypeError:       # Pillow < 10.1
-        font = ImageFont.load_default()
-    texts = []
-    for p in prims:
-        t = p.get("type")
-        if t == "rect":
-            x0, y0, x1, y1 = p["rect"]
-            a, b = to_px(x0, y0), to_px(x1, y1)
-            box = [min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])]
-            fill = tuple(p["fill"]) if p.get("fill") else None
-            outline = tuple(p["outline"]) if p.get("outline") else None
-            d.rectangle(box, fill=fill, outline=outline, width=int(p.get("width", 2)) if outline else 0)
-        elif t == "line":
-            pts = [to_px(x, y) for x, y in p["pts"]]
-            if len(pts) >= 2:
-                w = int(round(p["width_mm"] * scale)) if p.get("width_mm") else int(p.get("width", 2))
-                d.line(pts, fill=tuple(p.get("color") or (255, 255, 255, 255)), width=max(1, w))
-        elif t == "text":
-            texts.append(p)
-    for p in texts:                                   # text last, on a dark plate so it stays readable
-        x, y = to_px(*p["at"])
-        s = str(p.get("text", ""))
-        try:
-            bb = d.textbbox((x, y), s, font=font)
-        except Exception:  # noqa: BLE001
-            bb = (x, y, x + 6 * len(s), y + size)
-        dx = min(0, img.size[0] - 2 - bb[2])
-        dy = min(0, img.size[1] - 2 - bb[3])
-        d.rectangle([bb[0] + dx - 2, bb[1] + dy - 1, bb[2] + dx + 2, bb[3] + dy + 1], fill=(12, 12, 16, 190))
-        d.text((x + dx, y + dy), s, fill=tuple(p.get("color") or (255, 255, 255)), font=font)
-
-
-def render(board, prims: list[dict], path, title: str = "", width: int = 1400) -> str:
-    """Board (outline, pads, the copper it holds) + primitives -> PNG at ``path``. Crops to the first 'view'
-    primitive when there is one (a failure overlay)."""
-    from PIL import Image as PImage, ImageDraw
-    from ..guided import analysis as an
-    view = next((p["rect"] for p in prims if p.get("type") == "view"), None)
-    x0, y0, x1, y1 = view if view else board.bbox
-    pad = 0.8 if view else 1.5
-    x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-    if view:
-        width = min(width, 1100)
-    scale = min(width / max(x1 - x0, 1e-6), 1500 / max(y1 - y0, 1e-6))
-    im = PImage.new("RGB", (max(64, int((x1 - x0) * scale)), max(64, int((y1 - y0) * scale)) + 34), (18, 18, 22))
-    d = ImageDraw.Draw(im, "RGBA")
-
-    def P(x, y):
-        return ((x - x0) * scale, (y - y0) * scale)
-    an._base(board, d, P, scale, labels=True)
-    L = board.L
-    for lay in range(L - 1, -1, -1):
-        col = _LAYER_RGB[0 if lay == 0 else (1 if lay == L - 1 else 2 + (lay - 1) % 4)]
-        for _net, l, ax, ay, bx, by, w in board.kept_tracks:
-            if l == lay:
-                d.line([P(ax, ay), P(bx, by)], fill=col + (150,), width=max(1, int(round(w * scale))))
-    for _net, x, y, size, _drill, _top, _bot in board.kept_vias:
-        r = size / 2
-        d.ellipse([P(x - r, y - r), P(x + r, y + r)], fill=(225, 225, 225, 170))
-    draw(im, P, prims)
-    an._legend(im, d, title or "router diagnostics")
-    im.save(str(path))
-    return str(path)
-
-
-# ── everything at once (for the engine) ───────────────────────────────────
-def build(ctx: Ctx, fails: dict | None = None, reference: dict | None = None, with_overlays: bool = True) -> dict:
-    """Every §6.2 key in one call: {stages, auto, failed, congestion, cuts, critique, suggest, _overlays}.
-
-    fails: {conn idx: fail dict}; default = every connection whose state is 'failed' (state.fail(idx)).
-    '_overlays' = {'congestion': prims, 'sketch': prims | None, 'failures': [{'net', 'conn', 'prims'}]} is for
-    the tool's renderer (tools/route_tools.py pops it); 'sketch' is only made when no copper was routed."""
-    conns = {c.idx: c for c in ctx.conns or []}
-    if fails is None:
-        fails = {}
-        for idx in sorted(conns):
-            if _status(ctx, idx) == "failed":
-                try:
-                    fails[idx] = ctx.state.fail(idx) or {}
-                except Exception:  # noqa: BLE001
-                    fails[idx] = {}
-    failed = [failure(ctx, conns[idx], fails[idx]) for idx in sorted(fails) if idx in conns]
-    crit = critique(ctx, reference)
-    out = {"stages": stages(ctx), "auto": auto(ctx), "failed": failed, "congestion": congestion(ctx),
-           "cuts": cuts(ctx), "critique": crit, "suggest": suggest(ctx, failed, crit)}
-    if with_overlays:
-        out["_overlays"] = overlay_set(ctx, failed)
-    return out

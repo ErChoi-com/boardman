@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..core import window as wnd
 from ..core.types import CHARGE_PATTERN, Budget, Ctx, StageReport
-from ..core.way import _fail, _stats, emit, layer_width, pattern, route_conn, route_span  # noqa: F401 — the others go on by this module's name
+from ..core.way import _fail, _stats, emit, layer_width, pattern, route_conn  # noqa: F401 — the others go on by this module's name
 
 PAIR_CAP = 300_000            # work units one coupled-pair attempt may use (its own allowance, 1.5 s of budget)
 
@@ -14,7 +14,7 @@ def _pair_jobs(ctx: Ctx) -> dict:
     that names no pair, ``global.constraints: off | report``) and when ``pairs.py`` is not in the build."""
     global _pairs
     cons = getattr(ctx.x, "cons", None)
-    if cons is None or not hasattr(cons, "coupled_pairs") or not cons.coupled_pairs():
+    if cons is None or not cons.coupled_pairs():
         return {}
     if _pairs is None:
         try:

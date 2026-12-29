@@ -1,11 +1,9 @@
-"""Read-only analysis for ``pcb_route_plan`` and the pictures both routing tools return.
+"""Read-only analysis for ``pcb_route_plan`` and the picture of it.
 
     facts(board)                 compact per-net table + layer stack + keep-outs + pours
     congestion(board, cfg)       coarse grid of routing demand vs. free space, hot spots with coordinates
     copper_quality(board)        the routed copper: length, vias, gaps to foreign copper, detours, narrow tracks
     heatmap(board, cong, path)   PNG of that grid
-    route_map(board, path, ...)  PNG of the copper as KiCad has it (tracks by layer, vias, failed
-                                 connections, plan regions) — drawn without zone fills so routes are visible
 """
 from __future__ import annotations
 
@@ -13,7 +11,6 @@ import math
 
 from . import plan as planmod
 
-LAYER_COLORS = [(214, 62, 62), (64, 128, 232), (70, 190, 100), (224, 170, 50), (170, 100, 220), (60, 190, 200)]
 
 
 def net_table(board, facts, limit=150):
@@ -328,56 +325,3 @@ def heatmap(board, cong, path, width=1400):
     im.save(path)
     return path
 
-
-def route_map(board, path, failed=None, regions=None, corridors=None, width=1400, title=""):
-    """Draw the board's copper as extracted from KiCad (``board`` built from a fresh extract)."""
-    im, d, P, scale = _canvas(board, width)
-    for r in regions or []:
-        x0, y0, x1, y1 = r["rect"]
-        if r.get("forbid"):
-            d.rectangle([P(x0, y0), P(x1, y1)], fill=(255, 80, 80, 36), outline=(255, 110, 110), width=2)
-        else:
-            d.rectangle([P(x0, y0), P(x1, y1)], fill=(255, 190, 60, 30), outline=(255, 200, 90), width=2)
-    for pts in corridors or []:
-        d.line([P(*q) for q in pts], fill=(120, 255, 160, 110), width=max(2, int(scale * 0.4)))
-    _base(board, d, P, scale)
-    L = board.L
-    names_c = ["red", "blue", "green", "orange", "purple", "cyan"]
-
-    def color_index(lay):
-        if lay == 0:
-            return 0
-        if lay == L - 1:
-            return 1
-        return 2 + (lay - 1) % (len(LAYER_COLORS) - 2)
-    for lay in range(L - 1, -1, -1):
-        col = LAYER_COLORS[color_index(lay)]
-        for net, l, x1, y1, x2, y2, w in board.kept_tracks:
-            if l != lay:
-                continue
-            wpx = max(2, int(round(w * scale)))
-            d.line([P(x1, y1), P(x2, y2)], fill=col + (235,), width=wpx)
-            r = w / 2
-            for x, y in ((x1, y1), (x2, y2)):
-                d.ellipse([P(x - r, y - r), P(x + r, y + r)], fill=col + (235,))
-    for net, x, y, size, drill, top, bot in board.kept_vias:
-        r = size / 2
-        d.ellipse([P(x - r, y - r), P(x + r, y + r)], fill=(236, 236, 236))
-        r = drill / 2
-        d.ellipse([P(x - r, y - r), P(x + r, y + r)], fill=(40, 40, 46))
-    f = _font(max(11, int(scale * 0.8)))
-    for k, e in enumerate(failed or []):
-        pa, pb = e.get("_a"), e.get("_b")
-        if pa and pb:
-            d.line([P(*pa), P(*pb)], fill=(255, 235, 60), width=2)
-        w = e.get("where") or pa
-        if w:
-            x, y = P(*w)
-            d.line([(x - 7, y - 7), (x + 7, y + 7)], fill=(255, 235, 60), width=3)
-            d.line([(x - 7, y + 7), (x + 7, y - 7)], fill=(255, 235, 60), width=3)
-            d.text((x + 9, y - 8), e.get("net", ""), fill=(255, 235, 60), font=f)
-    _legend(im, d, (title + " · " if title else "") + "tracks: " + " ".join(
-        f"{board.layers[i]}={names_c[color_index(i)]}" for i in range(L))
-        + " · white = via · yellow X = unrouted · pours hidden")
-    im.save(path)
-    return path

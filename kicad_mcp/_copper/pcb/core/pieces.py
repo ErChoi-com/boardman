@@ -347,11 +347,6 @@ class RouteState:
         if not self._marks:
             log.clear()
 
-    @property
-    def depth(self) -> int:
-        """Number of open transactions."""
-        return len(self._marks)
-
     # ── pieces ────────────────────────────────────────────────────────────
     def _graph(self, net: str) -> _NetGraph:
         g = self._graphs.get(net)

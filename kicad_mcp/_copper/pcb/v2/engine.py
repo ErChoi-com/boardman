@@ -9,14 +9,12 @@ runs the stage pipeline on one ``Ctx`` and leaves the judged result in ``scratch
 
 Rules this file enforces:
 
-* **Stage selection**: ``plan.global.stages`` (``x.stages``). A stage runs only when it is selected *and* its module
-  is built (``available_stages()``); a missing ``detail`` is replaced by ``legacy.route_all`` (v1's search), a missing
-  ``classify`` by v1's ``plan_connections``. Without ``judge`` nothing is committed (plan-only run).
+* **Stage selection**: ``plan.global.stages`` (``x.stages``). A stage runs only when it is selected. Without ``judge`` nothing is committed (plan-only run).
 * **Keep-best gate**: after every search stage the state score is compared with the score before it; a stage that
   made the result worse is undone. The reservation stages (power, fanout, global) are gated on their copper being
   legal by the oracle instead (they do not close connections). The judge keeps its own best round.
 * **Budget** in deterministic work units (``time_budget_s × 200 000``): each stage gets ``STAGE_SHARE`` of it, the
-  detail slot also gets the shares of the search stages that are not built. No wall clock in any decision.
+  detail slot also gets the shares of the search stages that do not run. No wall clock in any decision.
 * **Determinism**: stages run in a fixed order on canonical data; the commit list comes from ``RouteState.export``.
 * **No silent loss**: every connection ends as routed, or in ``failed[]`` with a reason, or in ``skipped[]`` /
   ``removed_after_drc[]``.
@@ -42,8 +40,6 @@ from ..core.types import WORK_PER_SECOND, Budget, ConnV2, Ctx, StageReport, Term
 STAGE_SHARE = {"power": 0.03, "fanout": 0.05, "global": 0.10, "detail": 0.45, "repair": 0.22, "polish": 0.10,
                "judge": 0.05}
 STAGES = ("classify", "power", "fanout", "global", "detail", "repair", "polish", "judge")
-RESERVING = ("power", "fanout", "global")          # gated on legality, exempt from the score gate (design §2)
-SEARCHING = ("detail", "repair", "polish")         # gated on the score
 _MODULE = {"global": "globalroute", "together": ".core.together", "pieces": ".core.pieces", "kio": ".boardfile"}
 # where each stage sits on the 0..1 progress bar the session shows (session uses 0..0.06 and the tail itself)
 _SPAN = {"classify": (0.06, 0.08), "power": (0.08, 0.10), "fanout": (0.10, 0.13), "global": (0.13, 0.18),
@@ -94,20 +90,11 @@ STRICT = False               # a stage that raises stops the run instead of bein
 
 
 def _module(name: str):
-    """The built module of a stage / helper, or None when it is missing or still a stub."""
-    try:
-        m = importlib.import_module("." + _MODULE.get(name, name), __package__)
-    except Exception:  # noqa: BLE001
-        return None
-    return None if getattr(m, "STUB", False) else m
+    """The module of a stage / helper."""
+    return importlib.import_module("." + _MODULE.get(name, name), __package__)
 
 
-def available_stages() -> dict[str, bool]:
-    """Which stage modules are importable and not stubs (drives fallbacks)."""
-    return {name: _module(name) is not None for name in STAGES}
-
-
-# ── S0 fallback: v1's connections ─────────────────────────────────────────
+# ── the connections of the second opinion ─────────────────────────────────
 def local_fill_nets(board, cfg) -> list[str]:
     """Poured nets whose pour is a local fill, not a plane: it joins less than ``LOCAL_FILL_SHARE`` of the net's
     pads on the unrouted board and lies only on layers the signals are routed on. Such a net needs real routing
@@ -136,36 +123,14 @@ def minimal_connections(board, cfg, local_fill: bool = False) -> list[ConnV2]:
     ``local_fill``: the nets of ``local_fill_nets`` are planned like unpoured nets (an MST over their pad
     clusters, routed with the signals); what the search leaves open of them still goes to the pours pass."""
     legacy = _module("legacy")
-    if legacy is not None and hasattr(legacy, "plan_connections"):
-        flip = local_fill_nets(board, cfg) if local_fill else []
+    flip = local_fill_nets(board, cfg) if local_fill else []
+    for n in flip:
+        board.nets[n].has_pour = False      # v1's planner decides "MST or pad-to-pour" on this flag alone
+    try:
+        return legacy.plan_connections(board, cfg, "signals")
+    finally:
         for n in flip:
-            board.nets[n].has_pour = False  # v1's planner decides "MST or pad-to-pour" on this flag alone
-        try:
-            return legacy.plan_connections(board, cfg, "signals")
-        finally:
-            for n in flip:
-                board.nets[n].has_pour = True
-    from ..guided import router as routermod
-    if board.grid is None:
-        board.make_grid(cfg.step)
-    r = routermod.Router(board, cfg, mode="signals")
-    out = []
-    for c in r.plan_connections():
-        nc = cfg.net(c.net)
-        if nc.dp_partner:
-            role = "pair"
-        elif nc.keep_short:
-            role = "critical"
-        elif planmod._POWER.match(c.net) or planmod._GROUND.match(c.net):
-            role = "power"
-        else:
-            role = "signal"
-        a = Terminal(c.pa.x, c.pa.y, tuple(c.pa.layers), pad=c.pa.name, cluster=c.a)
-        b = Terminal(c.pb.x, c.pb.y, tuple(c.pb.layers), pad=c.pb.name, cluster=c.b)
-        out.append(ConnV2(idx=c.idx, net=c.net, a=a, b=b, est=c.est, role=role, width=nc.width,
-                          neck=(nc.neck_widths[0] if nc.neck_widths else nc.width), clearance=nc.clearance,
-                          via=(nc.via, nc.drill), rank=tuple(c.key), tree_target=True, pin_neck=nc.pin_neck))
-    return out
+            board.nets[n].has_pour = True
 
 
 def skipped_nets(board, cfg) -> list[dict]:
@@ -209,7 +174,6 @@ class _Run:
         self.pour_rips = 0                   # bridge proposals that moved routed connections (handed to KiCad)
         self._diagnosed: set = set()         # connections whose failed[] record got a priced-search diagnosis
         self.targets: set = set()
-        self.avail = available_stages()
         self.selected = tuple(s for s in STAGES if self._has(s))
         self.ctx: Ctx | None = None
 
@@ -217,34 +181,16 @@ class _Run:
         st = getattr(self.x, "stages", None) or getattr(self.cfg, "stages", None) or STAGES
         if stage == "classify":
             return True
-        if stage == "polish" and getattr(self.x, "polish", True) is False:
-            return False
         return stage in st
 
     def full_classify(self) -> bool:
-        """S0 as designed (roles, power widths, Steiner order, plane connections) comes in with the power stage
-        (design §12, build stage 2): it is used when 'power' is selected and built, or when the plan asks for it
-        (``x.classify == 'full'``). Otherwise S0 is build stage 1's: v1's connection list (``x.classify ==
-        'minimal'`` forces that)."""
-        want = getattr(self.x, "classify", None)
-        if want in ("full", "minimal"):
-            return want == "full"
-        return "power" in self.selected and self.avail.get("power", False)
+        """S0 as designed (roles, power widths, Steiner order, plane connections) goes with the power stage; without
+        that S0 is v1's connection list, as for the second opinion."""
+        return "power" in self.selected
 
     def detail_engine(self) -> str:
-        """'window' (S4, design §4.8) when it is built, else 'legacy' (v1's search on the v2 state, build stage 1).
-        ``x.detail`` = 'legacy' keeps build stage 1's search selectable
-        after S4 has landed (design §1: a stage that misses its gate must not become the only path)."""
-        want = getattr(self.x, "detail", None)
-        if want == "legacy" and _module("legacy") is not None:
-            return "legacy"
-        if self.avail.get("detail", False):
-            return "window"
-        return "legacy" if _module("legacy") is not None else "none"
-
-    def fallback_on(self) -> bool:
-        """v1's search for the connections the window search leaves open (``x.legacy_fallback`` = false: not)."""
-        return bool(getattr(self.x, "legacy_fallback", True))
+        """'window' (S4, design §4.8), or 'legacy' for the second opinion (``x.detail``): v1's search on the v2 state."""
+        return "legacy" if getattr(self.x, "detail", None) == "legacy" else "window"
 
     # ── progress: a stage reports 0..1, the session bar gets its span ─────
     def _progress_for(self, stage: str):
@@ -265,9 +211,6 @@ class _Run:
         from ..core.oracle import Oracle
         from ..guided.model import local_overrides_from_file
         pieces = _module("pieces")
-        if pieces is None:
-            raise ToolError("router v2 is not available in this build (its route state module is missing)",
-                            code="V2_UNAVAILABLE", fix="reinstall boardman")
         pr, cfg = self.pr, self.cfg
         board = model.Board(self.ex, model.dru_minimums(Path(pr.dir) / f"{pr.name}.kicad_dru"))
         try:
@@ -288,8 +231,7 @@ class _Run:
             board.make_grid(cfg.step)                      # v1 search (legacy, pours) and minimal classify need it
         x = self.x
         if x is None:
-            px = _module("planx")
-            x = self.x = px.V2Cfg() if px else _NoX()
+            x = self.x = _module("planx").V2Cfg()
         self.ctx = ctx = Ctx(board=board, cfg=cfg, x=x, others=SupplyVias(), oracle=oracle, state=None, conns=[], corridors={}, tiles=None,
                              history={}, reports=[], progress=None)
         self.constraints(board, x)          # before S0: classify orders the members of tuned groups early
@@ -333,8 +275,6 @@ class _Run:
         net names say, resolved once per plan object (``x.cons``; a copy of ``x`` made for another pipeline run
         carries it) and listed in ``auto.constraints``. Nothing here changes copper."""
         cmod = _module("constraints")
-        if cmod is None or not hasattr(x, "cons_plan"):
-            return
         try:
             if getattr(x, "cons", None) is None:
                 proj = cmod.read_project(self.pr, layers=board.L)
@@ -466,8 +406,7 @@ class _Run:
             if p.kind != "via" or p.stage != "fanout":
                 continue
             net = board.nets.get(p.net)
-            if net is None or net.has_pour or (power is not None and hasattr(power, "left_for_pour")
-                                               and power.left_for_pour(self.cfg, p.net)):
+            if net is None or net.has_pour or power.left_for_pour(self.cfg, p.net):
                 continue
             if any(len(pad.layers) > 1 and math.hypot(pad.x - p.x1, pad.y - p.y1) <= 1.0 for pad in net.pads):
                 continue                    # at a through-hole pad of its net: not an escape to judge here
@@ -501,20 +440,19 @@ class _Run:
         ctx, st = self.ctx, self.ctx.state
         ids = [i for i in ids if st.status(i) != "routed"]
         pmod = _module("pairs")
-        if pmod is not None and ids and ctx.history.get("pairs"):
+        if ids and ctx.history.get("pairs"):
             # a lane of a coupled pair is never re-routed alone: its partner's lane comes out too and the two
             # are laid together again (or, when that is refused, each on its own — reported as uncoupled)
             ids = [i for i in pmod.with_partners(ctx, ids) if st.status(i) != "routed"]
         ids0 = list(ids)
         chain = []
         detail, repair, legacy = (_module(n) for n in ("detail", "repair", "legacy"))
-        if detail is not None and "detail" in self.selected and self.detail_engine() == "window":
+        if "detail" in self.selected and self.detail_engine() == "window":
             chain.append(lambda b, only: detail.run(ctx, b, only=only))
-            if repair is not None and "repair" in self.selected:
+            if "repair" in self.selected:
                 chain.append(lambda b, only: repair.run(ctx, b, only=only))
-            if legacy is not None and self.fallback_on():
-                chain.append(lambda b, only: legacy.route_all(ctx, b, only=only))
-        elif legacy is not None:
+            chain.append(lambda b, only: legacy.route_all(ctx, b, only=only))
+        else:
             chain.append(lambda b, only: legacy.route_all(ctx, b, only=only))
         saved = ctx.progress
         ctx.progress = None
@@ -536,7 +474,7 @@ class _Run:
                     self.warnings.append(f"v2 re-route after DRC failed ({type(e).__name__}: {e}); the connections "
                                          "stay removed and are reported")
             left = [i for i in ids if st.status(i) != "routed"]
-            if left and legacy is not None and self.detail_engine() == "legacy":
+            if left and self.detail_engine() == "legacy":
                 self._wide_reroute(legacy, left)
             self._tidy(sorted(i for i in ids0 if st.status(i) == "routed"), budget)
         finally:
@@ -547,16 +485,13 @@ class _Run:
         re-lay and the polish passes (widen included, so a power net is not left at neck width), on exactly those
         connections. Both keep only edits that leave ``state.score()`` no worse."""
         pmod = _module("polish")
-        if not ids or pmod is None or "polish" not in self.selected or getattr(self.x, "polish", True) is False \
-                or budget.spent_out():
+        if not ids or "polish" not in self.selected or budget.spent_out():
             return
         st = self.ctx.state
         snap = st.snapshot()
         tb = budget.sub(TIDY_SHARE)         # its own slice: the judge's later re-routes keep the rest
         try:
-            if getattr(self.x, "revia", True) \
-                    and hasattr(pmod, "revia"):
-                pmod.revia(self.ctx, tb, only=ids)
+            pmod.revia(self.ctx, tb, only=ids)
             if not tb.spent_out():
                 pmod.run(self.ctx, tb, only=ids)
         except ToolError:
@@ -618,10 +553,10 @@ class _Run:
                 # a board with plane layers: its pads reach power through vias and its signal layers are the
                 # dense ones - not the kind of board a human keeps on one layer; no trial (it costs a detail stage)
                 raise _NotEasy("the board has plane layers")
-        total, sel, avail = self.total, self.selected, self.avail
+        total, sel = self.total, self.selected
         state = ctx.state
         legacy = _module("legacy")
-        built = {s: (s in sel and avail.get(s, False)) for s in STAGES}
+        built = {s: s in sel for s in STAGES}
         if self.detail_engine() != "window":
             built["detail"] = False          # the detail slot is the legacy search; S5 needs S4's windows
             built["repair"] = False
@@ -652,8 +587,8 @@ class _Run:
                 else:
                     self.stage("detail", lambda b: mod.run(ctx, b), total.sub(STAGE_SHARE["detail"]), "score")
                 searched = True
-            elif legacy is not None:
-                # the detail slot also gets the shares of the search stages that are not built (stage 1: everything)
+            else:
+                # the detail slot also gets the shares of the search stages that do not run (second opinion: everything)
                 share = 1.0 - sum(STAGE_SHARE[s] for s in ("power", "fanout", "global", "repair", "polish") if built[s])
                 self.stage("legacy", lambda b: legacy.route_all(ctx, b), total.sub(share), "score")
                 searched = True
@@ -665,12 +600,10 @@ class _Run:
                         mod = _module(name)
                         left = self._failed_ids()
                         room = total.left() - keep
-                        if mod is None or not left or room <= 0:
+                        if not left or room <= 0:
                             continue
                         self.stage(name, lambda b, m=mod, ids=left: m.run(ctx, b, only=ids),
                                    Budget(min(room, int(STAGE_SHARE["repair"] * total.total)), parent=total), "score")
-            else:
-                self.warnings.append("router v2 has no detail search in this build: nothing was routed")
         # what the window search left open: v1's search per connection (design §12, build stage 3) and the repair
         # ladder. Neither is capped at a fixed share: they get what the search budget still holds, minus what
         # polish and the judge's re-routes are promised (an unused share rolls forward anyway). Measured (interface
@@ -685,7 +618,7 @@ class _Run:
             # not a supply pad with a via of its own down to its plane: a track to the next such pad joins nothing that isn't
             has_via = {k.split("@")[0] for k in (ctx.history.get("power") or {}).get("dogbones") or ()}
             left = [i for i in self._failed_ids() if not (_is_open_conn(ctx, i) and ctx.state.conn(i).a.pad in has_via)]
-            if left and searched and built["detail"] and legacy is not None and self.fallback_on():
+            if left and searched and built["detail"]:
                 b = rest()
                 if b.total > 0:
                     self.stage("legacy", lambda b: legacy.route_all(ctx, b, only=left, fair=True), b, "score")
@@ -713,34 +646,26 @@ class _Run:
         if "polish" in sel and built["polish"] and state.pieces():
             mod = _module("polish")
             # clean-up edits (an odd-angle or stubby pad entry replaced by a 45-degree one) may cost a little
-            # length: Score has no term for them. The allowance is the plan's (x.polish_slack_mm) or
+            # length: Score has no term for them. The allowance (x.polish_slack_mm) is
             # POLISH_SLACK of the routed length, and the stage's gate allows exactly that much
-            if getattr(self.x, "polish_slack_mm", None) is None:
-                try:
-                    self.x.polish_slack_mm = round(max(POLISH_SLACK_MIN, POLISH_SLACK * state.score().length_mm), 3)
-                    self._slack_auto = True
-                except Exception:  # noqa: BLE001 — a plan object without attributes: the strict rule
-                    pass
-            revia_on = getattr(self.x, "revia", True)
-            if revia_on and self.avail.get("detail", False) and hasattr(mod, "revia"):
-                # only on a board the search finished (no pad-to-pad connection open), and no floor: where
-                # connections are still open a routed one cannot be re-laid without moving its neighbours
-                # (measured: 2 - 3 vias for 5 - 10 s on each of the four largest boards)
-                vb = total.sub(REVIA_SHARE)
-                if vb.total >= 200_000 and not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
-                    self.stage("vias", lambda b: mod.revia(ctx, b), vb, "score")
-            if self.avail.get("detail", False):       # (also with something open: what a shorter way frees may be what that needs)
-                rep = self.stage("shorter", lambda b: _module("room").shorter(ctx, b), total.sub(ROOM_SHARE, floor=int(ROOM_SHARE * total.total)), "legal")
-                if (rep.data or {}).get("laid_again") and searched and any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
-                    ladder()
-            if self.avail.get("detail", False) and not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
+            self.x.polish_slack_mm = round(max(POLISH_SLACK_MIN, POLISH_SLACK * state.score().length_mm), 3)
+            # only on a board the search finished (no pad-to-pad connection open), and no floor: where
+            # connections are still open a routed one cannot be re-laid without moving its neighbours
+            # (measured: 2 - 3 vias for 5 - 10 s on each of the four largest boards)
+            vb = total.sub(REVIA_SHARE)
+            if vb.total >= 200_000 and not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
+                self.stage("vias", lambda b: mod.revia(ctx, b), vb, "score")
+            # (also with something open: what a shorter way frees may be what that needs)
+            rep = self.stage("shorter", lambda b: _module("room").shorter(ctx, b), total.sub(ROOM_SHARE, floor=int(ROOM_SHARE * total.total)), "legal")
+            if (rep.data or {}).get("laid_again") and searched and any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
+                ladder()
+            if not any(not _is_open_conn(ctx, i) for i in self._failed_ids()):
                 self.stage("room", lambda b: _module("room").run(ctx, b), total.sub(ROOM_SHARE, floor=int(ROOM_SHARE * total.total)), "tidy")
             # (a floor: the rescue rungs before it may have used the budget up, and an unpolished board is not
             # what "out of budget" should mean)
             self.stage("polish", lambda b: mod.run(ctx, b),
                        total.sub(STAGE_SHARE["polish"], floor=int(STAGE_SHARE["polish"] * total.total)), "tidy")
-            if getattr(self, "_slack_auto", False):
-                self.x.polish_slack_mm = None
+            self.x.polish_slack_mm = None
         self.enforce_max_length()
         # what the search pass cost: the judge's estimate for "can a re-route be finished?"
         work = sum(p["work"] for p in self.passes if p["pass"] in ("detail", "legacy", "repair"))
@@ -758,9 +683,7 @@ class _Run:
         self.plan_audit()
         if "judge" in sel:
             judge, kio = _module("judge"), _module("kio")
-            if judge is None or kio is None:
-                self.warnings.append("router v2 cannot commit in this build (judge / KiCad I/O missing): nothing written")
-            elif state.pieces() or self._pour_work():
+            if state.pieces() or self._pour_work():
                 ctx.progress = self._progress_for("judge")
                 t0 = time.time()
                 # the judge's re-routes: their own share, plus the repair stage's when that stage does not run
@@ -804,7 +727,7 @@ class _Run:
         Returns how many connections were taken out."""
         cmod = _module("constraints")
         cons = getattr(self.x, "cons", None)
-        if cmod is None or cons is None or getattr(cons, "mode", None) not in ("auto", "plan"):
+        if cons is None or getattr(cons, "mode", None) not in ("auto", "plan"):
             return 0
         ctx, st = self.ctx, self.ctx.state
         cut = 0
@@ -850,9 +773,9 @@ class _Run:
         again."""
         tmod = _module("tune")
         cons = getattr(self.x, "cons", None)
-        if tmod is None or cons is None or not hasattr(judge, "tune_pass"):
+        if cons is None:
             return
-        if not (cons.tuned() or (hasattr(cons, "skew_pairs") and cons.skew_pairs())):
+        if not (cons.tuned() or cons.skew_pairs()):
             return
         ctx, total = self.ctx, self.total
         ctx.progress = self._progress_for("tune")
@@ -893,7 +816,7 @@ class _Run:
         rung off."""
         ctx, st = self.ctx, self.ctx.state
         detail = _module("detail")
-        if detail is None or getattr(self.x, "plane_rescue", True) is False:
+        if not self.x.plane_rescue:
             return
         planes = self.plane_layers()
         ids = [i for i in self._failed_ids() if not _is_open_conn(ctx, i)]
@@ -915,7 +838,7 @@ class _Run:
                 extra = [l for l in planes if l not in (ok0 or ())]
                 if not extra:
                     continue
-                fail0 = st.fail(i) if hasattr(st, "fail") else None
+                fail0 = st.fail(i)
                 nc.layers_ok = tuple(sorted(set(ok0 or range(ctx.board.L)) | set(extra)))
                 nc.layer_cost = dict(lc0 or {})
                 for l in extra:
@@ -948,12 +871,12 @@ class _Run:
         ctx, st = self.ctx, self.ctx.state
         total = self.total
         repair = _module("repair")
-        if getattr(self.x, "plane_rescue", True) is False:
+        if not self.x.plane_rescue:
             return
         planes = self.plane_layers()
         left = [i for i in self._failed_ids() if not _is_open_conn(ctx, i)
                 and not ctx.board.nets[st.conn(i).net].has_pour]
-        if repair is None or not left or not planes or "repair" not in self.selected:
+        if not left or not planes or "repair" not in self.selected:
             return
         saved = []
         for name in sorted(self.cfg.nets):
@@ -986,8 +909,6 @@ class _Run:
         planes open where the board has them). A re-aimed connection that still finds no way gets its pads back."""
         ctx, st = self.ctx, self.ctx.state
         detail, legacy = _module("detail"), _module("legacy")
-        if detail is None:
-            return
         groups: dict = {}
         for c in sorted(ctx.conns, key=lambda c: (c.rank, c.idx)):
             if st.status(c.idx) == "routed" or _is_open_conn(ctx, c.idx) or not c.a.pad or not c.b.pad:
@@ -1012,7 +933,7 @@ class _Run:
                 jobs.append((hub, grp))
         if not jobs:
             return
-        planes = self.plane_layers() if getattr(self.x, "plane_rescue", True) is not False else []
+        planes = self.plane_layers() if self.x.plane_rescue else []
         total = self.total
 
         def run(budget):
@@ -1032,7 +953,7 @@ class _Run:
                     u = min(cand, key=lambda u: (abs(u.x - t.x) + abs(u.y - t.y), u.pad))
                     a0, b0, est0 = c.a, c.b, c.est
                     cor0 = ctx.corridors.pop(c.idx, None) if ctx.corridors else None
-                    fail0 = st.fail(c.idx) if hasattr(st, "fail") else None
+                    fail0 = st.fail(c.idx)
                     dx, dy = abs(u.x - t.x), abs(u.y - t.y)
                     c.a, c.b, c.est = t, u, max(dx, dy) + 0.41421356 * min(dx, dy)
                     nc = self.cfg.net(c.net)
@@ -1072,8 +993,6 @@ class _Run:
         The stubs it finds are added to the run's state as ``conn == -1`` pieces. -> (piece ids, failed dicts)"""
         from ..core.oracle import Oracle
         legacy, pieces = _module("legacy"), _module("pieces")
-        if legacy is None or not hasattr(legacy, "plan_connections"):
-            return [], []
         ctx, cfg = self.ctx, self.cfg
         conns2 = [c for c in legacy.plan_connections(b2, cfg, "pours") if c.net in self.targets]
         if pads is not None:                # only the clusters of these pads (the judge: pads on a cut-off pour island)
@@ -1092,7 +1011,7 @@ class _Run:
         # found. The window search needs a copper target: the nearest pad of another cluster of the net
         # (joining any two clusters closes one open connection)
         detail = _module("detail")
-        if detail is not None and "detail" in self.selected:
+        if "detail" in self.selected:
             got = set()
 
             def accept(c, own):
@@ -1246,8 +1165,7 @@ class _Run:
         from ..guided import model
         from pathlib import Path
         legacy, pieces, detail = _module("legacy"), _module("pieces"), _module("detail")
-        if legacy is None or detail is None or "detail" not in self.selected \
-                or not hasattr(legacy, "plan_connections"):
+        if "detail" not in self.selected:
             return
         ctx, cfg, st = self.ctx, self.cfg, self.ctx.state
         layer_of = {n: i for i, n in enumerate(b2.layers)}
@@ -1521,7 +1439,7 @@ class _Run:
         without constraints."""
         cmod = _module("constraints")
         cons = getattr(self.ctx.x, "cons", None)
-        if cmod is None or cons is None or not cons.any():
+        if cons is None or not cons.any():
             return
         try:
             rep = cmod.measure(self.ctx, kicad=last)
@@ -1696,7 +1614,7 @@ class _Run:
         rolled back whatever the search returns); the work is charged to no stage."""
         detail = _module("detail")
         self._diagnosed.add(c.idx)
-        if detail is None or "detail" not in self.selected:
+        if "detail" not in self.selected:
             return
         ctx, st = self.ctx, self.ctx.state
         tok = st.begin()
@@ -1733,11 +1651,6 @@ class _Run:
     def _diagnostics(self, out: dict) -> None:
         ctx = self.ctx
         diag = _module("diag")
-        glob = next((r for r in ctx.reports if r.name == "global"), None)
-        if diag is None:
-            if glob is not None and (glob.data or {}).get("cuts"):
-                out["cuts"] = glob.data["cuts"][:10]
-            return
         crit = []
         for key, fn in (("congestion", lambda: diag.congestion(ctx)), ("cuts", lambda: diag.cuts(ctx)),
                         ("critique", lambda: diag.critique(ctx))):
@@ -1762,15 +1675,6 @@ class _Run:
                 raise
             self.warnings.append(f"v2 diagnostics 'suggest' failed ({type(e).__name__}: {e})")
             out["warnings"] = list(self.warnings)
-
-
-class _NoX:
-    """Stand-in for planx.V2Cfg when the plan module is not built: every default."""
-    stages = STAGES
-    polish = True
-
-    def __init__(self):
-        self.auto = {"roles": {}, "buses": [], "widths": {}, "layer_dirs": {}}
 
 
 def _fmt(score) -> str:
@@ -1863,7 +1767,7 @@ def route(pr, cfg, x, ex: dict, *, scratch, baseline_raw, budget_units: int, pro
             shutil.copy2(pre, pcb)
             cfg.regions[:] = regions0
             x_alt.stages = ("classify", "detail", "polish", "judge")
-            x_alt.detail, x_alt.classify = "legacy", "minimal"
+            x_alt.detail = "legacy"
             x_alt.window_fallback = True
             x_alt.local_fill = True         # a poured net whose pour is a local fill is routed with the signals
             x_alt.v1_trees = True           # the ladder's rules for trees the v1 search laid (repair._v1_trees)
@@ -1922,7 +1826,7 @@ def _pairs_wanted(run: "_Run", out: dict) -> bool:
     if not out.get("_judged") or run.ctx is None:
         return False
     cons = getattr(run.x, "cons", None)
-    if cons is None or not hasattr(cons, "coupled_pairs") or _key(out) == (0, 0):
+    if cons is None or _key(out) == (0, 0):
         return False
     auto = {p.p for p in cons.coupled_pairs() if p.src in ("name", "class")}
     hist = run.ctx.history.get("pairs") or {}
@@ -1990,12 +1894,12 @@ def _frugal(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress, pre, 
     result is returned only when the board proves easy — the frugal detail stage fails next to nothing and the
     run ends complete with no new DRC error; otherwise None, with ``cfg`` and the scratch board as they were (the
     caller then runs the normal pipeline from scratch: its result is what it was without this function).
-    Off: ``x.via_frugal = False``, an explicit stage / detail choice, or no judge stage."""
+    Off: an explicit stage / detail choice, or no judge stage."""
     import copy
     import shutil
     mult = VIA_FRUGAL if mult is None else float(mult)
     off = (mult <= 1.0 or x is None or pre is None
-           or getattr(x, "via_frugal", True) is False or getattr(x, "detail", None))
+           or getattr(x, "detail", None))
     if off:
         return None
     try:
@@ -2004,7 +1908,7 @@ def _frugal(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress, pre, 
         return None
     probe = _Run(pr, cfg, x_f, ex, scratch, baseline_raw, budget_units, progress)
     need = ("global", "detail", "judge")
-    if any(s not in probe.selected or not probe.avail.get(s, False) for s in need) or probe.detail_engine() != "window":
+    if any(s not in probe.selected for s in need) or probe.detail_engine() != "window":
         return None
     costs = (cfg.via_cost, {n: nc.via_cost for n, nc in cfg.nets.items()})
     cfg.via_cost = costs[0] * mult
@@ -2028,7 +1932,7 @@ def _frugal(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress, pre, 
         if out is not None:
             out.setdefault("notes", []).append(
                 f"an easy board: routed at {mult:g} x the plan's via cost (fewer layer changes, longer "
-                "detours); plan.global.via_frugal: false gives the plain run")
+                "detours)")
         return out
     finally:
         cfg.via_cost = costs[0]
@@ -2184,9 +2088,7 @@ def _verdict(name: str, out: dict) -> dict:
 
 
 def _alt_wanted(run: "_Run", out: dict, budget_units: int) -> bool:
-    if getattr(run.x, "alt", True) is False:
-        return False
-    if not run.judged or run.ctx is None or _module("legacy") is None:
+    if not run.judged or run.ctx is None:
         return False
     if run.detail_engine() != "window" or "detail" not in run.selected or "judge" not in run.selected:
         return False                        # the run already was v1's search / a stage-limited run

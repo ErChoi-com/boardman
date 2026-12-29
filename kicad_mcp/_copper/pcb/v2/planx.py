@@ -9,7 +9,7 @@ Reconciliation with the v1 schema (design §6.1): width, clearance, corridor, av
 directions, neck and max_vias already exist and are reused unchanged; nothing here renames or
 shadows a v1 field. Every v2 field is optional and its default reproduces un-steered behaviour.
 
-Imports from v2: ``types`` only (``classify`` lazily and optionally, for ``auto_preview``).
+Imports from v2: ``types`` only.
 """
 from __future__ import annotations
 
@@ -33,19 +33,12 @@ _SIDE_ALIAS = {"north": "n", "east": "e", "south": "s", "west": "w", "up": "n", 
 V2_GLOBAL: dict = {
     "stages": "v2: which stages run, any of classify, power, fanout, global, detail, repair, polish, judge "
               "(default all). With dry_run, stages ending at 'global' returns cuts + the corridor sketch in seconds",
-    "tile_mm": "v2: global-route tile size 0.25..5 mm (default: 1, or 0.5 with pad pitch <= 0.5 mm)",
-    "negotiation_iters": "v2: 1..100 global negotiation rounds (default 30)",
-    "power_width_factor": "v2: 1..10, auto width of power nets = class width x this, capped by the pads (default 2)",
-    "fanout": "v2: 'auto' (default) or 'none' = no fine-pitch escape stage",
-    "polish": "v2: true (default) = pull tight, remove vias, re-widen after routing",
     "spread": "v2: true (default) = after pulling tight, slide track runs away from other nets' copper where there "
               "is room, up to where a neighbour sees 5 % of a signal (from the height over the plane); a number = that target gap in mm "
               "(a net whose clearance is already that wide is left alone); false = off",
     "plane_rescue": "v2: true (default) = a connection with no way on the signal layers may cross a plane layer "
                     "(inner layer a pour covers); false keeps planes untouched, and is what a plan that names "
                     "global.layers itself gets unless it says true: those are the layers, no others",
-    "via_frugal": "v2: true (default) = a board without plane layers is first routed at 3 x via_cost and that result "
-                  "kept when it is complete and clean (fewer vias, longer detours); false = the plain run only",
     "constraints": "v2: 'auto' (default: the plan's length groups / pairs / widths plus what KiCad's rules, net classes "
                    "and net names say) | 'plan' (only what the plan declares) | 'report' (measure only) | 'off'",
 }
@@ -98,8 +91,7 @@ FIELD_ALIASES = {"tolerance": "tol", "tolerance_mm": "tol", "target": "len", "ta
 SCHEMA_V2 = """
 // further fields:
  global: {stages:["classify","power","fanout","global","detail","repair","polish","judge"],
-          tile_mm, negotiation_iters:30, power_width_factor:2, fanout:"auto"|"none", polish:true, plane_rescue:true,
-          via_frugal:true}
+          plane_rescue:true}
  nets: {"<name|glob>": {role:"plane"|"power"|"pair"|"bus"|"critical"|"signal", protect:true, via_budget:2,
           waypoints:[[x,y,layer?]], between:[["U3.4","U3.5"]], side_of:[{ref,side:"cw"|"ccw"}], tree:"star"|"chain"|"mst"}}
  buses: [{nets:[..], order:[..], layer, spacing}], fanout: {"<ref>": {style:"out"|"in"|"via"|"auto", side:"n|e|s|w", layer}},
@@ -175,14 +167,8 @@ class V2Cfg:
 
     def __init__(self):
         self.stages = STAGES                 # canonical order, always contains 'classify'
-        self.tile_mm = None                  # None = automatic (design §4.6)
-        self.negotiation_iters = 30
-        self.power_width_factor = 2.0
-        self.fanout = "auto"                 # 'auto' | 'none'
-        self.polish = True
         self.spread = True                   # polish's spread pass: True | False | target gap in mm
         self.plane_rescue = True             # failed connections may cross a plane layer (engine, after the ladder)
-        self.via_frugal = True               # an easy board is routed at 3 x the via cost (engine._frugal)
         self.nets = {}                       # net name -> NetX (only nets with a v2 hint)
         self.buses = []                      # [{'nets': [...], 'order': [...], 'layer': int | None, 'spacing': float | None}]
         self.fanout_parts = {}               # ref -> {'style', 'side': 'n'|'e'|'s'|'w'|None, 'layer': int | None}
@@ -191,7 +177,6 @@ class V2Cfg:
         self.given = []                      # 'scope.field' of every v2 field the plan set (sorted)
         self.warnings = []
         self.auto = {"roles": {}, "buses": [], "widths": {}, "layer_dirs": {}}
-        self.overlays = None                 # diag.overlay_set() of the last diagnosis (the tool draws it)
         self.cons_plan = cons_plan_default() # the plan's constraint declarations, validated (design §14.3)
         self.cons = None                     # constraints.Constraints once the engine resolved them (design §14.2)
         self.kept = None                     # copper of an earlier run that may move (kept.py), set by session.route
@@ -214,9 +199,6 @@ class V2Cfg:
         i = self._bus_of.get(net)
         return None if i is None else self.buses[i]
 
-    def fanout_for(self, ref) -> dict:
-        return self.fanout_parts.get(ref) or {"style": "auto" if self.fanout == "auto" else "none", "side": None,
-                                              "layer": None}
 
     def capacity_scale(self, x, y, layer=None, net=None) -> float:
         """Product of region.capacity_scale of every region covering the point."""
@@ -235,10 +217,7 @@ class V2Cfg:
     def as_dict(self) -> dict:
         """Everything resolved, as plain data (auto{} excluded): equal dicts = equal steering."""
         return {
-            "stages": list(self.stages), "tile_mm": self.tile_mm,
-            "negotiation_iters": self.negotiation_iters, "power_width_factor": self.power_width_factor,
-            "fanout": self.fanout, "polish": self.polish, "spread": self.spread, "plane_rescue": self.plane_rescue,
-            "via_frugal": self.via_frugal,
+            "stages": list(self.stages), "spread": self.spread, "plane_rescue": self.plane_rescue,
             "nets": {n: self.nets[n].as_dict() for n in sorted(self.nets) if self.nets[n].as_dict()},
             "buses": [dict(b) for b in self.buses],
             "fanout_parts": {r: dict(self.fanout_parts[r]) for r in sorted(self.fanout_parts)},
@@ -313,21 +292,6 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
             x.warnings.append("global.stages: 'classify' always runs (every other stage needs its connections)")
     if g.get("layers"):
         x.plane_rescue = False          # the caller named the layers: a cut in a plane is not theirs to find out later
-    if g.get("tile_mm") is not None:
-        x.tile_mm = num(g["tile_mm"], "global.tile_mm", 0.25, 5.0)
-    if g.get("negotiation_iters") is not None:
-        x.negotiation_iters = int(num(g["negotiation_iters"], "global.negotiation_iters", 1, 100))
-    if g.get("power_width_factor") is not None:
-        x.power_width_factor = num(g["power_width_factor"], "global.power_width_factor", 1.0, 10.0)
-    if g.get("fanout") is not None:
-        if g["fanout"] not in ("auto", "none"):
-            bad(f"plan.global.fanout must be 'auto' or 'none', got {g['fanout']!r}",
-                fix="per-part styles go in the top-level plan.fanout: {'U3': {'style': 'via'}}")
-        x.fanout = g["fanout"]
-    if g.get("polish") is not None:
-        if not isinstance(g["polish"], bool):
-            bad(f"plan.global.polish must be true or false, got {g['polish']!r}")
-        x.polish = g["polish"]
     if g.get("spread") is not None:
         if isinstance(g["spread"], bool):
             x.spread = g["spread"]
@@ -337,10 +301,6 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
         if not isinstance(g["plane_rescue"], bool):
             bad(f"plan.global.plane_rescue must be true or false, got {g['plane_rescue']!r}")
         x.plane_rescue = g["plane_rescue"]
-    if g.get("via_frugal") is not None:
-        if not isinstance(g["via_frugal"], bool):
-            bad(f"plan.global.via_frugal must be true or false, got {g['via_frugal']!r}")
-        x.via_frugal = g["via_frugal"]
     cp = x.cons_plan
     if g.get("constraints") is not None:
         if g["constraints"] not in CONSTRAINT_MODES:
@@ -605,7 +565,7 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
             given.add("fanout")
         if not isinstance(fo, dict):
             bad("plan.fanout must be an object {'<ref>': {style, side, layer}}",
-                fix="the on/off switch is plan.global.fanout: 'auto' | 'none'")
+                fix="to leave the escape stage out, name the others in plan.global.stages")
         used_f = {}
         for pat, d in fo.items():
             P._fields(d, FANOUT_FIELDS, f"fanout['{pat}']")
@@ -682,37 +642,6 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
 
 
 # ── helpers for the engine, the tools and the tests ───────────────────────
-def apply_clearances(oracle, board, cfg) -> int:
-    """Tell the oracle about plan clearances above the net class (W0 note 8). Returns how many nets."""
-    n = 0
-    for name in sorted(cfg.nets):
-        nc = cfg.nets[name]
-        if nc.clearance > board.nets[name].clearance + 1e-9:
-            oracle.set_clearance(name, nc.clearance)
-            n += 1
-    return n
-
-
-_APPEND = ("regions", "buses", "reserve", "diff_pairs", "groups")
-
-
-def merge_patch(plan: dict | None, patch: dict) -> dict:
-    """Plan + a suggest[] patch -> new plan (inputs untouched). Objects merge key by key, the lists
-    regions / buses / reserve / diff_pairs / groups are appended to, everything else (order, values) is replaced.
-    A placement patch ({'move': ...}) is not a plan fragment and raises ValueError."""
-    if "move" in patch:
-        raise ValueError("a 'move' patch is for pcb_place, not for the plan")
-
-    def merge(a, b, key=None):
-        if isinstance(a, dict) and isinstance(b, dict):
-            out = dict(a)
-            for k, v in b.items():
-                out[k] = merge(a[k], v, k) if k in a else _copy(v)
-            return out
-        if key in _APPEND and isinstance(a, list) and isinstance(b, list):
-            return [_copy(v) for v in a] + [_copy(v) for v in b if v not in a]
-        return _copy(b)
-    return merge(plan or {}, patch)
 
 
 def _copy(v):
@@ -736,60 +665,3 @@ def pad_minor(pad) -> float:
                 best = m
     return best
 
-
-def auto_preview(board, cfg) -> dict:
-    """What v2 would decide on its own for this board + plan, for pcb_route_plan's `auto` (veto with
-    plan.nets[..].role / width, plan.buses, global.layer_directions). Uses classify when that stage is
-    built; otherwise the documented §4.3 rules on guided.plan's net facts. Compact: nets whose role is
-    'signal' and widths equal to the class width are left out."""
-    x = cfg.x if getattr(cfg, "x", None) is not None else V2Cfg()
-    roles, buses, source = None, None, "rules"
-    try:
-        from . import classify
-        if not getattr(classify, "STUB", False):
-            roles = dict(classify.roles(board, cfg, x))
-            buses = list(classify.detect_buses(board))
-            source = "classify"
-    except Exception:  # noqa: BLE001 — a sibling stage that is not ready must not break a read-only tool
-        roles, buses = None, None
-    if roles is None:
-        from ..guided import plan as P
-        facts = P.classify(board)
-        roles = {}
-        for n in sorted(cfg.nets):
-            f = facts.get(n) or {}
-            nx = x.net(n)
-            if nx.role:
-                roles[n] = nx.role
-            elif board.nets[n].has_pour:
-                roles[n] = "plane"
-            elif f.get("kind") in ("ground", "power"):
-                roles[n] = "power"
-            elif cfg.nets[n].dp_partner:
-                roles[n] = "pair"
-            elif cfg.nets[n].keep_short or "crystal" in (f.get("tags") or []):
-                roles[n] = "critical"
-            else:
-                roles[n] = "signal"
-        buses = []
-    widths = {}
-    for n in sorted(roles):
-        if roles[n] != "power" or n not in cfg.nets:
-            continue
-        nc, net = cfg.nets[n], board.nets[n]
-        if abs(nc.width - net.width) > 1e-9:
-            continue                                  # the plan (or a pair) chose the width
-        minor = [m for m in (pad_minor(p) for p in net.pads) if m > 0]
-        w = min(net.width * x.power_width_factor, 0.8 * min(minor) if minor else 1.0, 1.0)
-        w = round(max(w, net.width), 3)
-        if w > net.width + 1e-9:
-            widths[n] = w
-    for b in buses:
-        for n in b.get("nets") or []:
-            if roles.get(n) == "signal":
-                roles[n] = "bus"
-    out = {"roles": {n: r for n, r in sorted(roles.items()) if r != "signal"},
-           "buses": [{k: b[k] for k in ("nets", "refs", "order", "layer") if b.get(k) is not None} for b in buses
-                     if isinstance(b, dict)],
-           "widths": widths, "layer_dirs": dict(x.auto.get("layer_dirs") or {}), "source": source}
-    return out

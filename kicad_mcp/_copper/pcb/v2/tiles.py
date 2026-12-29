@@ -38,7 +38,7 @@ from __future__ import annotations
 import math
 
 from ..core import geom
-from ..core.oracle import NO_NEED, Oracle
+from ..core.oracle import NO_NEED
 from ..core.types import Cut
 
 INF = float("inf")
@@ -47,7 +47,6 @@ _EPS = 1e-9
 # ── calibration (measured on the 12 human-routed corpus references, design Appendix A3;
 #    rerun: bench/route/tiles_cal.py) ─────────────────────────────────────────────────
 CAL = 1.0                     # the single calibration constant: cap_mm × CAL (measured: 1.0 passes the gate)
-CAL_GATE = 0.995              # share of borders on which cap × CAL >= observed human demand
 
 
 # ── intervals ─────────────────────────────────────────────────────────────
@@ -577,10 +576,6 @@ class Tiles:
             return 0.0
         return (self._slkN if e[1] else self._slkE)[e[0]]
 
-    def passable(self, layer: int, tx: int, ty: int, side: str) -> bool:
-        """False for a border that lies wholly outside the board outline (or off the grid)."""
-        e = self._edge(layer, tx, ty, side)
-        return e is not None and not (self.hardN if e[1] else self.hardE)[e[0]]
 
     def free_intervals(self, layer, tx, ty, side) -> list:
         """Free intervals of a border as (lo, hi) in board mm along the border (y for E, x for N)."""
@@ -772,32 +767,6 @@ class Tiles:
         lname = self.board.layers[layer] if 0 <= layer < self.nl else str(layer)
         return Cut(a=pad_a, b=pad_b, layer=lname, capacity_mm=round(cap, 6), demand_mm=0.0, nets=[])
 
-    def neighbour_cuts(self, ref: str, layer: int, w: float, cl: float, max_gap: float = 3.0) -> list[Cut]:
-        """Pad-pair cuts around footprint ``ref``: each of its pads against its nearest neighbours in the same
-        footprint (side and diagonal) and against facing pads of other footprints, gap <= ``max_gap``. Sorted by
-        pad names; every pair once."""
-        mine = [p for p in self.board.pads if p.ref == ref and p.shapes.get(layer)]
-        if not mine:
-            return []
-        xs = [p.x for p in mine]
-        ys = [p.y for p in mine]
-        box = (min(xs) - max_gap - 5, min(ys) - max_gap - 5, max(xs) + max_gap + 5, max(ys) + max_gap + 5)
-        others = [p for p in self.board.pads if p.ref != ref and p.shapes.get(layer)
-                  and box[0] <= p.x <= box[2] and box[1] <= p.y <= box[3]]
-        pairs = {}
-        for p in mine:
-            near = sorted(((math.hypot(q.x - p.x, q.y - p.y), q.name) for q in mine if q is not p and q.name != p.name))
-            for _d, name in near[:8]:
-                pairs[tuple(sorted((p.name, name)))] = True
-            for q in others:
-                if math.hypot(q.x - p.x, q.y - p.y) <= max_gap + 6:
-                    pairs[(p.name, q.name)] = True
-        out = []
-        for a, b in sorted(pairs):
-            gap = self.oracle.pad_gap(a, b, layer)
-            if 0 < gap <= max_gap:
-                out.append(self.pad_cut(a, b, layer, w, cl))
-        return out
 
     def cut_for_edge(self, layer, tx, ty, side, demand: list[tuple[str, float]]) -> Cut:
         """The named cut of a tile border: ``a`` / ``b`` are the obstacles flanking its widest free interval
@@ -835,38 +804,15 @@ class Tiles:
     def set_usage(self, useE, useN, useV) -> None:
         self.useE, self.useN, self.useV = useE, useN, useV
 
-    def utilisation(self, layer: int) -> list[list[int]]:
-        """Per tile (rows = ty) the worst use / capacity of its four borders in percent (0 when nothing was
-        routed; 999 = demand on a border without capacity). Empty before a global route."""
-        if self.useE is None:
-            return []
-        nx, ny, G = self.nx, self.ny, self.G
-        base = layer * G
-        out = []
-        for ty in range(ny):
-            row = []
-            for tx in range(nx):
-                s = base + ty * nx + tx
-                worst = 0.0
-                for use, cap, i, ok in ((self.useE, self.capE, s, tx < nx - 1), (self.useN, self.capN, s, ty < ny - 1),
-                                        (self.useE, self.capE, s - 1, tx > 0), (self.useN, self.capN, s - nx, ty > 0)):
-                    if ok and use[i] > 1e-9:
-                        u = use[i] / cap[i] if cap[i] > 1e-9 else 9.99
-                        if u > worst:
-                            worst = u
-                row.append(int(round(min(worst, 9.99) * 100)))
-            out.append(row)
-        return out
 
 
-def make(board, oracle: "Oracle", conns=None, tile_mm: float | None = None, cal: float | None = None) -> Tiles:
-    """The tile graph the engine should build: tile size by ``choose_tile_mm`` (or the plan's ``tile_mm``),
+def make(board, oracle: "Oracle", conns=None, cal: float | None = None) -> Tiles:
+    """The tile graph the engine should build: tile size by ``choose_tile_mm``,
     reference class from the connections, calibration constant ``CAL``."""
     w, cl = reference_class(board, conns)
-    return Tiles(board, oracle, tile_mm or choose_tile_mm(board), w, cl, CAL if cal is None else cal)
+    return Tiles(board, oracle, choose_tile_mm(board), w, cl, CAL if cal is None else cal)
 
 
-# ── calibration against human routing ─────────────────────────────────────
 def _crossings(tiles: Tiles, x1, y1, x2, y2):
     """Tile borders a segment crosses: [(tx, ty, side 0 E | 1 N, position along the border)]."""
     T, x0, y0, nx, ny = tiles.t, tiles.x0, tiles.y0, tiles.nx, tiles.ny
@@ -892,72 +838,3 @@ def _crossings(tiles: Tiles, x1, y1, x2, y2):
             if 0 <= tx < nx:
                 out.append((tx, k - 1, 1, x))
     return out
-
-
-def reference_demand(tiles: Tiles, tracks: list, own: bool = True, by: str = "count") -> dict:
-    """Calibration helper: the demand human-routed tracks put on the tile borders.
-
-    ``tracks``: [net, layer (index or name), x1, y1, x2, y2, width, ...]. Every border crossing adds to
-    ``{(layer, tx, ty, side): mm}``: one reference pitch with ``by='count'`` (the design's reading: count the
-    tracks), or ``width + clearance(net)`` with ``by='width'`` (what a connection of that width would demand).
-    With ``own`` (default) a crossing inside the shadow of static copper of the track's own net (it is leaving
-    its own pad) adds nothing: the same exemption the global router gives a connection at its terminal pads."""
-    b, o = tiles.board, tiles.oracle
-    lay = {n: i for i, n in enumerate(b.layers)}
-    out = {}
-    G, nx = tiles.G, tiles.nx
-    for t in tracks:
-        net, l, x1, y1, x2, y2, w = t[:7]
-        if not isinstance(l, int):
-            l = lay.get(l, -1)
-        if not (0 <= l < tiles.nl):
-            continue
-        d = tiles.pitch if by == "count" else w + o.clearance(net)
-        nid = o.net_id(net)
-        for tx, ty, side, pos in _crossings(tiles, x1, y1, x2, y2):
-            if own and tiles.own_shadow((l * G + ty * nx + tx) * 2 + side, pos, nid, w / 2):
-                continue
-            k = (l, tx, ty, "N" if side else "E")
-            out[k] = out.get(k, 0.0) + d
-    return out
-
-
-def calibration(tiles: Tiles, tracks: list, cals=(0.8, 0.9, 1.0, 1.1, 1.2, 1.3), by: str = "count") -> dict:
-    """Compare capacities with human demand (design §4.6, calibration gate).
-
-    -> {'borders': passable borders, 'used': borders a reference track crosses, 'demand_mm', 'by_cal':
-        {cal: {'short': borders with demand > cap × cal, 'ok_all': share of all borders, 'ok_used': share of
-        used borders}}, 'ratio_hist': demand / capacity of used borders in bins, 'zero_cap_used': used borders
-        with no capacity at all, 'worst': the ten largest shortfalls at cal 1.0}"""
-    dem = reference_demand(tiles, tracks, by=by)
-    total = 2 * tiles.N - sum(tiles.hardE) - sum(tiles.hardN)      # borders that exist and are on the board
-    base = tiles.cal or 1.0
-    by = {}
-    rows = []
-    for k, d in sorted(dem.items()):
-        cap = tiles.cap(*k) / base
-        rows.append((d, cap, k))
-    for c in cals:
-        short = sum(1 for d, cap, _k in rows if d > cap * c + 1e-6)
-        by[c] = {"short": short, "ok_all": round(1 - short / total, 5) if total else 1.0,
-                 "ok_used": round(1 - short / len(rows), 5) if rows else 1.0}
-    bins = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
-    hist = {f"<={x}": 0 for x in bins}
-    hist[">3"] = 0
-    zero = 0
-    for d, cap, _k in rows:
-        if cap <= 1e-9:
-            zero += 1
-            hist[">3"] += 1
-            continue
-        r = d / cap
-        for x in bins:
-            if r <= x + 1e-9:
-                hist[f"<={x}"] += 1
-                break
-        else:
-            hist[">3"] += 1
-    worst = sorted(rows, key=lambda r: (-(r[0] - r[1]), r[2]))[:10]
-    return {"borders": total, "used": len(rows), "demand_mm": round(sum(r[0] for r in rows), 3), "by_cal": by,
-            "ratio_hist": hist, "zero_cap_used": zero,
-            "worst": [{"edge": list(k), "demand_mm": round(d, 4), "cap_mm": round(cap, 4)} for d, cap, k in worst]}

@@ -89,7 +89,7 @@ class LegacyRouter(v1.Router):
         self.state = ctx.state
         self.oracle = ctx.oracle
         cons = getattr(getattr(ctx, "x", None), "cons", None)
-        self._cons = cons if hasattr(cons, "lay_width") else None      # per-layer width rules (design §14.8)
+        self._cons = cons                # per-layer width rules (design §14.8)
         self.live = set()               # piece ids of connections routed (and still standing) in this run
         self.no_ignore = frozenset()
         self.owner = {}                 # piece id -> LConn

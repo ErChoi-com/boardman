@@ -2,8 +2,6 @@
 (design §4.6).
 
     run(ctx, budget, only=None)      the stage: fills ctx.corridors (and ctx.tiles when the engine has none)
-    pathfinder(...)                  negotiation alone -> {conn idx: [(tx, ty), ...]}
-    assign_layers(...)               Viterbi layer assignment of one 2-D tile path -> (layers, layer_seq)
     layer_directions(...)            automatic preferred direction per layer
 
 Graph: node ``(layer, tx, ty)`` = flat index ``(layer × ny + ty) × nx + tx``; in-layer edges are the tile
@@ -41,7 +39,6 @@ What other stages can read afterwards:
                                            'tee': {idx: conn idx whose corridor this one ends on},
                                            'crossings': {(layer, tx, ty, side): n}, 'cuts': [Cut], ...}
     ctx.history['global_state']           the negotiation state (re-used by run(..., only=[...]))
-    ctx.tiles.utilisation(layer)          congestion picture of the kept iteration
 
 ``Corridor.layer_seq`` entries are ``(i, from_layer, to_layer)``: a via in tile ``path[i]``.
 """
@@ -70,15 +67,9 @@ BOX_MARGIN = 8             # tiles: a search stays inside the box of its termina
 _push, _pop = heapq.heappush, heapq.heappop
 
 
-# ── tolerant access to the plan objects (planx.V2Cfg may not have landed) ──
+# ── access to the plan objects ────────────────────────────────────────────
 def _xget(x, name, default=None):
-    if x is None:
-        return default
     v = getattr(x, name, None)
-    if v is None:
-        g = getattr(x, "glob", None)
-        if isinstance(g, dict):
-            v = g.get(name)
     return default if v is None else v
 
 
@@ -1424,41 +1415,6 @@ def layer_directions(board, conns: list[ConnV2], tiles: Tiles | None = None, lay
     return {l: (dom if (i - first) % 2 == 0 else oth) for i, l in enumerate(lays)}
 
 
-def pathfinder(tiles: "Tiles", conns: list[ConnV2], cfg, x, budget: Budget, *, dirs: dict | None = None,
-               state: "GlobalState | None" = None) -> dict[int, list[tuple[int, int]]]:
-    """Negotiated global routing of ``conns`` -> {conn idx: 2-D tile path from terminal a}. Connections that
-    could not be routed (budget, walled in) are missing from the result. Pass ``state`` to get at the usage,
-    the 3-D paths and the overflow afterwards (``state.info`` holds the negotiation summary)."""
-    st = state if state is not None else GlobalState(tiles, conns, cfg, x, dirs)
-    iters = int(_xget(x, "negotiation_iters", MAX_ITERS) or MAX_ITERS)
-    st.info = st.negotiate([c.idx for c in conns], budget, max(1, min(iters, 200)))
-    out = {}
-    for c in conns:
-        if c.idx in st.paths:
-            out[c.idx] = st.layered(c.idx)[0]
-    return out
-
-
-def assign_layers(tiles: "Tiles", conn: ConnV2, path2d: list, cfg, x, *, state: "GlobalState | None" = None,
-                  end_layers=None) -> tuple:
-    """Layer-assignment DP for one 2-D tile path -> ``(layers, layer_seq)``: the layers used (sorted) and the
-    via hints ``((i, from_layer, to_layer), ...)`` (a via in tile ``path2d[i]``). Minimises edge cost on each
-    layer + via cost × layer changes; the ends are tied to the terminal layers (``end_layers`` overrides the
-    b side), ``layers_ok`` and ``max_vias`` are hard, ``via_budget`` is soft. ``((), ())`` when no assignment
-    exists. ``state``: the negotiation state whose congestion should be priced (default: an empty board)."""
-    st = state if state is not None else GlobalState(tiles, [conn], cfg, x)
-    if conn.idx not in st.conns:
-        st.add_conns([conn])
-    h = st.hint(conn)
-    start = sorted({n // st.G for n in st._nodes(conn.a, h)})
-    end = sorted(end_layers) if end_layers is not None else sorted({n // st.G for n in st._nodes(conn.b, h)})
-    res = st.assign(conn, [tuple(t) for t in path2d], start, end)
-    if res is None:
-        return (), ()
-    layer, seq, _g = res
-    return tuple(sorted(set(layer) | {a for _i, a, _b in seq})), seq
-
-
 def _lateral(st: GlobalState, ids) -> tuple[dict, dict]:
     """Planarity hint: for every border the connections crossing it, ranked along the border.
     -> ({idx: {(layer, tx, ty, side): rank}}, {(layer, tx, ty, side): crossings})"""
@@ -1657,7 +1613,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     conns = [c for c in conns if not (c.b.pad is None and not c.b.cluster and not c.b.layers)]
     n_open -= len(conns)
     if ctx.tiles is None:
-        ctx.tiles = tiles_mod.make(board, ctx.oracle, conns, _xget(x, "tile_mm"))
+        ctx.tiles = tiles_mod.make(board, ctx.oracle, conns)
     tiles = ctx.tiles
     booked = _book_reservations(ctx, tiles)
     scaled = _apply_regions(tiles, x)
@@ -1678,7 +1634,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     auto = getattr(x, "auto", None)
     if isinstance(auto, dict) and st.dirs:
         auto["layer_dirs"] = {board.layers[l]: d for l, d in sorted(st.dirs.items())}
-    iters = int(_xget(x, "negotiation_iters", MAX_ITERS) or MAX_ITERS)
+    iters = MAX_ITERS
     info = st.negotiate(ids, budget, max(1, min(iters, 200)))
     # layer assignment, in rank order, against the final congestion picture
     # (a connection that ends on another one's path is assigned after its host, so its end layer is the host's)

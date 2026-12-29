@@ -464,13 +464,7 @@ def _opt(ctx, ref) -> tuple:
     if ref in parts:
         d = parts[ref] or {}
         return {"style": d.get("style") or "auto", "side": d.get("side"), "layer": d.get("layer")}, True
-    mode = getattr(x, "fanout", "auto")
-    if isinstance(mode, dict):                              # a V2Cfg that keeps the per-part table under .fanout
-        if ref in mode:
-            d = mode[ref] or {}
-            return {"style": d.get("style") or "auto", "side": d.get("side"), "layer": d.get("layer")}, True
-        mode = "auto"
-    return {"style": "none" if mode == "none" else "auto", "side": None, "layer": None}, False
+    return {"style": "auto", "side": None, "layer": None}, False
 
 
 def _status(ctx, conn) -> str:
@@ -546,7 +540,7 @@ def _layer_width(ctx, j) -> None:
     """A net with a per-layer width rule (design §14.8): the escape is laid at the width of the pad's own layer
     (the rule's base width on a layer it does not name), not at the widest of the net's layers."""
     cons = getattr(getattr(ctx, "x", None), "cons", None)
-    if cons is None or not hasattr(cons, "lay_width"):
+    if cons is None:
         return
     w = cons.lay_width(j.net, j.layer, j.width)
     if abs(w - j.width) > 1e-9:
@@ -808,10 +802,7 @@ def _place(ctx, job, o, ignore_rec=None) -> dict:
 
 
 def _tiles(ctx):
-    t = ctx.tiles
-    if t is None or getattr(t, "STUB", False):
-        return None
-    return t
+    return ctx.tiles
 
 
 def _book_via(ctx, x, y) -> None:
@@ -1723,11 +1714,6 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     used0 = budget.used
     data = {"parts": {}, "escapes": [], "unescaped": [], "boxed": [], "cuts": [], "critique": [], "failed": []}
     rep.data = data
-    mode = getattr(ctx.x, "fanout", "auto")
-    parts = getattr(ctx.x, "fanout_parts", None) or (mode if isinstance(mode, dict) else {})
-    if mode == "none" and not parts:
-        rep.notes.append("fanout: off (plan.global.fanout = 'none')")
-        return _finish(ctx, rep, budget, used0)
     jobs = _jobs(ctx)
     registry(ctx)["_jobs"] = jobs                           # one table for the whole stage
     hook_state(ctx)

@@ -5,7 +5,7 @@ user's board unless the caller passes it as ``scratch``.
 
     extract(pr, ripup, nets)                         the board as plain data (rip-up applied in memory only): what core/board.py reads
     scratch(pr) / cleanup(sc)                        a temp copy of the project / remove it
-    violations(pr), baseline_drc(pr, ripup, nets)    raw DRC violations; those of the board before any new copper
+    violations(pr)                                   raw DRC violations
     commit_and_check(pr, sc, tracks, vias, base)     write copper to the scratch board, refill, DRC, diff
     new_markers(raw, baseline_raw)                   the new errors, as markers that keep the item uuids
     marker_pieces(marker, uuids, piece_ids, state)   which pieces a marker blames (uuid, else proximity)
@@ -97,19 +97,6 @@ def cleanup(sc) -> None:
     """Remove a scratch project made by ``scratch()``."""
     if sc is not None:
         shutil.rmtree(sc.dir, ignore_errors=True)
-
-
-def baseline_drc(pr, ripup: str = "none", nets: list[str] | None = None) -> list[dict]:
-    """Raw kicad-cli violations (zones refilled) of the board as it is before routing — with the rip-up
-    applied on a scratch copy when there is one. This is ``baseline_raw`` of commit_and_check."""
-    if ripup == "none":
-        return violations(pr)
-    sc = scratch(pr)
-    try:
-        run(sc.pcb, [{"op": "ripup", "mode": ripup, "nets": list(nets or [])}, {"op": "fill"}], save=True)
-        return violations(sc)
-    finally:
-        cleanup(sc)
 
 
 def _pos(item) -> list | None:
