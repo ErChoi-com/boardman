@@ -9,7 +9,7 @@ pointer) shows here as a byte that differs from the datasheet. Every expected va
 datasheet page (NXP's LM75B, whose PDF could not be downloaded, its table or section). All models run
 in one headless Renode session (Renode from $RENODE or PATH, as in the server), on the stm32f4
 platform's I2C1-3 and SPI1. What the tables cannot model (alerts,
-saturation at the top of a range, conversion timing, computed registers) is listed in the README.
+saturation at the top of a range, conversion timing, computed registers) is listed in docs/register-tables.md.
 """
 from __future__ import annotations
 

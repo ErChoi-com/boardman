@@ -50,7 +50,7 @@ def _build(copies, symbol_first, wiring=None):
 
 def _check(root, copies):
     """Per copy: one distinct CHILD part, whose pin 1 shares a net with ROOTk.1 and no other copy."""
-    from kicad_mcp.design.sync import _read_netlist
+    from kicad_mcp.sch.netlist import read as _read_netlist
     comps, nets = _read_netlist(root)
     refs = [c["ref"] for c in comps]
     assert len(refs) == len(set(refs)), f"duplicate references across sheet copies: {sorted(refs)}"

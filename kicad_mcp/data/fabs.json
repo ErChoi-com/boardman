@@ -1,0 +1,47 @@
+{
+ "jlcpcb": {
+  "name": "JLCPCB",
+  "source": "https://jlcpcb.com/capabilities/pcb-capabilities, read on 2026-12-22",
+  "notes": "Rigid FR-4. Stricter than the page, from before: on 2 layers 0.127 for track and gap (page 0.10), 0.5 hole to hole (0.2 vias, 0.45 parts), 0.3 to the edge (0.2), and the smallest via that costs nothing extra, 0.45 with a 0.2 hole. On 4, checked only since then, the smallest it makes; 4 stands for more too.",
+  "preset": {"min_clearance_mm": 0.127, "min_track_width_mm": 0.127, "min_via_diameter_mm": 0.45, "min_via_annular_width_mm": 0.075, "min_through_hole_mm": 0.3, "min_hole_to_hole_mm": 0.5, "min_copper_edge_clearance_mm": 0.3, "min_hole_clearance_mm": 0.2},
+  "limits": [
+   {"layers": 2, "oz": 1, "min_clearance_mm": 0.127, "min_track_width_mm": 0.127, "min_via_diameter_mm": 0.45, "min_through_hole_mm": 0.2, "min_via_annular_width_mm": 0.075, "min_hole_clearance_mm": 0.2, "min_hole_to_hole_mm": 0.5, "min_copper_edge_clearance_mm": 0.3, "part_hole_to_track_mm": 0.28, "smd_pad_gap_mm": 0.15, "part_ring_mm": 0.18},
+   {"layers": 2, "oz": 2, "min_clearance_mm": 0.16, "min_track_width_mm": 0.16, "min_via_diameter_mm": 0.45, "min_through_hole_mm": 0.2, "min_via_annular_width_mm": 0.075, "min_hole_clearance_mm": 0.2, "min_hole_to_hole_mm": 0.5, "min_copper_edge_clearance_mm": 0.3, "part_hole_to_track_mm": 0.28, "smd_pad_gap_mm": 0.16, "part_ring_mm": 0.254},
+   {"layers": 4, "oz": 1, "min_clearance_mm": 0.09, "min_track_width_mm": 0.09, "min_via_diameter_mm": 0.25, "min_through_hole_mm": 0.15, "min_via_annular_width_mm": 0.05, "min_hole_clearance_mm": 0.2, "min_hole_to_hole_mm": 0.2, "min_copper_edge_clearance_mm": 0.2, "part_hole_to_track_mm": 0.28, "part_hole_to_inner_mm": 0.3, "part_hole_to_hole_mm": 0.45, "smd_pad_gap_mm": 0.15, "part_ring_mm": 0.15},
+   {"layers": 4, "oz": 2, "min_clearance_mm": 0.15, "min_track_width_mm": 0.15, "min_via_diameter_mm": 0.25, "min_through_hole_mm": 0.15, "min_via_annular_width_mm": 0.05, "min_hole_clearance_mm": 0.2, "min_hole_to_hole_mm": 0.2, "min_copper_edge_clearance_mm": 0.2, "part_hole_to_track_mm": 0.28, "part_hole_to_inner_mm": 0.3, "part_hole_to_hole_mm": 0.45, "smd_pad_gap_mm": 0.15, "part_ring_mm": 0.254}
+  ],
+  "silk": {"text_mm": 1.0, "stroke_mm": 0.15},
+  "order": {
+   "assembly": true, "bom": ["Comment", "Designator", "Footprint", "LCSC Part #"], "cpl": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"], "sides": {"top": "Top", "bottom": "Bottom"}, "rotations": true,
+   "cheapest_up_to_mm": 100,
+   "notes": ["Upload the zip at jlcpcb.com/quote, enable PCB Assembly, upload the BOM and CPL, and check every part's orientation in JLC's placement preview before paying."]
+  }
+ },
+ "oshpark": {
+  "name": "OSH Park",
+  "source": "https://docs.oshpark.com/services, /services/two-layer, /services/four-layer, /submitting-orders/drill-specs and /design-tools/kicad/kicad-design-rules, read on 2026-12-27",
+  "notes": "Prototype services: 2 layers 1 oz 1.6 mm, 2 layers 2 oz 0.8 mm, 4 and 6 layers 1 oz outside and 0.5 oz inside. Its pages give no text height and no gap between pads.",
+  "preset": {"min_clearance_mm": 0.1524, "min_track_width_mm": 0.1524, "min_via_diameter_mm": 0.508, "min_via_annular_width_mm": 0.127, "min_through_hole_mm": 0.254, "min_hole_to_hole_mm": 0.5, "min_copper_edge_clearance_mm": 0.381, "min_hole_clearance_mm": 0.2},
+  "limits": [
+   {"layers": 2, "oz": 1, "min_clearance_mm": 0.1524, "min_track_width_mm": 0.1524, "min_via_diameter_mm": 0.508, "min_through_hole_mm": 0.254, "min_via_annular_width_mm": 0.127, "min_hole_clearance_mm": 0.127, "min_hole_to_hole_mm": 0.127, "min_copper_edge_clearance_mm": 0.381, "part_ring_mm": 0.127},
+   {"layers": 2, "oz": 2, "min_clearance_mm": 0.1524, "min_track_width_mm": 0.1524, "min_via_diameter_mm": 0.508, "min_through_hole_mm": 0.254, "min_via_annular_width_mm": 0.127, "min_hole_clearance_mm": 0.127, "min_hole_to_hole_mm": 0.127, "min_copper_edge_clearance_mm": 0.381, "part_ring_mm": 0.127},
+   {"layers": 4, "oz": 1, "min_clearance_mm": 0.127, "min_track_width_mm": 0.127, "min_via_diameter_mm": 0.4572, "min_through_hole_mm": 0.254, "min_via_annular_width_mm": 0.1016, "min_hole_clearance_mm": 0.127, "min_hole_to_hole_mm": 0.127, "min_copper_edge_clearance_mm": 0.381, "part_ring_mm": 0.1016},
+   {"layers": 6, "oz": 1, "min_clearance_mm": 0.127, "min_track_width_mm": 0.127, "min_via_diameter_mm": 0.4064, "min_through_hole_mm": 0.2032, "min_via_annular_width_mm": 0.1016, "min_hole_clearance_mm": 0.127, "min_hole_to_hole_mm": 0.127, "min_copper_edge_clearance_mm": 0.381, "part_ring_mm": 0.1016}
+  ],
+  "most_layers": 6,
+  "silk": {"stroke_mm": 0.127},
+  "order": {
+   "assembly": false,
+   "notes": ["Upload the zip at oshpark.com: it knows KiCad's own file names. It takes a .kicad_pcb too, but reads it with KiCad 9 (its page of 2026-12-27), so a board saved by a newer KiCad goes as the zip."]
+  }
+ },
+ "pcbway": {
+  "name": "PCBWay",
+  "notes": "Older values, never compared with the fab's own page: no limits, so fab_package says they are not checked.",
+  "preset": {"min_clearance_mm": 0.1, "min_track_width_mm": 0.1, "min_via_diameter_mm": 0.45, "min_via_annular_width_mm": 0.15, "min_through_hole_mm": 0.2, "min_hole_to_hole_mm": 0.5, "min_copper_edge_clearance_mm": 0.3, "min_hole_clearance_mm": 0.2}
+ },
+ "generic": {
+  "name": "any other fab",
+  "notes": "No limits: the package alone, in plain formats."
+ }
+}

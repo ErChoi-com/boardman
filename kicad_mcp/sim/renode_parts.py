@@ -56,6 +56,7 @@ from pathlib import Path
 
 from ..datasheets import register_check as RC
 from ..datasheets import renode_stub as RS
+from ..sch.netlist import pin_alternates
 
 DATA = Path(__file__).parents[1] / "data" / "renode_classes.json"
 TABLES_DIR = Path(__file__).parents[1] / "data" / "register_tables"
@@ -286,31 +287,11 @@ def _table_spec(t: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- the MCU's pin functions
-def _alternates(schematic: str, lib_id: str) -> dict:
-    """pin number -> alternate function names of lib_id's embedded symbol in the project."""
-    from ..kicad import sexpr as S
-    from ..sch.hierarchy import project_root
-    out: dict = {}
-    for f in sorted(Path(project_root(schematic)).parent.glob("*.kicad_sch")):
-        text = f.read_text(encoding="utf-8", errors="replace")
-        i = text.find(f'(symbol "{lib_id}"')
-        if i < 0:
-            continue
-        node = S.parse(text[i:S.block_end(text, i)])
-        for pin in S.walk(node, "pin"):
-            num = S.first(pin, "number")
-            if num:
-                out.setdefault(str(num[1]), set()).update(str(a[1]) for a in S.find(pin, "alternate"))
-        if out:
-            return out
-    return out
-
-
 def _mcu_roles(schematic: str, S, fw: dict | None) -> dict:
     """MCU pin number -> {(instance, line)} it can take; the firmware's choice alone where it has one."""
     from .firmware import _role, pin_name
     info = S.parts[S.mcu]
-    alts = _alternates(schematic, str(info.get("lib", "")))
+    alts = pin_alternates(schematic, str(info.get("lib", "")))
     roles: dict = {}
     for num, d in info.get("pins", {}).items():
         fns = set(alts.get(num, ())) | set(re.split(r"[/\s]+", str(d.get("name", ""))))

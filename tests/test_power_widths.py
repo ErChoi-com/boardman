@@ -10,10 +10,10 @@ import json
 
 import pcbnew
 
-from kicad_mcp.app import forget, load
+from kicad_mcp.app import forget, load, save
 from kicad_mcp.pcb.guided_route import _with_current_widths
 from kicad_mcp.design.netlist_design import design_from_netlist
-from kicad_mcp.checks.power_widths import needed_widths
+from kicad_mcp.checks.power_widths import needed_widths, width_beside_pin
 
 NET = """J1 Connector_Generic:Conn_01x02 IN Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical
 J2 Connector_Generic:Conn_01x04 MOTORS Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
@@ -59,6 +59,26 @@ def test_the_supply_the_outputs_and_the_sense_line_get_the_loads_width(work):
     named = {n.lstrip("/"): f for n, f in plan["nets"].items()}
     assert named["*MA?"] == {"width": 0.3} and "MA1" not in named and named["SENSE"]["priority"] == 2
     assert named["SENSE"]["width"] == w["SENSE"]["width_mm"] and "/MB1" in said["widths_for_current"]
+
+
+def test_a_net_that_ends_at_a_thinner_pin_gets_enough_copper_to_keep_the_pins_stretch_cool(work):
+    """The driver's pads are 0.45 mm. At 2 A the 0.82 mm of a long track leaves the stretch at the pad too warm, so the
+    track is wider; what the check makes of such a track is the measure. A net with no thin pin keeps its 0.82 mm, and
+    what no copper beside it can cool gets no more either."""
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 2.0}})
+    w = {n.lstrip("/"): v for n, v in needed_widths(pcb).items()}
+    assert w["VMOT"]["for_pin"] == "U1.12" and 0.9 < w["VMOT"]["width_mm"] < 1.3, w["VMOT"]
+    how = {"pin_mm": 0.45, "neck_mm": 1.5, "copper_mm": 0.035, "rise": 10.0, "rho": 2.1e-8}
+    widths = [width_beside_pin(a, 0.45, **how) for a in (0.5, 1.4, 1.8, 2.2, 2.6)]
+    assert widths[0] == 0.45 and widths == sorted(widths), widths
+    assert width_beside_pin(2.7, 1.2, **how) is None        # over twice what IPC-2221 gives 0.45 mm
+    assert width_beside_pin(2.0, 0.8, **{**how, "neck_mm": 40.0}) is None
+    b = load(pcb)
+    for p in b.FindFootprintByReference("U1").Pads():
+        p.SetSize(pcbnew.VECTOR2I(1_000_000, 1_000_000))
+    save(b, pcb)
+    plain = {n.lstrip("/"): v for n, v in needed_widths(pcb).items()}["VMOT"]
+    assert "for_pin" not in plain and 0.78 <= plain["width_mm"] <= 0.84, plain
 
 
 def test_a_width_or_priority_the_caller_gave_stands_however_the_net_was_named(work):
@@ -168,3 +188,31 @@ def test_a_regulators_output_is_not_taken_for_its_inputs_load(work):
     design_from_netlist(str(work / "r"), "r", net)
     got = {n.lstrip("/") for n in needed_widths(str(work / "r" / "r.kicad_pcb"))}
     assert "VIN" in got and "+3V3" not in got
+
+
+def test_power_is_routed_first_at_full_width(work, monkeypatch):
+    """While the board is empty, at its width or not at all; signals and ground vias come after. What doesn't go at full
+    width is still routed, thinner, by the main run. Before, the vias and the router's fallback left a buck's 1.8 A
+    thin in places on most layouts."""
+    from kicad_mcp.pcb import guided_route as G
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.pcb.layout import auto_place
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
+    from kicad_mcp.pcb.board import set_board_outline
+    set_board_outline(pcb, 100, 100, 60, 45)
+    auto_place(pcb)
+    calls, real = [], session.route
+
+    def route(pr, **kw):
+        calls.append(kw)
+        return real(pr, **kw)
+    monkeypatch.setattr(session, "route", route)
+    out = G.route_board(pcb)
+    names = {n.lstrip("/") for n in calls[0]["nets"]}
+    assert names == {"VMOT", "MA1", "MA2", "MB1", "MB2", "SENSE"} and calls[1]["nets"] is None
+    assert all(calls[0]["plan"]["nets"][n]["neck"] is False for n in calls[0]["nets"])
+    assert not any("neck" in f for f in calls[1]["plan"]["nets"].values())
+    assert out["routed"] == out["total"] and out["written"], out.get("failed")
+    calls.clear()
+    G.route_board(pcb, nets=["IN1"], ripup="nets")        # a run of one signal: no power step
+    assert len(calls) == 1

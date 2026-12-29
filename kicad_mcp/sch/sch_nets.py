@@ -120,8 +120,8 @@ def _pin_number(sch: SC.Sch, pin: str) -> str:
 
 
 def _nets(path: str) -> dict:
-    from ..design.sync import _read_netlist
-    return {n["name"]: frozenset(n["nodes"]) for n in _read_netlist(path)[1]}
+    from .netlist import read
+    return {n["name"]: frozenset(n["nodes"]) for n in read(path)[1]}
 
 
 def _base(name: str) -> str:

@@ -242,3 +242,23 @@ def test_a_label_hidden_for_want_of_room_comes_back_once_there_is_room(work):
     assert ref in t["shown_again"] and ref not in t["hidden"], t
     assert load(pcb).FindFootprintByReference(ref).Reference().IsVisible()
     forget()
+
+
+def test_a_label_stays_off_the_lines_of_the_silkscreen(board):
+    """Lines printed all round the usual spots: the label goes where its letters cross none of them."""
+    from kicad_mcp.app import save
+    from kicad_mcp.pcb.board import place_footprint
+    place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "1k", 120, 110)
+    b = load(board)
+    for y in (108.3, 111.7):
+        s = pcbnew.PCB_SHAPE(b)
+        s.SetShape(pcbnew.SHAPE_T_SEGMENT)
+        s.SetStart(pcbnew.VECTOR2I_MM(115, y))
+        s.SetEnd(pcbnew.VECTOR2I_MM(125, y))
+        s.SetLayer(pcbnew.F_SilkS)
+        s.SetWidth(pcbnew.FromMM(0.15))
+        b.Add(s)
+    save(b, board)
+    r = M.tidy_silkscreen(board)
+    assert r["hidden"] == []
+    assert not [v for v in run_drc(board, max_items=None)["details"] if "silk" in v["type"]]

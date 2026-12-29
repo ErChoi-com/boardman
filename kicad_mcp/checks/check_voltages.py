@@ -32,7 +32,8 @@ from pathlib import Path
 from ..answer import near
 from ..kicad import sexpr as S
 from . import simulate as SIM
-from ..app import cli, mcp
+from ..app import mcp
+from ..sch.netlist import parts_and_nets
 from .verdict import verdict
 
 _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector", "open_emitter"}
@@ -91,44 +92,6 @@ def _range(spec, net: str) -> tuple[float, float]:
         return v - d, v + d
     v = _finite(spec, f"expect[{net!r}]")
     return v - abs(v) * 0.01, v + abs(v) * 0.01
-
-
-def _kicad_netlist(schematic_path: str, work: Path):
-    """Parts {ref: {value, footprint, fields}} and nets {name: [(ref, pin, type)]} from kicad-cli."""
-    from ..sch.hierarchy import project_root
-    out = work / "net.net"
-    cli("sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(out), str(project_root(schematic_path)))
-    tree = S.parse(out.read_text(encoding="utf-8"))
-    parts = {}
-    for c in S.walk(S.first(tree, "components"), "comp"):
-        f = {S.first(x, "name")[1]: (x[2] if len(x) > 2 else "")
-             for x in S.walk(S.first(c, "fields") or [], "field") if S.first(x, "name")}
-        ls = S.first(c, "libsource")
-        parts[S.first(c, "ref")[1]] = {"lib": f"{S.first(ls, 'lib')[1]}:{S.first(ls, 'part')[1]}"
-                                       if ls and S.first(ls, "lib") and S.first(ls, "part") else "",
-                                       "value": S.first(c, "value")[1] if S.first(c, "value") else "",
-                                       "footprint": S.first(c, "footprint")[1] if S.first(c, "footprint") else "",
-                                       "fields": f, "description": (S.first(ls, "description") or ["", ""])[1] if ls else "",
-                                       "dnp": any(S.first(x, "name") and S.first(x, "name")[1] == "dnp"
-                                                  for x in S.walk(c, "property"))}
-    nets = {}
-    for n in S.walk(S.first(tree, "nets"), "net"):
-        nets[S.first(n, "name")[1]] = [(S.first(nd, "ref")[1], S.first(nd, "pin")[1],
-                                        S.first(nd, "pintype")[1] if S.first(nd, "pintype") else "")
-                                       for nd in S.find(n, "node")]
-        for nd in S.find(n, "node"):  # pin names (A, K, ...) per part, for pins SPICE needs in order
-            fn = S.first(nd, "pinfunction")
-            r = S.first(nd, "ref")[1]
-            if r in parts:  # every pin: its name, electrical type and net (for the signal checks)
-                pt = S.first(nd, "pintype")
-                pin = str(S.first(nd, "pin")[1])
-                parts[r].setdefault("pins", {})[pin] = {  # KiCad writes a shared name as NAME_<pin>
-                    "name": re.sub(rf"_{re.escape(pin)}$", "", str(fn[1])) if fn else "",
-                    "type": str(pt[1]).split("+")[0] if pt else "",
-                    "net": S.first(n, "name")[1].lstrip("/")}
-            if fn and S.first(nd, "ref")[1] in parts:
-                parts[S.first(nd, "ref")[1]].setdefault("pinfn", {})[re.sub(r"_\d+$", "", str(fn[1])).upper()] = S.first(n, "name")[1]
-    return parts, nets
 
 
 def _power_names(schematic_path: str) -> set:
@@ -526,7 +489,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
 
     with tempfile.TemporaryDirectory(prefix="kicad_vchk_") as tmp:
         work = Path(tmp)
-        parts, knets = _kicad_netlist(schematic_path, work)
+        parts, knets = parts_and_nets(schematic_path, fresh=True)
         power = _power_names(schematic_path)
         skipped: list[str] = []
         try:

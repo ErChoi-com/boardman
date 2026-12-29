@@ -472,7 +472,7 @@ def _supply(b, net) -> bool:
 
 def _data_order(b, conn, lines, findings, needs, finding):
     """lines {net: 'D+' or 'D−'}: does each reach the chip pin of the same side?"""
-    from ..sim.renode_parts import _alternates
+    from ..sch.netlist import pin_alternates
     functions: dict = {}
     for net, side in sorted(lines.items(), key=lambda kv: kv[1]):
         ends, stops, _ = _follow(b, net, conn)
@@ -484,7 +484,7 @@ def _data_order(b, conn, lines, findings, needs, finding):
             got = usb_side(pin)
             if got is None:
                 if lib not in functions:
-                    functions[lib] = _alternates(b.path, lib)
+                    functions[lib] = pin_alternates(b.path, lib)
                 sides = {x for f in functions[lib].get(p, ()) if (x := usb_side(f))}
                 got = sides.pop() if len(sides) == 1 else None
             own = {n for q, d in info.get("pins", {}).items() if usb_side(d.get("name", "")) for n in [d.get("net")]}
