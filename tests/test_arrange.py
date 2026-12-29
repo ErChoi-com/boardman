@@ -152,3 +152,21 @@ def test_a_layout_can_be_worked_on_from_where_it_stands():
     pb = _boxes()
     got = arrange(pb)
     assert arrange(_boxes(), places=got["at"])["at"].keys() == got["at"].keys()
+
+
+def test_an_area_too_small_for_its_parts_is_named_before_placing():
+    pb = _boxes()
+    assert BC.too_much(pb) == []
+    for b in pb.bodies[:4]:
+        b.inside = (0, 0, 4, 4)
+    said, = BC.too_much(pb)
+    assert "4 parts" in said and "16 mm²" in said and "b0" in said
+
+
+def test_seeds_side_by_side_give_what_they_give_alone():
+    from kicad_mcp.pcb.arrange_board import _side_by_side
+    pb = _boxes()
+    best, tried = _side_by_side(pb, range(0, 3), None, 5)
+    alone = [arrange(pb, s, effort=5) for s in range(3)]
+    assert [t["rank"] for t in tried] == [a["rank"] for a in alone]
+    assert best["at"] == alone[best["seed"]]["at"] and best["rank"] == min(a["rank"] for a in alone)

@@ -264,10 +264,11 @@ class Layout:
 
     def _grid(self, i, turn, side) -> list:
         """[(xs, ys, free)] for body i turned so, before any other body is looked at: the border, its lines and what is shut."""
-        got = self.grids.get((i, turn, side))
+        b, pb, step = self.pb.bodies[i], self.pb, self.pb.step
+        mine, area = tuple(self.box[i][2 * turn + side].tolist()), b.inside or pb.box
+        got = self.grids.get((mine, area, b.lines, turn, side))         # bodies alike share it
         if got is None:
-            b, pb, step, got = self.pb.bodies[i], self.pb, self.pb.step, []
-            mine, area = self.box[i][2 * turn + side], b.inside or self.pb.box
+            got = []
             for axis, value in [(a, v) for a, v, t in b.lines if t == turn] if b.lines else [(None, 0)]:
                 xs, ys = (np.array([value]) if axis == k else np.arange(math.ceil((area[k] - mine[k]) / step - EPS), math.floor((area[k + 2] - mine[k + 2]) / step + EPS) + 1) * step
                           for k in (0, 1))
@@ -280,7 +281,7 @@ class Layout:
                     if on in (None, side):
                         _shut(free, xs, ys, mine, box, 0)
                 got.append((xs, ys, free))
-            self.grids[i, turn, side] = got
+            self.grids[mine, area, b.lines, turn, side] = got
         return got
 
     def answer(self) -> dict:
@@ -288,7 +289,7 @@ class Layout:
         return {"at": {b.name: a for b, a in zip(self.pb.bodies, self.at) if a}, "left": [b.name for b, a in zip(self.pb.bodies, self.at) if not a],
                 "off": [(r[4], round(self.value(k), 2), round(self.missed(k), 2)) for k, r in enumerate(self.rules) if self.missed(k) > 1e-3 and r[4].hard],
                 "values": [(r[4], self.value(k)) for k, r in enumerate(self.rules)],
-                "wire": round(float(np.hypot(w[:, 0] - w[:, 2], w[:, 1] - w[:, 3]).sum()), 1), "crossings": int(_cross(w, w).sum()) // 2}
+                "wire": round(float(np.hypot(w[:, 0] - w[:, 2], w[:, 1] - w[:, 3]).sum()), 1), "crossings": int(_cross(w, w).sum()) // 2, "rank": self.rank()}
 
 
 def _tree(q) -> np.ndarray:

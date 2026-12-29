@@ -449,3 +449,18 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
         poly = None
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
     return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
+
+
+def too_much(pb: Problem) -> list[str]:
+    """Where more is asked for than there is, found before anything is placed: an area, the whole board or the one some parts have to stay in,
+    that is smaller than the parts that have no other place. No search can mend that. An empty list proves nothing: parts don't pack."""
+    out, wide = [], lambda b: (b[2] - b[0]) * (b[3] - b[1])       # noqa: E731
+    for area in dict.fromkeys([None, *(b.inside for b in pb.bodies if b.inside)]):
+        box = area or pb.box
+        there = [b for b in pb.bodies if area in (None, b.inside) and not (b.at or b.lines)]
+        sides = {s for b in there for s in ((0, 1) if b.back else b.sides)}
+        needs = sum(wide(b.box) + (wide(b.back) if b.back else 0) for b in there)
+        if needs > wide(box) * len(sides):
+            out.append(f"{len(there)} parts take {needs:.0f} mm² and have to stand in {wide(box) * len(sides):.0f} mm²"
+                       + (f" ({', '.join(b.name for b in there[:6])}{' ...' if len(there) > 6 else ''}: their area condition)" if area else f" ({'both sides' if len(sides) > 1 else 'one side'} of the board)"))
+    return out

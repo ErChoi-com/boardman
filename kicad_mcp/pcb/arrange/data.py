@@ -111,7 +111,8 @@ def order(pb: Problem) -> list[int]:
 
 
 def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int = 50) -> dict:
-    """{"at": {name: (x, y, turn, side)}, "left": [names that found no place], "off": [(rule, value, how far outside)], "wire", "crossings"}.
+    """{"at": {name: (x, y, turn, side)}, "left": [names that found no place], "off": [(rule, value, how far outside)], "wire", "crossings",
+    "rank": what the better of two answers has less of}.
     The same problem, seed and effort give the same answer, whatever the bodies are called and whichever comes first. Seed 0 starts from the
     nets' own picture (rest.starts); any other from a chance mix of it. effort: tries for each body in the last step; twice as many take
     twice as long. places, {name: (x, y, turn, side)}: nothing is made anew, that layout is worked on."""

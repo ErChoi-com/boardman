@@ -1,4 +1,4 @@
-"""Work done side by side, each piece in a Python process of its own: candidates of the searches, sheets of a design."""
+"""Work done side by side, each piece in a Python process of its own: candidates of the searches, sheets of a design, seeds of a layout."""
 from __future__ import annotations
 
 import importlib
@@ -46,7 +46,7 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
 def _main(spec_file: str, out_file: str) -> None:
     spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
     mod, fn = spec["worker"].split(":")
-    if mod.split(".")[:2] not in (["kicad_mcp", "explore"], ["kicad_mcp", "design"]):
+    if mod.split(".")[:2] not in (["kicad_mcp", "explore"], ["kicad_mcp", "design"], ["kicad_mcp", "pcb"]):
         raise ValueError(f"not a worker: {spec['worker']}")
     t0 = time.time()
     try:
