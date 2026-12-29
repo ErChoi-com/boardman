@@ -96,7 +96,7 @@ _family("export", """Write files from a design: fabrication (gerbers, drill, pos
 _family("create", """Create something new: project, symbol / footprint / library, 3d_model (a box for a part without one),
     variant (an assembly variant of a schematic), drawing_sheet, firmware (a C project for the board's microcontroller, its pins set
     up from the schematic; run_firmware compiles and runs it),
-    own_chip (a chip of your own in Verilog, from an example).
+    own_chip (a chip of your own, from what it must do and ready blocks).
     Example: create(project={'directory': 'boards', 'name': 'blinky'}).""", _kinds("create_"))
 _family("move", """Move things that exist: footprint (where a part stands: its place, angle and side), and several parts in
     order: align, distribute, grid; footprint_text; schematic_symbol and label (schematic_path). Locked

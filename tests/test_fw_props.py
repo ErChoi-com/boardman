@@ -118,6 +118,16 @@ def test_logic_layer_catches_each_planted_mistake(work):
                   _mutant(Path(work), i, [(f, o, n)]), seeds=[0])
 
 
+def test_a_state_that_leaks_is_found_whatever_is_drawn(work, monkeypatch):
+    """The dither counter of LOGIC_MUTANTS on the cases from seed 20000 on, where the two runs of each history found it in the
+    same state. Catches: the property running nothing else between its two runs."""
+    name, file, old, new, _ = next(m for m in LOGIC_MUTANTS if "static dither counter" in m[4])
+    d = _mutant(Path(work), 98, [(file, old, new)])
+    monkeypatch.setenv("PROPERTY_SEED_OFFSET", "20000")
+    res, _ = F.logic_layer({**_spec(), "dir": d}, None, seeds=range(30))
+    assert not any(r["passed"] for r in _row(res, name)), _row(res, name)
+
+
 @pytest.mark.skipif(not (shutil.which("arm-none-eabi-gcc") and shutil.which("sh")),
                     reason="needs arm-none-eabi-gcc and sh (build.sh)")
 def test_embedded_layer_catches_a_mistake_only_the_chip_shows(work):

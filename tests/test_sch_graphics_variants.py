@@ -271,7 +271,11 @@ def test_variant_set_is_idempotent(project):
                 "dnp": rng.choice([True, False, None]), "in_bom": rng.choice([True, False, None]),
                 "fields": rng.choice([None, {"Value": "x"}, {"MPN": "abc", "Value": None}])}
 
-    P.idempotent_in_place(lambda c: M.set_variant_symbol(sch, **c), gen, observe=lambda c: snap(c), same_result=False,
+    def gen_some(rng):
+        c = gen(rng)
+        return P.SKIP if c["dnp"] is c["in_bom"] is c["fields"] is None else c      # nothing to set is refused
+
+    P.idempotent_in_place(lambda c: M.set_variant_symbol(sch, **c), gen_some, observe=lambda c: snap(c), same_result=False,
                           seeds=range(20))
     _loads(sch)
 
@@ -429,7 +433,7 @@ def test_bulk_field_sets_exactly_the_selected_symbols(project):
 
     P.postcondition(f, _gen_bulk, holds, seeds=range(40))
     _loads(sch)
-    assert any(r["MPN"] for r in _bom(sch).values()) or True
+    assert any(r["MPN"] for r in _bom(sch).values())
 
 
 def test_bulk_field_refuses_hostile_input(project):

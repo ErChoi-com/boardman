@@ -32,6 +32,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
 from . import answer
+from .kicad.files import save_board
 
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
 _CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
@@ -118,7 +119,7 @@ GROUP_OF_MODULE = {
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
-    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "fw_create": "check", "bench": "check", "cosim_tools": "check", "renode_tools": "check", "layout_checks": "check",
+    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "fw_create": "check", "bench_tools": "check", "cosim_tools": "check", "renode_tools": "check", "layout_checks": "check",
     "datasheet_tools": "check", "property_tests": "check", "own_chips": "check", "families": "meta", "calculators": "calc",
     "calculators_more": "calc",
 }
@@ -158,7 +159,7 @@ def _tool(*args, **kwargs):
                 return fn(*a, **kw)
             except BaseException:
                 if _BATCH["key"] is None:
-                    forget()
+                    undo()
                 raise
         name = kwargs.get("name") or fn.__name__
         _ALL[name] = (guarded, args, kwargs, _group(fn, name))
@@ -203,7 +204,7 @@ def slim_schema(node):
     for k, v in node.items():
         if k == "title" and isinstance(v, str):
             continue
-        if k == "default" and v is None:
+        if k == "default" and v is None or k == "additionalProperties" and v is True:       # both are what is meant without the word
             continue
         out[k] = slim_schema(v) if k != "properties" else {pk: slim_schema(pv) for pk, pv in v.items()}
     alts = out.get("anyOf")
@@ -212,6 +213,8 @@ def slim_schema(node):
         if len(rest) == 1 and len(rest) < len(alts):
             del out["anyOf"]
             out.update(rest[0])
+        elif rest:
+            out["anyOf"] = rest
     return out
 
 
@@ -742,6 +745,16 @@ def forget(board_path: str | None = None):
         _CACHE.pop(_ckey(Path(board_path)), None)
 
 
+def undo(board_path: str | None = None):
+    """Drop what a failed edit left in memory of one board, or of all: the board, and at its next reading the project too
+    (a net class lives there)."""
+    forget(board_path)
+    key = None if board_path is None else _ckey(Path(board_path))
+    for name, known in _PROJECTS.items():
+        if key is None or _ckey(Path(name)) == key:
+            known[0] = None
+
+
 def load(board_path: str):
     p = Path(board_path)
     if not p.exists():
@@ -789,7 +802,7 @@ def save(board, board_path: str):
     if not name or _ckey(Path(name)) != k:
         name = _spelled(p)
     was = [(t, t.GetNetname()) for t in board.GetTracks()]
-    pcbnew.SaveBoard(name, board)
+    save_board(board, name)
     # KiCad gives loose copper that touches another net's that net, without a word: no check would call it a short then
     board.touching = [{"at": [round(mm(t.GetPosition().x), 3), round(mm(t.GetPosition().y), 3)], "layer": t.GetLayerName(), "net": n, "touches": t.GetNetname()}
                       for t, n in was if n and t.GetNetname() != n]

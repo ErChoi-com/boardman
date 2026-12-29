@@ -168,6 +168,9 @@ def _presets(folder: Path) -> list[str]:
 
 def _cmake(run: Run, target: str | None, args: list) -> list[Path]:
     cmake, folder, presets = fw_tools.need("cmake"), run.folder, _presets(run.folder)
+    if (re.search(r"pico_sdk_i(?:nit|mport)", (folder / "CMakeLists.txt").read_text(encoding="utf-8", errors="replace")) and not presets
+            and not any("PICO_SDK" in str(a) for a in args) and "PICO_SDK_FETCH_FROM_GIT" not in run.env):
+        fw_tools.need_pico_sdk()
     preset = target if target in presets else presets[0] if presets else None
     out = folder / "build" / preset if preset else folder / "build"
     ask = out / ".cmake" / "api" / "v1"
@@ -357,6 +360,8 @@ def build(project: str, options: dict | None = None, limits: dict | None = None)
     else:
         out["why"] = run.failed or ("it was compiled for this computer, not for a chip: the project needs its cross-compiler named (CMake: a "
                                     "preset or a toolchain file)" if elfs else "the build ended well, but there is no ELF file in the folder")
+        if lib := fw_tools.missing_library(run.output):
+            out["why"] += f": {lib}"
         if not errors:
             errors = ends
             out["output"] = run.output.splitlines()[-TAIL:]

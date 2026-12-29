@@ -83,8 +83,11 @@ UNREADABLE = (None, "w")
 
 
 def _bits_reference(case):
-    """What each read of case's register returns, by WRITE_BIT / READ_AFTER bit by bit."""
+    """What each read of case's register returns, by WRITE_BIT / READ_AFTER bit by bit; a register with no fields is all of
+    the register's own kind, here read-only."""
     kinds, val, out = case["kinds"], case["reset"], []
+    if not case["fields"]:
+        kinds = ["r"] * case["width"]
     for op, v in case["ops"]:
         bits = [(val >> i) & 1 for i in range(len(kinds))]
         if op == "w":

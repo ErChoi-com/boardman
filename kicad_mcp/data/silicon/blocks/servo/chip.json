@@ -1,0 +1,60 @@
+{
+ "part": "BLOCKSERVO",
+ "top": "servo",
+ "sources": [
+  "servo.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 1000000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "must": {
+  "R1": "Every 20 ms each servo that is on gets one pulse of 500 us + 8 us for each step of its width.",
+  "R2": "At power-up no servo gets a pulse.",
+  "R3": "A new width, on or safe counts from the next frame; a pulse that has begun is finished as it began.",
+  "R4": "While safe is 1 no pulse begins."
+ },
+ "block": {
+  "says": "pulses for hobby servos",
+  "parameters": {
+   "N": {
+    "is": 4,
+    "least": 1,
+    "most": 8,
+    "says": "servos"
+   },
+   "HZ": "clock"
+  },
+  "least_hz": 1000000,
+  "whole_mhz": true,
+  "pins": {
+   "pulse": ""
+  },
+  "registers": [
+   {
+    "name": "on",
+    "port": "on",
+    "bits": "N",
+    "write": true,
+    "reset": 0,
+    "says": "1 for each servo that gets pulses"
+   },
+   {
+    "name": "width",
+    "port": "width",
+    "bits": 8,
+    "count": "N",
+    "write": true,
+    "reset": 125,
+    "says": "500 us + 8 us for each step: 0 to 250 is 0.5 to 2.5 ms"
+   }
+  ],
+  "joins": {
+   "safe": 0
+  }
+ }
+}

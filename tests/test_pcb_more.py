@@ -494,7 +494,7 @@ def test_ratsnest_agrees_with_kicad_connectivity(board):
         assert out["unrouted"] == want == len(out["airwires"]), (out["unrouted"], want)
         for a in out["airwires"]:
             assert a["length_mm"] == round(math.dist(a["from_mm"], a["to_mm"]), 3), a
-            assert a["from"].split(".")[0] != a["to"].split(".")[0] or True
+            assert a["from"].split(".")[0] != a["to"].split(".")[0], a
 
     P.postcondition(f, lambda r: r.randint(0, 10 ** 6), holds, seeds=range(8))
 
@@ -906,6 +906,13 @@ def test_table_and_image_refuse_bad_input(board, work):
             continue
         raise AssertionError("accepted bad input")
     assert Path(board).read_bytes() == before
+
+
+def test_an_image_path_of_any_length_is_a_missing_file(board):
+    """Fails if a name longer than the disk allows (255 on Linux) ends in a bare OSError."""
+    P.never_crashes(lambda n: M.add_reference_image(board, "x" * n + ".png", 110, 110),
+                    lambda rng: rng.choice([1, 250, 251, 252, 256, 5000, rng.randrange(1, 6000)]),
+                    allowed=(FileNotFoundError,), seeds=range(20))
 
 
 def test_edit_graphic_round_trip(board):

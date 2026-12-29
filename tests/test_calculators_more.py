@@ -464,3 +464,13 @@ def test_tools_answer_terse_dicts():
             M.calc_galvanic("copper", "aluminium"), M.calc_board_class()]
     for o in outs:
         assert isinstance(o, dict) and len(repr(o)) < 1500, o
+
+
+def test_a_long_fusing_time_and_an_unloaded_regulator_are_said():
+    """Catches: a 1 mm, 1 oz track said to fuse at 0.17 A over an hour, though 2 A does it no harm, with no word that the formula counts
+    no heat lost; and an LM317 with R1 100 k, which has 12 uA of the 3.5 mA it needs."""
+    short, hour = (M.calc_fusing_current(width_mm=1, thickness_mm=0.035, time_s=s) for s in (1, 3600))
+    assert "out_of_range" not in short and "heat" in hour["out_of_range"] and hour["fusing_current_a"] < 0.2
+    assert "3.5 mA" in M.calc_regulator(vout=5, r1_ohm=100e3)["needs_load"]
+    assert all("needs_load" not in M.calc_regulator(vout=5, r1_ohm=r) for r in (None, 240, 120))       # 5.2 mA of its own and more
+    assert "needs_load" not in M.calc_regulator(vout=5, r1_ohm=100e3, regulator="generic", vref=0.8)

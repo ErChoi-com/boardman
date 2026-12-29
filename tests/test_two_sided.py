@@ -200,7 +200,8 @@ def test_a_power_stage_that_comes_out_torn_is_put_first_and_the_better_board_kep
         runs.clear()
         pcb = build(work, case, start)
         res = auto_place(pcb, sides="both", effort=0, rules={"start": start})
-        assert runs[0][0] == () and len(runs) > 1 and runs[1][0][0] in ("U10", "U11"), [r[:3] for r in runs]
+        heads = [r[0] for r in runs]        # (a try that leaves a part out is made again with that part first, under the same head)
+        assert heads[0] == () and any(heads) and next(filter(None, heads))[0] in ("U10", "U11"), [r[:3] for r in runs]
         best = min(runs, key=lambda r: r[1:3])
         assert best[1:3] < runs[0][1:3], "the first try was the best: the test shows nothing"
         assert best[1] == 0 and res["unplaced"] == [] and _clashes(pcb) == []

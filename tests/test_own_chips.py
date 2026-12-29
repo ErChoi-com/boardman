@@ -25,12 +25,13 @@ from kicad_mcp.silicon import check as C
 from kicad_mcp.silicon import renode as OR
 from kicad_mcp.silicon.build import build
 from kicad_mcp.silicon.description import load
+from kicad_mcp.silicon.layout import lay_out
 from kicad_mcp.silicon.sim import ChipError, ChipSim
 from quality import properties as P
 
 HERE = Path(__file__).resolve().parent
 CHIPS = HERE.parent / "examples" / "chips"
-QDEC16, BTN8 = CHIPS / "qdec16", CHIPS / "btn8"
+QDEC16, BTN8, PADIO1 = CHIPS / "qdec16", CHIPS / "btn8", CHIPS / "padio1"
 LINK = QDEC16 / "firmware" / "link.ld"
 PHASES = ((0, 0), (1, 0), (1, 1), (0, 1))       # A, B at each position, A leading on the way up
 
@@ -80,10 +81,10 @@ def _fails(call, *kinds) -> str:
     raise AssertionError(f"wanted {' or '.join(k.__name__ for k in kinds)}")
 
 
-def _elf(source: Path, out: Path, *flags) -> str:
+def _elf(source: Path, out: Path, *flags, link: Path = LINK) -> str:
     gcc = shutil.which("arm-none-eabi-gcc")
     assert gcc, "arm-none-eabi-gcc is needed to build the test firmware"
-    r = subprocess.run([gcc, "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-ffreestanding", "-nostdlib", *flags, "-T", str(LINK),
+    r = subprocess.run([gcc, "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-ffreestanding", "-nostdlib", *flags, "-T", str(link),
                         str(source), "-lgcc", "-o", str(out)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return str(out)
@@ -103,9 +104,9 @@ def _renode(work: Path, commands: list[str]) -> str:
 
 # ----------------------------------------------------------------------------- the examples, by their own tests
 def test_the_example_chips_pass_their_own_tests(work):
-    for chip in (QDEC16, BTN8):
+    for chip in (QDEC16, BTN8, CHIPS / "servo4"):
         r = C.check(chip)
-        assert r["passed"] is True and r["tests_passed"] >= 5, r
+        assert r["passed"] is True and r["tests_passed"] >= 5, (r.get("why"), r["tests_failed"], r.get("planted_faults"))
 
 
 def test_what_check_says_of_a_chip_that_is_wrong_or_untested(work):
@@ -131,6 +132,32 @@ def test_what_check_says_of_a_chip_that_is_wrong_or_untested(work):
     tests.write_text("def test_hangs(chip):\n    while True: pass\n", encoding="utf-8")
     r = C.check(chip, seconds=5)
     assert r["passed"] is False and "still running" in r["why"]
+
+
+def test_a_test_that_never_ran_or_only_answers_has_not_passed(work):
+    """Catches: a test with a yield or an async one never runs, and one that returns what it compared tells nothing by it; each read as passed.
+    What each kind must give is written beside it: None passes, else a part of the reason."""
+    kinds = {"def {}(chip):\n    chip.run(1)\n    assert chip.get('out') == 0\n": None,
+             "def {}(chip):\n    chip.run(1)\n    chip.get('out')\n    return\n": None,
+             "def {}(chip):\n    chip.run(1)\n    assert chip.get('out') == 1\n": "AssertionError",
+             "def {}(chip):\n    chip.run(1)\n    return chip.get('out') == 1\n": "returned False",
+             "def {}(chip):\n    chip.run(1)\n    return chip.get('out') == 0\n": "returned True",
+             "def {}(chip):\n    return 0\n": "returned 0",
+             "def {}(chip):\n    assert False\n    yield\n": "nothing in it ran",
+             "async def {}(chip):\n    assert False\n": "nothing in it ran",
+             "async def {}(chip):\n    assert False\n    yield\n": "nothing in it ran"}
+    chip = _chip(work / "pass1", PASS1, "pass1")
+
+    def told(bodies):
+        (chip / C.TESTS).write_text("".join(b.format(f"test_{i}") for i, b in enumerate(bodies)), encoding="utf-8")
+        r = C.check(chip, faults=0)       # (whether they would notice a fault is another question)
+        why = {t["test"]: t["why"] for t in r["tests_failed"]}
+        return r["passed"], r["tests_passed"], [b if (kinds[b] or "?") in why.get(f"test_{i}", "?") else why[f"test_{i}"] for i, b in enumerate(bodies)]
+
+    def by_hand(bodies):
+        good = [b for b in bodies if kinds[b] is None]
+        return len(good) == len(bodies), len(good), bodies
+    P.matches_reference(told, by_hand, lambda rng: rng.sample(list(kinds), rng.randint(1, 4)) if rng.random() < 0.8 else list(kinds)[:2], seeds=range(12))
 
 
 # ----------------------------------------------------------------------------- chip.json and the Verilog
@@ -162,12 +189,73 @@ def test_a_fault_in_the_verilog_is_told_with_its_line(work):
     whole = [ln for ln in Path(log).read_text(encoding="utf-8").splitlines() if ln.strip()]
     assert len(many.splitlines()) == 22 and len(whole) == int(lines) > 20, many
     assert "WIDTH" in why("module t(input wire clk, output reg q);\n always @(posedge clk) q <= 2'b10;\nendmodule\n")
-    assert "inout" in why("module t(input wire clk, inout wire q);\nendmodule\n")
+    assert "alone has more than 64 pins" in why("module t(input wire clk, input wire [64:0] wide);\nendmodule\n")
     assert "clock.pin" in why("module t(input wire ck);\nendmodule\n")
     assert "spi.miso" in why("module t(input wire clk, input wire sck, input wire mosi, input wire miso, input wire cs_n);\nendmodule\n", spi_mode=0)
     assert "another name" in why("module t(input wire clk, input wire eval);\nendmodule\n")
     assert "a__b" in why("module t(input wire clk, input wire a__b);\nendmodule\n")
     assert "one pin name" in why("module t(input wire clk, input wire a_b, input wire ab);\nendmodule\n")
+
+
+def test_an_inout_is_the_chips_while_it_drives_it_and_the_boards_otherwise(work):
+    v = ("module both(input wire clk, input wire on, input wire [3:0] d, inout wire [4:1] dq, output reg [3:0] q, output wire [63:0] many,\n"
+         " input wire sck, input wire mosi, inout wire miso, input wire cs_n);\n assign dq = on ? d : 4'bz;\n always @(posedge clk) q <= dq;\n"
+         " assign miso = cs_n ? 1'bz : mosi;\n assign many = {16{q}};\n wire unused = sck;\nendmodule\n")
+    folder = _chip(work / "both", v, "both", spi_mode=0)
+    with ChipSim(folder) as chip:                       # with more than 64 pins in all
+        def level(name, first=0):
+            return [chip.get(f"{name}[{i + first}]") for i in range(4)]
+        for on, inside, outside in ((0, 5, 9), (1, 5, 9), (1, 12, 9), (0, 12, 9), (0, 12, 6)):
+            chip.set("on", on)
+            for i in range(4):
+                chip.set(f"d[{i}]", inside >> i & 1)
+                chip.set(f"dq[{i + 1}]", outside >> i & 1)
+            wanted = [(inside if on else outside) >> i & 1 for i in range(4)]
+            assert level("dq", 1) == wanted and [chip.drives(f"dq[{i}]") for i in range(1, 5)] == [bool(on)] * 4 and level("dq", 1) == wanted
+            chip.run(1)
+            assert level("q") == wanted and chip.get("many[63]") == wanted[3]
+        chip.set("miso", 1)
+        assert not chip.drives("miso") and chip.get("miso") == 1 and chip.spi([0xA5, 0x3C]) == bytes([0xA5, 0x3C])
+        assert chip.get("dq[1]") == 0 and chip.get("dq[2]") == 1        # what was put there is there again after each question
+        assert "no inout" in _fails(lambda: chip.drives("q[0]"), ValueError)
+    types = {p["name"]: p["type"] for p in C.check(folder)["symbol_pins"]}
+    assert (types["DQ1"], types["MISO"], types["Q0"], types["ON"]) == ("bidirectional", "bidirectional", "output", "input")
+    assert "dq, miso is an inout" in _fails(lambda: lay_out(build(load(folder)), None), ValueError)
+
+
+def test_an_fpgas_cell_is_there_unless_the_chip_has_its_own(work):
+    v = "module cell1(input wire clk, input wire d, output wire q);\n SB_LUT4 #(.LUT_INIT(16'h{})) u(.O(q), .I0(d), .I1(1'b0), .I2(1'b0), .I3(clk));\nendmodule\n"
+    own = ("module SB_LUT4 #(parameter [15:0] LUT_INIT = 0) (output wire O, input wire I0, input wire I1, input wire I2, input wire I3);\n"
+           " assign O = !(I0 | I1 | I2 | I3 | LUT_INIT[0]);\nendmodule\n")
+    for name, verilog in (("theirs", v.format("5555")), ("own", v.format("AAAA") + own)):
+        with ChipSim(_chip(work / name, verilog, "cell1")) as chip:
+            for d in (0, 1):
+                chip.set("d", d)
+                assert chip.get("q") == 1 - d, name
+
+
+def test_a_wire_that_nothing_drives_is_told(work):
+    """Catches: such a wire gets one random value, the same in every run, so a test could pass by luck: always. What is drawn: wires of four bits
+    of which some are driven and some are read. By hand: each wire with a bit read and not driven is named, and nothing else is."""
+    from kicad_mcp.silicon.build import _verilate
+
+    def told(wires):
+        body = "".join(f" wire [3:0] w{i};\n" + "".join(f" assign w{i}[{b}] = d ^ {i % 2};\n" for b in sorted(driven)) for i, (driven, _) in enumerate(wires))
+        read = " ^ ".join(["d", "rom[1][2]", *(f"w{i}[{b}]" for i, (_, used) in enumerate(wires) for b in sorted(used))])
+        chip = _chip(work / "wires", "module t(input wire clk, input wire d, output reg q, output wire z);\n reg [3:0] rom [0:1];\n initial begin rom[0] = 5; rom[1] = 9; end\n"
+                     f"{body} assign z = d ? 1'bz : 1'b0;\n always @(posedge clk) q <= {read};\nendmodule\n", "t", "WIRES")
+        try:
+            _verilate(load(chip), work / "cpp", False)
+        except ValueError as e:
+            return set(re.findall(r"%Warning-UNDRIVEN: t\.v:\d+:\d+: .*'(\w+)'", str(e))) or str(e)
+        return set()
+
+    def gen(rng):
+        return [tuple(frozenset(b for b in range(4) if rng.random() < p) for p in (0.85, 0.4)) for _ in range(rng.randint(1, 3))]
+    P.matches_reference(told, lambda wires: {f"w{i}" for i, (driven, used) in enumerate(wires) if used - driven}, gen, seeds=range(40))
+    lucky = _chip(work / "lucky", "module t(input wire clk, input wire d, output reg q);\n wire u;\n always @(posedge clk) q <= d | ~u;\nendmodule\n", "t", "LUCKY")
+    (lucky / C.TESTS).write_text("def test_follows(chip):\n    for v in (1, 1, 1):\n        chip.set('d', v); chip.run(1); assert chip.get('q') == v\n", encoding="utf-8")
+    assert "not driven: 'u'" in _fails(lambda: C.check(lucky), ValueError)
 
 
 def test_a_port_of_several_bits_is_as_many_pins(work):
@@ -239,6 +327,21 @@ def test_a_build_is_kept_and_made_anew_only_for_other_verilog(work):
     with ChipSim(folder) as chip:
         chip.run(1)
         assert chip.get("out") == 1
+
+
+def test_the_spi_clock_is_the_fastest_that_keeps_to_the_rate_asked():
+    """SCK is high and low for a whole number of the chip's clocks: as few as keep it at or under spi.hz. Catches: a rate that
+    does not divide evenly rounded to a clock faster than the chip was made for."""
+    from dataclasses import replace
+    chip = next(d for d in map(load, sorted(CHIPS.iterdir())) if d.spi)
+
+    def check(c):
+        clock, rate = c
+        half = replace(chip, hz=clock, spi=replace(chip.spi, hz=rate)).spi_half
+        assert half >= 1 and clock / (2 * half) <= rate, (c, half, clock / (2 * half))
+        assert half == 1 or clock / (2 * (half - 1)) > rate, (c, half)
+    P.for_all(lambda rng: (rng.choice([1_000_000, 12_000_000, 48_000_000, rng.randint(10_000, 10 ** 8)]),
+                           rng.choice([1_000_000, 5_000_000, 7_000_000, rng.randint(1_000, 10 ** 8)])), check, seeds=range(200))
 
 
 def test_every_spi_mode_in_python_and_in_renode(work):
@@ -351,6 +454,52 @@ def test_the_encoder_chip_on_a_board_with_its_firmware(work):
     assert "wrong" in r["uart"]["usart1"] and any(m.startswith("U2: no Renode model") for m in r["not_modelled"]), r
 
 
+def test_a_chip_made_of_blocks_on_a_board_with_its_firmware(work):
+    """PADIO1 through its own C header: the encoders turn two servos, a bouncing button puts one back, and the chip's clicks come in their order."""
+    from kicad_mcp.sim import firmware as F
+    sch, pins = _board(work, "padio", {"U2": PADIO1}, {net: [f"U1.{pin}", f"U2.{ {'CS': 'CS_N', 'IRQ': 'QUEUE_IRQ_N'}.get(net, net)}"] for pin, net in SPI_PINS.items()})
+    elf = _elf(PADIO1 / "firmware" / "main.c", work / "padio.elf", link=PADIO1 / "firmware" / "link.ld")
+    up = {**{f"BUTTONS{i}": 1 for i in range(8)}, "LEFT_A": 0, "LEFT_B": 0, "RIGHT_A": 0, "RIGHT_B": 0}
+    inputs = [{"at": 0.001, "part": "U2", "set": up}]
+    for side, first, places in (("LEFT", 0.13, range(1, 13)), ("RIGHT", 0.14, range(-1, -9, -1))):       # 3 clicks up, 2 down
+        inputs += [{"at": first + 0.0005 * i, "part": "U2", "set": dict(zip((f"{side}_A", f"{side}_B"), PHASES[p % 4]))} for i, p in enumerate(places)]
+    inputs += [{"at": 0.15 + 0.001 * i, "part": "U2", "set": {"BUTTONS0": i % 2, "BUTTONS5": 0}} for i in range(3)]
+    r = F.run_firmware(sch, elf, pins, seconds=0.18, inputs=sorted(inputs, key=lambda i: i["at"]), chips=str(PADIO1))
+    assert r["errors"] == [], r["errors"]
+    assert r["uart"]["usart1"].splitlines() == [
+        "padio1 ok", "servo 0 at 1500 us", "servo 1 at 1500 us", "servo 0 at 1540 us", "servo 0 at 1580 us", "servo 0 at 1620 us",
+        "servo 1 at 1460 us", "servo 1 at 1420 us", "button 5", "button 0", "servo 0 at 1500 us"], r["uart"]
+
+
+def test_a_wrong_spi_mode_is_told_or_said_to_be_uncompared(work, monkeypatch):
+    """Catches: with a Renode that a script starts from another folder, as its .deb package has it, where the firmware's SPI mode stands
+    wasn't found, and a wrong mode was neither an error nor among what wasn't checked."""
+    from kicad_mcp.sim import firmware as F
+    sch, pins = _board(work, "mode", {"U2": QDEC16}, _spi_nets("U2"))
+    elf = _elf(QDEC16 / "firmware" / "main.c", work / "mode3.elf", "-DSPI_MODE=3u")
+
+    def told() -> tuple:
+        r = F.run_firmware(sch, elf, pins, seconds=0.01, chips=str(QDEC16))
+        return any("SPI mode 3, the chip mode 0" in e for e in r["errors"]), any("SPI mode and bit order are not compared" in m for m in r["not_modelled"])
+    if os.name != "nt":
+        script = work / "bin" / "renode"
+        script.parent.mkdir()
+        script.write_text(f'#!/bin/sh\nexec "{F.renode_exe().resolve()}" "$@"\n', encoding="utf-8")
+        script.chmod(0o755)
+        monkeypatch.setenv(F.RENODE_ENV, str(script))
+    assert told() == (True, False)
+
+    def nowhere(*_):
+        raise FileNotFoundError("Renode's platforms/cpus folder not found")
+    monkeypatch.setattr(F, "renode_root", nowhere)
+    assert told() == (False, True)
+    monkeypatch.undo()
+    # a kind of SPI that isn't read: the H7's
+    lines, notes = OR.spi_control("stm32h753", "spi1")
+    assert bool(lines) is False and "not compared" in notes[0], (lines, notes)
+    assert OR.spi_control("stm32f072", "spi1") == (["    spiControl: 0x40013000"], [])     # RM0091, table 1: SPI1's first address
+
+
 def test_wires_that_would_not_work_do_not_work_here(work):
     """Catches a chip simulated by what its pins are called and not by where the schematic takes them."""
     from kicad_mcp.sim import firmware as F
@@ -383,6 +532,19 @@ def test_two_of_one_chip_on_one_bus(work):
     assert r["errors"] == [] and r["uart"]["usart1"] == "id 81 ok\nposition 1\n", r
     assert r["inputs"][1]["uart"] == {"usart1": ""}, r["inputs"]
     assert sum("tri-state buffer" in m for m in r["not_modelled"]) == 2, r["not_modelled"]
+    # the same chip, which lets go of MISO while the other is selected, with an A that works both ways
+    shared = work / "shared"
+    shutil.copytree(QDEC16, shared, ignore=shutil.ignore_patterns("waves", "layout", "fpga", "__pycache__"))
+    v = (shared / "qdec16.v").read_text(encoding="utf-8")
+    for old, new in (("output wire miso", "inout  wire miso"), ("assign miso = out[7]", "assign miso = cs_n ? 1'bz : out[7]"), ("input  wire a,", "inout  wire a,")):
+        assert v.count(old) == 1
+        v = v.replace(old, new)
+    (shared / "qdec16.v").write_text(v, encoding="utf-8")
+    sch, pins = _board(work, "both", {"U2": shared, "U3": shared}, {**nets, "TURN": ["U1.PB1", "U2.A"]})
+    r = F.run_firmware(sch, str(work / "wheel.elf"), pins, seconds=0.03, chips=str(shared),
+                       inputs=[{"at": 0, "pin": "PB0", "level": 1}, {"at": 0.025, "pin": "PB1", "level": 1}])
+    assert r["errors"] == [] and r["uart"]["usart1"] == "id 81 ok\nposition 1\n", r
+    assert not any("tri-state" in m for m in r["not_modelled"]) and any("inout a: the firmware's level reaches" in m for m in r["not_modelled"]), r["not_modelled"]
 
 
 def test_a_second_chip_and_one_without_spi(work):
@@ -434,7 +596,7 @@ def test_the_mcp_server_offers_it(work):
     sch, pins = _board(work, "wheel", {"U2": QDEC16}, _spi_nets("U2"))
     elf = _elf(QDEC16 / "firmware" / "main.c", work / "wheel.elf")
     tools, made, checked, broken, ran = _served(work, {}, [
-        ("create", {"own_chip": {"directory": str(work), "part": "PADCHIP"}}),
+        ("create", {"own_chip": {"directory": str(work), "part": "PADCHIP", "like": "btn8"}}),
         ("check", {"own_chip": {"path": str(work / "padchip")}}),
         ("check", {"own_chip": {"path": str(_chip(work / "bad", "module t(input wire clk);\n wire = ;\nendmodule\n", "t", "BAD1"))}}),
         ("run_firmware", {"schematic": sch, "elf": elf, "firmware": pins, "seconds": 0.01, "chips": [str(QDEC16)]})])
@@ -459,10 +621,10 @@ def test_without_verilator_the_server_runs_and_says_what_to_install(work):
 
 def test_a_new_chip_from_an_example_works_under_its_own_name(work):
     from kicad_mcp.silicon.own_chips import check_own_chip, create_own_chip
-    r = create_own_chip(str(work), "MyPad8")
+    r = create_own_chip(str(work), "MyPad8", like="btn8")
     assert sorted(r["files"]) == ["README.md", "chip.json", "mypad8.v", "test.py"], r
     assert not re.search("btn8", "".join((work / "mypad8" / f).read_text(encoding="utf-8") for f in r["files"]), re.I)
     c = check_own_chip(r["path"])
     assert c["part"] == "MYPAD8" and c["passed"] is True, c
-    _fails(lambda: create_own_chip(str(work), "MyPad8"), FileExistsError)
-    _fails(lambda: create_own_chip(str(work), "../x"), ValueError)
+    _fails(lambda: create_own_chip(str(work), "MyPad8", like="btn8"), FileExistsError)
+    _fails(lambda: create_own_chip(str(work), "../x", like="btn8"), ValueError)

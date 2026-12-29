@@ -1,4 +1,4 @@
-"""Work done side by side, each piece in a Python process of its own: candidates of the searches, sheets of a design."""
+"""Jobs side by side, each in a Python process of its own: candidates of a search, the sheets of a schematic."""
 from __future__ import annotations
 
 import importlib
@@ -18,14 +18,13 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
     "module:function" (spec["worker"]); the function gets the spec and returns a JSON-able dict. Separate
     processes because pcbnew and the router keep global state, and so candidates run side by side."""
     work.mkdir(parents=True, exist_ok=True)
-    root = str(Path(__file__).resolve().parents[2])
 
     def one(spec):
         f = work / f"spec-{spec['name']}.json"
         f.write_text(json.dumps(spec), encoding="utf-8")
         o = f.with_name(f"result-{spec['name']}.json")
         env = dict(os.environ)
-        env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PYTHONPATH"] = cli.ROOT + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         t0 = time.time()
         try:
             r = cli.python([str(f), str(o)], env=env, module="kicad_mcp.kicad.workers",
@@ -46,8 +45,8 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
 def _main(spec_file: str, out_file: str) -> None:
     spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
     mod, fn = spec["worker"].split(":")
-    if mod.split(".")[:2] not in (["kicad_mcp", "explore"], ["kicad_mcp", "design"]):
-        raise ValueError(f"not a worker: {spec['worker']}")
+    if not mod.startswith("kicad_mcp."):
+        raise ValueError(f"not one of ours: {spec['worker']}")
     t0 = time.time()
     try:
         res = getattr(importlib.import_module(mod), fn)(spec)

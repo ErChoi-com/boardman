@@ -52,10 +52,10 @@ the greedy placer) and have been changed and added to since; the files beside th
 `settle.py`, `decaps.py`, `bounds.py`, `spacing.py` and the like) are boardman's own.
 `kicad_mcp/pcb/layout.py` builds the snapshot it reads in the same shape as copper's board worker.
 `kicad_mcp/_copper/pcb/guided`, `_copper/pcb/v2` and `_copper/pcb/workers/{guided_board,_kiguard}.py` are
-copper's built-in autorouter, copied unchanged; the other files in `kicad_mcp/_copper` are shims written
+copper's built-in autorouter, since reworked (its search now in `_copper/pcb/core`, its file access in `boardfile.py`); the other files in `kicad_mcp/_copper` are shims written
 for this project. The antenna-region and "PCB Edge" detection in `layout.py` follow copper's
-`pcb/workers/board.py`. `kicad_mcp/data/jlc_rotations.json` is copper's JLCPCB rotation table, copied
-unchanged, and `kicad_mcp/output/fab.py` follows copper's fab-package flow (gate, BOM/CPL columns, corrections).
+`pcb/workers/board.py`. `kicad_mcp/data/jlc_rotations.json` is copper's JLCPCB rotation table, with some
+rows changed and added here, and `kicad_mcp/output/fab.py` follows copper's fab-package flow (gate, BOM/CPL columns, corrections).
 `kicad_mcp/pcb/highspeed.py` measures pairs with the vendored router's `coupled_stats` and `dp_complement`;
 differential-pair coupling and length tuning are that router's.
 

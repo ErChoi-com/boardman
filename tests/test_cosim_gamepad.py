@@ -131,10 +131,12 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
                 return (n * c["duty"] + min(part, c["duty"])) / c["freq"]
             assert s.kept == 3, s.kept          # the time, the clock and what was asked for
             for k in range(c["start"] + 1, c["start"] + 5):
+                began = s.t
                 r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], edge)} if k == c["start"] + 1 else None)
-                # an edge of the wave less than tmax * 5e-5 before the slice's end takes the end's place in ngspice 47
-                assert abs(s.t - k * g) <= g / 10 * 5e-5, f"slice ended at {s.t}, not on the grid at {k * g}"
-                mean, want = r["v(a)"]["mean"], 3.3 * (high(k * g) - high((k - 1) * g)) / g
+                # ngspice drops a breakpoint that lies close behind one of the wave's: now and then a slice ends with the
+                # next time point, a few us late (part of the wave's period), and says so; the slice after it is on the grid
+                assert -1e-9 <= s.t - k * g <= min(0.5 / c["freq"], g / 50), f"slice ended at {s.t}, not on the grid at {k * g}"
+                mean, want = r["v(a)"]["mean"], 3.3 * (high(s.t) - high(began)) / (s.t - began)
                 assert abs(mean - want) <= off or k < c["start"] + settled, f"slice {k}: mean {mean:.5f} V, the wave's is {want:.5f} V"
             r = s.step((c["start"] + 5) * g, pulses={"vp": (1.2, 1.2, 1e3, 1.0, 1e-9)})
             r = s.step((c["start"] + 6) * g)
@@ -142,6 +144,25 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
     for_all(case, check, seeds=range(30), template="pwm_mid_run")
     # half of a 100 Hz tick; the slice the PWM starts in may be off by more
     for_all(case, lambda c: check(c, 5e-3, 20e-9, 0.005, 2), seeds=range(12), template="pwm_mid_run_long_slices")
+
+
+def test_a_pwm_on_an_external_source_starts_with_its_high_part_when_it_is_set():
+    """The other way to give a PWM: worked out at each time point. Its first period begins when it is set: high for duty / f
+    from then on, low for the rest, read at slices' ends that lie clear of an edge.
+    Catches: a phase counted from the start of the run, duty and its rest swapped."""
+    def case(rng):
+        t0, f, duty = round(rng.uniform(1e-4, 2e-3), 6), rng.uniform(1e3, 5e3), rng.uniform(0.2, 0.8)
+        parts = sorted(k + rng.choice([rng.uniform(0.1, 0.9) * duty, duty + rng.uniform(0.1, 0.9) * (1 - duty)]) for k in range(4))
+        return {"t0": t0, "f": f, "duty": duty, "at": parts}
+
+    def check(c):
+        with Stepper(["* pwm", "Vd a 0 dc 0 external", "R1 a 0 1k"], ["v(a)"], tstop=1, tmax=5e-6) as s:
+            assert abs(s.step(c["t0"])["v(a)"]["last"]) < 1e-9
+            for i, periods in enumerate(c["at"]):
+                got = s.step(c["t0"] + periods / c["f"], drive={"vd": {"f": c["f"], "duty": c["duty"], "hi": 3.3, "lo": 0.2}} if i == 0 else None)
+                want = 3.3 if periods % 1 < c["duty"] else 0.2
+                assert abs(got["v(a)"]["last"] - want) < 1e-6, (c, periods, got)
+    for_all(case, check, seeds=range(10), template="pwm_external")
 
 
 # ---------------------------------------------------------------------------- the stick

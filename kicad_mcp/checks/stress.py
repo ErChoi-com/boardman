@@ -29,12 +29,17 @@ Checks, each against its rating times a derating fraction (DERATING):
   inductor_peak      Iout + ΔI/2 ≤ isat,  ΔI = (Vin_max − Vout)·D / (L_min·fsw),  D = (Vout + Vf)/(Vin_max + Vf)
   inductor_rms       √(Iout² + ΔI²/12) ≤ irms
   diode_current      Iout·(1 − D_min) ≤ if_avg            diode_voltage   Vin_max ≤ vrrm
+  diode_polarity     the volts a diode sees from anode to cathode ≤ 0: a catch diode, a diode from a rail to ground,
+                     and a flyback diode (across a load that a transistor switches to ground) each must block. A
+                     buck known to need a catch diode (_CATCH, or its symbol's description) and drawn without fails
   cin_ripple         √Σ(Iout·√(D(1−D)))² over the regulators on one input net ≤ Σ ripple_a of its caps
   cout_ripple        ΔI/√12 ≤ Σ ripple_a of the caps on the output net
   link_current       a fuse's ihold, a bead / jumper / inductor's i_max or irms, a FET's or diode's
   fet_vgs, fet_vds   rail max (or the gate zener's Vz max) ≤ vgs_max; rail max ≤ vds_max
   link_heat          Ta + (I²·Rds_on or I·Vf)·θja ≤ tj_max − tj_margin_c; a series resistor of at most
                      SERIES_R_MAX in a rail (a shunt, a damping resistor): I²·R ≤ its power rating
+  link_drop          such a resistor, of any value, between two rails of the intent with the same voltage: min of
+                     the first − I·R ≥ min of the second
   discrete buck FET  switch_current  inductor peak ≤ i_max;  fet_vds  Vin_max + Vf ≤ vds_max;
                      fet_vgs  parts.<ref>.vgs_drive (or a gate zener, else the rail) ≤ vgs_max;
                      switch_heat  Ta + Iout²·D_max·Rds_on·θja (conduction only)
@@ -80,6 +85,7 @@ _FRACTIONS = tuple(k for k in DERATING if k not in ("tj_margin_c", "theta_ja_sca
 AMBIENT_C_MAX = 40.0                   # °C, inside an enclosure
 CORNER_RAILS_MAX = 4                   # rails varied in every combination (2^n DC runs in one ngspice call)
 L_TOL_DEFAULT = 0.2                    # inductor tolerance when nothing says
+SWITCHED_R_MAX = 100.0                 # Ω: a resistor this small from a rail to a switched net is a load, not a pull-up
 SERIES_R_MAX = 1.0                     # Ω: a resistor this small between two non-signal nets carries a rail
 ZENER_TOL = {"A": 0.01, "B": 0.02, "C": 0.05, "D": 0.10}  # BZT52C10: 'C' = ±5 %
 
@@ -100,15 +106,22 @@ NOT_CHECKED = ["inrush and hot-plug (needs a transient run)", "polyfuse trip tim
                "track and via current on the PCB copper", "switching-regulator dissipation",
                "discontinuous-mode bucks at light load"]
 
-# datasheet facts (maximum or worst-case figures), matched on the part's Value
+# datasheet facts (maximum or worst-case figures, over temperature), matched on the part's Value; the first that fits counts.
+# fsw: the lowest, where an inductor's ripple is largest. vdo of a buck: what its switch drops at full current.
 _TABLE = [
-    (r"LM2596", {"kind": "buck", "i_max": 3.0, "fsw": 150e3, "eff": 0.75, "vdo": 1.5, "tj_max": 125.0}),
-    (r"LM2576", {"kind": "buck", "i_max": 3.0, "fsw": 52e3, "eff": 0.75, "vdo": 1.5, "tj_max": 125.0}),
-    (r"AMS1117|LD1117|TLV1117", {"kind": "linear", "i_max": 1.0, "vdo": 1.3, "iq": 0.01, "tj_max": 125.0}),
-    (r"LM1117", {"kind": "linear", "i_max": 0.8, "vdo": 1.2, "iq": 0.01, "tj_max": 125.0}),
-    (r"LM317", {"kind": "linear", "i_max": 1.5, "vdo": 2.5, "iq": 0.01, "tj_max": 125.0}),
+    (r"LM2596", {"kind": "buck", "i_max": 3.0, "fsw": 110e3, "eff": 0.73, "vdo": 1.5, "tj_max": 125.0}),                # TI SNVS124
+    (r"LM2576", {"kind": "buck", "i_max": 3.0, "fsw": 42e3, "eff": 0.75, "vdo": 2.0, "tj_max": 125.0}),                 # TI SNVS107
+    (r"(TLV|LM)1117I", {"kind": "linear", "i_max": 0.8, "vdo": 1.4, "iq": 0.015, "tj_max": 125.0}),                     # TI SLVS561, SNOS412
+    (r"AMS1117|LD1117|TLV1117|LM1117", {"kind": "linear", "i_max": 0.8, "vdo": 1.3, "iq": 0.01, "tj_max": 125.0}),      # and AMS, ST
+    (r"LM317", {"kind": "linear", "i_max": 1.5, "vdo": 3.0, "iq": 0.01, "tj_max": 125.0}),
     (r"AO3401", {"vds_max": 30.0, "vgs_max": 12.0, "i_max": 4.0, "rds_on": 0.085, "tj_max": 150.0}),
 ]
+# whether a buck's low side is a diode outside the chip (the datasheets' own typical circuits: TI SNVS124, SNVS107, SLVS632, SLVS757,
+# SNVSAA5, SNVSA81, SNVSA24, SNVSAH7..9, MPS MP1584, XLSEMI XL4015) or a second switch in it (SNVS783, SNVS787, SLVSAG7, SLVSCB0,
+# SLVSDG6, SLVSD26). For another part its symbol's description may say
+_CATCH = [(re.compile(p, re.I), need) for p, need in (
+    (r"LM2596|LM2576|TPS54(3[01]|50)(?!\d)|LMR1(40[23]|60[0123])\d|MP1584|XL401[56]", True),
+    (r"LM501[78]|TPS6213\d|TPS56[23]200|TPS54[23]02", False))]
 _SS = re.compile(r"^SS([1-9])([2-9]|10)\b", re.I)           # SS34: 3 A, 40 V Schottky
 _TVS = re.compile(r"^(?:SMA|SMB|SMC)J(\d+(?:\.\d+)?)C?A?\b", re.I)  # SMBJ16A: Vrwm 16 V
 _ZENER = re.compile(r"^(?:BZT52|BZX84|BZX79|MMSZ52)?([ABCD])?(\d+)V?(\d*)\b", re.I)
@@ -397,6 +410,14 @@ def _cap_rating(info):
     return float(m.group(1)) if m else None
 
 
+def _ohms(b, ref) -> float | None:
+    return SIM.kicad_value(b.parts[ref].get("value", ""), "R")
+
+
+def which_supply(nets: list[str]) -> str:
+    return f"power could enter on {' or '.join(nets)}: each has a connector. List the one it enters by in the intent's sources"
+
+
 # ----------------------------------------------------------------------------- the power tree
 class _Tree:
     def __init__(self, b, nominal: bool = False):
@@ -430,7 +451,8 @@ class _Tree:
                                               f"(one inductor to the rail) are supported"})
                     continue
                 r["sw"], (r["ind"], r["vout"]) = out, ls[0]
-                ds = [d for d, o in b.on(out, "D") if b.ground(o)]
+                r["catch"] = self._catch(ref, out)
+                ds = [d for d in r["catch"]["right"] if b.two_pin(d)]
                 r["diode"] = ds[0] if len(ds) == 1 else None
             self.regs[ref] = r
         for ref, info in sorted(b.parts.items()):     # bucks built from parts: a FET switch, no IC
@@ -439,6 +461,8 @@ class _Tree:
                 if r:
                     self.regs[ref] = r
         sw_nets = {r["sw"] for r in self.regs.values() if r["sw"]}
+        self.flybacks: dict = {}  # diode -> (anode net, cathode net, transistor, does it block)
+        self.switched = self._switched(sw_nets)
         self.links = {}           # ref -> (net a, net b, kind)
         for ref, info in sorted(b.parts.items()):
             if ref.startswith("#") or ref in self.regs:
@@ -473,6 +497,47 @@ class _Tree:
         self._iout: dict = {}
         self._busy: set = set()
 
+    def _catch(self, ref, sw) -> dict:
+        """The diodes between a buck's switch node and its ground: {right: cathode on the node, reversed: anode on it}."""
+        b = self.b
+        own = {d["net"] for d in b.parts[ref].get("pins", {}).values() if re.fullmatch(r"[AP]?GND\d*|VSS", str(d["name"]).upper())}
+        out = {"right": [], "reversed": []}
+        for d in sorted({r for r, _ in b.nets.get(sw, []) if r[:1] == "D"}):
+            info = b.parts[d]
+            if _is_zener(info) or _is_tvs(info) or _is_led(d, info):
+                continue
+            pins = [(str(p["name"]).upper()[:1], p["net"]) for p in info.get("pins", {}).values()]
+            for way, here, there in (("right", "K", "A"), ("reversed", "A", "K")):
+                if (here, sw) in pins and any(name == there and (b.ground(n) or n in own) for name, n in pins):
+                    out[way].append(d)
+        return out
+
+    def _pulled_low(self, net) -> str | None:
+        """The transistor that switches net to ground: its drain or collector is there, its source or emitter on ground,
+        maybe through a resistor that senses the current."""
+        b = self.b
+        for ref in sorted({r for r, _ in b.nets.get(net, []) if r[:1] == "Q" or str(b.parts[r].get("lib", "")).startswith("Transistor_")}):
+            pins = {str(p["name"]).upper(): p["net"] for p in b.parts[ref].get("pins", {}).values()}
+            for name, n in pins.items():
+                low = pins.get({"D": "S", "C": "E"}.get(name[:1], "") + name[1:]) if n == net else None
+                if low and (b.ground(low) or any(b.ground(o) and (v := SIM.kicad_value(b.parts[r].get("value", ""), "R")) is not None
+                                                 and v <= SERIES_R_MAX for r, o in b.on(low, "R"))):
+                    return ref
+        return None
+
+    def _flyback(self, ref, a, k):
+        """A diode across a load that a transistor switches to ground: no series link, it carries nothing until the
+        transistor lets go. Either way round. Not a boost's: there an inductor or transformer brings the current from another net."""
+        b = self.b
+        for way, low, rail in ((True, a, k), (False, k, a)):
+            if q := self._pulled_low(low):
+                fed = [set(b.pins.get(r, {}).values()) - {low} for r, _ in b.nets[low] if r[:1] in "LT" and not _is_led(r, b.parts[r])]
+                if way and any(o != {rail} for o in fed):
+                    return False
+                self.flybacks[ref] = (a, k, q, way)
+                return True
+        return False
+
     def _discrete_buck(self, ref, info):
         """A buck converter made of discrete parts (no regulator IC): a FET whose channel joins a rail
         to a switch node, where one inductor goes on to another net and a catch diode comes up from
@@ -497,6 +562,48 @@ class _Tree:
                         "switch": ref}
         return None
 
+    def _switched(self, sw_nets) -> dict:
+        """{net: {rail, by, enters, exits, sense, home}} for each net a transistor to ground switches: the loaded rail whose
+        current comes back by it, the parts that current leaves the rail by, where it enters the net and leaves it (as
+        (ref, pin)), {net: (enters, exits)} of a sense resistor's net behind the transistor, and where it meets ground.
+        A load between a rail and such a net (a strip, a motor, a relay on a connector or on the board) has no ground pin."""
+        b, out = self.b, {}
+        at = lambda r, net: [(r, p) for p, n in b.pins.get(r, {}).items() if n == net]  # noqa: E731
+        for ref, info in sorted(b.parts.items()):
+            fn = {k: v.lstrip("/") for k, v in (info.get("pinfn", {}) or {}).items() if v}
+            hot, cold = (fn.get(k) or fn.get(j) for k, j in (("D", "C"), ("S", "E")))
+            if ref[:1] != "Q" or ref in self.regs or not hot or not cold or b.ground(hot) or hot in sw_nets or b.rail(hot) is not None:
+                continue
+            sense = [] if b.ground(cold) else [r for r, o in b.on(cold, "R") if b.ground(o) and (_ohms(b, r) or 1e9) <= SERIES_R_MAX]
+            if not b.ground(cold) and not sense:
+                continue
+            if hot in out:                          # transistors side by side share it
+                out[hot]["exits"] += at(ref, hot)
+                (out[hot]["sense"][cold][0] if cold in out[hot]["sense"] else out[hot]["home"]).extend(at(ref, cold))
+                continue
+            here = [r for r in dict.fromkeys(r for r, _ in b.nets.get(hot, [])) if r != ref and not r.startswith(("#", "Q", "C", "TP"))]
+            for rail in sorted((n for n, a in self.loads.items() if a > 0), key=lambda n: -self.loads[n]):
+                both = [r for r in here if at(r, rail)]
+                back = [r for r in both if r[:1] == "D" and not _is_led(r, b.parts[r])]       # a flyback diode: names the rail
+                direct = [r for r in both if r not in back and (r[:1] != "R" or (_ohms(b, r) or 1e9) <= SWITCHED_R_MAX)]
+                lone = [r for r in here if r[:1] == "J" and r not in both]
+                off = direct or [r for r in dict.fromkeys(r for r, _ in b.nets.get(rail, [])) if r[:1] == "J"
+                                 and not any(b.ground(n) for n in b.pins[r].values())]
+                into = direct or (lone if back else [])
+                if into and off:
+                    out[hot] = {"rail": rail, "by": ref, "off": off, "enters": [x for r in into for x in at(r, hot)],
+                                "exits": at(ref, hot),
+                                "sense": {cold: (at(ref, cold), [x for r in sense for x in at(r, cold)])} if sense else {},
+                                "home": [(r, p) for r in sense for p, n in b.pins[r].items() if b.ground(n)] or at(ref, cold)}
+                    break
+        return out
+
+    def switched_amps(self, net) -> float:
+        """The most a switched net carries: the load on its rail, or the shares of the parts it leaves the rail by."""
+        x = self.switched[net]
+        shares = (self.b.it.get("load_parts") or {}).get(x["rail"])
+        return sum(shares.get(r, 0.0) for r in x["off"]) if shares else self.loads.get(x["rail"], 0.0)
+
     def _link_kind(self, ref, info, sw_nets):
         b = self.b
         pins = b.pins.get(ref, {})
@@ -507,7 +614,9 @@ class _Tree:
                 return (d, s, "fet")
             return None
         ns = b.two_pin(ref)
-        if not ns or ns[0] == ns[1] or any(b.ground(n) for n in ns) or any(n in sw_nets for n in ns):
+        if not ns:
+            return self._power_switch(ref, info)
+        if ns[0] == ns[1] or any(b.ground(n) for n in ns) or any(n in sw_nets for n in ns):
             return None
         if _is_fuse(info):
             return (ns[0], ns[1], "fuse")
@@ -522,14 +631,32 @@ class _Tree:
                 return (ns[0], ns[1], "jumper")
             if r <= SERIES_R_MAX and not any(self._signal_net(n) for n in ns):
                 return (ns[0], ns[1], "resistor")
+            va, vb = b.rail(ns[0]), b.rail(ns[1])       # a PLL's supply behind its 100 ohm: one rail of the intent feeds the other
+            if va and vb and va[0] and abs(va[0] - vb[0]) <= 0.05 * abs(va[0]):
+                return (ns[0], ns[1], "resistor")
             return None
         if ref[:1] == "L":
             return (ns[0], ns[1], "inductor")
         if ref[:1] == "D" and not (_is_zener(info) or _is_tvs(info) or _is_led(ref, info)):
             a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
-            if a and k and not (self._signal_net(a) or self._signal_net(k)):
+            if a and k and not (self._signal_net(a) or self._signal_net(k)) and not self._flyback(ref, a, k) and a not in self.switched:
                 return (a, k, "diode")
         return None
+
+    def _power_switch(self, ref, info):
+        """A chip that hands a rail on, as a USB port's power switch does: one supply output, to a net with a load, and one
+        supply input at that voltage. Without this the port's current was on no net before the switch. Not where the intent
+        already gives the chip a load on the net before it: then what it hands on is in that figure."""
+        b, nets = self.b, {t: {p["net"].lstrip("/") for p in (info.get("pins") or {}).values() if p.get("type") == t and p.get("net")}
+                           for t in POWER_PIN_TYPES}
+        outs = [n for n in nets["power_out"] if self.loads.get(n) or b.it.get("load_parts", {}).get(n)]
+        if len(outs) != 1 or b.ground(outs[0]) or not b.rail(outs[0]):
+            return None
+        v = b.rail(outs[0])[0]
+        ins = [n for n in nets["power_in"] - nets["power_out"] if not b.ground(n) and b.rail(n) and v and abs(b.rail(n)[0] - v) <= 0.1 * abs(v)]
+        if len(ins) != 1 or ref in b.it.get("load_parts", {}).get(ins[0], {}):
+            return None
+        return (ins[0], outs[0], "switch")
 
     def _signal_net(self, n):
         """A net of chip signal pins and no supply pin (SCL, a GPIO): a diode to it is a clamp, not a
@@ -542,15 +669,36 @@ class _Tree:
 
     # supplies and currents
     def supply(self, comp):
-        """The nets where power enters this component: regulator outputs, else intent sources, else
-        the one net with a connector pin."""
+        """The nets where power enters this component: regulator outputs, else intent sources and nets whose feed is named
+        as a connector (copper.feeds), else those with a connector pin (see unsure)."""
         outs = sorted({r["vout"] for r in self.regs.values() if self.comp_of.get(r["vout"]) == comp})
         if outs:
             return outs
-        src = sorted(n for n in self.b.it["sources"] if self.comp_of.get(n) == comp)
+        fed = {n for n, r in ((self.b.it.get("copper") or {}).get("feeds") or {}).items() if r[:1] == "J" and not self.b.ground(n)}
+        src = sorted(n for n in {*self.b.it["sources"], *fed} if self.comp_of.get(n) == comp)
         if src:
             return src
-        return sorted({n for n in comp if any(r[:1] == "J" for r, _ in self.b.nets.get(n, []))})
+        return sorted(n for n in comp if self.inlets(n))
+
+    def inlets(self, net, loaded: bool = False) -> list[str]:
+        """The connectors on a net that power may come in by: not one whose current comes back by a transistor, nor, but
+        for loaded, one that the intent gives a load there."""
+        out = {r for x in self.switched.values() if x["rail"] == net for r in x["off"]}
+        out |= set() if loaded else set((self.b.it.get("load_parts") or {}).get(net) or ())
+        return sorted({r for r, _ in self.b.nets.get(net, []) if r[:1] == "J" and r not in out})
+
+    def unsure(self, comp) -> list[str]:
+        """The nets of this component that each have a connector, where more than one does and nothing says which of them
+        power enters by. [] when that is known, or when the component carries nothing."""
+        it, sup = self.b.it, self.supply(comp)
+        fed = ((it.get("copper") or {}).get("feeds") or {})
+        if len(sup) < 2 or any(self.comp_of.get(n) == comp for n in it["sources"]) or any(n in fed for n in comp) \
+                or any(self.comp_of.get(r["vout"]) == comp for r in self.regs.values()):
+            return []
+        try:
+            return sup if self.comp_demand(comp) > 0 else []
+        except ValueError:
+            return sup
 
     def demand(self, net) -> float:
         """Current drawn at one net: its load plus the input current of every regulator on it."""
@@ -588,6 +736,10 @@ class _Tree:
         return vout[0] * io / (eff * (vin[0] if self.nominal else vin[1]))
 
     def link_current(self, ref) -> float:
+        return self.comp_demand(self.fed_through(ref))
+
+    def fed_through(self, ref) -> set:
+        """The nets on the side of a link that its current feeds."""
         a, c, _ = self.links[ref]
         comp = self.comp_of[a]
         sup = set(self.supply(comp))
@@ -607,10 +759,12 @@ class _Tree:
                         todo.append(m)
             return seen
         side_a, side_c = reach(a), reach(c)
+        if sup & side_a and sup & side_c and (two := self.unsure(comp)):
+            raise ValueError(which_supply(two))
         down = side_c if sup & side_a else side_a if sup & side_c else None
         if down is None:
             raise ValueError(f"no supply found on either side of {ref} ({a} / {c}): give intent sources")
-        return self.comp_demand(down)
+        return down
 
     def volts(self, net):
         """(nom, min, max) of a net: its own rail, else the rail of its component's supply side."""
@@ -625,6 +779,35 @@ class _Tree:
             if v is not None:
                 return v
         return None
+
+
+def driven_currents(tree) -> dict[str, float]:
+    """{net: amps at most} for the nets a chip passes a rail's load on to, as a motor driver or a load switch does: each
+    power output of a part fed by the rail that is no regulator, and each of its pins with a sense resistor to ground,
+    may carry the rail's whole load (or the part's own share, where the intent gives loads per part)."""
+    b, out = tree.b, {}
+    for ref, info in b.parts.items():
+        pins = [p for p in (info.get("pins") or {}).values() if p.get("net") and not b.ground(p["net"].lstrip("/"))]
+        fed = {p["net"].lstrip("/") for p in pins if p["type"] == "power_in"}
+        shares = b.it.get("load_parts") or {}
+        amps = max((shares.get(n, {}).get(ref, tree.loads.get(n, 0.0)) for n in fed), default=0.0)
+        driven = {p["net"].lstrip("/") for p in pins if p["type"] == "power_out"} - fed
+        if not amps or not driven or ref in tree.regs or ref in tree.links:
+            continue
+        for net in driven | {p["net"].lstrip("/") for p in pins if _senses(b, p["net"].lstrip("/"))}:
+            out[net] = max(out.get(net, 0.0), amps)
+    return out
+
+
+def _senses(b, net: str) -> bool:
+    """A resistor of an ohm or less stands between net and ground."""
+    for r, other in b.on(net, "R"):
+        try:
+            if b.ground(other) and b.value(r) <= 1.0:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 # ----------------------------------------------------------------------------- the checks
@@ -810,6 +993,10 @@ def check_stress_board(b) -> dict:
             if ih is not None:
                 run.find("link_current", ref, i, ih * pol["fuse_hold"], "A",
                          f"{i:.4g} A through {a} → {c} ≤ hold {ih:g} A · {pol['fuse_hold']:g}", s)
+        elif kind == "switch":      # its rated load current is what it is made to pass, not a maximum to stay well below
+            im, s = run.rating(ref, "i_max", "link_current")
+            if im is not None:
+                run.find("link_current", ref, i, im, "A", f"{i:.4g} A through {a} → {c}, its rated load current", s)
         elif kind in ("ferrite", "jumper", "inductor"):
             key = "irms" if kind == "inductor" else "i_max"
             im, s = run.rating(ref, key, "link_current")
@@ -824,6 +1011,10 @@ def check_stress_board(b) -> dict:
             else:
                 run.find("link_heat", ref, i * i * R, rating * pol["resistor_power"], "W",
                          f"I² · R = {i:.4g}² A² · {R:g} Ω", src)
+            up, down = (a, c) if c in tree.fed_through(ref) else (c, a)
+            if i and not set(tree.supply(tree.comp_of[a])) & tree.fed_through(ref) and (vu := b.rail(up)) and (vd := b.rail(down)):
+                run.find("link_drop", ref, vu[1] - i * R * (1 + b.tol(ref)), vd[1], "V",
+                         f"{up} min {vu[1]:g} V − {i:.4g} A · {R:g} Ω + {b.tol(ref):.0%} ≥ {down} min", "intent", "ge")
         elif kind == "fet":
             im, s = run.rating(ref, "i_max", "link_current")
             if im is not None:
@@ -859,6 +1050,8 @@ def check_stress_board(b) -> dict:
             if vf is not None:
                 run.tj(ref, i * vf, "link_heat", f"I · Vf = {i:.4g} A · {vf:g} V")
 
+    run._diode_ways(tree)
+
     # TVS on rails
     for ref, net in sorted(tvs.items()):
         v = tree.volts(net)
@@ -882,6 +1075,70 @@ def check_stress_board(b) -> dict:
             "findings": run.findings, "needs": run.needs, "waived": run.waived, "not_drawn": b.not_drawn,
             "power": _power(_Tree(b, nominal=True)), "budgets": budgets, "dc_currents": dc, "derating": pol,
             "ambient_c_max": run.ta, "not_checked": NOT_CHECKED + VD.unchecked(budgets) + dc["not_checked"]}
+
+
+def _needs_catch(info) -> bool | None:
+    """Whether this buck needs a catch diode: by its Value, else by what its symbol's description says; None: not known."""
+    for p, need in _CATCH:
+        if p.match(str(info.get("value", "")).strip()):
+            return need
+    m = re.search(r"(no[nt][-\s]*|a)?synchronous", str(info.get("description", "")), re.I)
+    return bool(m[1]) if m else None
+
+
+def _diode_ways(self, tree):
+    """diode_polarity: no diode may conduct from a supply straight to ground, by itself or through the transistor it is
+    meant to protect. LEDs are check_design's; one with more pins than two is judged only as a catch diode."""
+    b, seen = self.b, set()
+
+    def way(ref, volts, what):
+        seen.add(ref)
+        self.find("diode_polarity", ref, volts, 0.0, "V", what, "netlist")
+    for ref, r in sorted(tree.regs.items()):
+        if "catch" not in r or ref in self.waived:
+            continue
+        v = tree.volts(r["vin"]) or (0.0, 0.0, 0.0)
+        for d in r["catch"]["right"]:
+            way(d, -v[2], f"catch diode, cathode on {r['sw']}: blocks {r['vin']} while {ref} drives the node")
+        for d in r["catch"]["reversed"]:
+            way(d, v[2] or 1.0, f"{d} is the wrong way round: its anode is on {r['sw']}, so {ref} drives {r['vin']} through it into "
+                         f"ground. The cathode goes to {r['sw']}")
+        two = [d for d in r["catch"]["right"] if b.two_pin(d)]
+        if len(two) > 1 or r["catch"]["right"] and not two:
+            self.need("diode_current", r["catch"]["right"][0], f"{ref}'s catch diode is {', '.join(r['catch']['right'])}: how they share "
+                      f"the current isn't known, so it is not checked", False)
+        elif not r["catch"]["right"] and not r["catch"]["reversed"] and not tree._pulled_low(r["sw"]) \
+                and r["vout"] != r["vin"] and not b.ground(r["vout"]):      # not a boost or an inverting converter
+            need = _needs_catch(b.parts[ref])
+            if need is not False:
+                self.need("diode_polarity", ref, f"no diode from ground to {r['sw']}" + (
+                    f": {b.parts[ref].get('value')} needs a catch diode there, anode on ground" if need else
+                    f": right only if {b.parts[ref].get('value') or ref} has its own low-side switch, which isn't known here"), bool(need))
+    for ref, (a, k, q, blocks) in sorted(tree.flybacks.items()):
+        rail = k if blocks else a
+        v = tree.volts(rail)
+        if v is None or v[2] <= 0 or ref in self.waived:
+            continue
+        if not blocks:
+            way(ref, v[2], f"{ref} is the wrong way round: its anode is on {a}, so it shorts {a} to ground each time {q} conducts. "
+                           f"The cathode goes to {a}")
+            continue
+        way(ref, -v[2], f"flyback diode, cathode on {k}: blocks while {q} conducts; the current it takes over when {q} lets go is not checked")
+        if (vr := _data(b, ref)[0].get("vrrm")) is None:
+            self.need("diode_voltage", ref, f"no vrrm known for {b.parts[ref].get('value')}: give parts.{ref}.vrrm", False)
+        else:
+            self.find("diode_voltage", ref, v[2], vr * self.pol["semi_voltage"], "V", f"{k} max {v[2]:g} V", _data(b, ref)[1]["vrrm"])
+    for ref, info in sorted(b.parts.items()):
+        fn = info.get("pinfn", {}) or {}
+        a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
+        if ref[:1] != "D" or ref in seen or not a or not k or not b.two_pin(ref) or _is_led(ref, info) or not b.ground(k):
+            continue
+        v = tree.volts(a) if tree.comp_of.get(a) in tree.power else None
+        if v and v[2] > 0:
+            way(ref, v[2], f"{ref} is the wrong way round: its anode is on {a} and its cathode on {k}, a short. Swap them")
+
+
+_Run._diode_ways = _diode_ways
 
 
 def _switch(self, ref, r, vin, io, ipk, dmax, vf):
@@ -1022,6 +1279,8 @@ def _passives(self, tree):
             try:
                 R = b.value(ref)
             except ValueError:
+                if SIM.kicad_value(info.get("value", ""), "R") == 0:
+                    continue        # a link: nothing across it, nothing to dissipate
                 self.need("resistor_power", ref, f"value {info.get('value')!r} is not a resistance: unchecked", False, rated=rated)
                 continue
             p = max((x - y) ** 2 / R for x, y in vals)
@@ -1357,8 +1616,8 @@ def check_stress(schematic_path: str, intent: dict | str | None = None) -> dict:
     (regulators by VIN/OUT pins, buck inductor and catch diode, series fuses / beads / FETs / diodes)
     with the intent's loads {net: amps}, then checks regulator current, LDO dropout and junction
     temperature, buck headroom, inductor peak / RMS, catch-diode current and voltage, input and
-    output cap ripple current, link currents, series FET Vgs / Vds and heat, TVS standoff vs rail
-    max, and cap voltage / polarity and resistor power by ngspice at the rail corners. Ratings: intent
+    output cap ripple current, link currents, series FET Vgs / Vds and heat, diodes the wrong way round
+    (catch, flyback, rail to ground), TVS standoff vs rail max, and cap voltage / polarity and resistor power by ngspice at the rail corners. Ratings: intent
     parts {ref: {isat, irms, i_max, ...}} or a datasheet table by Value. Unknown ratings on power-path
     parts fail (waive with parts.{ref}.waive). Returns {passed, findings [{check, part, value, limit,
     unit, formula, src, ok}], needs [{check, part, why, power_path}], waived, power, not_checked}."""

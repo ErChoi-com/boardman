@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..app import forget, mcp
+from ..kicad.files import write_bytes
 
 
 def judge(board_path: str) -> dict:
@@ -44,7 +45,7 @@ def place_and_route(board_path: str, constraints: dict | None = None, rules: dic
     placed = f.read_bytes()
     while True:
         k = len(done)
-        f.write_bytes(placed)
+        write_bytes(f, placed)
         forget(board_path)
         if k or not keep_placement:
             cons = {**(constraints or {}), **({"room": room} if room else {})}
@@ -67,7 +68,7 @@ def place_and_route(board_path: str, constraints: dict | None = None, rules: dic
             room[ref] = max(room.get(ref, 0.0), mm)
         if room == was:         # nothing new to go by: the same seed would only do the same again
             break
-    f.write_bytes(best[1])
+    write_bytes(f, best[1])
     forget(board_path)
     return {"open": best[0][0], "errors": best[0][1], "limits_missed": best[2]["limits_missed"], "still_open": best[2]["open"], "rounds": done,
             "best_round": min(range(len(done)), key=lambda i: (done[i]["open"], done[i]["errors"], done[i]["limits_missed"]))}

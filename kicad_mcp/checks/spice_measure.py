@@ -81,10 +81,38 @@ def _fail(why: str):
     raise ValueError(why)
 
 
+SETTLED = 0.005     # of the step: how much may still be to come when a figure takes the last value for the final one
+AHEAD = 100         # tenths of the run that are looked ahead, ten more runs: what creeps too slowly to matter by then (a bias filter of seconds under
+                    # an edge of microseconds) is not waited for, since only the slow part's own end would settle it
+
+
+def _still_going(x, y, within: float) -> str | None:
+    """Why the last value is not the final one, when the end of the run is one smooth approach with more than `within` of the step still to
+    come in the next AHEAD tenths: d(q + q² + ...) of an exponential, from its last two tenths of the run (d, and q times the one before)."""
+    import numpy as np
+    span, step = float(x[-1] - x[0]), abs(float(y[-1] - y[0]))
+    if not span or not step:
+        return None
+    tail = y[x >= x[-1] - 0.2 * span]
+    a, b, c = np.interp([x[-1] - 0.2 * span, x[-1] - 0.1 * span, x[-1]], x, y)
+    d1, d2 = float(b - a), float(c - b)
+    moves = np.diff(tail)
+    if d1 * d2 <= 0 or not (np.all(moves >= 0) or np.all(moves <= 0)):
+        return None                             # it rings or repeats: no approach to follow
+    q = d2 / d1
+    left = abs(d2) * (AHEAD if q >= 1 else q * (1 - q ** AHEAD) / (1 - q))
+    if left <= within * step:
+        return None
+    return "it is still moving at the end of the run" + (
+        f", with about {100 * left / (step + left):.2g} % of its way to go" if q < 0.99 else "") + ": simulate longer"
+
+
 def _edge(x, y, way: int, name: str) -> float:
     lo, hi = float(y.min()), float(y.max())
     if abs(y[-1] - y[0]) > 0.5 * (hi - lo):     # a step: between its first and last value, whatever it overshoots
         lo, hi = sorted((float(y[0]), float(y[-1])))
+        if (y[-1] - y[0]) * way > 0 and (why := _still_going(x, y, SETTLED)):
+            _fail(why)
     a, b = lo + 0.1 * (hi - lo), lo + 0.9 * (hi - lo)
     if way < 0:
         a, b = b, a
@@ -103,13 +131,27 @@ def _thd(x, y, f0: float | None) -> float:
     whole = math.floor((x[-1] - x[0]) * f0 + 1e-6)
     if whole < 1:
         _fail("less than one period was simulated")
-    whole = max(1, whole - 1) if whole > 2 else whole          # the first period or so is still settling
-    n = 4096
-    t = x[-1] - whole / f0 + np.arange(n) * whole / f0 / n
-    spectrum = np.abs(np.fft.rfft(np.interp(t, x, y)))
-    top = min(10, (len(spectrum) - 1) // whole)
-    parts = [spectrum[k * whole] for k in range(1, top + 1)]
+    whole = min(whole - 1 if whole > 2 else whole, 10)          # the last ones: the first period or so is still settling
+    x, y = _between(x, [y], x[-1] - whole / f0, x[-1])
+    y, dx = y[0], np.diff(x)
+
+    def part(k: int) -> float:
+        """The size of harmonic k: the exact Fourier integral of the straight lines between the points, so a sharp edge
+        does not fold back as it does when samples are taken."""
+        w = 2 * math.pi * k * f0
+        e = np.exp(-1j * w * (x - x[0]))
+        lines = np.where(dx > 0, np.diff(y) / np.where(dx > 0, dx, 1.0) * np.diff(e) / w ** 2, 0) + np.where(dx > 0, 0, np.diff(y) * e[:-1] / (1j * w))
+        return abs(lines.sum() - (y[-1] * e[-1] - y[0] * e[0]) / (1j * w))
+    parts = [part(k) for k in range(1, 11)]
     return 100 * math.sqrt(sum(p * p for p in parts[1:])) / parts[0] if parts[0] > 0 else _fail("nothing at that frequency")
+
+
+def _between(x, ys: list, start: float, end: float):
+    """The curves from start to end, with the values at the two ends themselves, on the lines between the points."""
+    import numpy as np
+    inside = (x > start) & (x < end)
+    xs = np.concatenate(([start], x[inside], [end]))
+    return xs, [np.concatenate(([np.interp(start, x, y)], y[inside], [np.interp(end, x, y)])) for y in ys]
 
 
 def _time(name: str, args: list[str], x, ys: list) -> float:
@@ -150,6 +192,10 @@ def _time(name: str, args: list[str], x, ys: list) -> float:
         if len(up) < 2 or y.max() - y.min() < 1e-9 * max(1.0, abs(mid)):
             _fail("less than one whole period")
         if name == "freq":
+            if len(up) == 2:        # one period: the falling crossings must tell the same, or it is no steady swing
+                other = _crossings(x, y, mid, -1)
+                if len(other) < 2 or abs(other[1] - other[0] - (up[1] - up[0])) > 0.01 * (up[1] - up[0]):
+                    _fail("only one period was seen, and it isn't sure to be one: simulate longer, or read a ringing's frequency from pz")
             return (len(up) - 1) / (up[-1] - up[0])
         down = [next(t for t in _crossings(x, y, mid, -1) if t > u) for u in up[:-1]]
         return 100 * sum(d - u for u, d in zip(up, down)) / (up[-1] - up[0])
@@ -157,12 +203,27 @@ def _time(name: str, args: list[str], x, ys: list) -> float:
     if name == "overshoot":
         if not step:
             _fail("it ends where it began")
+        if why := _still_going(x, y, SETTLED):
+            _fail(why)
         return max(0.0, 100 * float((y.max() - y[-1]) / step if step > 0 else (y.min() - y[-1]) / step))
     if name == "settle":
         band = float(args[1].rstrip("% ")) if len(args) > 1 else 1.0
+        if abs(step) > 0.5 * float(y.max() - y.min()) and (why := _still_going(x, y, abs(band) / 1000)):
+            _fail(why)
         off = np.flatnonzero(np.abs(y - y[-1]) > abs(band) / 100 * (abs(step) or float(y.max() - y.min())))
         return float(x[off[-1] + 1] - x[0]) if len(off) else 0.0
     return _thd(x, y, number(args[1]) if len(args) > 1 else None)
+
+
+def _loop_phase(lf, db, phase):
+    """(a loop gain's phase on the right turn, whether its sign is the inverting one). Unwrapping starts from whatever the first
+    point gives, -180 to 180, so a sweep that begins past -180 comes out 360 degrees high. Bode's relation tells the turn:
+    about 90 degrees for each 20 dB a decade of slope. An odd number of half turns away from that is an inversion too many."""
+    import numpy as np
+    near = max(1, int(np.searchsorted(lf, lf[0] + 0.1)) - 1)
+    said = 90 * float(db[near] - db[0]) / (20 * float(lf[near] - lf[0]))
+    half_turns = round((phase[0] - said) / 180)
+    return phase - 180 * half_turns, half_turns % 2 == 1
 
 
 def _ac(name: str, args: list[str], f, y) -> float:
@@ -192,9 +253,21 @@ def _ac(name: str, args: list[str], f, y) -> float:
         hit = _crossings(lf, db, 0.0, -1)
         if not hit:
             _fail("its gain never falls through 0 dB")
-        return 10 ** hit[-1] if name == "unity" else 180 + float(np.interp(hit[-1], lf, phase))
+        if name == "unity":
+            return 10 ** hit[-1]
+    phase, turned = _loop_phase(lf, db, phase)
+    inverted = f"the loop gain has the inverting sign (at {f[0]:g} Hz its phase doesn't go with its slope): take it from the other side of the inversion"
+    if name == "phase_margin":
+        got = 180 + float(np.interp(hit[-1], lf, phase))
+        if turned:
+            _fail(f"{inverted}. With the sign turned the margin is {got:.4g} degrees")
+        return got if got <= 180 else _fail(f"its phase is {got - 180:.3g} degrees where its gain falls through 0 dB: that is no loop gain")
     hit = _crossings(lf, phase, -180.0, -1)
-    return -float(np.interp(hit[0], lf, db)) if hit else _fail("its phase never passes -180 degrees")
+    if turned:
+        _fail(inverted + (f". With the sign turned the margin is {-float(np.interp(hit[0], lf, db)):.4g} dB" if hit else ""))
+    if not hit:
+        _fail(f"its phase is past -180 degrees already at {f[0]:g} Hz: start the sweep lower" if phase[0] < -180 else "its phase never passes -180 degrees")
+    return -float(np.interp(hit[0], lf, db))
 
 
 def measure(text: str, analysis: str, x, signals: dict) -> float:
@@ -209,9 +282,11 @@ def measure(text: str, analysis: str, x, signals: dict) -> float:
     ys = [curve(a) for a in args[:2 if name == "delay" else 1]]
     if named:
         keep = (x >= named.get("from", -math.inf)) & (x <= named.get("to", math.inf))
-        if keep.sum() < 2:
+        inside = named.get("from", -math.inf) < named.get("to", math.inf) and x.min() < named.get("to", math.inf) and x.max() > named.get("from", -math.inf)
+        if keep.sum() < 2 and (analysis == "ac" or not inside):
             raise ValueError(f"measure {text!r}: fewer than two points between from and to")
-        x, ys = x[keep], [y[keep] for y in ys]
+        start, end = max(named.get("from", -math.inf), float(x.min())), min(named.get("to", math.inf), float(x.max()))
+        x, ys = _between(x, ys, start, end) if analysis != "ac" and np.all(np.diff(x) >= 0) else (x[keep], [y[keep] for y in ys])
     try:
         return _ac(name, args, x, ys[0]) if analysis == "ac" else _time(name, args, x, ys)
     except ValueError as e:

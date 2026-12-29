@@ -94,6 +94,8 @@ RULES = {
     "reg_bulk_bonus": (8.0, "weight", 0, 1000, "decap assignment: pull of a regulator's first bulk cap per rail"),
     "reg_small_penalty": (12.0, "weight", 0, 1000, "decap assignment: push of small / extra caps away from regulators"),
     "big_part_ratio": (0.04, "ratio", 0, 1, "a part with more than this share of the board area is placed early"),
+    "retry_unplaced": (4, "count", 0, 50, "how often to start over when a part finds no room, with that part "
+                                          "choosing its place first"),
     "refine_min_gain": (0.5, "weight", 0, 100, "refinement re-places a part only if its cost drops by more"),
     "lookahead_sites": (10, "count", 1, 100, "candidate spots tried for a regulator with its power stage"),
     "lookahead_first": (3, "count", 0, 20, "candidate spots tried for a cluster's first member"),

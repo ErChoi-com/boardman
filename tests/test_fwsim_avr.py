@@ -340,6 +340,31 @@ def test_adc_references_and_differential_inputs():
         assert abs(got - want * 1024) < 1.01, (name, got, want * 1024)
 
 
+def test_each_compare_output_is_the_pin_the_datasheet_names():
+    """One COMnx bit at a time: OC0A is PD6, OC0B PD5, OC1A PB1, OC1B PB2, OC2A PB3, OC2B PD3 (ATmega328P, pin configurations), and
+    only that pin belongs to a timer. Catches: two outputs of a timer swapped, a pin taken by the neighbour's bits."""
+    pins = ("PB1", "PB2", "PB3", "PD3", "PD5", "PD6")
+    for bit, reg, pin, name in (("COM0A1", "TCCR0A", "PD6", "timer0 A"), ("COM0B1", "TCCR0A", "PD5", "timer0 B"),
+                                ("COM1A1", "TCCR1A", "PB1", "timer1 A"), ("COM1B1", "TCCR1A", "PB2", "timer1 B"),
+                                ("COM2A1", "TCCR2A", "PB3", "timer2 A"), ("COM2B1", "TCCR2A", "PD3", "timer2 B")):
+        s = _run_code(f"oc{bit}", f"int main(void){{ DDRB = DDRD = 255; {reg} = _BV({bit}); for(;;); }}", pins=pins, seconds=1e-3)[3]
+        assert {p: q["af"] for p, q in s["pins"].items() if q.get("af")} == {pin: name}, (bit, s["pins"])
+
+
+def test_every_sleep_mode_is_told_from_the_others():
+    """SM2..0 of the ATmega328P (table 14-2) and SM1..0 of the ATtiny85 (table 7-2), asleep with the interrupts off.
+    Catches: a mode read from too few bits (standby taken for power-down), SE taken along, the bits of the other chip."""
+    body = "int main(void){ SMCR = %s | _BV(SE); __asm__ __volatile__(\"sleep\"); GPIOR0 = 1; for(;;); }"
+    for mode, bits in ((0, "0"), (1, "_BV(SM0)"), (2, "_BV(SM1)"), (3, "_BV(SM1)|_BV(SM0)"), (6, "_BV(SM2)|_BV(SM1)"), (7, "_BV(SM2)|_BV(SM1)|_BV(SM0)")):
+        s = _run_code(f"sm{mode}", body % f"({bits})", seconds=1e-3)[3]
+        assert s.get("asleep") == mode, (mode, s.get("asleep"))
+    for mode, bits in ((0, "0"), (1, "_BV(SM0)"), (2, "_BV(SM1)")):
+        s = _run_code(f"tsm{mode}", body.replace("SMCR", "MCUCR") % f"({bits})", seconds=1e-3, mcu="attiny85", hz=8_000_000)[3]
+        assert s.get("asleep") == mode, (mode, s.get("asleep"))
+    s = _run_code("awake", (body % "0").replace(" | _BV(SE)", ""), seconds=1e-3)
+    assert "asleep" not in s[3] and s[4][0x3E] == 1, "SLEEP without SE does nothing"
+
+
 def test_attiny85_timer_outputs():
     """Timer 1's inverted (COM 3) and complementary (COM 1) outputs, the PLL's low-speed 32 MHz, timer 0's B output.
     Catches: an output not inverted, /OC1B missing, LSM ignored, OCR0B taken for OCR0A."""

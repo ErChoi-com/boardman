@@ -13,6 +13,7 @@ import pcbnew
 from kicad_mcp.pcb import board as B
 from kicad_mcp.pcb import guided_route as G
 from kicad_mcp.pcb import routing as R
+from conftest import unconnected
 from kicad_mcp.app import forget, load, pt, save
 
 R0603 = "Resistor_SMD:R_0603_1608Metric"
@@ -51,12 +52,12 @@ def test_the_runs_own_copper_gives_way_and_older_copper_does_not(board):
     _walled_in(board)
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2}
     mine = set(_tracks(board))
-    assert G._open(board) == 1
+    assert unconnected(board) == 1
     out = G._give_way(board, mine, None, None, failed)      # every track was there before the run
     assert out == {} and set(_tracks(board)) == mine, out
     out = G._give_way(board, set(), None, None, failed)
     assert out["unrouted_after"] == 0 and out["routed"] == 2 and out["gave_way"][-1]["open_after"] == 0, out
-    assert G._open(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error"
+    assert unconnected(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error"
                                         and v["type"] in ("clearance", "shorting_items", "tracks_crossing")]
 
 
@@ -114,7 +115,7 @@ def test_a_pair_right_at_a_pad_it_walls_in_goes_in_the_second_round(board):
     mine = {i for i, t in _tracks(board).items() if t.GetNetname() in "WX"}
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 3}
     out = G._give_way(board, set(), {"diff_pairs": [{"p": "W", "n": "X"}]}, None, failed)
-    assert [r["taken_up"] >= len(mine) for r in out["gave_way"]] == [False, True] and out["unrouted_after"] == 0, out
+    assert [r["taken_up"] >= len(mine) for r in out["gave_way"] if "moved" not in r] == [False, True] and out["unrouted_after"] == 0, out
 
 
 def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
@@ -125,7 +126,7 @@ def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
     monkeypatch.setattr(session, "route", lambda *a, **kw: {"written": False, "routed": 0, "failed": [], "checkpoint": "x"})
     out = G._give_way(board, set(), None, None, {"failed": [{"from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 2})
     assert "failed" not in out and all(r["open_after"] >= r["open_before"] for r in out["gave_way"])
-    assert 1 <= len(out["gave_way"]) <= 2 and set(_tracks(board)) == mine       # two rounds with no gain are enough
+    assert 1 <= sum("moved" not in r for r in out["gave_way"]) <= 4 and set(_tracks(board)) == mine       # each distance once, with no gain
 
 
 def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
@@ -139,6 +140,69 @@ def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
     assert G._delicate_first(board, None, None)["closed"] == 2
     assert {t.GetNetname() for t in load(board).GetTracks()} == {"XI", "XO"}
     assert G._delicate_first(board, None, ["RAIL"]) == {}
+
+
+def test_a_pair_that_goes_first_leaves_the_pads_beside_it_room_for_a_via(board, monkeypatch):
+    """A drone's USB pair went first and ran 0.15 mm past pins of the GPS chip: they had nowhere to put a via, and three nets stayed open whatever
+    came after. It goes round them now, where there is a way round."""
+    B.place_footprint(board, R0603, "R1", "x", 110, 120, rotation_deg=90)
+    B.place_footprint(board, R0603, "R2", "x", 140, 120, rotation_deg=90)
+    for k in range(4):
+        B.place_footprint(board, R0603, f"C{k}", "x", 119 + 4 * k, 121.2, rotation_deg=90)
+        R.assign_net(board, f"S{k}", [f"C{k}.1"])
+        R.assign_net(board, f"T{k}", [f"C{k}.2"])
+    R.assign_net(board, "DP", ["R1.1", "R2.1"])
+    R.assign_net(board, "DN", ["R1.2", "R2.2"])
+    plan = {"diff_pairs": [{"p": "DP", "n": "DN", "gap": 0.2, "width": 0.2}]}
+    was = Path(board).read_bytes()
+
+    def beside():       # how near the pair comes to another net's pad, mm
+        Path(board).write_bytes(was)
+        forget(board)
+        assert G._delicate_first(board, plan, None)["closed"] == 2
+        b = load(board)
+        return min(t.GetEffectiveShape(t.GetLayer()).GetClearance(p.GetEffectiveShape(pcbnew.F_Cu)) for t in b.GetTracks() for p in b.GetPads()
+                   if p.GetNetname()[:1] in "ST") / 1e6
+    of = load(board).GetDesignSettings().m_NetSettings.GetEffectiveNetClass("S0")
+    via = (of.GetViaDiameter() + of.GetClearance()) / 1e6
+    far = beside()
+    monkeypatch.setattr(G, "ASIDE", 1)
+    near = beside()
+    assert near < via - 0.3 <= far, (near, far)        # (its middle line keeps the whole of it: 0.3 mm from there to a track's edge)
+
+
+def test_a_clock_line_does_not_shut_in_the_pins_it_passes(board, monkeypatch):
+    """A processor's crystal stood round the corner, and its line, which goes first, ran close along the row of pins on the way there: 22 of the 25
+    connections an FPGA board ended without were those pins'."""
+    B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "cpu", 125, 120)
+    B.place_footprint(board, "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm", "Y1", "16MHz", 140, 112)
+    R.assign_net(board, "XI", ["U1.13", "Y1.1"])
+    R.assign_net(board, "XO", ["U1.14", "Y1.3"])
+    row = [str(k) for k in range(15, 37)]
+    for k in row:
+        R.assign_net(board, f"S{k}", [f"U1.{k}"])
+    was = Path(board).read_bytes()
+
+    def shut_in():          # pins with no place for a via straight out of the row, one track's room from the pad
+        Path(board).write_bytes(was)
+        forget(board)
+        assert G._delicate_first(board, None, None)["closed"] == 2
+        b = load(board)
+        u, tracks = b.FindFootprintByReference("U1"), list(b.GetTracks())
+        of = b.GetDesignSettings().m_NetSettings.GetEffectiveNetClass("S15")
+        n = 0
+        for k in row:
+            p = u.FindPadByNumber(k)
+            d, out = p.GetPosition() - u.GetPosition(), of.GetViaDiameter() // 2 + of.GetClearance()
+            flat = abs(d.x) > abs(d.y)
+            size = p.GetBoundingBox()
+            at = p.GetPosition() + (pcbnew.VECTOR2I(int((size.GetWidth() // 2 + out) * (1 if d.x > 0 else -1)), 0) if flat else
+                                    pcbnew.VECTOR2I(0, int((size.GetHeight() // 2 + out) * (1 if d.y > 0 else -1))))
+            n += any(t.HitTest(at, out) for t in tracks)
+        return n
+    assert shut_in() == 0
+    monkeypatch.setattr(G, "ASIDE", 1)
+    assert shut_in() >= 3
 
 
 def test_an_oscillators_supply_is_no_delicate_net_and_a_pair_is(board):
@@ -224,7 +288,7 @@ def test_the_runs_copper_gives_way_again_with_the_supplys_layer_open_before_grou
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2}
     out = G._across_planes(board, set(), {"global": {"time_budget_s": 10}}, ["S", "W"], failed)
     assert out["unrouted_after"] == 0 and out["gave_way"][-1]["open_after"] == 0, out
-    assert "In1.Cu" not in G._crossings(board, set()) and G._open(board) == 0
+    assert "In1.Cu" not in G._crossings(board, set()) and unconnected(board) == 0
 
 
 def test_a_run_that_routes_nothing_writes_nothing(board):
@@ -245,9 +309,44 @@ def test_a_run_that_routes_nothing_writes_nothing(board):
         assert r["failed"] and not r["written"] and f.read() == was, r
 
 
-def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
+def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
+    """ripup='move': a net walled in by older copper gets out, the one that stood in its way is laid another way, and a board that has
+    nothing to gain, or a pair's and a locked track, stays as it is. (An FPGA board: from 5 open to 1 in 90 s where new runs ended at 5 to 7.)"""
+    _walled_in(board)
+    plan = {"global": {"time_budget_s": 10}}
+    out = G.route_board(board, plan=plan)
+    assert unconnected(board) == 1 and "gave_way" not in out, out
+    b = load(board)
+    for t in b.GetTracks():
+        t.SetLocked(True)
+    save(b, board), forget(board)
+    G.route_board(board, ripup="move", plan=plan)
+    assert unconnected(board) == 1
+    b = load(board)
+    for t in b.GetTracks():
+        t.SetLocked(False)
+    save(b, board), forget(board)
+    out = G.route_board(board, ripup="move", plan=plan)
+    assert out["written"] and unconnected(board) == 0 and {t.GetNetname() for t in load(board).GetTracks()} == {"S", "W"}, out
+    done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+    G.route_board(board, ripup="move", plan=plan)
+    assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+def test_every_distance_is_tried_before_it_stops(board, monkeypatch):
+    """The search used to end once as much work as the run itself had gained nothing: one round, on a full board. An interface card kept three
+    connections open that way. Then it ended after two rounds: a USB hub's last ground pin and one of a rover's two came with the ones after."""
+    from kicad_mcp._copper.pcb.guided import session
+    _walled_in(board)
+    ways = []
+    monkeypatch.setattr(session, "route", lambda pr, ripup, **_: ways.append(ripup) or {"written": False, "failed": [], "passes": [{"work": 10**12}]})
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2, "passes": [{"work": 1}]}
+    before = _tracks(board)
+    assert "unrouted_after" not in G._give_way(board, set(), None, None, failed)
+    assert ways.count("none") == len(G.GIVE_WAY) and _tracks(board) == before
+
+
+def test_a_supply_that_gives_way_keeps_its_width(board, monkeypatch):
     """Up to three millimetres round an open end was taken up, wide supply tracks with it, and what came back was thin: a
-    battery's 1.5 A over 0.13 mm. A net with a stated current goes only where it stands right at the end."""
+    battery's 1.5 A over 0.13 mm. A net with a stated current may move, but comes back as wide as the plan holds it."""
     _walled_in(board, 1.7, 1.2)
     B.place_footprint(board, R0603, "R5", "1k", 112, 117)
     B.place_footprint(board, R0603, "R6", "1k", 130, 117)
@@ -263,20 +362,29 @@ def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
     with open(board, "rb") as f:
         was = f.read()
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 3}
-    plan = {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}
-    seen = {}
-    for name, wide in (("said", {"P": {"amps": 2, "width_mm": 1.0}}), ("not said", None)):
+    for wide in ({"P": {"amps": 2, "width_mm": 1.0}}, None):
+        plan = {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0, **({"neck": False, "neck_at_pins": True} if wide else {})}}}
         with open(board, "wb") as f:
             f.write(was)
         forget(board)
-        mm, G.GIVE_WAY_MM = G.GIVE_WAY_MM, (3.0,)
+        steps, G.GIVE_WAY = G.GIVE_WAY, (3.0 / G._lane(load(board)),)
         try:
             out = G._give_way(board, set(), plan, None, failed, wide)
         finally:
-            G.GIVE_WAY_MM = mm
+            G.GIVE_WAY = steps
         assert out["unrouted_after"] == 0, out
-        seen[name] = uid in _tracks(board)
-    assert seen == {"said": True, "not said": False}
+        thin = [t.GetWidth() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.Type() != pcbnew.PCB_VIA_T and t.GetWidth() < 1000000]
+        assert wide is None or not thin, thin
+        assert wide or uid not in _tracks(board)
+    # and it moves before anything is taken up
+    with open(board, "wb") as f:
+        f.write(was)
+    forget(board)
+    from kicad_mcp._copper.pcb.guided import session
+    seen, route = [], session.route
+    monkeypatch.setattr(session, "route", lambda pr, **k: seen.append(k) or route(pr, **k))
+    G._give_way(board, set(), {**plan, "nets": {"P": {"width": 1.0, "neck": False, "neck_at_pins": True}}}, None, failed, {"P": {"amps": 2, "width_mm": 1.0}})
+    assert seen[0]["ripup"] == "move" and "P" in seen[0]["nets"]
 
 
 def test_what_crosses_a_plane_without_need_is_brought_back(board):
@@ -307,7 +415,7 @@ def test_what_crosses_a_plane_without_need_is_brought_back(board):
     whole = G._kept_whole(load(board), given)
     uid = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
     assert G._crossings(board, set()) and not G._back_from_planes(board, uid, whole, given, None, {})     # copper from before the run
-    assert G._back_from_planes(board, set(), whole, given, None, {}) and G._open(board) == 0
+    assert G._back_from_planes(board, set(), whole, given, None, {}) and unconnected(board) == 0
     assert not G._crossings(board, set())
 
 
@@ -343,10 +451,10 @@ def test_what_can_come_back_from_a_plane_does_though_another_net_cannot(board):
     forget(board)
     R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
     given = {"global": {"time_budget_s": 10}}
-    was = G._open(board)
+    was = unconnected(board)
     assert set(G._crossings(board, old)["In2.Cu"]) == {"S", "T"}
     assert G._back_from_planes(board, old, G._kept_whole(load(board), given), given, None, {})
-    assert set(G._crossings(board, old)["In2.Cu"]) == {"T"} and G._open(board) <= was
+    assert set(G._crossings(board, old)["In2.Cu"]) == {"T"} and unconnected(board) <= was
 
 
 def test_no_track_goes_under_a_screws_head(board):
@@ -368,3 +476,34 @@ def test_no_track_goes_under_a_screws_head(board):
     forget(board)
     out = G.route_board(board)
     assert out["routed"] == 1 and nearest() > 3.2, (nearest(), out["failed"])
+
+
+def test_a_bus_line_not_whole_yet_is_open_and_no_error_besides(board):
+    """The line that is still open is shorter than the rest of its bus, which KiCad's rule for the bus calls an error: a round that left one
+    connection open in place of three was taken back for it."""
+    from kicad_mcp.pcb import highspeed
+    for ref, x in (("R1", 110), ("R2", 140)):
+        for k in range(2):
+            B.place_footprint(board, R0603, f"{ref}{k}", "1k", x, 115 + 6 * k)
+    for k in range(2):
+        R.assign_net(board, f"D{k}", [f"R1{k}.2", f"R2{k}.1"])
+    highspeed.add_length_rule(board, "bus", ["D0", "D1"], max_mm=60, max_skew_mm=5)
+    at = lambda r, n: [c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition()]  # noqa: E731
+    R.add_track(board, [at("R10", "2"), at("R20", "1")], width_mm=0.2, net="D0")
+    said = [v["type"] for v in G._drc_json(board)["violations"] if v["severity"] == "error"]
+    assert "skew_out_of_range" in said, said
+    opens, errors = G._look(board, None, {})
+    assert len(opens) == 1 and errors == len(said) - said.count("skew_out_of_range"), (opens, errors, said)
+
+
+def test_a_track_that_goes_round_half_the_board_is_named(board):
+    """One connection routed on a finished board, a track of the user's between its ends: it went all the way round, and the answer said 100 %."""
+    for ref, x in (("R1", 110), ("R2", 120), ("R3", 125), ("R4", 135)):
+        B.place_footprint(board, R0603, ref, "1k", x, 120)
+    for net, pads in (("S", ["R1.2", "R2.1"]), ("T", ["R3.2", "R4.1"]), ("W", ["R1.1"])):
+        R.assign_net(board, net, pads)
+    bb = load(board).GetBoardEdgesBoundingBox()
+    R.add_track(board, [[115, bb.GetTop() / 1e6 + 0.6], [115, bb.GetBottom() / 1e6 - 3]], width_mm=0.3, net="W")
+    out = G.route_board(board, nets=["S", "T"], plan={"global": {"time_budget_s": 10, "layers": ["F.Cu"]}})
+    assert not out["failed"] and [x["net"] for x in out["long_way_round"]] == ["S"], out
+    assert out["long_way_round"][0]["track_mm"] > 35 and out["long_way_round"][0]["direct_mm"] < 10, out["long_way_round"]

@@ -106,11 +106,10 @@ def _board(seed: int, work: Path) -> dict:
 
 def _outline(board_path: str) -> list[float]:
     """The board outline as Gerber sees it: [x0, y0, x1, y1] with Y flipped."""
-    forget(board_path)
-    poly = pcbnew.SHAPE_POLY_SET()
-    load(board_path).GetBoardPolygonOutlines(poly, False)
-    bb = poly.BBox()
-    return [mm(bb.GetLeft()), -mm(bb.GetBottom()), mm(bb.GetRight()), -mm(bb.GetTop())]
+    forget(board_path)      # the drawings themselves: the outline KiCad makes of them has corners where they have arcs
+    at = [(d.GetBoundingBox(), d.GetWidth() / 2) for d in load(board_path).GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]
+    return [mm(min(b.GetLeft() + w for b, w in at)), -mm(max(b.GetBottom() - w for b, w in at)),
+            mm(max(b.GetRight() - w for b, w in at)), -mm(min(b.GetTop() + w for b, w in at))]
 
 
 def _holes(board_path: str) -> dict:
@@ -165,7 +164,7 @@ def test_outline_extents_are_the_board_outline(work):
         want = _outline(_board(seed, work)["board"])
         assert _close(ext, want, TOL), f"Edge.Cuts extents {ext}, board outline {want}"
 
-    P.postcondition(f, lambda rng: rng.choice(list(BOARD_SEEDS)), holds, seeds=BOARD_SEEDS)
+    P.postcondition(f, lambda rng: rng.randrange(10 ** 6), holds, seeds=BOARD_SEEDS)     # boards of its own, new with every offset
 
 
 def test_drill_file_holds_every_hole(work):
@@ -469,6 +468,35 @@ def test_macro_and_step_repeat(work):
     e = G.gerber_info(str(p))["files"][0]
     assert e["flashes"] == 6, e
     assert _close(e["ext"], [-1, -1, 11, 43], 1e-3), e["ext"]
+
+
+def test_a_moire_is_rings_and_a_cross(work):
+    """Primitive 6 (Gerber spec, section 4.5.1.8, now deprecated): from the outer diameter inwards, rings th wide with gap between them, at most n, and
+    two bars crossed. Read back as dark or clear at points along a line between the bars, where only the rings are.
+    Catches: a ring's hole larger than the ring, the gap forgotten, one ring too many."""
+    def gen(rng):
+        return {"od": rng.choice([6.0, 8.0]), "th": rng.choice([0.3, 0.5]), "gap": rng.choice([0.3, 0.7]), "n": rng.randint(1, 4)}
+
+    def check(c):
+        shapes = G._macro([f"6,0,0,{c['od']},{c['th']},{c['gap']},{c['n']},0.1,10,0"], [], 1.0)
+
+        def dark(x, y):
+            on = False
+            for poly, d in shapes:      # the last shape that covers a point decides
+                inside = False
+                for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+                    if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                        inside = not inside
+                on = d if inside else on
+            return on
+        rings = [(c["od"] / 2 - k * (c["th"] + c["gap"]), c["od"] / 2 - k * (c["th"] + c["gap"]) - c["th"]) for k in range(c["n"])]
+        for k in range(1, 400):
+            r = k * 0.011
+            if min(abs(r - e) for ring in rings for e in ring) < 0.04 or r < 0.2:      # circles are drawn with corners
+                continue
+            assert dark(r * math.cos(0.7), r * math.sin(0.7)) is any(b < r < a for a, b in rings), (c, r)
+        assert dark(4.7, 0) and dark(0, -4.7) and not dark(4.7, 0.3) and not dark(5.3, 0)
+    P.for_all(gen, check, seeds=range(12))
 
 
 def test_excellon_dialects(work):

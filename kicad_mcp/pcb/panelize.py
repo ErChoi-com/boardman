@@ -19,12 +19,12 @@ from __future__ import annotations
 import json
 import math
 import os
-import shutil
 from pathlib import Path
 
 import pcbnew
 
-from ..app import check_not_open, forget, iu, layer_id, load, mcp, mm, save
+from ..kicad.files import save_board, write_bytes, write_text
+from ..app import check_not_open, forget, iu, layer_id, load, mcp, mm, read_board, save
 
 MAXERR = pcbnew.FromMM(0.005)
 PANEL_PREFIX = "PNL_"
@@ -150,9 +150,9 @@ def _project_copy(src: Path, out: Path, copies: int):
             ns["netclass_assignments"] = {f"Board_{k + 1}-{n}": c for k in range(copies) for n, c in assign.items()}
         if "meta" in data and isinstance(data["meta"], dict):
             data["meta"]["filename"] = dst.name
-        dst.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        write_text(dst, json.dumps(data, indent=2))
     except (ValueError, OSError):
-        shutil.copyfile(pro, dst)
+        write_bytes(dst, pro.read_bytes())
 
 
 # ----------------------------------------------------------------------------- panelize
@@ -211,8 +211,8 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
             raise ValueError(f"{n} must be true or false")
     check_not_open(out)
 
-    sb = pcbnew.LoadBoard(str(src))  # private copies: the cached source board is never touched
-    pb = pcbnew.LoadBoard(str(src))
+    sb = read_board(str(src))  # private copies: the cached source board is never touched
+    pb = read_board(str(src))
     so = _outline(sb)
     bb = so.BBox()
     bx0, by0, bw, bh = bb.GetLeft(), bb.GetTop(), bb.GetWidth(), bb.GetHeight()
@@ -459,7 +459,7 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
         notes.append("no rails (rails_mm=0): fiducials and tooling holes skipped")
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    pcbnew.SaveBoard(str(out), pb, True)  # skip settings: the source project must not be rewritten
+    save_board(pb, out, skip_settings=True)  # skip settings: the source project must not be rewritten
     _project_copy(src, out, rows * cols)
     forget(str(out))
     has_zones = any(not z.GetIsRuleArea() for z in pb.Zones())

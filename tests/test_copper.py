@@ -20,6 +20,7 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
+from kicad_mcp.app import load
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.pcb.board import move_footprint, set_board_outline
 from kicad_mcp.design.project import create_project
@@ -153,7 +154,11 @@ def test_track_drop_and_current_are_the_hand_formula(work):
 def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
     L, w = 30.0, 0.5
     sch, pcb = _pair(work, w, 2.0, L)
-    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")  # a second, same path
+    for _ in range(2):          # drawn again on itself, the track is no more copper
+        add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")
+    once = _C().check_copper(sch, _intent({"i": 1.0, "drop_max": 0.05}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert _ap(once["drops"]["J2"]["rail_v"], _R(L, w, _t(pcb), TA + 10)) and _ap(_worst(once, "track_current", "+5V")["value"], 1.0)
+    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="B.Cu", net="+5V")  # a second one, on the other side
     c = {"i": 1.0, "temp_rise_c": 10.0, "drop_max": 0.05}
     T = TA + c["temp_rise_c"]
     t5, tg = _t(pcb), _t(pcb, "B.Cu")
@@ -189,6 +194,42 @@ def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
     assert not res["passed"]
     assert any(f["check"] == "copper_open" and "J2" in f["item"] and not f["ok"] for f in res["findings"]), res
+
+
+def test_an_inner_track_carries_half_and_a_curve_is_as_long_as_its_arc(work):
+    """+5V out on the top with a bend of r mm in it, the ground back on a layer of a 4-layer board. An outer track's limit
+    is 0.048 dT^0.44 A^0.725, an inner one's, wrapped in laminate, 0.024 ... (IPC-2221); a bend through an angle a is r a long.
+    Catches: inner layers rated as outer ones (twice what they carry), a bend counted as its chord, its radius alone or
+    its angle in degrees."""
+    from kicad_mcp.pcb.pcb_vias_arcs import add_arc_track
+    from kicad_mcp.pcb.routing import set_copper_layers
+
+    def gen(rng):
+        return {"back": rng.choice(["In1.Cu", "In2.Cu", "B.Cu"]), "wg": rng.choice([0.4, 0.8]), "r": rng.choice([3.0, 5.0, 8.0]),
+                "a": rng.choice([60, 90, 180, 250]), "i": rng.choice([0.6, 1.4])}
+
+    def check(c):
+        w, r, a = 0.5, c["r"], math.radians(c["a"])
+        # the bend's ends on y = 110, its middle above them; the straight tracks reach it from both sides
+        half, x0 = r * math.sin(a / 2), 124.0
+        cy, xe = 110 + r * math.cos(a / 2), x0 + 2 * half + 8
+        sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (112, 110), "J2": (xe, 110)})
+        set_copper_layers(pcb, 4)
+        add_track(pcb, [[112, 110], [x0, 110]], width_mm=w, layer="F.Cu", net="+5V")
+        add_arc_track(pcb, [x0, 110], [x0 + half, cy - r], [x0 + 2 * half, 110], width_mm=w, net="+5V")
+        add_track(pcb, [[x0 + 2 * half, 110], [xe, 110]], width_mm=w, layer="F.Cu", net="+5V")
+        add_track(pcb, [[112, 112.54], [xe, 112.54]], width_mm=c["wg"], layer=c["back"], net="GND")
+        it = {"temp_rise_c": 10.0, "drop_max": 0.05}
+        res = _C().check_copper(sch, _intent(it, {"+5V": {"J2": c["i"]}}, feeds={"+5V": "J1"}))
+        T, d = TA + 10.0, res["drops"]["J2"]
+        out = _R(x0 - 112 + r * a + 8, w, _t(pcb), T)
+        assert _ap(d["rail_v"], c["i"] * out), (d, c["i"] * out)
+        assert _ap(d["gnd_v"], c["i"] * _R(xe - 112, c["wg"], _t(pcb, c["back"]), T)), d
+        lim = _ipc(c["wg"] * _t(pcb, c["back"]), 10.0, K_OUTER if c["back"] == "B.Cu" else K_OUTER / 2)
+        f = _worst(res, "track_current", "GND")
+        assert _ap(f["limit"], lim) and f["ok"] == (c["i"] <= lim), (f, lim)
+        assert _ap(_worst(res, "track_current", "+5V")["limit"], _ipc(w * _t(pcb), 10.0))
+    P.for_all(gen, check, seeds=range(8))
 
 
 def test_an_unplaced_load_is_put_at_the_worst_consumer(work):
@@ -385,6 +426,31 @@ def test_what_a_power_switch_hands_on_does_not_come_back_at_its_own_ground_pin(w
         gnd = _worst(res, "track_current", "GND")       # the worst for its width: the thin one as soon as it carries much
         thin = [f for f in res["findings"] if f["check"] == "track_current" and f["net"] == "GND" and "0.2 mm" in f["formula"]]
         assert abs(max((f["value"] for f in thin), default=0) - abs(back)) < 1e-6 and gnd, (v, thin, res["needs"])
+
+
+def test_a_power_switch_brings_its_ports_current_from_the_rail_before_it(work):
+    """J1 feeds U1, a USB port's switch, and that J2 with 0.5 A; only J2's load is stated. J2, alone on its net, was taken for where
+    that net is fed and the switch for its load, so the supply before the switch was laid and checked for nothing (0.87 A for 1.43)."""
+    sot = "Package_TO_SOT_SMD:SOT-23-5"
+    pins = {"1": "VSW", "2": "GND", "4": "+5V", "5": "+5V"}
+    sch, pcb = _proj(work, [_hdr("J1"), ("U1", "Power_Management:TPS2051CDBV", sot, "TPS2051C", pins), _hdr("J2", a="VSW")],
+                     {"J1": (110, 110), "U1": (125, 110), "J2": (140, 110)})
+    at = {n: [p.GetPosition().x / 1e6, p.GetPosition().y / 1e6] for p in load(pcb).FindFootprintByReference("U1").Pads() for n in [p.GetNumber()]}
+    add_track(pcb, [[110, 110], [110, 104], [at["5"][0], 104], at["5"]], width_mm=0.5, layer="F.Cu", net="+5V")
+    add_track(pcb, [at["1"], [at["1"][0], 102], [140, 102], [140, 110]], width_mm=0.5, layer="F.Cu", net="VSW")
+    add_track(pcb, [[110, 112.54], [110, 125], [140, 125], [140, 112.54]], width_mm=1, layer="B.Cu", net="GND")
+    five = {"nom": 5, "min": 4.75, "max": 5.25}
+    said = _intent({"drop_max": 0.05}, {"VSW": 0.5}, rails={"+5V": five, "VSW": five})
+    res = _C().check_copper(sch, said)
+    assert {n: _worst(res, "track_current", n)["value"] for n in ("+5V", "VSW", "GND")} == {"+5V": 0.5, "VSW": 0.5, "GND": 0.5}, res["findings"]
+    assert not [n for n in res["needs"] if n["check"] == "feed"], res["needs"]
+    from kicad_mcp.checks.stress import check_stress
+    said["parts"] = {"U1": {"i_max": 0.5}}
+    hot = [f for f in check_stress(sch, said)["findings"] if f["check"] == "link_current"]
+    assert [(f.get("part") or f.get("item"), f["value"], f["limit"], f["ok"]) for f in hot] == [("U1", 0.5, 0.5, True)], hot
+    said["loads"]["+5V"] = {"U1": 0.6}         # the chip's own figure on the rail before it stands: nothing is added to it
+    said["copper"]["feeds"] = {"VSW": "U1", "GND": "J1"}
+    assert _worst(_C().check_copper(sch, said), "track_current", "+5V")["value"] == 0.6
 
 
 def test_check_board_has_a_copper_section(work):

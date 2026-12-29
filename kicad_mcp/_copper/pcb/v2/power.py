@@ -1,4 +1,4 @@
-"""S1 power: pour dog-bone via sites, thermal-spoke capacity, decoupling stubs, local-only necking (design §4.4).
+"""S1 power: pour dog-bone via sites, thermal-spoke capacity, decoupling stubs, local-only necking.
 
 Runs before any signal is routed and reserves what power needs:
 
@@ -28,10 +28,11 @@ from __future__ import annotations
 
 import math
 
-from ..guided import geom
-from ..guided.geom import Shape
+from ..core import geom
+from ..core.geom import Shape
 from . import classify
-from .types import CHARGE_PATTERN, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, Piece, StageReport, q
+from ..core.oracle import neck_split
+from ..core.types import CHARGE_PATTERN, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, Piece, StageReport, q
 
 INF = float("inf")
 _S2 = math.sqrt(2.0)
@@ -39,20 +40,15 @@ _S2 = math.sqrt(2.0)
 # the 8 stub directions in canonical order (axial first), and the 3 stub lengths
 DIRS = ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1))
 STUB_EXTRA = (0.0, 0.3, 0.8)          # mm added to "pad edge + via radius + clearance"
-RESERVE_REACH = 6.0                   # mm: a plan reserve site serves the nearest pad of its net within this distance
 SHARE_REACH = 5.0                     # mm of stub: a pad without a site of its own may use a neighbour's dog-bone via
 
 LANE_LENGTH = 2.0                     # mm: how far the exit lane of a pad reaches beyond the pad edge
-LANE_TEST = 0.45                      # mm beyond the pad edge the straight way out must stay legal (open_lanes)
-RISK_DOGBONES = True                  # S1: dog-bones also for pour pads in fine-pitch rows reached only on a signal layer
-DECAP_LANE_CHECK = False              # S1: refuse a decoupling track that shuts a neighbouring pad's way out (measured: no gain)
 LANE_SLACK = 0.2                      # mm of free track-centre positions an exit channel must keep to count as open
 LANE_PENALTY = 3.0                    # mm-equivalent: the via would sit in another pad's exit lane
 CUT_PENALTY = 3.0                     # ... or in the gap between two neighbouring pads
 SOFT_PENALTY = 2.0                    # ... or on a thermal spoke / reserved site of another net (per hit, max 2)
 ISLAND_PENALTY = 1.0                  # ... or on the boundary of the pour
 SHARED_LAYER_PENALTY = 2.0            # ... or reach the pour only on layers that signals route on as well
-SOFT_ON_SHARED_LAYERS = True          # S1 reserves such sites as soft discs instead of copper (False: copper at once)
 ISLAND_MARGIN = 0.2                   # mm of pour wanted around the via copper
 CONGESTION_MM = 0.1                   # mm per pad in the 1 mm cell of the site (half that for the 8 cells around)
 
@@ -60,8 +56,7 @@ SPOKE_WIDTH = 0.5                     # mm, KiCad's default thermal spoke width 
 SPOKE_GAP = 0.5                       # mm, KiCad's default thermal relief gap
 SPOKE_REACH = 0.3                     # mm the corridor continues into the pour beyond the gap
 
-NECK_STEP = 0.01                      # mm: resolution of the widest-legal-width search
-NECK_MIN_SPAN = 0.4                   # mm: spans are not bisected below this (leaf spans are 0.2 .. 0.4 mm)
+
 
 
 # ── per-board caches ──────────────────────────────────────────────────────
@@ -240,14 +235,13 @@ def pour_at_risk(ctx: Ctx, pad) -> bool:
     rows = c.setdefault("risk_rows", {})
     key = (pad.ref, pad.name, q(pad.x), q(pad.y))
     if pad.ref not in rows:
-        from . import fanout
+        from .rows import footprint_rows
         w = max(board.rules["default"].get("width") or 0.2, board.rules["track_width"])
         cl = board.default_clr
         fine = set()
-        if not getattr(fanout, "STUB", False):
-            for r in fanout.footprint_rows(board, pad.ref):
-                if not r.grid and r.pitch < 2 * (w + cl) + r.pad_w - 1e-9:
-                    fine.update((p.ref, p.name, q(p.x), q(p.y)) for p in r.pads)
+        for r in footprint_rows(board, pad.ref):
+            if not r.grid and r.pitch < 2 * (w + cl) + r.pad_w - 1e-9:
+                fine.update((p.ref, p.name, q(p.x), q(p.y)) for p in r.pads)
         rows[pad.ref] = fine
     return key in rows[pad.ref]
 
@@ -380,22 +374,6 @@ def dogbone_candidates(pad, via: tuple[float, float], clearance: float) -> list[
             if v not in seen:
                 seen.add(v)
                 out.append((v, v))
-    return out
-
-
-def _reserve_sites(ctx: Ctx, net_name: str) -> list[tuple]:
-    return [at for name, at in _plan_reserve(ctx) if name == net_name]
-
-
-def _plan_reserve(ctx: Ctx) -> list[tuple]:
-    """Plan ``reserve`` sites as [(net name, (x, y))] (planx: {'at': (x, y), 'net': name}; raw plan: 'for')."""
-    out = []
-    for d in classify._hint(ctx.x, "reserve") or []:
-        try:
-            name = d.get("net") or d.get("for")
-            out.append((name, (q(float(d["at"][0])), q(float(d["at"][1])))))
-        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-            continue
     return out
 
 
@@ -557,14 +535,6 @@ def congestion(ctx: Ctx, x: float, y: float) -> float:
             if dx or dy:
                 n += grid.get((ix + dx, iy + dy), 0)
     est = CONGESTION_MM * n / 2.0
-    tiles = ctx.tiles
-    if tiles is not None:
-        try:
-            tx, ty = tiles.tile_of(x, y)
-            if tiles.via_cap(tx, ty) <= 0:
-                est += 3.0
-        except (NotImplementedError, IndexError, KeyError, AttributeError):
-            pass
     return est
 
 
@@ -588,84 +558,6 @@ def pour_penalty(board, net_name: str, x: float, y: float, radius: float) -> flo
             if best == 0.0:
                 return 0.0
     return best
-
-
-# ── local-only necking ────────────────────────────────────────────────────
-def _mid(x1, y1, x2, y2):
-    dx, dy = x2 - x1, y2 - y1
-    if dx == 0:
-        return x1, q(y1 + dy / 2)
-    if dy == 0:
-        return q(x1 + dx / 2), y1
-    if abs(abs(dx) - abs(dy)) < 5e-7:
-        m = q(abs(dx) / 2)
-        return q(x1 + math.copysign(m, dx)), q(y1 + math.copysign(m, dy))
-    return q(x1 + dx / 2), q(y1 + dy / 2)
-
-
-def neck_split(oracle, layer: int, x1, y1, x2, y2, width: float, neck: float, net: str,
-               clearance: float | None = None, ignore: frozenset = frozenset(),
-               min_span: float | None = None) -> list[tuple] | None:
-    """Local-only necking of one segment. -> [(x1, y1, x2, y2, w), ...] from start to end, or None when the
-    segment is illegal even at ``neck`` width.
-
-    The whole segment at ``width`` if that is legal. Otherwise it is bisected: every span that is legal at full
-    width keeps it; a span of at most ``min_span`` (default max(0.4 mm, 2 x width)) that is not gets the widest
-    legal width in [neck, width) on a 0.01 mm ladder. Neighbouring spans of equal width are merged, neighbouring
-    narrow spans share their smallest width. Every returned span is oracle-legal as returned."""
-    x1, y1, x2, y2 = q(x1), q(y1), q(x2), q(y2)
-    if oracle.seg_legal(layer, x1, y1, x2, y2, width, net, clearance, ignore):
-        return [(x1, y1, x2, y2, width)]
-    if neck >= width - 1e-9 or not oracle.seg_legal(layer, x1, y1, x2, y2, neck, net, clearance, ignore):
-        return None
-    lim = max(NECK_MIN_SPAN, 2.0 * width) if min_span is None else min_span
-    spans = []
-
-    def widest(a, b, c, d):
-        n = int(math.floor((width - neck) / NECK_STEP - 1e-9))
-        lo, hi = 0, n + 1                      # neck + lo*step is legal, neck + hi*step (>= width) is not
-        while hi - lo > 1:
-            m = (lo + hi) // 2
-            if oracle.seg_legal(layer, a, b, c, d, q(neck + m * NECK_STEP), net, clearance, ignore):
-                lo = m
-            else:
-                hi = m
-        return q(neck + lo * NECK_STEP)
-
-    def rec(a, b, c, d, known_bad):
-        if not known_bad and oracle.seg_legal(layer, a, b, c, d, width, net, clearance, ignore):
-            spans.append([a, b, c, d, width])
-            return
-        mx, my = _mid(a, b, c, d)
-        if math.hypot(c - a, d - b) <= lim or (mx, my) == (a, b) or (mx, my) == (c, d):
-            spans.append([a, b, c, d, widest(a, b, c, d)])
-            return
-        rec(a, b, mx, my, False)
-        rec(mx, my, c, d, False)
-
-    rec(x1, y1, x2, y2, True)
-    # neighbouring narrow spans share the smallest of their widths; equal neighbours merge
-    i = 0
-    while i < len(spans):
-        if spans[i][4] < width - 1e-9:
-            j = i
-            w = spans[i][4]
-            while j + 1 < len(spans) and spans[j + 1][4] < width - 1e-9:
-                j += 1
-                w = min(w, spans[j][4])
-            spans[i:j + 1] = [[spans[i][0], spans[i][1], spans[j][2], spans[j][3], w]]
-        i += 1
-    out = []
-    for s in spans:
-        if out and abs(out[-1][4] - s[4]) < 1e-9:
-            out[-1] = (out[-1][0], out[-1][1], s[2], s[3], s[4])
-        else:
-            out.append(tuple(s))
-    return out
-
-
-def necked_length(spans: list[tuple], width: float) -> float:
-    return sum(math.hypot(s[2] - s[0], s[3] - s[1]) for s in spans if s[4] < width - 1e-9)
 
 
 # ── pattern router (decoupling stubs, reserve-site stubs) ─────────────────
@@ -728,45 +620,6 @@ def pattern_route(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> list[
     return best[1] if best else None
 
 
-def open_lanes(ctx: Ctx, segs: list[tuple], own_net: str) -> list[tuple]:
-    """Exit lanes of pads of OTHER nets near ``segs`` ([(layer, x1, y1, x2, y2, w)]) that are open right now:
-    [(pad name, layer, x1, y1, x2, y2, width, net name)] — the straight way out of each such pad (pad centre to
-    LANE_TEST beyond its edge, at the net's neck width) when the exact checker accepts it. Called before copper
-    is added; ``closed_lanes`` afterwards says which of them the new copper shut."""
-    board, orc = ctx.board, ctx.oracle
-    L = _lanes(board)
-    cell = L["cell"]
-    own = board.nets[own_net].id if own_net in board.nets else 0
-    seen, out = set(), []
-    for _lay, x1, y1, x2, y2, _w in segs:
-        for iy in range(int(math.floor((min(y1, y2) - 1.0) / cell)), int(math.floor((max(y1, y2) + 1.0) / cell)) + 1):
-            for ix in range(int(math.floor((min(x1, x2) - 1.0) / cell)), int(math.floor((max(x1, x2) + 1.0) / cell)) + 1):
-                for _g, nid, bb, (name, px, py, ux, uy, e, _chan) in L["lanes"].get((ix, iy), ()):
-                    key = (name, px, py, ux, uy)
-                    if nid == own or key in seen:
-                        continue
-                    if geom.seg_seg_dist(x1, y1, x2, y2, px, py, px + ux * (e + LANE_TEST), py + uy * (e + LANE_TEST)) > 1.0:
-                        continue
-                    seen.add(key)
-                    net = board.net_by_id.get(nid)
-                    pad = pad_by_key(board, name) if net is not None else None
-                    if pad is None:
-                        continue
-                    info = _net_info(ctx, net.name)
-                    w = min(info.get("neck") or net.width, net.width)
-                    lay = _layer_of(pad)
-                    lane = (name, lay, q(px), q(py), q(px + ux * (e + LANE_TEST)), q(py + uy * (e + LANE_TEST)), w, net.name)
-                    if orc.seg_legal(lay, lane[2], lane[3], lane[4], lane[5], w, net.name):
-                        out.append(lane)
-    return out
-
-
-def closed_lanes(ctx: Ctx, lanes: list[tuple]) -> list[str]:
-    """Pad names of ``open_lanes`` entries the exact checker rejects now."""
-    orc = ctx.oracle
-    return sorted({name for name, lay, x1, y1, x2, y2, w, net in lanes if not orc.seg_legal(lay, x1, y1, x2, y2, w, net)})
-
-
 # ── net facts ─────────────────────────────────────────────────────────────
 def _net_info(ctx: Ctx, name: str) -> dict:
     table = (ctx.history.get("classify") or {}).get("nets")
@@ -785,8 +638,7 @@ def _net_info(ctx: Ctx, name: str) -> dict:
 def _book(ctx: Ctx) -> dict:
     h = ctx.history.get("power")
     if h is None:
-        h = ctx.history["power"] = {"dogbones": {}, "soft": {}, "unreserved": [], "why": {}, "spokes": {}, "reserve": {},
-                                    "book": {"spokes": [], "vias": []}}
+        h = ctx.history["power"] = {"dogbones": {}, "soft": {}, "unreserved": [], "why": {}, "spokes": {}, "reserve": {}}
     return h
 
 
@@ -799,7 +651,7 @@ def _stub_paths(px, py, vx, vy) -> list[list[tuple]]:
 
 
 def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool = False,
-                  lanes: bool = True) -> list[Piece] | None:
+                  lanes: bool = True, price=None) -> list[Piece] | None:
     """Reserve the dog-bone of one pad: a stub from the pad centre and a through via inside the net's pour, added
     to ``ctx.state`` as ``protected`` pieces (``stage='power'``, ``conn=-1``; the via is the last piece). A pad
     with no usable site of its own gets a stub to a neighbouring dog-bone via of its net instead (no via in the
@@ -820,24 +672,23 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
     info = _net_info(ctx, net.name)
     size, drill = info["via"]
     clr = info["clearance"]
-    width, neck = info["width"], info["neck"]
+    width, neck = info["width"], info.get("pin_neck") or info["neck"]
     layer = _layer_of(pad)
+    # as broad as the pad and the via's ring, where that fits: it takes no room the two don't take already, and carries the pad's heat and its
+    # current's quick changes better
+    broad = max(width, min([size, *(2 * (min(s.g[4], s.g[5]) + s.g[6]) for s in pad.shapes.get(layer) or () if s.kind == "box")]))
     px, py = q(pad.x), q(pad.y)
     cands = [(v, False) for _se, v in dogbone_candidates(pad, (size, drill), clr)]
     key = pad_key(board, pad)
     mine = _book(ctx)["soft"].get(key)
-    sites = _reserve_sites(ctx, net.name)
-    if mine is not None and not soft:                       # the site S1 kept for this pad: first choice now
-        sites = [tuple(mine["site"])] + sites               # (the soft disc goes when copper is really placed)
-    elif mine is not None:
-        return []
-    for site in sites:
-        if (mine is not None and site == tuple(mine["site"])) or (
-                math.hypot(site[0] - px, site[1] - py) <= RESERVE_REACH and _site_pad(ctx, net, site) is pad):
-            if (site, False) in cands:
-                cands[cands.index((site, False))] = (site, True)
-            elif (site, True) not in cands:
-                cands.append((site, True))
+    if mine is not None:
+        if soft:
+            return []
+        site = tuple(mine["site"])                          # the site S1 kept for this pad: first choice now
+        if (site, False) in cands:                          # (the soft disc goes when copper is really placed)
+            cands[cands.index((site, False))] = (site, True)
+        else:
+            cands.append((site, True))
     reach = size / 2 + clr
     scored = []
     for i, (v, planned) in enumerate(cands):
@@ -874,13 +725,13 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
             if w is not None:                               # legal, but it would close another pad's way out
                 walled = walled or w
                 continue
-        stub = _stub_to(ctx, layer, px, py, v, width, neck, net.name, clr)
+        stub = _stub_to(ctx, layer, px, py, v, broad, neck, net.name, clr)
         if stub is None:
             continue
         pen = pour_penalty(board, net.name, v[0], v[1], size / 2)
         if pen is None:
             continue
-        total = round(base + pen, 6)
+        total = round(base + pen + (price(v, stub) if price else 0.0), 6)
         if best is None or total < best[0]:
             best = (total, i, v, stub)
     if best is None:
@@ -918,6 +769,46 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
     return pieces
 
 
+def make_room(ctx: Ctx, pad, tried: set, pay=lambda: None, **how) -> list[Piece] | None:
+    """A via for a pad whose places are all taken by other supply pads' vias: one of those moves to another place, and where it finds none,
+    one of its own neighbours does first, and so on (augmenting paths, the way a bipartite matching of pads and places is made as
+    large as it can be: Kuhn 1955). Each pad is asked once (tried). -> the pieces, or None with everything as it was."""
+    st, h = ctx.state, _book(ctx)
+    net = ctx.board.net_by_id[pad.net]
+    info, key = _net_info(ctx, net.name), pad_key(ctx.board, pad)
+    tried.add(key)
+    size, clr = info["via"][0], info["clearance"]
+    want = [v for _c, v in dogbone_candidates(pad, info["via"], clr)]
+    owners = {rec["shares"] for rec in h["dogbones"].values() if rec.get("shares")}
+    near = sorted((min(math.hypot(v[0] - rec["site"][0], v[1] - rec["site"][1]) for v in want), k) for k, rec in h["dogbones"].items()
+                  if not rec.get("shares") and k not in owners and k not in tried and len(want))
+    for d, k in near:
+        rec = h["dogbones"].get(k)
+        other = pad_by_key(ctx.board, k)
+        if d > size + rec["size"] + clr:            # (what stands further off takes no place of this pad's, stub and all)
+            break
+        if k in tried or other is None or any(st.piece(i) is None or st.piece(i).stage != "power" for i in rec["pieces"]):
+            continue
+        book, mark = dict(h["dogbones"]), st.begin()
+        for i in rec["pieces"]:
+            st.remove(i)
+        _gc(ctx)
+        got = place_dogbone(ctx, pad, **how)
+        pay()
+        if got and (place_dogbone(ctx, other, **how) or make_room(ctx, other, tried, pay, **how)):
+            pay()
+            st.commit(mark)
+            return got
+        st.rollback(mark)
+        for q_ in [q_ for q_ in h["dogbones"] if q_ not in book or h["dogbones"][q_] is not book[q_]]:
+            _drop_spokes(ctx, h["dogbones"].pop(q_))
+        h["dogbones"].clear()
+        h["dogbones"].update(book)
+        _gc(ctx)
+        tried.add(k)
+    return None
+
+
 def _via_spokes(ctx: Ctx, pad, net, v, size: float) -> list[int]:
     """The way from a dog-bone via into its pour, kept open the same way as a pad's: 4 soft 'thermal' corridors
     (+x, +y, -x, -y) on every layer where the via stands in the net's pour. Without them signals routed on the
@@ -934,8 +825,6 @@ def _via_spokes(ctx: Ctx, pad, net, v, size: float) -> list[int]:
             d = size / 2 + L / 2
             sid = ctx.oracle.add_soft("thermal", net.name, layer, (v[0] + ux * d, v[1] + uy * d, ux, uy, L / 2, z["spoke"] / 2, 0.0))
             h["spokes"][sid] = (pad.name, layer, 4 + k)
-            h["book"]["spokes"].append((layer, v[0] + ux * size / 2, v[1] + uy * size / 2,
-                                        v[0] + ux * (size / 2 + L), v[1] + uy * (size / 2 + L), z["spoke"]))
             ids.append(sid)
     return ids
 
@@ -968,13 +857,6 @@ def _gc(ctx: Ctx) -> None:
             pad = pad_by_key(ctx.board, key)
             if via is not None and via.kind == "via" and pad is not None and rec["net"] in ctx.board.nets:
                 rec["spokes"] = _via_spokes(ctx, pad, ctx.board.nets[rec["net"]], tuple(rec["site"]), rec["size"])
-    # a plan reserve site whose dog-bone was rolled back is a reservation again
-    used = {tuple(r["site"]) for r in h["dogbones"].values()}
-    for name, at in _plan_reserve(ctx) if h.get("pad_spokes") is not None else ():
-        if at not in h["reserve"] and at not in used and name in ctx.board.nets:
-            info = _net_info(ctx, name)
-            h["reserve"][at] = ctx.oracle.add_soft("reserve", name, -1,
-                                                   geom.box_circle(at[0], at[1], info["via"][0] / 2 + info["clearance"]))
 
 
 def signal_layers(ctx: Ctx) -> frozenset:
@@ -1008,17 +890,6 @@ def _drop_soft(ctx: Ctx, key: str):
         for sid in rec["ids"]:
             ctx.oracle.remove_soft(sid)
     return rec
-
-
-def _site_pad(ctx: Ctx, net, site):
-    """The pad a plan reserve site is meant for: the nearest pad of its net that needs a dog-bone."""
-    best = None
-    for p in net.pads:
-        if needs_dogbone(ctx.board, p):
-            k = (round(math.hypot(p.x - site[0], p.y - site[1]), 6), classify._pad_key(p))
-            if best is None or k < best[0]:
-                best = (k, p)
-    return best[1] if best else None
 
 
 def _stub_to(ctx: Ctx, layer: int, px, py, v, width, neck, net_name, clr):
@@ -1057,7 +928,7 @@ def _share_via(ctx: Ctx, pad, net, info, exclude) -> list[Piece] | None:
             cands.append((round(length, 6), k, v))
     layer = _layer_of(pad)
     for _length, k, v in sorted(cands):
-        stub = _stub_to(ctx, layer, px, py, v, info["width"], info["neck"], net.name, info["clearance"])
+        stub = _stub_to(ctx, layer, px, py, v, info["width"], info.get("pin_neck") or info["neck"], net.name, info["clearance"])
         if stub is None:
             continue
         tok = st.begin()
@@ -1070,40 +941,6 @@ def _share_via(ctx: Ctx, pad, net, info, exclude) -> list[Piece] | None:
         h["why"].pop(key, None)
         return pieces
     return None
-
-
-def replace_dogbone(ctx: Ctx, pad_name: str) -> list[Piece] | None:
-    """The reservation rip rule (§4.4): move the dog-bone of ``pad_name`` (a key of
-    ``ctx.history['power']['dogbones']``) to another legal candidate inside one transaction. None (and nothing
-    changed) when there is no other legal site, or when other pads share this dog-bone's via."""
-    h = _book(ctx)
-    rec = h["dogbones"].get(pad_name)
-    pad = pad_by_key(ctx.board, pad_name)
-    if pad is None or any(r.get("shares") == pad_name for r in h["dogbones"].values()):
-        return None
-    st = ctx.state
-    tok = st.begin()
-    tried = frozenset()
-    if rec:
-        tried = frozenset(rec.get("tried", ())) | {tuple(rec["site"])}
-        live = {p.id for p in st.pieces(net=rec["net"])}
-        for pid in rec["pieces"]:
-            if pid in live:
-                st.remove(pid)
-        _drop_spokes(ctx, rec)
-        del h["dogbones"][pad_name]
-    new = place_dogbone(ctx, pad, exclude=tried)
-    if new is None:
-        st.rollback(tok)
-        if rec:
-            h["dogbones"][pad_name] = rec
-            via = next((p for p in st.pieces(net=rec["net"]) if p.id == rec["pieces"][-1] and p.kind == "via"), None)
-            if via is not None and not rec.get("shares"):
-                rec["spokes"] = _via_spokes(ctx, pad, ctx.board.nets[rec["net"]], tuple(rec["site"]), rec["size"])
-        return None
-    st.commit(tok)
-    h["dogbones"][pad_name]["tried"] = sorted(tried)
-    return new
 
 
 # ── thermal spokes ────────────────────────────────────────────────────────
@@ -1141,35 +978,6 @@ def thermal_spokes(board, pad, future: bool = False) -> list:
             g = (pad.x + ux * (e + L / 2), pad.y + uy * (e + L / 2), ux, uy, L / 2, z["spoke"] / 2, 0.0)
             out.append(Shape("box", g, "soft", pad.net, 0.0, (layer,), tag=("thermal", pad.name, k)))
     return out
-
-
-def book(ctx: Ctx, tiles=None, force: bool = False) -> int:
-    """Book the power stage's reservations as demand in the tile graph (once, after the tiles exist): each
-    thermal spoke on the tile border it crosses (``Tiles.book``), each dog-bone via in its column
-    (``Tiles.book_via``). -> number of bookings made; 0 when they are booked already (this function, or
-    globalroute, which books every soft shape and protected piece itself and sets the same flag), unless
-    ``force``. Side 'E' = the border to (tx+1, ty), 'N' = to (tx, ty+1), as in tiles.py."""
-    tiles = tiles if tiles is not None else ctx.tiles
-    if tiles is None:
-        return 0
-    h = _book(ctx)
-    if h["book"].get("booked") and not force:
-        return 0
-    n = 0
-    for layer, x0, y0, x1, y1, w in h["book"]["spokes"]:
-        a, b = tiles.tile_of(x0, y0), tiles.tile_of(x1, y1)
-        if a[0] != b[0]:
-            tiles.book(layer, min(a[0], b[0]), a[1], "E", w)
-            n += 1
-        if a[1] != b[1]:
-            tiles.book(layer, b[0], min(a[1], b[1]), "N", w)
-            n += 1
-    for x, y in h["book"]["vias"]:
-        tx, ty = tiles.tile_of(x, y)
-        tiles.book_via(tx, ty, 1)
-        n += 1
-    h["book"]["booked"] = True
-    return n
 
 
 # ── the stage ─────────────────────────────────────────────────────────────
@@ -1211,20 +1019,11 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
             for s in thermal_spokes(board, pad, future=future):
                 sid = orc.add_soft("thermal", name, s.layers[0], s)
                 h["spokes"][sid] = (pad.name, s.layers[0], s.tag[2])
-                cx, cy, ux, uy, hl, _hw, _r = s.g
-                h["book"]["spokes"].append((s.layers[0], cx - ux * hl, cy - uy * hl, cx + ux * hl, cy + uy * hl,
-                                            2 * s.g[5]))
                 nspoke += 1
     h["pad_spokes"] = nspoke
-    # 2. plan reserve sites: soft discs (via + clearance) owned by their net
-    for name, at in _plan_reserve(ctx):
-        if name in board.nets and at not in h["reserve"]:
-            info = _net_info(ctx, name)
-            h["reserve"][at] = orc.add_soft("reserve", name, -1,
-                                            geom.box_circle(at[0], at[1], info["via"][0] / 2 + info["clearance"]))
-    # 3. decoupling: capacitor pad -> IC pin, first, at power width
+    # 2. decoupling: capacitor pad -> IC pin, first, at power width
     conns = {c.idx: c for c in ctx.conns}
-    done, failed, walled = [], [], []
+    done, failed = [], []
     for idx in (ctx.history.get("classify") or {}).get("decaps") or []:
         c = conns.get(idx)
         if c is None or st.status(idx) == "routed":
@@ -1237,22 +1036,11 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
         if not segs:
             failed.append(idx)
             continue
-        # DECAP_LANE_CHECK: a decoupling track that shuts the straight way out of a neighbouring pad of another
-        # net (0.4 mm pitch: a power track beside a pad leaves no legal exit for it) is left to the search
-        # stages. Off by default: on the one board where it fires (a 0.4 mm QFN with 8 supply pins) the supply
-        # pads then stay open instead of their neighbours — the same number of connections, traded.
-        lanes = open_lanes(ctx, segs, c.net) if DECAP_LANE_CHECK else []
         tok = st.begin()
         for layer, x1, y1, x2, y2, w in segs:
             st.add(net=c.net, conn=idx, kind="seg", layer=layer, x1=x1, y1=y1, x2=x2, y2=y2, w=w, stage="power",
                    protected=False, target_w=c.width)
-        shut = closed_lanes(ctx, lanes) if lanes else []
         pay()
-        if shut:
-            st.rollback(tok)
-            failed.append(idx)
-            walled.append((idx, shut))
-            continue
         if st.connected(idx):
             st.set_status(idx, "routed")
             st.commit(tok)
@@ -1261,7 +1049,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
             st.rollback(tok)
             failed.append(idx)
     # 4. dog-bones: one per cluster of SMD pads the pour does not reach, pads in canonical order
-    served, unreserved, late = set(), [], 0
+    served, unreserved, crowded, late = set(), [], [], 0
     by_cluster = {}
     for pad in board.pads:
         if needs_dogbone(board, pad) and not _net_info(ctx, board.net_by_id[pad.net].name).get("skip"):
@@ -1276,19 +1064,28 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                 if pad_key(board, pad) in h["dogbones"] or pad_key(board, pad) in h["soft"]:
                     ok = True
                     break
-                pieces = place_dogbone(ctx, pad, soft=SOFT_ON_SHARED_LAYERS)
+                pieces = place_dogbone(ctx, pad, soft=True)
                 pay()
                 if pieces is not None and not pieces:       # softly reserved: no copper yet
                     ok = True
                     break
                 if pieces:
-                    v = pieces[-1]
-                    if v.kind == "via":
-                        h["book"]["vias"].append((v.x1, v.y1))
                     served.add((pad.name, q(pad.x), q(pad.y)))
                     ok = True
                     break
         if not ok:
+            crowded.append(pads)
+    # 4a. the pads left without one: the vias in their way move aside, as long as each finds a place
+    for pads in crowded:
+        got, tried = None, set()
+        for lanes in (True, False):         # another pad's way out is kept free if it can be; a pad cut off from its supply is worse
+            for pad in pads if not budget.spent_out() and got is None else ():
+                got = (None if lanes else place_dogbone(ctx, pad, lanes=False)) or make_room(ctx, pad, tried, pay, lanes=lanes)
+                if got:
+                    served.add((pad.name, q(pad.x), q(pad.y)))
+                    break
+            tried = set()
+        if not got:
             k0 = pad_key(board, pads[0])
             unreserved.append(k0)
             if budget.spent_out() and k0 not in h["why"]:
@@ -1296,36 +1093,27 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     # 4b. pads the pour reaches now but will lose to their neighbours' escapes (fine-pitch rows, a plane below):
     # their dog-bone too, while there is room for it. Optional: a pad without a site is not reported
     risk = 0
-    if RISK_DOGBONES:
-        for pad in sorted(board.pads, key=classify._pad_key):
-            if budget.spent_out():
-                break
-            k = pad_key(board, pad)
-            if k in h["dogbones"] or k in h["soft"] or not pour_at_risk(ctx, pad):
-                continue
-            why0 = h["why"].get(k)
-            pieces = place_dogbone(ctx, pad, soft=SOFT_ON_SHARED_LAYERS)
-            pay()
-            if pieces:
-                risk += 1
-                h.setdefault("risk_keys", []).append(k)
-                v = pieces[-1]
-                if v.kind == "via":
-                    h["book"]["vias"].append((v.x1, v.y1))
-            elif pieces is not None:
-                h.setdefault("risk_keys", []).append(k)             # softly reserved
-            elif pieces is None:
-                if why0 is None:
-                    h["why"].pop(k, None)
-                else:
-                    h["why"][k] = why0
+    for pad in sorted(board.pads, key=classify._pad_key):
+        if budget.spent_out():
+            break
+        k = pad_key(board, pad)
+        if k in h["dogbones"] or k in h["soft"] or not pour_at_risk(ctx, pad):
+            continue
+        why0 = h["why"].get(k)
+        pieces = place_dogbone(ctx, pad, soft=True)
+        pay()
+        if pieces:
+            risk += 1
+            h.setdefault("risk_keys", []).append(k)
+        elif pieces is not None:
+            h.setdefault("risk_keys", []).append(k)             # softly reserved
+        elif pieces is None:
+            if why0 is None:
+                h["why"].pop(k, None)
+            else:
+                h["why"][k] = why0
     h["risk"] = risk
     h["unreserved"] = list(unreserved)
-    if ctx.tiles is not None and not h["book"].get("booked"):
-        try:
-            book(ctx)
-        except NotImplementedError:
-            pass
     have = set()
     for key in h["dogbones"]:
         p = pad_by_key(board, key)
@@ -1364,12 +1152,4 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     if risk:
         rep.notes.append(f"{risk} dog-bone(s) for pads in fine-pitch rows that reach their pour only on a signal layer "
                          "(their neighbours' escapes would cut that contact)")
-    if walled:
-        rep.notes.append(f"{len(walled)} decoupling connection(s) left to the search: their direct track would close "
-                         f"the way out of a neighbouring pad ({', '.join(sorted({p for _i, s in walled for p in s})[:8])})")
-    if unreserved:
-        rep.notes.append("power_unreserved (retried in the pours pass): " + ", ".join(unreserved[:12])
-                         + (" ..." if len(unreserved) > 12 else ""))
-    if late:
-        rep.notes.append(f"{late} pour pad(s) not tried: the power stage budget ran out")
     return rep

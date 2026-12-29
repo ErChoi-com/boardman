@@ -28,6 +28,7 @@ class Snapshot:
     errors: list = field(default_factory=list)      # what went wrong: the firmware's fault or the simulator's
     notes: list = field(default_factory=list)       # what the firmware used that isn't simulated
     regs: dict = field(default_factory=dict)        # port or timer -> {register: value}, if the pins are read that way
+    screens: dict = field(default_factory=dict)     # display -> what it shows, for those that changed
 
 
 class Backend(abc.ABC):
@@ -76,6 +77,17 @@ class Backend(abc.ABC):
     @abc.abstractmethod
     def write_memory(self, address: int, data: bytes) -> None:
         """Bytes into the chip's memory or registers."""
+
+    def read_many(self, places: list) -> list:
+        """The bytes at each (address, n), in one go where the simulator can."""
+        return [self.read_memory(at, n) for at, n in places]
+
+    def part_values(self, path: str) -> dict:
+        """{name: number} of what can be set on a simulated part of the board: a sensor's reading."""
+        return {}
+
+    def set_part(self, path: str, name: str, value: float) -> None:
+        raise ValueError("this simulator has no parts on the board")
 
     def set_supply(self, vcc: float, avcc: float | None = None, aref: float | None = None) -> None:
         """The chip's supply, its ADC's supply and its AREF pin (None: as planned), as the circuit has them now."""

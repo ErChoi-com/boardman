@@ -559,7 +559,7 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
             own = bd.served.get(i.ref, (0,))[0] is j or bd.served.get(j.ref, (0,))[0] is i
             use = 0.0 if not i.pads or not j.pads else min(even, bd.beside(i, j)) if own else min(even, B.of_use(pins[a], pins[b], tech, bd.fig["label_mm"]))
             want[a, b] = want[b, a] = max(need[a, b], use)
-    shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in snapshot.get("keepouts") or ()] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside] + pegs
+    shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in [*(snapshot.get("keepouts") or ()), *(snapshot.get("copper_texts") or ())]] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside] + pegs
     for g in C.overlap(conditions):
         if g.first.quantity == "gap" and "*" in g.first.of:
             a = next(k for k, i in enumerate(bd.items) if i.ref in g.first.of)

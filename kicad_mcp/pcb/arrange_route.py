@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..app import forget, load, mcp, save
+from ..kicad.files import write_bytes
 from .place_route import judge
 
 
@@ -36,7 +37,7 @@ def arrange_and_route(board_path: str, conditions: list | None = None, sides: st
         here, placed = None, bare
         room = room if keep_learned else {}
         for k in range(rounds):
-            f.write_bytes(placed)
+            write_bytes(f, placed)
             forget(board_path)
             more = [{"quantity": "gap", "of": [ref, "*"], "lower": round(mm, 2), "hard": False, "why": "the router found no way out there", "from": "formula"} for ref, mm in sorted(room.items())]
             got = arrange_board(board_path, [*(conditions or []), *more], sides, keep, s, grid_mm, mend=k > 0, effort=effort)
@@ -55,7 +56,7 @@ def arrange_and_route(board_path: str, conditions: list | None = None, sides: st
         always = nets if always is None else always & nets
         if best[0][0] == 0:
             break
-    f.write_bytes(best[2])
+    write_bytes(f, best[2])
     forget(board_path)
     win = tries[best[1]]
     return {"open": best[0][0], "errors": best[0][1], "missed": best[0][2], "best": {"seed": win["seed"], "round": win["round"]}, "seeds_tried": len({t["seed"] for t in tries}), "tries": tries,

@@ -1,0 +1,28 @@
+# 5 V switched on to the USB host port (C74 150 uF, a device's 10 uF and its current) with everything else running.
+# Rcable and Rfuse stand for the cable (0.2 ohm) and F1 (ASSUMED 0.1 ohm: no datasheet here). B1 is what the board draws from +5V,
+# B2 the device: V4 (1 V = 1 A) once it has 1 V.
+V1 Simulation_SPICE:VDC 5
+R91 R 0.2 0402
+R92 R 0.1 0402
+C1 C {c5v}u 0805
+B1 Simulation_SPICE:BSOURCE BOARD "Sim.Params=type=\"B\" model=\"I = {watts}/max(V(+5V),2.5) + {amps}\" lib=\"\""
+V2 Simulation_SPICE:VPULSE EN "Sim.Params=y1=0 y2=3.3 td=1m tr=1u tf=1u tw=1 per=2"
+V3 Simulation_SPICE:VDC 3.3
+R38 R 10k 0402
+U12 Power_Management:TPS2051CDBV TPS2051C - Sim.Library=../models.lib Sim.Name=TPS2051C Sim.Device=SUBCKT "Sim.Pins=1=OUT 2=GND 3=FLT 4=EN 5=IN" "Sim.Params=ILIM={ilim} TR={tr} RON={ron} TFLT={tflt}"
+C74 C 150u 0805
+R74 R 0.1 0402
+C91 C 10u 0805
+V4 Simulation_SPICE:VDC 0.5
+R94 R 1k 0402
+B2 Simulation_SPICE:BSOURCE DEVICE "Sim.Params=type=\"B\" model=\"I = V(AMPS)*min(1,max(0,V(VBUS_HOST)))\" lib=\"\""
+VSRC: V1.1 R91.1
+VBUS_IN: R91.2 R92.1
++5V: R92.2 C1.1 B1.1 U12.IN
+HOST_EN: V2.1 U12.EN
++3V3_AON: V3.1 R38.1
+HOST_FAULT: R38.2 U12.3
+VBUS_HOST: U12.OUT C74.1 C91.1 B2.1
+AMPS: V4.1 R94.1
+ESR_C74: C74.2 R74.1
+GND: V1.2 V2.2 V3.2 C1.2 B1.2 U12.GND R74.2 C91.2 B2.2 V4.2 R94.2

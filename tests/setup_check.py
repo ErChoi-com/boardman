@@ -1,0 +1,106 @@
+"""After install.py: starts the server as a client does, with an environment that knows nothing of what was installed, lists its tools and
+does one small real job for each group named. By hand, and in .github/workflows/setup.yml on computers that start empty.
+
+    .venv/bin/python tests/setup_check.py boards simulation firmware projects chips fpga
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+ROOT = Path(__file__).resolve().parents[1]
+# what a desktop gives a program, and no more: none of the variables that install.py found values for
+KEPT = ("PATH", "HOME", "USER", "LANG", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)", "SYSTEMROOT", "TEMP", "TMP", "COMSPEC",
+        "PATHEXT", "NUMBER_OF_PROCESSORS", "HTTPS_PROXY", "SSL_CERT_FILE", "BOARDMAN_TOOLS")
+LED_BOARD = """U1 MCU_ST_STM32F0:STM32F030F4Px STM32F030F4P6 -
+J1 Connector_Generic:Conn_01x02 power Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical
+R1 R 1k 0603
+D1 LED red 0603
+C1-C2 C 100n 0603
++3V3: U1.VDD U1.VDDA J1.1 C1.1 C2.1
+GND: U1.VSS U1.BOOT0 J1.2 C1.2 C2.2 D1.1
+LED: U1.PA4 R1.1
+LA: R1.2 D1.2
+NC: U1.*"""
+BLINK = "void setup() { pinMode(13, OUTPUT); }\nvoid loop() { digitalWrite(13, HIGH); delay(100); digitalWrite(13, LOW); delay(100); }\n"
+DIVIDER = "V1 Simulation_SPICE:VDC 3 Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\nR1 R 1k 0603\nR2 R 2k 0603\nIN: V1.1 R1.1\nOUT: R1.2 R2.1\nGND: V1.2 R2.2"
+
+
+async def boards(call, work: Path):
+    made = await call("design_from_netlist", directory=str(work / "led"), name="led", netlist=LED_BOARD)
+    done = await call("finish_board", board_path=str(work / "led" / "led.kicad_pcb"))
+    assert made["ok"] and not done["left"], (made, done)
+    return f"a board of {made['parts']} parts drawn, placed and routed"
+
+
+async def simulation(call, work: Path):
+    await call("design_from_netlist", directory=str(work / "divider"), name="divider", netlist=DIVIDER, pcb=False)
+    out = json.dumps(await call("simulate", schematic_path=str(work / "divider" / "divider.kicad_sch"), probes=["OUT"]))
+    assert "2.0" in out, out
+    return f"3 V over a divider in ngspice: {out[:120]}"
+
+
+async def firmware(call, work: Path):
+    sch = str(work / "led" / "led.kicad_sch")
+    made = await call("create", firmware={"schematic": sch})
+    ran = await call("run_firmware", schematic=sch, elf=made["dir"], seconds=1.1)
+    assert ran["build"]["ok"] and len(ran["leds"]) > 2 and not ran["errors"], ran
+    return f"a new STM32 project compiled and run: its LED changed {len(ran['leds'])} times in {ran['ran_seconds']} s"
+
+
+async def projects(call, work: Path):
+    (work / "blink").mkdir()
+    (work / "blink" / "blink.ino").write_text(BLINK, encoding="utf-8")
+    out = await call("run_firmware", elf=str(work / "blink"), build={"only": True, "target": "arduino:avr:uno"})
+    assert out["build"]["ok"], out
+    return f"an Arduino sketch compiled: {out['build']['flash']}"
+
+
+async def chips(call, work: Path, stage: str = "simulate"):
+    chip = work / f"btn8-{stage}"
+    shutil.copytree(ROOT / "examples" / "chips" / "btn8", chip)
+    out = await call("check", own_chip={"path": str(chip), **({"stage": stage} if stage != "simulate" else {})})
+    assert out["passed"], out
+    return f"the chip btn8, {stage}: {out.get('says') or 'passed'}"
+
+
+async def fpga(call, work: Path):
+    return await chips(call, work, "fpga")
+
+
+async def main(groups: list[str]) -> int:
+    known = {f.__name__: f for f in (boards, simulation, firmware, projects, chips, fpga)}
+    env = {k: os.environ[k] for k in KEPT if k in os.environ}
+    bad = []
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=[str(ROOT / "server.py")], cwd=tmp, env=env)) as (r, w), ClientSession(r, w) as s:
+            await s.initialize()
+            print(f"the server lists {len((await s.list_tools()).tools)} tools", flush=True)
+
+            async def call(tool: str, **args):
+                a = await s.call_tool(tool, args)
+                text = "".join(c.text for c in a.content if c.type == "text")
+                if a.isError:
+                    raise AssertionError(text)
+                return json.loads(text)
+            for g in groups:
+                start = time.monotonic()
+                try:
+                    print(f"{g}: {await known[g](call, Path(tmp))} ({time.monotonic() - start:.0f} s)", flush=True)
+                except (AssertionError, KeyError, TypeError, ValueError) as e:
+                    bad.append(g)
+                    print(f"{g}: FAILED: {type(e).__name__}: {str(e)[:3000]}", flush=True)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main(sys.argv[1:])))

@@ -1,18 +1,18 @@
-"""Electrical constraints of router v2 (design §14): model, detection, measurement, report.
+"""Electrical constraints of router v2: model, detection, measurement, report.
 
     read_project(pr)                       .kicad_dru rules + .kicad_pro settings + stackup / pad-to-die of the board file
     resolve(board, cfg, x, proj)           plan > KiCad rule > net class > net name  ->  Constraints
     preview(cons)                          what was found, for ``auto.constraints`` (pcb_route_plan, route result)
-    net_length(ctx, net)                   a net's length exactly as KiCad's DRC counts it (§14.5, measured §14.9)
+    net_length(ctx, net)                   a net's length exactly as KiCad's DRC counts it (measured)
     coupled_stats(segs_p, segs_n, ...)     how much of a pair runs side by side at its gap (geometry)
     kicad_markers(raw)                     KiCad's five constraint marker types, parsed
-    measure(ctx, kicad)                    the ``constraints`` block of a route result (§14.10)
+    measure(ctx, kicad)                    the ``constraints`` block of a route result
 
 Nothing here lays, moves or removes copper, and nothing calls a model: a plan carries the caller's heuristics
 (``planx`` validates them into ``V2Cfg.cons_plan``); what the plan leaves out is detected deterministically from
 net names, KiCad net classes and the project's custom rules. No clock, no randomness.
 
-Imports from v2: ``types``; ``oracle.dp_complement`` (KiCad's pair-name rule). From v1: ``guided.plan`` (names).
+Imports from v2: ``types``; ``oracle.dp_complement`` (KiCad's pair-name rule). From ``guided``: ``plan`` (names).
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ VIA_GAP = 0.25            # KiCad's default diff_pair_via_gap, mm
 COPPER_T, MASK_T, BOARD_T = 0.035, 0.01, 1.6      # KiCad's default stackup figures, mm
 
 
-# ── model (design §14.2) ──────────────────────────────────────────────────
+# ── model ──────────────────────────────────────────────────
 @dataclass(frozen=True)
 class LenGroup:
     """Nets whose lengths belong together. Checks, all of which must hold for a member of length L:
@@ -138,7 +138,7 @@ class Constraints:
         """The width copper of ``net`` is LAID at on ``layer`` when the connection's full width is ``full``:
         the layer's own width under a per-layer width rule (plan ``nets[..].widths``, a KiCad ``track_width``
         rule with a layer) — the rule's base width on a layer it does not list — else ``full``. Every stage
-        that lays full-width copper asks this (fan-out stubs, detail, the fallback search), so a layer the rule
+        that lays full-width copper asks this (supply stubs, detail), so a layer the rule
         does not name never carries the widest layer's width."""
         if not self.layered(net):
             return full
@@ -171,7 +171,7 @@ class Constraints:
         return bool(self.groups or self.pairs or self.widths or self.short or self.max_vias or self.unread)
 
 
-# ── KiCad custom rules (.kicad_dru), the subset §14.4 reads ───────────────
+# ── KiCad custom rules (.kicad_dru), the part that counts here ───────────────
 @dataclass(frozen=True)
 class DruRule:
     name: str
@@ -385,7 +385,7 @@ def dp_base(name: str):
 
 def select(sels, classes: dict) -> set:
     """Nets (keys of ``classes``: net name -> class string) a parsed condition matches."""
-    from .oracle import dp_complement
+    from ..guided.model import dp_complement
     out = set()
     for kind, pat in sels:
         for n, cls in classes.items():
@@ -597,7 +597,7 @@ def read_project(pr, layers: int = 2) -> ProjectRules:
     return read_project_files(d / f"{name}.kicad_pro", d / f"{name}.kicad_dru", getattr(pr, "pcb", None), layers)
 
 
-# ── detection (design §14.4) ──────────────────────────────────────────────
+# ── detection ──────────────────────────────────────────────
 # kind, stem must contain (regex | None = any non-empty stem | "" = any stem), member, clock, other members,
 # fewest members, suggested tolerance mm (a typical value, not taken from an interface standard), confidence
 NECK_REACH = 3.0          # mm: a stretch thinner than its class width counts as a neck when both its ends are this near a pad
@@ -767,7 +767,7 @@ def resolve(board, cfg, x, proj: ProjectRules | None = None) -> Constraints:
     """The constraints of this board + plan. Precedence per net: plan > KiCad rule > net class > name; a weaker
     source never overrides a number of a stronger one, it may fill a field the stronger one left empty."""
     from ..guided import plan as P
-    from .oracle import dp_complement
+    from ..guided.model import dp_complement
     cp = getattr(x, "cons_plan", None) or {}
     mode = cp.get("mode", "auto")
     if mode == "off":
@@ -1038,6 +1038,19 @@ def resolve(board, cfg, x, proj: ProjectRules | None = None) -> Constraints:
             elif _RF.search(s):
                 short[n] = Short(net=n, src="name", why="name: antenna / RF feed")
     max_vias = {} if plan_only else {n: v for n, v in sorted(vias_dru.items())}
+    for a, b, tol in getattr(cfg, "skews", ()):         # the conditions': a pair keeps it as a pair, other nets as a length group
+        k = next((k for k, p in enumerate(pairs) if {p.p, p.n} == {a, b}), None)
+        if k is not None:
+            pairs[k] = replace(pairs[k], skew=min(tol, pairs[k].skew if pairs[k].skew is not None else tol), src="plan")
+            continue
+        mine = [g for g in groups if g.mode == "tune" and g.target is g.lo is g.hi is None and {a, b} & set(g.nets)]
+        kept = []
+        for g in groups:
+            left = tuple(n for n in g.nets if n not in (a, b)) if g.mode == "report" else g.nets       # (a guess from the names gives way)
+            if g not in mine and (g.mode != "report" or len(left) > 1):
+                kept.append(replace(g, nets=left))
+        groups = [*kept, LenGroup(name=f"{P.short(a)} / {P.short(b)}", nets=tuple(sorted({a, b}.union(*(g.nets for g in mine)))),
+                                  tol=min([tol, *(g.tol for g in mine)]), amp=next((g.amp for g in mine if g.amp), None), why="the conditions: length difference")]
     return Constraints(mode=mode, groups=tuple(groups), pairs=tuple(pairs), widths=widths, short=short,
                        max_vias=max_vias, unread=tuple(dict.fromkeys(unread)), notes=tuple(dict.fromkeys(notes)))
 
@@ -1088,16 +1101,7 @@ def preview(cons: Constraints | None, limit: int = PREVIEW_MAX) -> dict:
     return out
 
 
-def expected_set(cons: Constraints | None) -> dict:
-    """The detected set in the shape the benchmark's ``meta.constraints`` uses (names only)."""
-    if cons is None:
-        return {"groups": [], "pairs": [], "short": []}
-    return {"groups": sorted(sorted(g.nets) for g in cons.groups),
-            "pairs": sorted([p.p, p.n] for p in cons.pairs),
-            "short": sorted(cons.short)}
-
-
-# ── length, exactly as KiCad's DRC counts it (design §14.5) ───────────────
+# ── length, exactly as KiCad's DRC counts it ───────────────
 @dataclass(frozen=True)
 class LenParts:
     track: float = 0.0            # sum of every track segment of the net (tee stubs included)
@@ -1119,8 +1123,7 @@ def _inside(shapes, x: float, y: float) -> bool:
 
 def measure_net(segs, vias, pads, stack: Stackup | None = None, use_height: bool = True, die: float = 0.0) -> LenParts:
     """``segs``: [(layer, x1, y1, x2, y2), ...]; ``vias``: [(x, y) or (x, y, size), ...]; ``pads``: objects with
-    ``x``, ``y`` and ``shapes`` {layer: [geom.Shape]} (guided.model.Pad). Rules, each measured on KiCad 10.0
-    (design §14.9 and the engineer-A probes in docs/internal/v2-interface-notes.md):
+    ``x``, ``y`` and ``shapes`` {layer: [geom.Shape]} (guided.model.Pad). Rules, each measured with KiCad 10.0 on boards made for it:
 
     * every segment counts in full, a tee stub too;
     * a chain that ENDS on a pad's position (exactly one segment end there on that layer) is counted as the
@@ -1257,10 +1260,11 @@ def coupled_stats(segs_p, segs_n, width: float, gap: float, gap_lo: float | None
     edge is ``gap`` away (inside [gap_lo, gap_hi] when a rule gives a window), +- ``tol``.
 
     -> {'coupled_mm': [p, n], 'uncoupled_mm': [p, n], 'coupled_pct': share of the longer net, 'gap_seen': the
-        edge gap most of the side-by-side length runs at (None when the two never run in parallel within 1 mm)}"""
+        edge gap most of the side-by-side length runs at (None when the two never run in parallel within 1 mm),
+        'far_mm': how much faces a parallel stretch of the other from more than ``gap_hi`` away}"""
     lo = (gap_lo if gap_lo is not None else gap) - tol
     hi = (gap_hi if gap_hi is not None else gap) + tol
-    seen = {}
+    seen, far = {}, [0.0]
 
     def one(mine, theirs, tally):
         total = cov = 0.0
@@ -1293,6 +1297,8 @@ def coupled_stats(segs_p, segs_n, width: float, gap: float, gap_lo: float | None
                 if tally and -1e-6 <= edge <= 1.0:
                     k = round(edge, 3)
                     seen[k] = seen.get(k, 0.0) + (s1 - s0)
+                if tally and gap_hi is not None and edge > hi:
+                    far[0] += s1 - s0
                 if lo - 1e-9 <= edge <= hi + 1e-9:
                     spans.append((s0, s1))
             spans.sort()
@@ -1307,10 +1313,10 @@ def coupled_stats(segs_p, segs_n, width: float, gap: float, gap_lo: float | None
     longer = max(tp, tn)
     return {"coupled_mm": [cpl, cnl], "uncoupled_mm": [tp - cpl, tn - cnl],
             "coupled_pct": 100.0 * (cpl if tp >= tn else cnl) / longer if longer > 1e-9 else 0.0,
-            "gap_seen": max(sorted(seen), key=lambda k: seen[k]) if seen else None}
+            "far_mm": far[0], "gap_seen": max(sorted(seen), key=lambda k: seen[k]) if seen else None}
 
 
-# ── KiCad's own verdict (design §14.9 message formats, KiCad 10.0, English) ──
+# ── KiCad's own verdict (KiCad 10.0, English) ──
 _M = {
     "length_out_of_range": re.compile(
         r"\(rule '(?P<rule>.*)' (?P<side>min|max|opt) length (?P<lim>-?[\d.]+) mm; actual (?P<len>-?[\d.]+) mm\)"),
@@ -1386,7 +1392,7 @@ def kicad_markers(raw, nets=None) -> dict:
     return out
 
 
-# ── the report (design §14.10) ────────────────────────────────────────────
+# ── the report ────────────────────────────────────────────
 def window(g: LenGroup, lengths: dict) -> tuple:
     """(low, high, reference) a member's length must lie in; reference = the explicit target, else the longest
     routed member. ``lengths``: {net: mm} of the members that are completely routed."""
@@ -1606,9 +1612,7 @@ def measure(ctx, kicad=None, cons: Constraints | None = None, unconnected: dict 
         elif not p.coupled and lanes_on and not opened:
             # never attempted as a pair: say which decision that was (detection confidence, the plan, the mode)
             row["lanes"] = False
-            if str(p.why).startswith("completion first"):
-                row["why"] = str(p.why)             # engine._pairs_opinion: as lanes it cost connections
-            elif cons.mode == "plan" and p.src != "plan":
+            if cons.mode == "plan" and p.src != "plan":
                 row["why"] = "not declared in the plan (global.constraints: 'plan'): routed as two nets"
             elif p.src in ("name", "class") and p.conf < COUPLE_CONF:
                 row["why"] = (f"routed as two nets: {str(p.why).split('; ')[-1]} (confidence {p.conf}); "

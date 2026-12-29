@@ -8,7 +8,7 @@ from pathlib import Path
 from ..pcb import bounds
 from . import stress
 from .design_check import _Board, load_intent
-from .power_widths import _driven_currents, net_currents
+from .power_widths import net_currents
 
 
 def _mhz(info) -> float | None:
@@ -42,7 +42,7 @@ def facts(board_path: str) -> dict:
             vf = stress._data(b, r["diode"])[0].get("vf") if r["diode"] else None
             out["bucks"][ref] = {"vin": vi, "vout": vo, "amps": amps, "eff": data.get("eff"), "diode": r["diode"], "coil": r["ind"],
                                  "diode_w": vf * amps * (1 - vo / vi) if vf and vi > vo else None}
-    passes_on = _driven_currents(tree)
+    passes_on = stress.driven_currents(tree)
     for net, parts in (it.get("load_parts") or {}).items():
         for ref, amps in parts.items():
             if ref[:1] != "U" or volts.get(net) is None:

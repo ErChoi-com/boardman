@@ -6,8 +6,9 @@ import re
 import struct
 
 from ..answer import first, near
-from .backend_renode import NO_PERIPHERAL, RenodeError
+from .backend_renode import RenodeError
 from .elf_info import ARM
+from .firmware import nothing_at
 from .renode_session import MAX_SECONDS, Machine, Session
 
 MOST_STEPS = 1000
@@ -77,13 +78,14 @@ def _stopped(s: Session, state: dict) -> dict:
     errors = list(dict.fromkeys(t for level, t in s.said if level == "error"))
     missing = []
     for level, t in s.said:
-        if level == "warning" and (n := NO_PERIPHERAL.search(t)):
-            what = n[2] or f"{int(n[3], 16) & ~0x3FF:#010x}"
-            if n[1] and int(n[1], 16) == int(n[3], 16):
-                errors.append(f"the firmware jumped to {n[1]}, where there is no memory")
+        if level == "warning" and (n := nothing_at(t)):
+            pc, name, at = n
+            what = name or f"{at & ~0x3FF:#010x}"
+            if pc == at:
+                errors.append(f"the firmware jumped to {pc:#x}, where there is no memory")
             elif what not in s.told:
                 s.told.add(what)
-                missing.append(what.strip())
+                missing.append(what)
     s.said = []
     if errors:
         out["errors"] = first(list(dict.fromkeys(errors)), 20)

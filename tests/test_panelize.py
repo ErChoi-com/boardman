@@ -9,7 +9,9 @@ Each case writes a board and runs kicad-cli DRC, so few seeds.
 """
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import pcbnew
 from quality import properties as P
@@ -182,6 +184,34 @@ def _gen_hostile(rng):
     return ("thief", dict(pattern=rng.choice(["dots", "hatch", "zigzag", None]), clearance_mm=v(),
                           edge_clearance_mm=v(), dot_mm=v(), pitch_mm=v(),
                           layers=rng.choice([["F.Cu"], ["Edge.Cuts"], ["Nope"], [], "F.Cu", None])))
+
+
+def test_every_board_of_a_panel_keeps_its_net_classes(work):
+    """A class given to a net by itself and one given by a pattern hold on every copy: read with KiCad's own rules from
+    the panel's project. Catches: the last (or first) copy left out, a pattern that no longer meets the renamed nets."""
+    from kicad_mcp.pcb.rules import set_net_class
+    src = _source(work, "classes")
+    set_net_class(src, "Power", track_width_mm=0.8, nets=["GND"])
+    set_net_class(src, "Fast", track_width_mm=0.35, patterns=["SI*"])
+    pro = Path(src).with_suffix(".kicad_pro")       # GND as KiCad writes a class that comes from the schematic
+    data = json.loads(pro.read_text(encoding="utf-8"))
+    ns = data["net_settings"]
+    ns["netclass_patterns"] = [p for p in ns["netclass_patterns"] if p["pattern"] != "GND"]
+    ns["netclass_assignments"] = {"GND": ["Power"]}
+    pro.write_text(json.dumps(data), encoding="utf-8")
+    forget(src)
+    for rows, cols in ((1, 1), (1, 2), (2, 3)):
+        out = str(work / f"p{rows}{cols}" / "panel.kicad_pcb")
+        M.panelize(src, out, rows=rows, cols=cols, overwrite=True)
+        forget(out)
+        b = load(out)
+        net_of = b.GetDesignSettings().m_NetSettings.GetEffectiveNetClass
+        nets = [str(n) for n in b.GetNetsByName() if str(n)]
+        of = {n: net_of(n) for n in nets if n.endswith(("GND", "SIG"))}
+        assert len(of) == 2 * rows * cols, nets
+        for n, c in of.items():
+            want = ("Power", 800_000) if n.endswith("GND") else ("Fast", 350_000)
+            assert (want[0] in c.GetName(), c.GetTrackWidth()) == (True, want[1]), (n, c.GetName(), c.GetTrackWidth())
 
 
 def test_hostile_input_never_crashes(work):

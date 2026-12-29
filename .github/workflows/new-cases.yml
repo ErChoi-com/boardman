@@ -1,0 +1,57 @@
+# The random tests on cases they have never tried. In tests.yml their seeds are fixed, so each run there tries the same few;
+# here every run shifts them by a number of its own (PROPERTY_SEED_OFFSET), printed first. A failure is a fault that nobody
+# has seen yet, or a test that asks for too much: neither says anything about a commit, so this is no check on pull requests.
+# To repeat one: PROPERTY_SEED_OFFSET=<the number> python -m pytest <the test>, or start this workflow with that number.
+name: new cases
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"     # Sundays; GitHub starts it from main only
+  workflow_dispatch:
+    inputs:
+      offset:
+        description: "PROPERTY_SEED_OFFSET: a former run's number to try its cases again, empty for new ones"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  # a run started again by hand ("re-run") keeps its number, and with it its cases
+  PROPERTY_SEED_OFFSET: ${{ inputs.offset || format('{0}000', github.run_number) }}
+
+jobs:
+  random:
+    name: new cases, part ${{ matrix.part }} of 4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: The number of this run's cases
+        run: |
+          [[ "$PROPERTY_SEED_OFFSET" =~ ^[1-9][0-9]{0,12}$ ]] || { echo "::error::the offset must be a whole number over 0"; exit 1; }
+          echo "::notice::PROPERTY_SEED_OFFSET=$PROPERTY_SEED_OFFSET"
+
+      - uses: actions/checkout@v4
+
+      - name: ST's files a former run fetched
+        uses: actions/cache@v4
+        with:
+          path: ~/.boardman/tools/st
+          key: st-files-${{ hashFiles('kicad_mcp/data/firmware/stm32.json') }}
+
+      # as in tests.yml, without the Linux that only its USB tests need: those say they are skipped
+      - name: Install what the tests need
+        run: |
+          python3 install.py --yes --github all --without layout freerouting browser
+          echo "PY=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+
+      - name: SVDs for the ADC recipe tests (pinned commit, hashes checked)
+        run: '"$PY" tests/fetch_modelgen_svds.py'
+
+      - name: This part's random tests, on new cases
+        run: '"$PY" tests/ci_parts.py random ubuntu-24.04 ${{ matrix.part }} 4'

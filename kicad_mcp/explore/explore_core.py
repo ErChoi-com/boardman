@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..kicad.files import write_bytes
 from ..kicad.workers import run_all  # noqa: F401  (the searches call it as E.run_all)
 
 FILE = "boardman_constraints.json"
@@ -301,7 +302,7 @@ def describe(side: str, cons: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- running candidates
-EXTRA_FILES = (FILE, "intent.json", "kicad_mcp_style.json", "kicad_mcp_layout.json")
+EXTRA_FILES = (FILE, "intent.json", "kicad_mcp_style.json", "kicad_mcp_layout.json", "boardman_fabs.json")
 
 
 def copy_design(path: str, dst: Path) -> Path:
@@ -371,9 +372,7 @@ def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool
         from ..design.checkpoints import checkpoint
         check_not_open(str(target))          # the run can take long: KiCad may have opened it since
         cp = checkpoint(str(target), "before-explore")
-        tmp = target.with_name(target.name + ".tw-tmp")
-        shutil.copy2(best[file_key], tmp)
-        tmp.replace(target)
+        write_bytes(target, Path(best[file_key]).read_bytes())
         if after:
             after(str(target))
         out.update(written=True, checkpoint=cp.get("id"))

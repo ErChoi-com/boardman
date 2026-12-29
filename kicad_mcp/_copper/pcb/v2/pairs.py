@@ -1,4 +1,4 @@
-"""Coupled differential pairs (design §14.8): the two nets of a pair routed as ONE object.
+"""Coupled differential pairs: the two nets of a pair routed as ONE object.
 
     jobs(ctx)                      which connections of the coupled pairs match end for end -> [PairJob]
     job_map(ctx)                   {connection index: PairJob} for both members
@@ -9,10 +9,10 @@
     report(ctx)                    {P net: {coupled, why, gap, conns}} of this run, for the constraints block
 
 **How a pair is laid.** At each end the two terminals are *gathered*: each track leaves its terminal on a
-diagonal straight to its lane (the fan-in KiCad counts as coupled: design §14.9 "fanin"), the lanes run
+diagonal straight to its lane (the fan-in KiCad counts as coupled), the lanes run
 ``w + gap`` apart to the gather point G, which lies where a rung between the lanes is clear of the pair's own
 pads and where a track ``2w + gap`` wide is legal. Between the two gather points the *centre line* is searched by
-``detail.route_conn`` exactly like any connection — pattern, corridor windows, wider, wide search — on a virtual
+``detail.route_conn`` exactly like any connection — pattern, a window, wider, wide search — on a virtual
 connection ``2w + gap`` wide whose via is as large as the two vias of a layer change side by side. Every path
 it finds is handed to ``_accept``: the centre line is offset to both sides, each layer change becomes two vias
 across the direction of travel (joined to the lanes by diverging 45-degree pieces), and EVERY resulting segment
@@ -35,14 +35,15 @@ import dataclasses
 import math
 from dataclasses import dataclass, field
 
-from ..guided import geom
-from .types import Blocker, Budget, ConnV2, Ctx, Terminal, q
+from ..core import geom
+from ..core.types import Blocker, Budget, Ctx, Terminal, q
 
 SQ = 0.7071067811865476
 DIRS8 = ((1.0, 0.0), (SQ, SQ), (0.0, 1.0), (-SQ, SQ), (-1.0, 0.0), (-SQ, -SQ), (0.0, -1.0), (SQ, -SQ))
 REACH = 4.0               # mm: P and N terminals further apart than this at one end are not a pair's end
 FAT_EXTRA = 0.05          # mm added to 2w + gap for the centre-line search (a mitred corner leaves the envelope)
 LEAD_MIN = 0.3            # mm: lanes run at least this far (or one lane spacing) straight before the gather point
+BESIDE_PRICE = 3.0        # what a mm away from the partner costs beside one next to it (beside)
 GATHER_STEP = 0.1         # mm between gather-point candidates along the exit direction
 GATHER_TRIES = 30
 RUNG_CLEAR = 0.05         # mm a rung keeps from the pair's own pads / vias (KiCad: a touched rung uncouples the segment)
@@ -208,7 +209,7 @@ def jobs(ctx: Ctx) -> list:
     """Coupled pairs whose connections pair up end for end (both terminals of the P connection next to the two
     of an N connection). Tees, open (pour) ends and a net with no partner connection stay sequential."""
     cons = getattr(ctx.x, "cons", None)
-    if cons is None or not hasattr(cons, "coupled_pairs"):
+    if cons is None:
         return []
     by_net = {}
     for c in ctx.conns:
@@ -309,15 +310,6 @@ def with_partners(ctx: Ctx, ids) -> list:
     return ids
 
 
-def report(ctx: Ctx) -> dict:
-    """{P net: {'gap': laid gap, 'coupled': connections laid as lanes, 'of': connections looked at, 'why'}}."""
-    out = {}
-    for p, rec in sorted((ctx.history.get("pairs") or {}).items()):
-        cs = rec.get("conns") or {}
-        why = next((r.get("why") for _i, r in sorted(cs.items()) if not r.get("coupled") and r.get("why")), None)
-        out[p] = {"gap": rec.get("gap"), "coupled": sum(1 for r in cs.values() if r.get("coupled")), "of": len(cs),
-                  "why": why}
-    return out
 
 
 # ── the fan-in at one end ─────────────────────────────────────────────────
@@ -404,7 +396,7 @@ def gather(ctx: Ctx, job: PairJob, tp, tn, layer: int, u, g_fixed: float | None 
     if len(leads) > 1 and (_rides_edge(shp, _pt(M, u, n, ap + delta, k * half), u)
                            or _rides_edge(shn, _pt(M, u, n, -ap + delta, -k * half), u)):
         # the diagonal would put a lane exactly ON its pad's edge: KiCad then counts the stretch inside the pad
-        # either way (design §14.9: a numerical toss-up) and the two nets' lengths stop being comparable. The
+        # either way (a numerical toss-up) and the two nets' lengths stop being comparable. The
         # straight lead out of the pad comes first; the diagonal stays as the fallback
         leads = leads[1:] + leads[:1]
     for t in leads:
@@ -489,9 +481,9 @@ def _dirs(M, toward, tp, tn) -> list:
 
 
 def _layers_of(ctx: Ctx, job: PairJob, tp, tn) -> list:
-    from . import window as wnd
+    from ..core import window as wnd
     cp, cn = ctx.state.conn(job.p), ctx.state.conn(job.n)
-    ok = set(wnd.allowed_layers(ctx, cp, corridor=False)) & set(wnd.allowed_layers(ctx, cn, corridor=False))
+    ok = set(wnd.allowed_layers(ctx, cp)) & set(wnd.allowed_layers(ctx, cn))
     return sorted(l for l in tp.layers if l in tn.layers and l in ok)
 
 
@@ -750,46 +742,11 @@ def _nearest_centre(runs, layer, at):
 
 
 # ── one pair ──────────────────────────────────────────────────────────────
-def _unescape(ctx: Ctx, job: PairJob):
-    """Take the fan-out escapes of the pair's own pads out (terminals back on the pad centres): a pair fans in
-    from its pads, an escape stub per pad only adds uncoupled length. -> (undo, keep) or None when no pad of
-    the pair has an escape that serves these two connections alone."""
-    try:
-        from . import fanout
-        reg = fanout.registry(ctx)
-    except Exception:  # noqa: BLE001
-        return None
-    mine = {job.p, job.n}
-    recs = [(k, r) for k, r in sorted(reg["by_pad"].items())
-            if r.get("orig") and {ci for ci, _e in r["orig"]} <= mine]
-    if not recs:
-        return None
-    conns = {c.idx: c for c in ctx.conns}
-    saved = [(ci, end, getattr(conns[ci], end)) for _k, r in recs for ci, end in sorted(r["orig"]) if ci in conns]
-    state = ctx.state
-    tok = state.begin()
-    for k, r in recs:
-        fanout._drop(ctx, r)
-        del reg["by_pad"][k]
-
-    def undo():
-        state.rollback(tok)
-        for k, r in recs:
-            reg["by_pad"][k] = r
-        for ci, end, term in saved:
-            setattr(conns[ci], end, term)
-
-    def keep():
-        state.commit(tok)
-    return undo, keep
-
-
 def route_pair(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
     """Lay both connections of ``job`` as coupled lanes. -> {'ok', 'coupled', 'pieces', 'why'}. On failure
     NOTHING was added and the two connections are as they were: the caller routes them one by one.
 
-    A pad of the pair that the fan-out stage gave an escape stub is first tried from its centre (the stub is
-    dropped when that works, put back when it does not). A pair with a skew limit gets its skew bumps at once,
+    A pair with a skew limit gets its skew bumps at once,
     on the shorter lane, while the room beside the pair is still free (``tune.skew_pair``)."""
     state = ctx.state
     cp, cn = state.conn(job.p), state.conn(job.n)
@@ -798,14 +755,7 @@ def route_pair(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
         tune.forget(ctx, (cp.net, cn.net))           # laid afresh: bumps of an earlier lay went with its copper
     except Exception:  # noqa: BLE001
         tune = None
-    esc = _unescape(ctx, job) if any(t.escape for t in (cp.a, cp.b, cn.a, cn.b)) else None
     out = _lay(ctx, job, budget)
-    if esc is not None:
-        if out["ok"]:
-            esc[1]()
-        else:
-            esc[0]()
-            out = _lay(ctx, job, budget)
     if out["ok"] and tune is not None and job.pair.skew is not None:
         cons = getattr(ctx.x, "cons", None)
         if cons is not None and job.pair in cons.skew_pairs():
@@ -814,6 +764,56 @@ def route_pair(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
             except Exception:  # noqa: BLE001 — the pair is laid; its skew is measured and reported either way
                 pass
     return out
+
+
+BESIDE = 4                # rounds over a pair's connections at most
+
+
+def beside(ctx: Ctx, pair, alone: list, budget: Budget) -> int:
+    """The connections of a pair that found no room as lanes (``alone``: indexes), laid one by one: each went its own shortest way, and what the
+    pair's rules ask for came out by chance. One after the other is laid again, with the way beside its partner cheaper than any other, for as
+    long as that brings the pair nearer to its rules; while it breaks one, also with vias for less: under the partner instead of round it.
+    -> how often it did."""
+    from . import detail
+    from .constraints import coupled_stats, net_copper, net_length
+    state = ctx.state
+
+    def amiss() -> tuple:           # mm that break a rule: too long for the other, facing it from too far off (KiCad measures the gap of all that is
+        #                             parallel); then what the pair costs by the prices it was laid with
+        (sp, vp), (sn, vn), lp, ln = net_copper(ctx, pair.p), net_copper(ctx, pair.n), net_length(ctx, pair.p), net_length(ctx, pair.n)
+        got = coupled_stats(sp, sn, pair.width, pair.gap, pair.gap_lo, pair.gap_hi)
+        return (round((max(0.0, abs(lp.total - ln.total) - pair.skew) if pair.skew is not None else 0.0) + got["far_mm"], 3),
+                round(BESIDE_PRICE * max(got["uncoupled_mm"]) + lp.track + ln.track + len(vp + vn) * ctx.cfg.via_cost, 3))
+    joined = lambda: sum(state.connected(c.idx) or state.connected(c.idx, loose=True) for c in ctx.conns if c.net in (pair.p, pair.n))     # noqa: E731
+    best, better, whole = amiss(), 0, joined()      # (another of the net may end on the track that is laid again)
+    for _ in range(BESIDE):
+        was = best
+        for i in alone:
+            conn = state.conn(i)
+            nc, there = ctx.cfg.nets.get(conn.net), net_copper(ctx, pair.n if conn.net == pair.p else pair.p)[0]
+            if nc is None or not there or state.status(i) != "routed" or budget.spent_out():
+                continue
+            given, wide = nc.corridor, 4 * (pair.gap + pair.width)
+            nc.corridor = {"points": (), "lines": [((s[1], s[2]), (s[3], s[4])) for s in there], "strict": False, "outside_cost": BESIDE_PRICE, "width": wide}
+            try:
+                for via in (1.0, 0.5, 0.25, 0.0):
+                    if via < 1.0 and not best[0]:
+                        break
+                    tok = state.begin()
+                    state.rip_conn(i)
+                    now = amiss() if detail.route_conn(ctx, conn, budget, lateral=detail.via_worth(ctx), via_scale=via).get("ok") \
+                        and joined() == whole else best
+                    if now < best:
+                        state.commit(tok)
+                        best, better = now, better + 1
+                    else:
+                        state.rollback(tok)
+                    state.set_status(i, "routed")
+            finally:
+                nc.corridor = given
+        if best == was:
+            break
+    return better
 
 
 def _lay(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
@@ -866,7 +866,7 @@ def _lay(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
         if dx < 1e-6 and dy < 1e-6:
             why = "the two ends are too close together for a coupled stretch"
             continue
-        from . import window as wnd
+        from ..core import window as wnd
         wnd.clear_cache(ctx.oracle)                  # windows of the allied search are no one else's, and vice versa
         try:
             with _Allied(ctx, job):

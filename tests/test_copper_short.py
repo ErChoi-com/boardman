@@ -1,11 +1,12 @@
-"""A via is judged by how warm its tracks leave it, a thin stretch of track never passes on such a sum, and each supply's
-current goes home to it.
+"""A via and a short thin stretch of track are judged by how warm the copper at their ends leaves them, a long one by
+IPC-2221, and each supply's current goes home to it.
 
-Why: IPC-2221 speaks of long tracks. Measured, a via is about as warm as the tracks it joins, whatever its barrel. The
-danger is copper passed because something wide touches it. So the sum is held against a fine-grained solution of the heat
-equation, a flat-sheet one and Brooks and Adam's measured vias, a long track must come out at its IPC-2221 figure, and a
-thin stretch of track, of which there is no measurement, stays a failure with the sum told beside it. And a board with two supplies was left
-unchecked until someone named one way back for the ground current of both.
+Why: IPC-2221 speaks of long tracks. Measured, a via is about as warm as the tracks it joins, whatever its barrel, and a
+maker of motor drivers says the same of the short stretch at a chip's pin (sources in copper_heat.py). The danger is copper
+passed because something wide touches it. So the sum is held against a fine-grained solution of the heat equation, a
+flat-sheet one, one of the whole board in three dimensions that knows nothing of IPC-2221, and Brooks and Adam's measured
+vias; a long track must come out at its IPC-2221 figure, and a stretch too long for its ends to cool must fail. And a board
+with two supplies was left unchecked until someone named one way back for the ground current of both.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from kicad_mcp.calc import calculators as CA
 from kicad_mcp.calc.calculators import MIL, ipc2221_current_a
 from kicad_mcp.checks.copper_check import _Net
 from kicad_mcp.calc.copper_heat import K_CU, MOST_OVER, rises
+from kicad_mcp.checks.power_widths import width_beside_pin
 from kicad_mcp.pcb.routing import add_track, add_via
 
 RHO, T_MM = 1.9e-8, 0.035
@@ -124,23 +126,102 @@ def test_what_passes_is_not_hotter_in_two_dimensions():
         assert _sheet(neck, L, wide, lo) <= 10.3, (neck, L, wide, lo)
 
 
-def _necked(work, neck_mm, amps):
-    """J1 to J2 over 30 mm of +5V, 1.5 mm wide but for a 0.4 mm stretch neck_mm long in the middle."""
+def _board_3d(neck, L, wide, amps, k_xy=0.8, k_z=0.3, air=10.0):
+    """The hottest point of a neck L mm long that ends at a pin with nothing beyond, fed by a wide track, on 1.6 mm FR-4 in
+    still air with no other copper: the whole board solved in three dimensions, half by symmetry. k_xy and k_z are FR-4's
+    W/(m K) along and through it, air what a face loses to the room in W/(m2 K); IPC-2221 isn't in it."""
+    from kicad_mcp.checks.copper_check import _pcg
+
+    def out_to(far, step, most=3.0):
+        at = [0.0]
+        while at[-1] < far:
+            at.append(at[-1] + step)
+            step = min(step * 1.3, most)
+        return np.array(at)
+    fine, n = L / max(8, round(L / 0.12)), max(8, round(L / 0.12))
+    X = np.concatenate([-out_to(40, 0.1)[:0:-1], np.arange(n) * fine, L + out_to(25, 0.1)]) * 1e-3
+    Y = np.concatenate([np.linspace(0, neck / 2, 4), neck / 2 + np.linspace(0, (wide - neck) / 2, 5)[1:], wide / 2 + out_to(25, 0.1)[1:]]) * 1e-3
+    dx, dy, nz = np.diff(X), np.diff(Y), 6
+    dz, x, y, t = 1.6e-3 / nz, (X[1:] + X[:-1]) / 2, (Y[1:] + Y[:-1]) / 2, T_MM * 1e-3
+    half = np.where(x < 0, wide / 2e3, np.where(x < L * 1e-3, neck / 2e3, 0.0))
+    cu = y[None, :] < half[:, None]
+    at = np.arange(len(x) * len(y) * nz).reshape(len(x), len(y), nz)
+    sheet = np.arange(nz) == 0                  # the copper is on the first layer of cells
+    gx = dy[None, :, None] * (k_xy * dz + K_CU * t * sheet * (cu[1:] & cu[:-1])[:, :, None]) / np.diff(x)[:, None, None]
+    gy = dx[:, None, None] * (k_xy * dz + K_CU * t * sheet * (cu[:, 1:] & cu[:, :-1])[:, :, None]) / np.diff(y)[None, :, None]
+    area = dx[:, None] * dy[None, :]
+    gz = np.repeat((k_z * area / dz)[:, :, None], nz - 1, axis=2)
+    ia = np.concatenate([at[:-1].ravel(), at[:, :-1].ravel(), at[:, :, :-1].ravel()])
+    ib = np.concatenate([at[1:].ravel(), at[:, 1:].ravel(), at[:, :, 1:].ravel()])
+    g = np.concatenate([gx.ravel(), gy.ravel(), gz.ravel()])
+    d = np.bincount(ia, g, at.size) + np.bincount(ib, g, at.size)
+    for face in (0, -1):
+        d[at[:, :, face].ravel()] += air * area.ravel()
+    q = np.zeros(at.shape)
+    q[:, :, 0] = np.where(cu, (amps / 2 / np.where(half > 0, half, 1)[:, None] / t) ** 2 * RHO * t * area, 0.0)
+    T = _pcg(d, ia, ib, g, q.reshape(-1, 1)).reshape(at.shape)[:, :, 0]
+    return T[(x > 0) & (x < L * 1e-3)].max()
+
+
+def _neck_at_a_pin(neck, L, wide, amps):
+    return max(_chain([(40, wide), (L, neck)], amps)[1].values())
+
+
+def test_what_passes_at_a_pin_is_cool_enough_on_a_whole_board():
+    """The first is benchmarks/boards/rover.net: 2 A by 0.45 mm for 1.45 mm to the only supply pin of a DRV8833, 1.5 times
+    what IPC-2221 gives that width, behind as much copper as width_beside_pin asks for. Then the most a stretch may carry
+    by the sum, short and long, beside copper hardly wider and much wider."""
+    wide = width_beside_pin(2.0, 0.8, 0.45, 1.45, T_MM, 10.0, RHO)
+    assert 0.8 < wide < 1.1 and _ap(_neck_at_a_pin(0.45, 1.45, wide, 2.0), 10.0, 0.02)
+    assert _board_3d(0.45, 1.45, wide, 2.0) <= 10.0
+    for neck, L, wide in ((0.45, 1.45, 0.54), (0.4, 1.0, 1.5), (0.25, 0.6, 1.0), (0.4, 6.0, 1.0)):
+        lim = ipc2221_current_a(neck * T_MM / MIL ** 2, 10)
+        lo, hi = 0.0, MOST_OVER * lim
+        for _ in range(20):
+            amps = (lo + hi) / 2
+            lo, hi = (amps, hi) if _neck_at_a_pin(neck, L, wide, amps) <= 10 else (lo, amps)
+        assert lo > lim and _board_3d(neck, L, wide, lo) <= 10.3, (neck, L, wide, lo, _board_3d(neck, L, wide, lo))
+    # and what is too long for its ends to cool is too warm there as well, and refused
+    assert _board_3d(0.45, 20.0, 0.82, 2.0) > 12 and _neck_at_a_pin(0.45, 20.0, 0.82, 2.0) > 12
+
+
+def _necked(work, neck_mm, amps, wide=1.5):
+    """J1 to J2 over 30 mm of +5V, 1.5 mm wide but for a 0.4 mm stretch neck_mm long in the middle: the 0.4 mm's result."""
     sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (140, 110)})
     a, z = 125 - neck_mm / 2, 125 + neck_mm / 2
-    for x0, x1, w in ((110, a, 1.5), (a, z, 0.4), (z, 140, 1.5)):
+    for x0, x1, w in ((110, a, wide), (a, z, 0.4), (z, 140, wide)):
         add_track(pcb, [[x0, 110], [x1, 110]], width_mm=w, layer="F.Cu", net="+5V")
     add_track(pcb, [[110, 112.54], [140, 112.54]], width_mm=2.0, layer="B.Cu", net="GND")
     res = _C().check_copper(pcb, _intent({"drop_max": 0.05}, {"+5V": {"J2": amps}}, feeds={"+5V": "J1"}))
     return res, _worst(res, "track_current", "+5V")
 
 
-def test_a_thin_stretch_fails_however_short_and_is_told_how_warm_it_may_get(work):
-    """Nobody has measured a neck in a track, and IPC-2221 says nothing of one: the sum is told, the board isn't passed."""
-    for neck, amps, told in ((1.0, 1.6, True), (12.0, 1.6, False)):
+def test_a_thin_stretch_passes_while_its_ends_keep_it_cool_and_no_longer(work):
+    """0.4 mm in the middle of 1.5 mm takes 1.23 A for a long track. At 1.6 A a stretch of 1 mm stays within the 10 C, one
+    of 12 mm doesn't; past twice its own figure even the short one fails, and so it does where the copper at its ends is
+    too thin itself."""
+    for neck, amps, passes in ((1.0, 1.6, True), (12.0, 1.6, False), (1.0, 2.6, False), (1.0, 1.2, True), (12.0, 1.2, True)):
         res, f = _necked(work, neck, amps)
-        assert f["value"] > f["limit"] and not f["ok"] and not res["passed"], f
-        assert ("isn't passed" in f["formula"]) is told, f
+        assert f["ok"] is passes and res["passed"] is passes, (neck, amps, f)
+        assert ("for a long one" in f["formula"]) is (passes and amps > f["limit"]), f
+    res, f = _necked(work, 1.0, 1.6, wide=0.5)
+    assert not f["ok"] and not res["passed"], f
+
+
+def test_copper_drawn_over_itself_cools_nothing(work):
+    """The wide ends drawn six times more, whole and in part: the same copper, so the same verdict as once."""
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (140, 110)})
+    for x0, x1, w in ((110, 121, 0.7), (121, 129, 0.4), (129, 140, 0.7)):
+        add_track(pcb, [[x0, 110], [x1, 110]], width_mm=w, layer="F.Cu", net="+5V")
+    add_track(pcb, [[110, 112.54], [140, 112.54]], width_mm=2.0, layer="B.Cu", net="GND")
+    it = _intent({"drop_max": 0.05}, {"+5V": {"J2": 1.6}}, feeds={"+5V": "J1"})
+    once = _worst(_C().check_copper(pcb, it), "track_current", "+5V")
+    assert not once["ok"]
+    for _ in range(6):
+        for x0, x1 in ((110, 121), (129, 140), (110, 115), (118, 121)):
+            add_track(pcb, [[x0, 110], [x1, 110]], width_mm=0.7, layer="F.Cu", net="+5V")
+    for f in [x for x in _C().check_copper(pcb, it)["findings"] if x["net"] == "+5V" and x["check"] == "track_current"]:
+        assert not f["ok"] and _ap(f["value"], 1.6) and _ap(f["limit"], once["limit"]), f
 
 
 def test_a_via_is_judged_by_its_tracks_as_measured(work):

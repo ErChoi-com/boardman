@@ -12,11 +12,12 @@ import fnmatch
 import re
 
 from ...mcp.registry import ToolError
+from ..core.limits import Limits, NetCfg, Region
 from ..v2 import planx as _planx          # v2 plan fields (imports nothing from this package at load time)
+from ..v2.planx import TIME_BUDGET_MAX_S
 
 # ── schema (also the documentation a model sees) ──────────────────────────
 GLOBAL_FIELDS = {
-    "grid": "routing grid in mm, or 'auto' (0.1 mm on small boards, coarser on big ones)",
     "via_cost": "how many mm of extra track one via is worth (default 5; lower = more layer changes)",
     "bend_cost": "mm of extra track one 45° bend is worth (default 0.3; higher = straighter)",
     "style": "'45' (default) or '90' (orthogonal only)",
@@ -24,14 +25,13 @@ GLOBAL_FIELDS = {
     "direction_bias": "0..3: cost factor for running against a layer's direction (default 0.5)",
     "layer_cost": "{layer: multiplier >= 1} make a layer less attractive (e.g. keep a ground-plane layer clean)",
     "layers": "[layer, ...] copper layers signals may use (default: all; inner plane layers excluded)",
-    "ripup_rounds": "0..10 how often one connection may rip up others to get through (default 3)",
-    "time_budget_s": "5..600 routing budget in seconds of a typical desktop CPU (counted as search work, so the "
+    "time_budget_s": f"5..{TIME_BUDGET_MAX_S} routing budget in seconds of a typical desktop CPU (counted as search work, so the "
                      "result does not depend on machine speed); what is left when it runs out is reported as failed "
-                     "(default 90)",
+                     "(default: half a second for each connection of the board, at least 90)",
     "effort": "0.2..5 multiplier on the per-connection search limit (default 1)",
-    "engine": "'v2' (default: the staged router; reads the v2 fields below) or 'guided' (the classic router)",
-    "stages": "v2 only: [stage, ...] of classify, power, fanout, global, detail, repair, polish, judge (default all)",
 }
+BUDGET_S, BUDGET_EACH_S = 90.0, 0.5    # time_budget_s where the plan gives none: at least, and for each connection
+GONE = ("grid", "ripup_rounds")        # plans written for an older router name these; nothing reads them any more
 NET_FIELDS = {
     "priority": "0..100, higher routes earlier (ignored for nets matched by 'order')",
     "width": "track width mm (default: the net class width)",
@@ -48,7 +48,11 @@ NET_FIELDS = {
     "corridor": "[[x,y], ...] guide path (mm) the route should follow between its pads",
     "corridor_width": "mm, full width of the corridor (default 3)",
     "corridor_strict": "true = leaving the corridor is forbidden (default false: it only costs 3x)",
-    "neck": "true (default) = a wide track may fall back to the default width where it does not fit",
+    "neck": "true (default) = a wide track may fall back to the default width where it does not fit; false = never; "
+            "a number = not below that many mm",
+    "neck_at_pins": "where neighbouring pads leave no room for the net's width, its track starts thinner and is at its "
+                    "width as soon as that fits: down to the board's own minimum by default, not at all with neck given, "
+                    "down to the default width with true (neck then says what holds away from the pins)",
     "skip": "true = do not route (e.g. leave GND for the pour)",
 }
 PAIR_FIELDS = {"p": "positive net", "n": "negative net", "gap": "mm between the two tracks", "width": "track width mm"}
@@ -67,17 +71,18 @@ PLAN_FIELDS = {
     "nets": {"<net name or glob>": NET_FIELDS},
     "diff_pairs": [PAIR_FIELDS],
     "regions": [REGION_FIELDS],
+    "limits": "what route_board's conditions ask (pcb/route_conditions.py writes it): laid over everything else here, and only narrowing it",
 }
 
 SCHEMA_TEXT = """plan = {
  order: ["/XTAL*", "/USB_D?", "*"],            // routing order (names/globs); unlisted nets: by priority, short first
- global: {grid:0.1|"auto", via_cost:5, bend_cost:0.3, style:"45"|"90",
+ global: {via_cost:5, bend_cost:0.3, style:"45"|"90",
           layer_directions:{"F.Cu":"h","B.Cu":"v"}, direction_bias:0.5, layer_cost:{"B.Cu":1.5},
-          layers:["F.Cu","B.Cu"], ripup_rounds:3, time_budget_s:90, effort:1},
+          layers:["F.Cu","B.Cu"], time_budget_s:90, effort:1},
  nets: {"<name|glob>": {priority:0..100, width, clearance, layers:[..], prefer:[..], layer_cost:{..},
           direction:{layer:"h"|"v"|"any"}, via_cost, max_vias, max_length, keep_short:true,
           avoid:[[x0,y0,x1,y1]], corridor:[[x,y],..], corridor_width:3, corridor_strict:false,
-          neck:true, skip:true}},
+          neck:true|false|mm, neck_at_pins:true, skip:true}},
  diff_pairs: [{p:"/USB_DP", n:"/USB_DN", gap:0.2, width:0.2}],
  regions: [{rect:[x0,y0,x1,y1], cost:4 | forbid:true, layers:[..], nets:[..], except:[..], name:"antenna"}]
 }  // every field optional; mm; exact net names win over globs; later globs win over earlier ones"""
@@ -195,7 +200,7 @@ _PRIO = {"diff": 90, "clock": 85, "hs": 80, "analog": 60, "signal": 50, "power":
 def default_plan(board, facts=None) -> dict:
     """The built-in heuristics as an explicit plan a model can edit and send back."""
     facts = facts or classify(board)
-    plan = {"global": {"grid": board.auto_step(), "via_cost": 5, "bend_cost": 0.3, "ripup_rounds": 3}, "nets": {}}
+    plan = {"global": {"via_cost": 5, "bend_cost": 0.3}, "nets": {}}
     planes = plane_layers(board)
     outer = {0, board.L - 1}
     if board.L > 2:
@@ -234,44 +239,18 @@ def default_plan(board, facts=None) -> dict:
 
 
 # ── resolved configuration ────────────────────────────────────────────────
-class NetCfg:
-    __slots__ = ("name", "rank", "priority", "skip", "skip_reason", "width", "clearance", "via", "drill",
-                 "neck_widths", "layers_ok", "layer_cost", "layer_dir", "via_cost", "max_vias", "max_length",
-                 "keep_short", "avoid", "corridor", "dp_partner", "dp_role", "dp_gap", "moves_key", "explicit")
-
-
-class Region:
-    __slots__ = ("idx", "rect", "cost", "forbid", "layers", "nets", "exc", "name")
-
-    def applies(self, net):
-        if self.exc and net in self.exc:
-            return False
-        return self.nets is None or net in self.nets
-
-
-class Config:
+class Config(Limits):
     def __init__(self):
+        super().__init__()
         self.step = 0.1
-        self.via_cost = 5.0
-        self.bend_cost = 0.3
-        self.style = "45"
-        self.direction_bias = 0.5
-        self.ripup_rounds = 3
         self.ripup_cost = 4.0       # mm: price of crossing an already routed net when planning a rip-up
         self.history_cost = 0.3     # mm added to a cell each time a fight happens there
         self.time_budget = 90.0
-        self.effort = 1.0
-        self.hweight = 1.15
-        self.regions = []
-        self.nets = {}
         self.warnings = []
         self.used = {}              # the plan actually applied (defaults merged with the caller's plan)
-        self.engine = "v2"          # 'v2' | 'guided' (plan.global.engine; resolve() sets it from planx)
-        self.stages = None          # v2 stage subset (plan.global.stages), canonical order
-        self.x = None               # v2.planx.V2Cfg: the resolved v2 fields
+        self.limits = {}            # net -> {"track width": [least, most], ...}: see _narrowed
+        self.skews = ()             # (net, net, mm): how far two lengths may differ
 
-    def net(self, name) -> NetCfg:
-        return self.nets[name]
 
 
 def _bad(msg, fix=None, **data):
@@ -371,6 +350,35 @@ def _lcost(board, v, where):
     return {_layer(board, k, where): _num(x, f"{where}.{k}", 1.0, 50.0) for k, x in v.items()}
 
 
+def width_between(w: float, neck: float, lim: dict) -> tuple[float, float]:
+    """A net's width and the least it may go down to, within its limits. One that is laid at one width only stays so."""
+    least, most = lim.get("track width") or (None, None)
+    new = min(max(w, least or 0.0, lim.get("track width wanted") or 0.0), most or 1e9)
+    return new, new if neck >= w else min(max(neck, least or 0.0), new)
+
+
+def _narrowed(nc, lim: dict, pin: float, board) -> None:
+    """The conditions' limits on a net, over all the plan and the defaults gave it. ``pin``: how thin it may start at a pin that leaves no more."""
+    least, _most = lim.get("track width") or (None, None)
+    nc.width, neck = width_between(nc.width, min([nc.width, *nc.neck_widths]), lim)
+    nc.neck_widths = [neck] if neck < nc.width - 1e-9 else []
+    if least:
+        nc.pin_neck = pin if pin < least else max(nc.pin_neck, least)
+        nc.pin_neck = nc.pin_neck if nc.pin_neck < nc.width - 1e-9 else 0.0
+    nc.clearance = max(nc.clearance, lim.get("clearance") or 0.0)
+    nc.via = max(nc.via, lim.get("via size") or 0.0)
+    if lim.get("wire length"):
+        nc.max_length = min(nc.max_length or 1e9, lim["wire length"])
+    if lim.get("layer"):
+        low, high = lim["layer"]
+        ok = tuple(l for l in nc.layers_ok if (low or 1) <= l + 1 <= (high or board.L))
+        if not ok:
+            _bad(f"no copper layer is left for {nc.name}: the conditions ask layer {low or 1} to {high or board.L}, and the plan gives it "
+                 f"{', '.join(board.layers[l] for l in nc.layers_ok)}", fix="give it other layers in the plan, or a wider range in the conditions")
+        nc.layers_ok = ok
+    nc.avoid = [*nc.avoid, *(tuple(a) for a in lim.get("area") or ())]
+
+
 def resolve(board, plan: dict | None) -> Config:
     plan = plan or {}
     _fields(plan, PLAN_FIELDS, "")
@@ -382,29 +390,20 @@ def resolve(board, plan: dict | None) -> Config:
 
     # ── global ────────────────────────────────────────────────────────────
     gl = plan.get("global") or {}
+    gl = {k: v for k, v in gl.items() if k not in GONE} if isinstance(gl, dict) else gl
     _fields(gl, GLOBAL_FIELDS, "global")
     g = dict(base.get("global") or {})
     g.update(gl)
     used["global"].update(gl)
-    step = g.get("grid", "auto")
-    if step in ("auto", None):
-        step = board.auto_step()
-    step = _num(step, "global.grid", 0.02, 2.54)
-    w, h = board.bbox[2] - board.bbox[0], board.bbox[3] - board.bbox[1]
-    if (w / step + 3) * (h / step + 3) * board.L > 6_000_000:
-        _bad(f"global.grid={step} mm gives {int((w / step) * (h / step) * board.L):,} cells on this "
-             f"{w:.0f}×{h:.0f} mm {board.L}-layer board (limit 6,000,000)",
-             fix=f"use global.grid='auto' (= {board.auto_step()} mm here) or a coarser grid")
-    cfg.step = step
-    used["global"]["grid"] = step
     cfg.via_cost = _num(g.get("via_cost", 5), "global.via_cost", 0.0, 200.0)
     cfg.bend_cost = _num(g.get("bend_cost", 0.3), "global.bend_cost", 0.0, 20.0)
     cfg.style = str(g.get("style", "45"))
     if cfg.style not in ("45", "90"):
         _bad(f"plan.global.style must be '45' or '90', got {g.get('style')!r}")
     cfg.direction_bias = _num(g.get("direction_bias", 0.5), "global.direction_bias", 0.0, 3.0)
-    cfg.ripup_rounds = int(_num(g.get("ripup_rounds", 3), "global.ripup_rounds", 0, 10))
-    cfg.time_budget = _num(g.get("time_budget_s", 90), "global.time_budget_s", 5, 600)
+    # by the size of the board: with the same for all, a board of 580 connections had 85 open where the search ran out and 33 with three times as much
+    size = sum(max(0, len(n.pads) - 1) for n in board.nets.values())
+    cfg.time_budget = _num(g.get("time_budget_s", max(BUDGET_S, min(size * BUDGET_EACH_S, TIME_BUDGET_MAX_S))), "global.time_budget_s", 5, TIME_BUDGET_MAX_S)
     cfg.effort = _num(g.get("effort", 1.0), "global.effort", 0.2, 5.0)
     gdir = _dirs(board, g["layer_directions"], "global.layer_directions") if g.get("layer_directions") else {}
     gcost = _lcost(board, g["layer_cost"], "global.layer_cost") if g.get("layer_cost") else {}
@@ -476,9 +475,8 @@ def resolve(board, plan: dict | None) -> Config:
         r.idx = i
         r.rect = _rect(d["rect"], f"regions[{i}].rect")
         r.forbid = bool(d.get("forbid"))
-        if not r.forbid and d.get("cost") is None and not any(d.get(k) is not None for k in _planx.V2_REGION):
-            _bad(f"plan.regions[{i}] needs either cost: <multiplier> or forbid: true"
-                 f" (or, for engine 'v2', {' / '.join(_planx.V2_REGION)})")
+        if not r.forbid and d.get("cost") is None:
+            _bad(f"plan.regions[{i}] needs either cost: <multiplier> or forbid: true")
         r.cost = _num(d.get("cost", 1.0), f"regions[{i}].cost", 1.0, 1000.0)
         r.layers = _layers(board, d["layers"], f"regions[{i}].layers") if d.get("layers") else None
         r.nets = None
@@ -506,6 +504,10 @@ def resolve(board, plan: dict | None) -> Config:
         used["regions"] = [dict(d) for d in regs]
 
     # ── build NetCfg for every net with >= 2 pads ─────────────────────────
+    limits = plan.get("limits") or {}
+    cfg.limits, cfg.skews = limits.get("nets") or {}, tuple(limits.get("length difference") or ())
+    if limits:
+        used["limits"] = limits
     df_w = max(board.rules["default"].get("width") or 0.2, board.rules["track_width"])
     for n in names.routable:
         net = board.nets[n]
@@ -544,8 +546,14 @@ def resolve(board, plan: dict | None) -> Config:
             nc.clearance = max(c, net.clearance)
         nc.via, nc.drill = net.via, net.drill
         nc.neck_widths = []
-        if d.get("neck", True) and df_w < nc.width - 1e-9:
-            nc.neck_widths = [df_w]
+        least = d.get("neck", True)
+        if least is not False and least is not None:
+            least = df_w if least is True else max(_num(least, f"{where}.neck", 0.01, 20.0), board.rules["track_width"])
+            if least < nc.width - 1e-9:
+                nc.neck_widths = [least]
+        # where neighbouring pads leave no room for its width, a net starts thinner, unless its plan says how thin it may go
+        thin = df_w if d.get("neck_at_pins") else board.rules["thinnest"] if d.get("neck", True) is True else nc.width
+        nc.pin_neck = thin if thin < nc.width - 1e-9 else 0.0
         nc.layers_ok = _layers(board, d["layers"], f"{where}.layers") if d.get("layers") else glayers
         nc.layer_cost = dict(gcost)
         if d.get("prefer"):
@@ -575,14 +583,15 @@ def resolve(board, plan: dict | None) -> Config:
             nc.corridor = {"points": [(float(p[0]), float(p[1])) for p in pts],
                            "width": _num(d.get("corridor_width", 3.0), f"{where}.corridor_width", 0.2, 500.0),
                            "strict": bool(d.get("corridor_strict", False)), "outside_cost": 3.0}
+        if n in cfg.limits:
+            _narrowed(nc, cfg.limits[n], df_w, board)
         nc.moves_key = (nc.layers_ok, tuple(sorted(nc.layer_cost.items())), tuple(sorted(nc.layer_dir.items())),
                         nc.keep_short)
         cfg.nets[n] = nc
     if used_nets:
         used["nets"] = used_nets
     cfg.used = used
-    cfg.x = _planx.resolve(board, plan, cfg)      # v2 fields: validated for every engine, used by 'v2'
-    cfg.engine, cfg.stages = cfg.x.engine, cfg.x.stages
+    cfg.x = _planx.resolve(board, plan, cfg)      # the further fields
     return cfg
 
 

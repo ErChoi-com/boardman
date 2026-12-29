@@ -176,7 +176,7 @@ def lookup_price(part: str, vendor: str | None = None, quantity: int = 1, max_ag
 def estimate_cost(board_path: str, quantity: int, vendor: str = "lcsc", extra: list[dict] | None = None,
                   max_age_days: int = 30, store: str | None = None) -> dict:
     """Total what building `quantity` boards costs from the price record. Each BOM line (grouped as
-    fab_package groups it, by value, footprint and part number) is priced at `vendor` for
+    fab_package groups it, by value, footprint, part number and what else tells parts apart) is priced at `vendor` for
     refs x quantity, buying at least the smallest break; a part number on several lines is priced at
     their combined quantity, its minimum order counted once (on its first line). extra: other costs you looked up, e.g. the
     PCB and assembly quote, [{"item": "PCB, 5 pcs", "cost": 7.0, "currency": "USD", "source": "..."}].

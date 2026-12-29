@@ -1,0 +1,47 @@
+(version 1)
+(rule "diffpair_video_HDMI_D2"
+	(condition "A.NetName == '/video/HDMI_D2+' || A.NetName == '/video/HDMI_D2-'")
+	(constraint track_width (min 0.16mm) (opt 0.16mm))
+	(constraint diff_pair_gap (min 0.29mm) (opt 0.34mm) (max 1.2mm))
+	(constraint skew (max 0.5mm)))
+(rule "diffpair_video_HDMI_D1"
+	(condition "A.NetName == '/video/HDMI_D1+' || A.NetName == '/video/HDMI_D1-'")
+	(constraint track_width (min 0.16mm) (opt 0.16mm))
+	(constraint diff_pair_gap (min 0.29mm) (opt 0.34mm) (max 1.2mm))
+	(constraint skew (max 0.5mm)))
+(rule "diffpair_video_HDMI_D0"
+	(condition "A.NetName == '/video/HDMI_D0+' || A.NetName == '/video/HDMI_D0-'")
+	(constraint track_width (min 0.16mm) (opt 0.16mm))
+	(constraint diff_pair_gap (min 0.29mm) (opt 0.34mm) (max 1.2mm))
+	(constraint skew (max 0.5mm)))
+(rule "diffpair_video_HDMI_CK"
+	(condition "A.NetName == '/video/HDMI_CK+' || A.NetName == '/video/HDMI_CK-'")
+	(constraint track_width (min 0.16mm) (opt 0.16mm))
+	(constraint diff_pair_gap (min 0.29mm) (opt 0.34mm) (max 1.2mm))
+	(constraint skew (max 0.5mm)))
+(rule "diffpair_USB_D"
+	(condition "A.NetName == 'USB_D+' || A.NetName == 'USB_D-'")
+	(constraint track_width (min 0.2mm) (opt 0.2mm))
+	(constraint diff_pair_gap (min 0.15mm) (opt 0.25mm) (max 4mm))
+	(constraint skew (max 10mm)))
+(rule "diffpair_usb_host_HOST_D"
+	(condition "A.NetName == '/usb_host/HOST_D+' || A.NetName == '/usb_host/HOST_D-'")
+	(constraint track_width (min 0.2mm) (opt 0.2mm))
+	(constraint diff_pair_gap (min 0.15mm) (opt 0.25mm) (max 4mm))
+	(constraint skew (max 3.8mm)))
+(rule "sdram_data"
+	(condition "A.NetName == 'SD_DQ*' || A.NetName == 'SD_DQM*'")
+	(constraint length (max 60.0mm))
+	(constraint skew (max 30.0mm)))
+(rule "sdram_control"
+	(condition "A.NetName == 'SD_A*' || A.NetName == 'SD_BA*' || A.NetName == 'SD_RAS' || A.NetName == 'SD_CAS' || A.NetName == 'SD_WE' || A.NetName == 'SD_CS'")
+	(constraint length (max 60.0mm))
+	(constraint skew (max 30.0mm)))
+(rule "dvi_bus"
+	(condition "A.NetName == 'DVI_D?' || A.NetName == 'DVI_D??' || A.NetName == 'DVI_HS' || A.NetName == 'DVI_VS'")
+	(constraint length (max 60.0mm))
+	(constraint skew (max 30.0mm)))
+(rule "ulpi_bus"
+	(condition "A.NetName == 'ULPI_D?' || A.NetName == 'ULPI_DIR' || A.NetName == 'ULPI_NXT' || A.NetName == 'ULPI_STP'")
+	(constraint length (max 60.0mm))
+	(constraint skew (max 30.0mm)))

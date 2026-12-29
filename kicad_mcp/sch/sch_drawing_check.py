@@ -13,9 +13,9 @@ sheet can be put through (check_board's 'drawing' section):
 - wires_cross       more right-angle crossings between different wires than the style's max_crossings
 - flow_backwards    fewer than the style's flow_share of output-to-input hops between parts run
                     the style's flow direction (left to right by default)
-- power_entry_late  a connector that brings a rail onto the board (no part on the sheet makes that
-                    rail) not in the first quarter of the drawing along the style's flow: power
-                    enters where the flow starts (on the left by default)
+- power_entry_late  a connector that brings a rail onto the board (no part of the project makes that rail, a switching
+                    regulator through its inductor neither) not in the first quarter of the drawing along the
+                    style's flow, nor another of that rail's connectors: power enters where the flow starts (on the left by default)
 - floating_cap      a capacitor whose non-ground side is not wired (by wire, not by name) to any
                     chip, crystal or connector pin on its net, when the net has one on the sheet:
                     a decap joined to its IC only through power symbols, a load cap only by a label
@@ -23,7 +23,8 @@ sheet can be put through (check_board's 'drawing' section):
                     from the nearest chip, crystal or connector pin on its net: wired, but parked away
 - unwired_part      a part none of whose pins is joined to anything or marked not connected
 
-Every kind is a failure: these are how schematics are drawn, not taste. The knobs (clearance,
+Every kind is a failure of the drawing: these are how schematics are drawn, not taste. MISREAD are those by which a sheet says
+something else than its netlist; the others are looks, and say nothing about whether the circuit works. The knobs (clearance,
 ground symbol) come from the project style (style.py).
 """
 from __future__ import annotations
@@ -36,8 +37,11 @@ from . import hierarchy as H
 from . import schematic as SC
 from ..kicad import sexpr as S
 from . import sch_router as R
+from .sch_power import ANCHOR_PREFIXES, CAP_SERVES, _serves, ref_prefix  # noqa: F401
 
 GRID = 1.27
+# a wire that seems to join what it only passes, a part hidden under another, a part joined to nothing, a pin that a wire can miss
+MISREAD = ("wire_through_part", "parts_overlap", "unwired_part", "off_grid")
 
 
 def _k(x, y):
@@ -123,6 +127,8 @@ def _seg_in_box(seg, box, e=0.1) -> bool:
     if l >= r or t >= b:
         return False
     (x1, y1), (x2, y2) = seg
+    if max(x1, x2) <= l or min(x1, x2) >= r or max(y1, y2) <= t or min(y1, y2) >= b:
+        return False
     n = max(2, int(math.dist(seg[0], seg[1]) / 0.1))
     return any(l < x1 + (x2 - x1) * i / n < r and t < y1 + (y2 - y1) * i / n < b for i in range(n + 1))
 
@@ -201,17 +207,6 @@ def _connectivity(s, segs, labels):
     return pins, parts, phys, full
 
 
-# Parts a capacitor is drawn beside, by reference prefix, besides any part with more than two pins:
-# crystals, connectors and two-pin loads (motor, relay, buzzer, speaker, battery, switch). The
-# schematic placer anchors its parts on the same list, so what it places a cap beside passes here.
-ANCHOR_PREFIXES = frozenset({"U", "IC", "A", "MOD", "J", "P", "CN", "X", "K", "SW", "M", "BT"})
-CAP_SERVES = ANCHOR_PREFIXES | {"Y", "XT", "XTAL", "JACK", "PS", "BZ", "LS", "SP"}
-
-
-def ref_prefix(ref: str) -> str:
-    return "".join(itertools.takewhile(str.isalpha, ref)).upper()
-
-
 def _rail_caps(conn):
     """(cap ref, its non-ground pin, its ground pin, the non-ground pin's net, {net: power names}) for each
     two-pin capacitor with one side on ground."""
@@ -236,12 +231,6 @@ def _rail_caps(conn):
         if ga != gb:
             sig, gnd = (b, a) if ga else (a, b)
             yield ref, sig, gnd, full.find(("P", sig)), comp_power
-
-
-def _serves(parts, ref) -> bool:
-    """What a cap is placed for: chips, crystals, connectors, loads (not solder jumpers)."""
-    pre = ref_prefix(ref)
-    return not ref.startswith("#") and pre != "JP" and (len(parts[ref]["pins"]) > 2 or pre in CAP_SERVES)
 
 
 def _served(conn, ref, net) -> list[tuple[str, tuple]]:
@@ -389,21 +378,43 @@ def _flow(conn, bodies, flow, share) -> list[str]:
             f"(want {share:.0%}): " + "; ".join(back)]
 
 
-def _power_entry(conn, bodies, flow) -> list[str]:
-    """Power enters where the flow starts: a connector on a rail that nothing on the sheet makes
-    (no power_out pin of a real part on it) sits in the first quarter of the part centres along the
-    flow. A rail a regulator makes may run to a connector anywhere (it leaves, not enters)."""
+def _rails(conn) -> tuple[dict, set]:
+    """{net: its power symbol's name} of the rails, and the nets the sheet's parts make: those with a real part's power output, and
+    what these reach through an inductor, a bead or a fuse, or through a diode behind an inductor (a boost's)."""
+    pins, parts, _, full = conn
+    rails: dict = {}
+    for ref, pk, pt, pw, _, _ in pins:
+        if pw and not pw.upper().endswith("PWR_FLAG") and not any(g in pw.upper() for g in _GROUND):
+            rails.setdefault(full.find(("P", pk)), pw)
+    switchers = {ref for ref, d in parts.items() if d["lib"].startswith(("Regulator_Switching:", "Converter_DCDC:"))}
+    made = {full.find(("P", pk)) for ref, pk, _, pw, _, typ in pins
+            if (typ == "power_out" or typ == "output" and ref in switchers) and pw is None and not ref.startswith("#")}
+    two = {ref: sorted(d["pins"]) for ref, d in parts.items() if len(d["pins"]) == 2 and not ref.startswith("#")}
+    ends = {ref: [full.find(("P", pk)) for pk in pks] for ref, pks in two.items()}
+    coils = {ref for ref in two if ref_prefix(ref) == "L"}
+    on_coil = {n for ref in coils for n in ends[ref]}
+    todo = list(made)
+    while todo:
+        n = todo.pop()
+        for ref, (a, b) in ends.items():        # a KiCad diode's pin 1 is its cathode
+            far = b if a == n else a if b == n else None
+            if far is None or far in made or not (ref_prefix(ref) in ("L", "FB", "F") or ref_prefix(ref) == "D" and n == b and n in on_coil):
+                continue
+            made.add(far)
+            todo.append(far)
+    return rails, made
+
+
+def _power_entry(conn, bodies, flow, elsewhere=frozenset()) -> list[str]:
+    """Power enters where the flow starts: of the connectors on a rail that nothing makes (_rails; elsewhere: the names of
+    those made on the project's other sheets) one sits in the first quarter of the part centres along the flow. The rail may
+    run on to others anywhere, and one that a regulator makes too (it leaves, not enters)."""
     from .style import FLOWS
     d = FLOWS.get(flow)
     if d is None:
         return []
     pins, parts, phys, full = conn
-    rails: dict = {}
-    for ref, pk, pt, pw, _, _ in pins:
-        if pw and not pw.upper().endswith("PWR_FLAG") and not any(g in pw.upper() for g in _GROUND):
-            rails.setdefault(full.find(("P", pk)), pw)
-    made = {full.find(("P", pk)) for ref, pk, _, pw, _, typ in pins
-            if typ == "power_out" and pw is None and not ref.startswith("#")}
+    rails, made = _rails(conn)
     along = {}
     for ref, bs in bodies.items():
         if bs and not ref.startswith("#"):
@@ -412,16 +423,18 @@ def _power_entry(conn, bodies, flow) -> list[str]:
     if len(along) < 2:
         return []
     lo, hi = min(along.values()), max(along.values())
-    out = []
-    for ref, d_ in sorted(parts.items()):
-        if ref not in along or not (d_["lib"].startswith("Connector") or ref[:1] in ("J", "P") or ref[:2] == "CN"):
+    first: dict = {}        # rail -> the connector on it nearest to where the flow starts
+    for ref, d_ in sorted(parts.items(), key=lambda x: (along.get(x[0], 0.0), x[0])):
+        if ref not in along or "TestPoint" in d_["lib"] or not (d_["lib"].startswith("Connector") or ref[:1] in ("J", "P") or ref[:2] == "CN"):
             continue
-        entry = sorted({rails[n] for r, pk, _, pw, _, _ in pins if r == ref and pw is None
-                        for n in [full.find(("P", pk))] if n in rails and n not in made})
-        if entry and along[ref] > lo + 0.25 * (hi - lo) + 0.01:
-            out.append(f"{ref} brings {', '.join(entry)} onto the board but sits "
-                       f"{(along[ref] - lo) / (hi - lo):.0%} of the way along the {flow.replace('_', ' ')} flow: "
-                       f"draw it first, where the flow starts")
+        for r, pk, _, pw, _, _ in pins:
+            if r == ref and pw is None and (n := full.find(("P", pk))) in rails and n not in made and rails[n] not in elsewhere:
+                first.setdefault(rails[n], ref)
+    out = []
+    for ref in sorted({r for r in first.values() if along[r] > lo + 0.25 * (hi - lo) + 0.01}):
+        out.append(f"{ref} brings {', '.join(sorted(n for n, r in first.items() if r == ref))} onto the board but sits "
+                   f"{(along[ref] - lo) / (hi - lo):.0%} of the way along the {flow.replace('_', ' ')} flow: "
+                   f"draw it first, where the flow starts")
     return out
 
 
@@ -430,7 +443,7 @@ def _gap(a, b) -> float:
 
 
 def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right", flow_share: float = 0.75,
-           max_crossings: int = 0, decap_max: float = 0.0) -> list[dict]:
+           max_crossings: int = 0, decap_max: float = 0.0, made=frozenset()) -> list[dict]:
     issues = []
     name = path.name
 
@@ -487,7 +500,7 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         add("power_upside_down", why)
     for why in _flow(conn, bodies, flow, flow_share):
         add("flow_backwards", why)
-    for why in _power_entry(conn, bodies, flow):
+    for why in _power_entry(conn, bodies, flow, made):
         add("power_entry_late", why)
     cross = _crossings(conn, segs)
     if len(cross) > max_crossings:
@@ -506,6 +519,13 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         if wires:
             add("text_overlap", f"{ref} {field} crossed by wire {wires[0][0]}–{wires[0][1]}")
     return issues
+
+
+def _made_on(path: Path) -> set:
+    """The names of the rails that a sheet's parts make."""
+    s = SC.Sch(str(path))
+    rails, made = _rails(_connectivity(s, *_wires_and_labels(s.tree)))
+    return {rails[n] for n in made if n in rails}
 
 
 def _wires_and_labels(tree) -> tuple[list, list]:
@@ -564,6 +584,7 @@ def check_drawing(schematic_path: str, clearance_mm: float | None = None) -> dic
     else:
         files = [Path(schematic_path)]
     st = load(schematic_path)
+    made = set().union(*map(_made_on, files)) if len(files) > 1 else set()
     issues = [i for f in files for i in _sheet(f, float(clearance_mm), st["flow"], st["flow_share"], st["max_crossings"],
-                                                   st["decap_max"])]
+                                                   st["decap_max"], made)]
     return {"passed": not issues, "issues": issues}

@@ -8,6 +8,7 @@ from pathlib import Path
 import pcbnew
 
 from ..app import flip, iu, load, mcp, save
+from ..kicad.files import write_text
 from ..kicad.sexpr import NEAR
 from . import board_conditions, bounds, conditions as C, judgement
 from .arrange.layout import Layout
@@ -88,5 +89,5 @@ def layout_conditions(board_path: str, set_to: list | None = None) -> dict:
     checked, and one that is wrong is refused with its field and what that wants. Answers the list and every quantity with its unit."""
     f = Path(board_path).parent / C.FILE
     if set_to is not None:
-        f.write_text(json.dumps(C.write(C.read(set_to)), indent=1), encoding="utf-8")
+        write_text(f, json.dumps(C.write(C.read(set_to)), indent=1))
     return {"file": str(f), **C.write(C.of_project(board_path)), "quantities": {k: {"unit": q.unit, "of": list(q.ends), "held_by": "layout" if q.on != "router" else "router"} for k, q in C.QUANTITIES.items()}}

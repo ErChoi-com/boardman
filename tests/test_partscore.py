@@ -19,6 +19,8 @@ import random
 import re
 from pathlib import Path
 
+from quality import properties as P
+
 from partscore import ConfigError, load_config, run
 from partscore.config import validate_profile
 from partscore.suppliers import SnapshotInfo, SupplierAdapter, _offer_from, capture
@@ -429,6 +431,46 @@ def test_no_settings_or_suppliers_in_the_scorer_code(work):
                 raise AssertionError(f"{p.name}:{node.lineno} names a supplier or currency: {node.value!r}")
             if p.name != "checks.py" and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
                 assert node.value in (0, 1), f"{p.name}:{node.lineno} has the number {node.value!r} in code"
+
+
+def test_a_lines_cost_is_the_sum_worked_out_by_hand(work):
+    """Per board, in the order's currency: qty x the unit price of the largest break not above what the order needs x the rate,
+    the pads' assembly fee, the listing fee shared by the boards, and up to half as much again when the stock hardly covers the order.
+    Catches: divided by the rate, the break at exactly the quantity missed (or taken one early), short stock rewarded, the
+    quantity of one board priced for the whole order, a fee's currency forgotten, for a tier by name or for every other one."""
+    def gen(rng):
+        first = rng.choice([1, 5, 10])
+        at = sorted({first, *rng.sample([20, 50, 100, 200, 500, 1000], 3)})
+        price = sorted((round(rng.uniform(0.01, 2), 4) for _ in at), reverse=True)
+        qty, boards = rng.randint(1, 4), rng.choice([5, 10, 25, 50, 100])
+        units = qty * boards
+        if rng.random() < 0.6:          # a break at the very quantity, or one beside it
+            at = sorted({first, units + rng.choice([-1, 0, 0, 1]), 5000} - {0})
+            price = price[:len(at)]
+        return {"breaks": [list(b) for b in zip(at, price)], "qty": qty, "boards": boards, "rate": rng.choice([0.14, 1.0, 1.08, 7.1]),
+                "fee_rate": rng.choice([0.5, 2.0]), "tier": rng.choice(["basic", "extended", "another"]), "stock": round(units * rng.choice([1, 1.5, 4, 10, 20, 90]))}
+
+    def check(c):
+        fees = {"currency": "FEE", "per_order": 0, "per_listing_by_tier": {"basic": 0, "extended": 3.0, "*": 4.0},
+                "per_joint_by_mount": {"smt": 0.0016}, "default_mount": "smt", "default_pins": 2}
+        conf = cfg({"A": {"price_breaks": c["breaks"], "currency": "CNY", "stock": c["stock"], "tier": c["tier"], "lifecycle": "active"}}, fees=fees,
+                   order={"boards": c["boards"], "currency": "USD"}, fx={"CNY": c["rate"], "FEE": c["fee_rate"]})
+        got = row(run(conf, req([line("X", ["A"], qty=c["qty"])], {"A": dict(GOOD)})), "X", "A")
+        units = c["qty"] * c["boards"]
+        unit = [p for q, p in c["breaks"] if q <= units or q == c["breaks"][0][0]][-1]
+        want = c["qty"] * unit * c["rate"] + c["qty"] * 2 * 0.0016 * c["fee_rate"] + {"basic": 0, "extended": 3.0, "another": 4.0}[c["tier"]] * c["fee_rate"] / c["boards"]
+        cover = c["stock"] / units      # half as much again at a cover of 1, nothing more from 20 on
+        want *= 1 + 0.5 * min(max((20 - cover) / 19, 0), 1)
+        assert abs(got["cost"]["unit_price"] - unit * c["rate"]) < 1e-9 and abs(got["C"] - want) < 1e-9 * max(want, 1), (got["cost"], unit, want)
+    P.for_all(gen, check, seeds=range(150))
+
+
+def test_of_two_equal_parts_the_one_in_good_stock_wins(work):
+    """Same price, same figures: short stock is a cost, never a bonus."""
+    for good, short in (("A", "B"), ("B", "A")):
+        conf = cfg({good: offer(0.1, stock=100_000), short: offer(0.1, stock=6)})
+        res = run(conf, req([line("X", ["A", "B"])], {"A": dict(GOOD), "B": dict(GOOD)}))
+        assert pick(res, "X") == good and row(res, "X", short)["C"] > row(res, "X", good)["C"]
 
 
 def test_a_new_supplier_and_fee_need_only_config(work):

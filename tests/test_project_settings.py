@@ -37,6 +37,18 @@ def test_a_change_from_outside_is_seen_and_outlives_the_next_edit(board):
         assert _track(board) == width
 
 
+@pytest.mark.parametrize("bad", [{"op": "move_footprint", "ref": "NOPE", "x_mm": 1, "y_mm": 1},
+                                 {"op": "move_footprint", "reference": "NOPE", "x_mm": 1, "y_mm": 1}], ids=["no such part", "no such argument"])
+def test_a_failed_batch_leaves_no_net_class_behind(board, bad):
+    """It said "Nothing was saved", but the class stayed in memory and the next edit wrote it to the disk."""
+    from kicad_mcp.design.batch import pcb_apply
+    set_net_class(board, "Default", track_width_mm=0.3)
+    with pytest.raises((RuntimeError, ValueError), match="Nothing was saved"):
+        pcb_apply(board, [{"op": "set_net_class", "name": "Default", "track_width_mm": 0.7}, bad])
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 110)
+    assert _track(board) == 0.3
+
+
 def test_what_a_tool_writes_into_the_project_stays(board):
     """A net's colour goes straight into the project file: the next edit used to lose it."""
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 110)

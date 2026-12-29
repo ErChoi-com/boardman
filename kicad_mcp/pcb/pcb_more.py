@@ -34,6 +34,7 @@ from pathlib import Path
 import pcbnew
 
 from .. import app
+from ..kicad.files import write_bytes
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
 from ..answer import first
 from ..checks.cli_tools import picked, violation_row
@@ -870,7 +871,7 @@ def edit_library_pad(footprint: str, pad: str, project: str | None = None, size_
         if pcbnew.FootprintLoad(str(p.parent), p.stem) is None:
             raise RuntimeError(f"pcbnew cannot read {p} after the edit")
     except Exception:
-        p.write_bytes(old)
+        write_bytes(p, old)
         raise
     return {"file": str(p), "pad": pad, "pads_changed": len(targets), **_lib_pad(p, pad)}
 
@@ -1420,7 +1421,7 @@ def _write_pro(board_path, d):
     check_not_open(board_path)
     p = _pro(board_path)
     check_not_open(p)
-    p.write_bytes((json.dumps(d, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    write_bytes(p, (json.dumps(d, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
 @mcp.tool()
@@ -2045,7 +2046,7 @@ def _splice(board_path, blocks: list[str], verify_uuid: str):
     if end < 0:
         raise ValueError("Board file is not an s-expression")
     new = text[:end] + "".join("\t" + blk + "\n" for blk in blocks) + text[end:]
-    p.write_bytes(new.encode("utf-8"))
+    write_bytes(p, new.encode("utf-8"))
     forget(board_path)
     try:
         b = load(board_path)
@@ -2053,7 +2054,7 @@ def _splice(board_path, blocks: list[str], verify_uuid: str):
             raise ValueError("KiCad dropped the new item")
         return b
     except Exception as e:
-        p.write_bytes(old)
+        write_bytes(p, old)
         forget(board_path)
         raise ValueError(f"KiCad could not read the new item ({e}); the board is unchanged") from None
 
@@ -2142,7 +2143,11 @@ def add_reference_image(board_path: str, image_path: str, x_mm: float, y_mm: flo
     drawing aid: it is not plotted to Gerbers. The image is embedded in the board file."""
     b = load(board_path)
     ip = Path(_str(image_path, "image_path"))
-    if not ip.is_file():
+    try:
+        there = ip.is_file()
+    except OSError as e:        # a name longer than the disk allows
+        raise FileNotFoundError(f"No image {str(ip)[:200]}: {e.strerror}") from None
+    if not there:
         raise FileNotFoundError(f"No image {ip}")
     data = ip.read_bytes()
     if len(data) > 20 * 1024 * 1024:
@@ -2164,7 +2169,7 @@ def add_reference_image(board_path: str, image_path: str, x_mm: float, y_mm: flo
     im = [d for d in b.GetDrawings() if _u(d) == iid][0]
     native = mm(im.GetBoundingBox().GetWidth())
     if w is not None and native > 0 and abs(native - w) > 1e-4:
-        p.write_bytes(before)
+        write_bytes(p, before)
         forget(board_path)
         b = _splice(board_path, [blk(w / native)], iid)
         im = [d for d in b.GetDrawings() if _u(d) == iid][0]
@@ -2310,7 +2315,7 @@ def _write_dru(board_path, body_old: str, new_block: str) -> Path:
     text = "(version 1)\n" + (rest + "\n" if rest else "") + (new_block.strip() + "\n" if new_block else "")
     from ..kicad.sexpr import parse
     parse("(" + "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")) + ")")
-    dru.write_bytes(text.encode("utf-8"))
+    write_bytes(dru, text.encode("utf-8"))
     return dru
 
 
@@ -2651,7 +2656,7 @@ def exclude_drc_violations(board_path: str, types: list[str] | None = None, indi
         keep = [[won[i], comment] for i in pick if i in won]
         _set_exclusions(board_path, d, _exclusions(d) + keep)
     except BaseException:
-        pro.write_bytes(original)
+        write_bytes(pro, original)
         forget(board_path)
         raise
     return {"excluded": len(keep), "keys": [k for k, _ in keep],

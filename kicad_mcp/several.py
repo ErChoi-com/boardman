@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 from . import app as _app
+from .kicad.files import write_bytes
 
 LOOKS = {"calc", "list", "get", "check", "search"}
 PUT_BACK = {"add", "set", "delete", "edit", "move", "place", "route", "connect", "tidy", "copy", "import", "library", "sym", "fp"}
@@ -71,7 +72,7 @@ def _files(jobs: list) -> dict[Path, bytes]:
 def _put_back(was: dict[Path, bytes]) -> None:
     for f, data in was.items():
         if not f.exists() or f.read_bytes() != data:
-            f.write_bytes(data)
+            write_bytes(f, data)
     _app.forget()
 
 

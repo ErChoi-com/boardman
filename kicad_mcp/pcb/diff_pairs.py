@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..kicad import sexpr as S
 from .._copper.pcb.v2.constraints import coupled_stats
-from .._copper.pcb.v2.oracle import dp_complement
+from .._copper.pcb.guided.model import dp_complement
 from ..app import load, mcp
 from . import bounds as B
 from .highspeed import _copper_of
@@ -58,12 +58,16 @@ def _f(x: float) -> str:
 @mcp.tool()
 def define_diff_pair(board_path: str, p_net: str, n_net: str, width_mm: float, gap_mm: float,
                      max_skew_mm: float | None = None, max_uncoupled_mm: float | None = None,
-                     gap_tolerance_mm: float = 0.02, net_class: str | None = None) -> dict:
+                     gap_tolerance_mm: float = 0.02, net_class: str | None = None,
+                     gap_max_mm: float | None = None) -> dict:
     """Define a differential pair: a net class (default 'DP_<base>') holding both nets with the
     pair's track width and diff-pair width/gap, and a custom rule 'diffpair_<base>' with the gap
     window (gap +- gap_tolerance_mm), the track width, max skew and max uncoupled length. KiCad's
     DRC and diff-pair router, and route_board, read both. Net names must form a KiCad pair
-    (X+/X-, X_P/X_N, trailing digits allowed), or KiCad won't treat them as one. Calling again
+    (X+/X-, X_P/X_N, trailing digits allowed), or KiCad won't treat them as one. gap_max_mm: a wider upper
+    end for the window. KiCad's DRC counts every stretch outside it as an error, also the last mm to a connector whose
+    pads stand further apart; as the halves part, the impedance rises to twice that of one alone, no further, so where
+    calc(impedance) allows that figure the halves may part as far as their pads do. Calling again
     for the same pair replaces its rule. Check routed copper with check_diff_pairs."""
     for v, w in ((p_net, "p_net"), (n_net, "n_net")):
         if not isinstance(v, str) or not v or len(v) > 200 or "'" in v or '"' in v or re.search(r"[\x00-\x1f]", v):
@@ -76,6 +80,7 @@ def define_diff_pair(board_path: str, p_net: str, n_net: str, width_mm: float, g
     w = _num(width_mm, "width_mm", 0.05, 5)
     g = _num(gap_mm, "gap_mm", 0.05, 5)
     tol = _num(gap_tolerance_mm, "gap_tolerance_mm", 0, g - 0.01)
+    top = g + tol if gap_max_mm is None else _num(gap_max_mm, "gap_max_mm", g + tol, 100)
     skew = None if max_skew_mm is None else _num(max_skew_mm, "max_skew_mm", 0, 1e4)
     unc = None if max_uncoupled_mm is None else _num(max_uncoupled_mm, "max_uncoupled_mm", 0, 1e5)
     base = _pair_base(p_net)
@@ -87,10 +92,10 @@ def define_diff_pair(board_path: str, p_net: str, n_net: str, width_mm: float, g
     missing = [n for n in (p_net, n_net) if n not in nets]
     if missing:
         raise KeyError(f"No net {missing} on the board; create the nets first (assign_net or sync)")
-    set_net_class(board_path, cls, track_width_mm=w, diff_pair_width_mm=w, diff_pair_gap_mm=g, nets=[p_net, n_net])
+    made = set_net_class(board_path, cls, track_width_mm=w, diff_pair_width_mm=w, diff_pair_gap_mm=g, nets=[p_net, n_net])
     name = PREFIX + base
     cons = [f"(constraint track_width (min {_f(w)}mm) (opt {_f(w)}mm))",
-            f"(constraint diff_pair_gap (min {_f(g - tol)}mm) (opt {_f(g)}mm) (max {_f(g + tol)}mm))"]
+            f"(constraint diff_pair_gap (min {_f(g - tol)}mm) (opt {_f(g)}mm) (max {_f(top)}mm))"]
     if skew is not None:
         cons.append(f"(constraint skew (max {_f(skew)}mm))")
     if unc is not None:
@@ -105,8 +110,8 @@ def define_diff_pair(board_path: str, p_net: str, n_net: str, width_mm: float, g
     body = "\n".join(l for l in old.splitlines() if l.strip() and not l.strip().startswith("(version"))
     path = set_custom_rules(board_path, (body + "\n" if body else "") + rule, append=False)
     return {"pair": [p_net, n_net], "net_class": cls, "rule": name, "file": path, "width_mm": w, "gap_mm": g,
-            "gap_window_mm": [round(g - tol, 4), round(g + tol, 4)], "max_skew_mm": skew,
-            "max_uncoupled_mm": unc}
+            "gap_window_mm": [round(g - tol, 4), round(top, 4)], "max_skew_mm": skew,
+            "max_uncoupled_mm": unc} | {k: v for k, v in made.items() if k == "other_class_first"}
 
 
 def _read_pairs(board_path: str) -> list[dict]:
