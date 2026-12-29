@@ -28,7 +28,7 @@ What the tools do, the usual order, and what to know while working. What they ca
 
 A whole design can come in as one compact netlist (`design_from_netlist`), and `finish_board` lays it out.
 
-There are 49 tools (356 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`,
+There are about 50 tools (some 360 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`,
 `list(nets={...})`, `set(board_shape={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load
 single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
@@ -70,7 +70,7 @@ By hand, or to change what came out:
 
 ## What a client sees
 
-49 tools, about 83,000 characters of names, texts and arguments, standing for some 350 functions. Most are families: one
+About 50 tools, some 86,000 characters of names, texts and arguments, standing for some 360 functions. Most are families: one
 keyword per kind, whose value is that kind's arguments, as in `add(track={'board_path': ..., 'points_mm': [[10, 10], [20, 10]],
 'net': 'GND'})`. `tool_help('add.track')` gives a kind's whole text. Names from before the families (`add_track`, `list_nets`)
 still answer, unlisted.
