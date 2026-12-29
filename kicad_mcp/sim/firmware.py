@@ -379,7 +379,7 @@ def _head(ref: str) -> str:
 
 
 def p_channel(info: dict) -> bool | None:
-    """A part (_netlist's) that is a P-channel FET or a PNP: on while its gate or base is low. Told by the symbol's
+    """A part of parts_and_nets that is a P-channel FET or a PNP: on while its gate or base is low. Told by the symbol's
     description, which every transistor of KiCad's library has, else by its names; None when neither says."""
     said = f"{(info.get('fields') or {}).get('Description', '')} {info.get('description', '')}"
     kind = re.compile(r"(?<![A-Z])(?:([PN])-?(?:CH(?:AN)?(?:NEL)?|MOS(?:FET)?)|(PNP|NPN))(?![A-Z])", re.I)
@@ -391,9 +391,9 @@ class _Sch:
     """fitted: only what is on the built board, for a simulation of it. Parts marked "do not populate" connect nothing there,
     but a connector's or test point's pads are there to be used all the same."""
     def __init__(self, schematic: str, mcu: str | None, fitted: bool = False):
-        from ..checks.design_check import _netlist
+        from ..sch.netlist import parts_and_nets
         from ..checks.signals import SUPPLY_NAME
-        self.parts, knets = _netlist(schematic)
+        self.parts, knets = parts_and_nets(schematic)
         if fitted:
             self.parts = {r: info for r, info in self.parts.items() if not info.get("dnp") or _head(r) in (*CONNECTOR_PREFIXES, "TP")}
         self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins if not fitted or r in self.parts] for n, pins in knets.items()}
@@ -607,19 +607,22 @@ def _ident(ref: str) -> str:
 
 def _switch_far(info: dict, p: str) -> str | None:
     """For pin p of a part with more pins than a switch (a thumbstick with its push switch on SW_A /
-    SW_B, an encoder's S1 / S2): the net on the switch's other pin, when the part has exactly two
-    switch pins and p is one of them; else None."""
+    SW_B, an encoder's S1 / S2): the net on the switch's other side, when the part's switch pins are wired to
+    exactly two nets and p is one of those pins; else None. A real switch often has two terminals to a contact:
+    both wired, or one left open."""
     ps = info.get("pins", {})
     in_switch = "SWITCH" in str(info.get("lib", "")).upper()
 
     def sw(name):
         n = str(name).upper().replace("~{", "").replace("}", "")
         return SWITCH_PIN.match(n) or (in_switch and SWITCH_PIN_IN_SWITCH_PART.match(n))
-    pins = [q for q, d in ps.items() if sw(d.get("name", ""))]
-    if len(pins) != 2 or p not in pins:
+    nets = {q: str(d.get("net") or "").lstrip("/") for q, d in ps.items() if sw(d.get("name", ""))}
+    wired = {n for n in nets.values() if n and not n.startswith("unconnected-(")}
+    if len(wired) != 2 or nets.get(p) not in wired:       # one net: no switch (a buck's SW)
         return None
-    far = ps[next(q for q in pins if q != p)].get("net", "").lstrip("/")
-    return far if far != ps[p].get("net", "").lstrip("/") else None   # two pins on one net: no switch (a buck's SW)
+    if len(nets) != 2 and not all(SWITCH_PIN.match(str(ps[q]["name"]).upper()) for q in nets):
+        return None                                       # S1 to S4 are an analog switch's channels, not one contact's terminals
+    return next(n for n in wired if n != nets[p])
 
 
 def _leds_buttons(S: _Sch, place=_renode_port):

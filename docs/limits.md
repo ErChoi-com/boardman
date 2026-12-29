@@ -1,0 +1,32 @@
+# Known limits
+
+What boardman leaves out or does differently than you might expect. Faults are in [known-faults.md](known-faults.md).
+
+- `route_pads` draws a direct route with at most one bend. Run `run_drc` after it.
+- Freerouting is archived in `kicad_mcp/legacy/freerouting.py` and is no longer a tool: on a 44-part two-layer board it ran
+  about 35 minutes and still failed DRC, where `route_board` took 42 s with no errors. That file says how to bring it back.
+- Pour planes before `route_board`: the router leaves nets with a zone to the pour and only connects the pads the pour can't reach. Zones added after routing leave those pads unconnected.
+- Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
+- `move_schematic_symbol` drags wires like Eeschema (stubs to labels / power symbols move rigidly, other wires get one bend); it doesn't avoid other symbols when re-drawing, so run `lint_schematic` or `run_erc` after big moves.
+- The schematic router routes nets one at a time, short nets first; when some can't be wired it routes the whole job again with those first (up to four rounds, the best kept), and a net still boxed in gets net labels instead of wires (reported as `labelled`, with the reason in `why_labelled`). Wires keep off symbol bodies, Reference / Value text and labels.
+- `auto_layout_schematic` draws no wire across another net's wire, except a short hop (the whole wire at most 12.7 mm over a power rail, 10.16 mm over a signal) and the wire a capacitor to ground needs to reach the pin it serves; a net that would cross anything else is a pair of labels. `route_schematic_nets` and `connect_pins` still cross at right angles when that is shorter.
+- Schematic re-layout (`tidy_schematic`, `arrange_symbols`, `untangle_labels`, `auto_layout_schematic`) moves whole parts and redraws; it is not copper-kicad-mcp's `sch_tidy` engine, which was not ported.
+- Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
+- `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
+- `renode`: after a trace of instructions Renode 1.17.1 can't save a snapshot. A chip's part that Renode has no model of is named
+  in `not_simulated`, not simulated. A Cortex-M0 has no fault registers, so a crash there shows only where it is.
+- `cosimulate` takes many minutes per simulated second while a PWM drives a motor.
+- Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
+- KiCad's IPC-2581 export can draw an outline of a turned part with width and height swapped, and not the same way each
+  time. Seen on courtyard outlines (NodeX with a third of its parts moved to the back), not on pads.
+- Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
+  track-to-track teardrops are not available from Python.
+- V-score panels need rectangular boards. Simulation has no S-parameters.
+- `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
+  (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
+- `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
+- On a sheet as dense as the NodeX example's 100-pin MCU page, auto-layout wires the decaps in a bank by the
+  supply pins, but the bank is crowded, some text overlaps, and a cap can still end up joined only by name. The
+  drawing check names those caps and the overlapping text; caps a row or two from their pin are within the
+  default decap_max and are not named.
+- Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.

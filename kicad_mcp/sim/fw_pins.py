@@ -383,9 +383,9 @@ class _Reader:
         sim = CHIPS.get(self.chip.name.lower())
         if sim:
             return pin in sim["adc"]["channels"]
-        from .renode_parts import _alternates
+        from ..sch.netlist import pin_alternates
         info = self.S.parts[self.S.mcu]
-        return any(str(a).startswith("ADC") for a in _alternates(self.schematic, str(info.get("lib", ""))).get(self.S.gpio[pin][0], ()))
+        return any(str(a).startswith("ADC") for a in pin_alternates(self.schematic, str(info.get("lib", ""))).get(self.S.gpio[pin][0], ()))
 
     def _check_buses(self) -> None:
         bare: dict = {}

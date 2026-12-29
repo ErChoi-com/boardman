@@ -35,7 +35,7 @@ DIV: R1.2 R2.1 U2.3
 OUT: U2.1 U2.2
 LED_A: R3.2 D1.A
 NC: U2.5 U2.6 U2.7
-intent {"rails": {"+3V3": {"nom": 3.3, "max_a": 0.8}}}
+intent {"rails": {"+3V3": {"nom": 3.3, "max": 3.4}}}
 """
 
 

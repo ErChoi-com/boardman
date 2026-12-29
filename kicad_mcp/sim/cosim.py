@@ -32,11 +32,11 @@ import zlib
 from pathlib import Path
 
 from . import bench as B
-from ..checks import design_check as DC
 from ..checks.check_voltages import _rail_volts
 from .cosim_spice import SpiceError, Stepper
 from .firmware import p_channel
 from ..checks import simulate as SIM
+from ..sch.netlist import parts_and_nets
 
 # ----------------------------------------------------------------------------- stand-in figures
 STANDINS = {
@@ -159,7 +159,7 @@ class Board:
                  override: dict | None = None, standins: dict | None = None):
         self.schematic, self.plan, self.seed = str(schematic), plan, seed
         self.rng = random.Random(seed) if seed is not None else None
-        self.parts, nets = DC._netlist(self.schematic)
+        self.parts, nets = parts_and_nets(self.schematic)
         self.override = dict(override or {})
         self.intent = intent if intent is not None else _intent(self.schematic)
         self.standins = {}

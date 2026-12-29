@@ -423,14 +423,14 @@ def test_what_each_stm32_pin_can_be_is_what_kicads_symbol_says():
     of the family where the chip differs from it (F103 without I2C2, F030F4 with a USART2)."""
     from kicad_mcp.sch import schematic as SC
     from kicad_mcp.sim.firmware import pin_name
-    from kicad_mcp.sim.renode_parts import _alternates
+    from kicad_mcp.sch.netlist import pin_alternates
     sch = B.create_project(str(B.DIR / "symbols"), "s")["schematic"]
     small = {"f030f4": ("F0:STM32F030F4Px", "STM32F030F4P6"), "f103ze": ("F1:STM32F103ZETx", "STM32F103ZET6"), "l072v": ("L0:STM32L072VBTx", "STM32L072VBT6")}
     for i, (name, (lib, value, *_)) in enumerate({**STM32, **small}.items()):
         lib = f"MCU_ST_STM32{lib}"
         SC.add_symbol(sch, lib, 40 + i % 5 * 80, 60 + i // 5 * 200, ref=f"U{i + 1}", value=value)
         pins = {p["number"]: pin_name(p["name"]) for p in B.get_symbol_info(lib)["pins"]}
-        want = {(m[1], m[2], pins[n]) for n, names in _alternates(sch, lib).items() for a in names
+        want = {(m[1], m[2], pins[n]) for n, names in pin_alternates(sch, lib).items() for a in names
                 if pins.get(n) and (m := re.fullmatch(r"(US?ART\d|I2C\d|SPI\d)_(TX|RX|SCL|SDA|SCK|MISO|MOSI)", a))}
         got = {(unit, line, p) for p in set(filter(None, pins.values())) for unit, line, _ in fw_chips.chip_of([value]).functions(p) if not unit.startswith("LP")}
         no_number = {("I2C2", "SCL", "PF6"), ("I2C2", "SDA", "PF7")} if name == "f030" else set()      # ST's own files give them no function number

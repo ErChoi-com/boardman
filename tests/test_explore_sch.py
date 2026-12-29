@@ -239,24 +239,24 @@ def test_the_netlist_cache_follows_the_sheets_in_use(work):
     """Mistake caught (review): the project netlist was cached on every .kicad_sch under the folder, so the
     search's own candidate copies kept throwing it away, while a sheet in a sub-folder is part of the key."""
     import os
-    from kicad_mcp.checks import design_check as DC
+    from kicad_mcp.sch import netlist as NL
     from kicad_mcp.sch import hierarchy as H
     sch = TD._cross_case(work)(__import__("random").Random(5))["sch"]
     (Path(sch).parent / "parts").mkdir()
     H.add_sheet(sch, "sub", x_mm=30.48, y_mm=30.48, file="parts/sub.kicad_sch")
     sub = str(Path(sch).parent / "parts" / "sub.kicad_sch")
     SC.add_symbol(sub, "Device:R", 101.6, 101.6, ref="R9", value="1k")
-    first = DC._netlist(sch)
-    key = list(DC._NL_CACHE)
+    first = NL.parts_and_nets(sch)
+    key = list(NL._CACHE)
     stray = Path(sch).parent / "explore" / "c1.kicad_sch"
     stray.parent.mkdir()
     stray.write_text(Path(sub).read_text(encoding="utf-8"), encoding="utf-8")
-    again = DC._netlist(sch)                               # a copy outside the hierarchy changes nothing:
-    assert list(DC._NL_CACHE) == key and again == first   # the same cached netlist, handed out as a copy
+    again = NL.parts_and_nets(sch)                               # a copy outside the hierarchy changes nothing:
+    assert list(NL._CACHE) == key and again == first   # the same cached netlist, handed out as a copy
     SC.connect_power(sub, "R9.2", "GND")
     st = os.stat(sub)
     os.utime(sub, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
-    nets = DC._netlist(sch)[1]
+    nets = NL.parts_and_nets(sch)[1]
     assert nets is not first[1] and any(r == "R9" and q == "2" for r, q, _ in nets["GND"]), nets.get("GND")
 
 

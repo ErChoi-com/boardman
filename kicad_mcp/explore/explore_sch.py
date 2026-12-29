@@ -118,8 +118,8 @@ def measure(path: str, cons: dict) -> dict:
 def connectivity(path: str, singles: bool = False) -> list:
     """The project's nets as sorted 'REF.PIN' lists (kicad-cli's netlist): those with two pins or more, or
     with singles every net, an unconnected pin being a net of its own."""
-    from ..checks.design_check import _netlist
-    _, nets = _netlist(path)
+    from ..sch.netlist import parts_and_nets
+    _, nets = parts_and_nets(path)
     return [sorted({f"{r}.{p}" for r, p, _ in nodes}) for nodes in nets.values() if singles or len(nodes) > 1]
 
 
@@ -224,8 +224,8 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     work = Path(out_dir).resolve() if out_dir else Path(tempfile.mkdtemp(prefix="tw-explore-sch-"))
     expect = connectivity(str(sch))     # auto_layout redraws every wire: what is drawn now must come back too
     if kind == "auto_layout":        # a rail is one net across the project: its pins here join the rail's pins there
-        from ..checks.design_check import _netlist
-        rails = {name: {f"{r}.{q}" for r, q, _ in nodes} for name, nodes in _netlist(str(sch))[1].items()}
+        from ..sch.netlist import parts_and_nets
+        rails = {name: {f"{r}.{q}" for r, q, _ in nodes} for name, nodes in parts_and_nets(str(sch))[1].items()}
         expect = merged(expect, [sorted(set(p)) for p in nets.values()],
                         [sorted(set(p) | rails.get(r, set())) for r, p in (power or {}).items()])
     base = {**measure(str(sch), cons), "netlist_changed": netlist_changed(str(sch), expect)}

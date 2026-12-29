@@ -1,50 +1,12 @@
 """Headless 'Update PCB from Schematic': netlist -> footprints + pad nets."""
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 import pcbnew
 
-from ..kicad import sexpr as S
-from ..app import cli, fp_info, get_or_create_net, load, load_footprint, mcp, mm, pt, save
-
-
-_STD_FIELDS = {"Reference", "Value", "Footprint", "Datasheet", "Description"}
-
-
-def _read_netlist(schematic_path: str):
-    from ..sch.hierarchy import project_root
-    schematic_path = str(project_root(schematic_path))  # a sub-sheet alone has no complete netlist
-    out = Path(tempfile.mkdtemp(prefix="kicad_net_")) / "net.net"
-    cli("sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(out), schematic_path)
-    tree = S.parse(out.read_text(encoding="utf-8"))
-    comps = []
-    for c in S.walk(S.first(tree, "components"), "comp"):
-        tst = S.first(c, "tstamps")
-        sp = S.first(c, "sheetpath")
-        comps.append({
-            "ref": S.first(c, "ref")[1],
-            "value": S.first(c, "value")[1] if S.first(c, "value") else "",
-            "datasheet": S.first(c, "datasheet")[1] if S.first(c, "datasheet") else "",
-            "description": S.first(c, "description")[1] if S.first(c, "description") else "",
-            "no_bom": any(S.first(q, "name") and S.first(q, "name")[1] == "exclude_from_bom"
-                          for q in S.find(c, "property")),
-            "footprint": S.first(c, "footprint")[1] if S.first(c, "footprint") else "",
-            "uuid": tst[1] if tst else None,
-            "sheet_tstamps": S.first(sp, "tstamps")[1] if sp and S.first(sp, "tstamps") else "/",
-            "sheet_names": S.first(sp, "names")[1] if sp and S.first(sp, "names") else "/",
-            "sheet_file": next((S.first(q, "value")[1] for q in S.find(c, "property")
-                                if S.first(q, "name") and S.first(q, "name")[1] == "Sheetfile"
-                                and S.first(q, "value")), ""),
-            "fields": {S.first(f, "name")[1]: (f[2] if len(f) > 2 else "") for f in S.walk(S.first(c, "fields") or [], "field")
-                       if S.first(f, "name") and S.first(f, "name")[1] not in _STD_FIELDS},
-        })
-    nets = []
-    for n in S.walk(S.first(tree, "nets"), "net"):
-        nodes = [(S.first(nd, "ref")[1], S.first(nd, "pin")[1]) for nd in S.find(n, "node")]
-        nets.append({"name": S.first(n, "name")[1], "nodes": nodes})
-    return comps, nets
+from ..app import fp_info, get_or_create_net, load, load_footprint, mcp, mm, pt, save
+from ..sch import netlist as NL
 
 
 @mcp.tool()
@@ -58,7 +20,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     and anything locked are kept). Run this again any time the schematic changes."""
     from ..sch.hierarchy import project_root
     board_path = board_path or str(project_root(schematic_path).with_suffix(".kicad_pcb"))
-    comps, nets = _read_netlist(schematic_path)
+    comps, nets = NL.read(schematic_path)
     b = load(board_path)
     proj = Path(board_path).parent
     on_board = {f.GetReference(): f for f in b.GetFootprints()}
@@ -163,6 +125,6 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
 @mcp.tool()
 def get_netlist(schematic_path: str) -> dict:
     """The schematic's connectivity: components (ref, value, footprint) and nets with their pins."""
-    comps, nets = _read_netlist(schematic_path)
+    comps, nets = NL.read(schematic_path)
     return {"components": [{k: c[k] for k in ("ref", "value", "footprint")} for c in comps],
             "nets": [{"name": n["name"], "pins": [f"{r}.{p}" for r, p in n["nodes"]]} for n in nets]}
