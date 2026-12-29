@@ -44,7 +44,7 @@ Order files are not kept here: `fab_package` on `board/` makes them.
 | Signal levels, supplies per pin | pass |
 | Voltages, tolerances | pass where ngspice has a model; the nets that only the chips themselves drive are not judged |
 | Stress | fails on two points, below |
-| Drawing style of the schematic | fails: labels over wires and capacitors away from their pins. Looks only |
+| Drawing style of the schematic | passes: no overlaps, 2.54 mm between parts, 1.27 mm round text |
 | Firmware on the simulated board | arms, holds level, answers pitch, roll, yaw and throttle the right way, stops when the receiver goes quiet |
 
 No track crosses an inner plane: both ground planes and the 3.3 V plane are whole. The USB pair is 24 and 28 mm long and not
