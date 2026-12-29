@@ -250,8 +250,8 @@ NAMED = 6               # errors and open connections named in an answer; the re
 
 @mcp.tool()
 def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = False, undo_if_worse: bool = False) -> dict:
-    """Apply many board edits with one load and one save. All-or-nothing: if any op fails nothing
-    is written. Each op is {"op": <tool name or alias>, ...that tool's arguments without board_path},
+    """Apply many board edits with one load and one save. All or nothing. Each op is
+    {"op": <tool name or alias>, ...that tool's arguments without board_path},
     e.g. {"op":"move","ref":"R1","x_mm":10,"y_mm":5}, {"op":"route","from_pad":"R1.2","to_pad":"D1.1"},
     {"op":"via","x_mm":20,"y_mm":8,"net":"GND"}, {"op":"zone","net":"GND","layer":"B.Cu"}.
     Aliases: move rotate place delete route track via zone text outline net_class rules align grid
