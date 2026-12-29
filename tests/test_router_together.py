@@ -7,6 +7,7 @@ at once, leaves anything illegal behind, moves what is fixed, or gives another b
 from __future__ import annotations
 
 import math
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -355,6 +356,20 @@ def test_when_the_time_is_up_the_best_board_so_far_is_there(crowded, monkeypatch
     assert Budget.stop_at is None and cut["time_limit"]["seconds"] == 10_000 and cut["written"]
     assert 0 < cut["routed"] < cut["total"] and cut["failed"] and not cut["drc"]["errors"], cut
     assert cut["routed"] <= whole["routed"]
+
+
+def test_the_planning_leaves_the_steps_after_it_half_of_the_time(crowded, monkeypatch):
+    """With more work allowed, a board of 745 connections spent 28 of its 30 minutes on planning all of them together, and 105 stayed open where it
+    had been 89."""
+    seen, run = [], together.run
+
+    def timed(ctx, budget, *a, **k):
+        seen.append(Budget.stop_at - time.monotonic())
+        return run(ctx, budget, *a, **k)
+    monkeypatch.setattr(together, "run", timed)
+    route_board(crowded, plan=PLAN, time_limit_s=10_000)
+    assert seen and all(4_000 < s <= 5_000 for s in seen), seen
+    assert Budget.stop_at is None
 
 
 def test_a_board_is_checked_once_in_each_state(board, monkeypatch):

@@ -97,7 +97,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
     time_budget_s is one search's; a full board with something open takes several (up to eight rounds, and as many again).
     time_limit_s: seconds by the clock for all of it. When they are up the best board so far is cleaned up, checked and kept, and the answer says so
-      (time_limit) and what is still open. A run that ends before is the same with and without a limit; without one a big, full board can take an hour.
+      (time_limit) and what is still open. Half of the time left is the most that planning all tracks together may take;
+      a run that needs less is the same with and without a limit. Without one a big, full board can take an hour.
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
     unrouted, also where the board is too full and what to try. A net whose track goes a long way round is named (long_way_round: net, track_mm,
     direct_mm): with ripup='none' what stands on the board can leave only such a way, and ripup='move' lets it make room.

@@ -52,8 +52,9 @@ PLANE_LADDER_SHARE = 0.10    # ... then the repair ladder for what is still open
 CONTEST_MIN = 3              # all connections planned at once (together.py) when at least this many are open; fewer are the ladder's work
 CONTEST_SHARE = 0.3          # ... and rip-up over the whole board for what that leaves: its share of the budget, a floor
 ROOM_SHARE = 0.10            # room between tracks (room.py), once nothing is open: its share, a floor
-TOGETHER_SHARE = 2.0         # the most the two may take, whatever the others used. The planning ends by itself,
-#                              (detail.route_conn(bridge=...)): stitch vias, island joins; points sampled per side to find where the two sides are nearest
+TOGETHER_SHARE = 2.0         # the most the two may take, whatever the others used
+TOGETHER_OF_TIME = 0.5       # ... and of the time that is left, where the caller gave a limit: on a board of 745 connections the planning took 28 of
+                             # 30 minutes for one more, and the steps after it, which had found 70, had none left
 POUR_RIP_VICTIMS = 3         # ... and last a bridge that moves routed connections out of its way (KiCad judges each): at most this many connections moved for one bridge
 POUR_RIP_PRICE = 4.0         # ... mm a bridge may detour to spare one routed connection
 POUR_RIP_SHARE = 0.2         # ... its own share of the budget (a floor: victims are re-routed with it)
@@ -407,8 +408,14 @@ class _Run:
         def together():
             # a floor of its own: what is open now is open because the stages before found no way within theirs
             if sum(1 for i in self._failed_ids() if not _is_open_conn(ctx, i)) >= (1 if kept else CONTEST_MIN):
-                self.stage("together", lambda b: _module("together").run(ctx, b, CONTEST_SHARE * total.total),
-                           Budget(int(TOGETHER_SHARE * total.total), parent=total), "score")
+                end, now = Budget.stop_at, time.monotonic()
+                mine = Budget.stop_at = end if end is None else now + max(0.0, end - now) * TOGETHER_OF_TIME
+                try:
+                    self.stage("together", lambda b: _module("together").run(ctx, b, CONTEST_SHARE * total.total),
+                               Budget(int(TOGETHER_SHARE * total.total), parent=total), "score")
+                finally:
+                    if Budget.stop_at == mine:
+                        Budget.stop_at = end
 
         for step in (together, joins, ladder):
             step()
