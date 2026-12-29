@@ -387,6 +387,23 @@ def _behind(i) -> tuple | None:
     return (min(x - h for x, _, h in r), min(y - h for _, y, h in r), max(x + h for x, _, h in r), max(y + h for _, y, h in r)) if r else None
 
 
+def _set_down(i, box) -> tuple:
+    """A box of a part that stays, as it lies on the board."""
+    x, y, rot, far = i.d["x"], i.d["y"], i.d.get("rot", 0), i.d.get("side") == "bottom"
+    xy = [P.tf(a, -b if far else b, rot) for a in box[::2] for b in box[1::2]]
+    return x + min(a for a, _ in xy), y + min(b for _, b in xy), x + max(a for a, _ in xy), y + max(b for _, b in xy)
+
+
+def _foot(p, more: float = 0.0) -> tuple:
+    w, h = p.get("w", 0) / 2 + more, p.get("h", 0) / 2 + more
+    return p["lx"] - w, p["ly"] - h, p["lx"] + w, p["ly"] + h
+
+
+def _flat(i) -> bool:
+    """A logo or a mark: no pads and no courtyard, only a drawing. A part may stand over it, but not with a pad on it."""
+    return i.fixed and not i.pads and not i.d.get("courtyard") and not i.hole
+
+
 def fair(sizes, area, share) -> float:
     """The gap all bodies could have alike: sum of (w + g)(h + g) = share x area."""
     a, b, c = len(sizes), sum(w + h for w, h in sizes), sum(w * h for w, h in sizes) - share * area
@@ -428,6 +445,8 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
         if r not in bd.by:
             raise ValueError(f"no part {r!r} on this board")
         bd.by[r].fixed = True           # a logo has no pads and stays all the same
+    bare = [(int(i.d.get("side") == "bottom"), _set_down(i, i.box)) for i in bd.items if _flat(i)]
+    bd.items = [i for i in bd.items if not _flat(i)]
     ol = snapshot["outline"]
     out, tech = ol["bbox"], bd.tech
     box = (out[0] + edge, out[1] + edge, out[2] - edge, out[3] - edge)
@@ -452,7 +471,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     for g, group in enumerate(together):
         for r in group:
             joined[r].append((f"\0together{g}", (bd.by[r].box[0] + bd.by[r].box[2]) / 2, (bd.by[r].box[1] + bd.by[r].box[3]) / 2))
-    bodies = []
+    bodies, pegs = [], []
     for i in bd.items:
         side = int(i.d.get("side") == "bottom")
         small = i.kind in ("R", "C", "L", "FB", "D", "Q", "RN") or i.chip
@@ -462,13 +481,18 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
                            back=_behind(i), sides=sides, turns=(0,) if len(i.pads) < 2 else (0, 1, 2, 3),
                            lines=_reached(_lines(i, out, box), out, regions.get(i.ref)) if i.plug or i.d.get("antenna") else (), inside=regions.get(i.ref),
                            at=(i.d["x"], i.d["y"], round(i.d.get("rot", 0) / 90) % 4, side) if i.fixed else None))
+        bodies[-1].feet = tuple(_foot(p) for p in i.pads)
+        if i.fixed and not i.hole and bodies[-1].back:       # each peg and each pin shuts its own spot on the other side, not all that lies between them
+            pegs += [(1 - side, _set_down(i, _foot(p, tech["clearance"]))) for p in i.pads if p.get("type") in ("tht", "npth") or p.get("far")]
+            bodies[-1].back, bodies[-1].both = None, any(p.get("type") == "tht" and p.get("net") for p in i.pads)
         got = V.Under(P.Part(i.d), tech)        # a grid of balls gets its inner ones out by vias, whose places the other side should leave open
         if got.want:
             bodies[-1].open, bodies[-1].clear = tuple(got.places[k] for k in sorted(got.useful)), got.near
         if i.fixed and i.d.get("rot", 0) % 90:          # it stands askew: its box as it lies there
-            xy = [P.tf(x, -y if side else y, i.d["rot"]) for x in i.box[::2] for y in i.box[1::2]]
-            bodies[-1].box, bodies[-1].at = (min(x for x, _ in xy), min(y for _, y in xy), max(x for x, _ in xy), max(y for _, y in xy)), (i.d["x"], i.d["y"], 0, 0)
-            bodies[-1].pins = [(n, *P.tf(x, -y if side else y, i.d["rot"])) for n, x, y in bodies[-1].pins]
+            x0, y0, x1, y1 = (v - i.d["xy"[k % 2]] for k, v in enumerate(_set_down(i, i.box)))
+            back = -1 if side else 1            # on the far side the search mirrors it once more
+            bodies[-1].box, bodies[-1].at = (x0, y0, x1, y1) if back > 0 else (x0, -y1, x1, -y0), (i.d["x"], i.d["y"], 0, side)
+            bodies[-1].pins = [(n, u, back * v) for n, x, y in bodies[-1].pins for u, v in (P.tf(x, back * y, i.d["rot"]),)]
     n = len(bodies)
     need, want = np.zeros((n, n)), np.zeros((n, n))
     loose = [i for i in bd.items if i.pads and (both or i.d.get("side") != "bottom")]
@@ -480,7 +504,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
             own = bd.served.get(i.ref, (0,))[0] is j or bd.served.get(j.ref, (0,))[0] is i
             use = 0.0 if not i.pads or not j.pads else min(even, bd.beside(i, j)) if own else min(even, B.of_use(pins[a], pins[b], tech, bd.fig["label_mm"]))
             want[a, b] = want[b, a] = max(need[a, b], use)
-    shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in snapshot.get("keepouts") or ()] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside]
+    shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in snapshot.get("keepouts") or ()] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside] + pegs
     for g in C.overlap(conditions):
         if g.first.quantity == "gap" and "*" in g.first.of:
             a = next(k for k, i in enumerate(bd.items) if i.ref in g.first.of)
@@ -493,7 +517,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
-    return Problem(box, bodies, row, need, want, shut, poly, edge, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
+    return Problem(box, bodies, row, need, want, shut, bare, poly, edge, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
 
 
 def too_much(pb: Problem) -> list[str]:
