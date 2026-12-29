@@ -1,4 +1,4 @@
-"""Window grid: a short-lived ``grid.Grid`` rasterised fresh from the oracle (design §4.7).
+"""Window grid: a short-lived ``grid.Grid`` rasterised fresh from the oracle.
 
 A window covers one box of the board for ONE connection's probe (net, track width, clearance, via). Its pitch
 comes from the local pad pitch (``choose_pitch``) and its origin is shifted so that the dominant pad-centre
@@ -10,8 +10,8 @@ Cell values (``cm.S`` static, ``cm.occ`` static + routed copper; one block of ``
 
     0         free for this window's net
     -1        blocked (foreign copper / hole / edge / keep-out halo, or off the board)
-    MASKED    (-2) outside the corridor mask or on the window border: blocked for the search, but the probe
-              and the search report having touched it (``open``): a wider corridor could go on there
+    MASKED    (-2) on the window border: blocked for the search, but the probe
+              and the search report having touched it (``open``): a wider window could go on there
 
 ``cm.SV`` / ``cm.vocc`` are the same for a through via centre (one block of ``G`` cells; a via must be legal
 on EVERY board layer, not just the window's). ``owner[state]`` / ``vowner[cell]`` hold the id of the routed
@@ -33,15 +33,14 @@ from .grid import ClassMap, Grid
 from .oracle import NO_NEED, PLAN_FIRST_AUTO, SOFT_PRICE, raster_guard
 from .types import GUARD_MM, HOLE_TO_PAD, TOL_MM, ConnV2, Ctx
 
-PITCHES = (0.25, 0.2, 0.15, 0.125, 0.1, 0.075, 0.05)     # the ladder of design §4.7
+PITCHES = (0.25, 0.2, 0.15, 0.125, 0.1, 0.075, 0.05)     # coarse to fine, mm
 COARSE = (0.3, 0.4, 0.5)          # only when even 0.25 mm gives more than MAX_STATES states
-MAX_STATES = 400_000              # cells x layers of one window
+MAX_STATES = 2_000_000            # cells x layers of one window
 FINE_PITCH = 1.3                  # mm: footprints whose pad pitch is at most this constrain the window pitch
 MASKED = -2
 PAD_REPEL = 1.25                  # cost multiplier within one cell of a foreign pad's halo (0 = off)
 VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from a pad of its own net,
 #                                   and its hole HOLE_TO_PAD
-TERMINAL_OPEN = 1.0               # mm round both terminals that the corridor mask never closes
 LRU_SIZE = 8
 
 _NEG = array("i", [-1])
@@ -51,7 +50,7 @@ _ZERO = array("i", [0])
 class Window:
     """One rasterised box. ``state = layer_index * G + iy * W + ix`` (layer_index = position in ``layers``)."""
     __slots__ = ("grid", "pitch", "layers", "lidx", "box", "cm", "owner", "vowner", "stamps", "vstamps", "asked", "cmul", "hist",
-                 "net", "net_id", "width", "clearance", "via", "soft", "points", "col_tile", "row_tile", "tile_t", "key",
+                 "net", "net_id", "width", "clearance", "via", "soft", "points", "key",
                  "shapes", "last_reject", "ends", "_undo", "_vundo", "__weakref__")
 
     def xy(self, state: int) -> tuple[float, float, int]:
@@ -158,13 +157,13 @@ def _origin(board, box, p) -> tuple[float, float]:
 
 def _terminal_origin(board, conn, p):
     """The lattice residue that puts a fine-pitch terminal of the connection on a cell centre (the finer-pitch
-    one of the two; an escape-stub end counts as finest), or None: a pad between at-the-rule neighbours can
+    one of the two), or None: a pad between at-the-rule neighbours can
     only be left along its axis, which needs its centre on the lattice whatever the other pads in the box do."""
     fp = _fp_pitch(board)
     best = None
     for k, t in enumerate((conn.a, conn.b)):
-        pitch = 0.0 if t.escape else None
-        if pitch is None and t.pad:
+        pitch = None
+        if t.pad:
             info = fp.get(t.pad.rsplit(".", 1)[0]) or fp.get(t.pad)
             if info is not None and info[0] <= FINE_PITCH:
                 pitch = info[0]
@@ -200,65 +199,16 @@ def choose_pitch(board, box, w: float, cl: float, layers: int) -> tuple[float, f
     return p, ox, oy
 
 
-def tile_origin(tiles) -> tuple[float, float, float]:
-    """-> (x0, y0, t) of a ``tiles.Tiles``: tile (tx, ty) covers [x0 + tx*t, x0 + (tx+1)*t) x [y0 + ty*t, ...).
-    Uses the attributes ``x0`` / ``y0`` when the object has them, else derives them from ``tile_of`` by bisection."""
-    got = getattr(tiles, "_v2_origin", None)
-    if got is not None:
-        return got
-    t = float(tiles.t)
-    x0, y0 = getattr(tiles, "x0", None), getattr(tiles, "y0", None)
-    if x0 is None or y0 is None:
-        def edge(axis):
-            k0 = tiles.tile_of(0.0, 0.0)[axis]
-            hi = t
-            for _ in range(20000):
-                if tiles.tile_of(*((hi, 0.0) if axis == 0 else (0.0, hi)))[axis] != k0:
-                    break
-                hi += t
-            else:
-                return 0.0
-            lo = hi - t
-            for _ in range(48):
-                mid = (lo + hi) / 2
-                if tiles.tile_of(*((mid, 0.0) if axis == 0 else (0.0, mid)))[axis] == k0:
-                    lo = mid
-                else:
-                    hi = mid
-            return round(hi - (k0 + 1) * t, 6)
-        x0, y0 = edge(0), edge(1)
-    got = (float(x0), float(y0), t)
-    try:
-        tiles._v2_origin = got
-    except AttributeError:
-        pass
-    return got
-
-
-def tiles_box(tiles, mask) -> tuple[float, float, float, float]:
-    """Bounding box (mm) of a set of tiles."""
-    x0, y0, t = tile_origin(tiles)
-    xs = [k[0] for k in mask]
-    ys = [k[1] for k in mask]
-    return (x0 + min(xs) * t, y0 + min(ys) * t, x0 + (max(xs) + 1) * t, y0 + (max(ys) + 1) * t)
-
-
 def net_cfg(ctx: Ctx, net: str):
     """The plan's per-net record (limits.NetCfg) or None."""
     nets = getattr(ctx.cfg, "nets", None)
     return nets.get(net) if nets else None
 
 
-def allowed_layers(ctx: Ctx, conn: ConnV2, corridor: bool = True) -> tuple[int, ...]:
-    """Board layers this connection may use: the plan's ``layers_ok``, narrowed by its corridor's layers (the
-    layers the global stage planned it on) unless ``corridor`` is False or that would cut a terminal off."""
+def allowed_layers(ctx: Ctx, conn: ConnV2) -> tuple[int, ...]:
+    """Board layers this connection may use: the plan's ``layers_ok``."""
     nc = net_cfg(ctx, conn.net)
     ok = set(getattr(nc, "layers_ok", None) or range(ctx.board.L))
-    cor = (ctx.corridors or {}).get(conn.idx) if corridor else None
-    if cor is not None and cor.layers:
-        both = ok & set(cor.layers)
-        if any(l in both for l in conn.a.layers) and any(l in both for l in conn.b.layers):
-            ok = both
     return tuple(sorted(ok))
 
 
@@ -374,7 +324,7 @@ def _block(cells, b0, W, spans, neg_row):
 
 class _Still:
     """What of a window doesn't change while tracks are laid: the closed cells of pads, holes, edges and areas, and the prices."""
-    __slots__ = ("grid", "S", "SV", "cmul", "col_tile", "row_tile", "tile_t", "shapes")
+    __slots__ = ("grid", "S", "SV", "cmul", "shapes")
 
 
 class _Kept(OrderedDict):
@@ -400,7 +350,7 @@ class _Scratch(Grid):
     sid = property(lambda self: self.shared[4], lambda self, v: self.shared.__setitem__(4, v))
 
 
-def _still_map(ctx, conn, tiles_mask, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late) -> _Still:
+def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late) -> _Still:
     board, orc, net = ctx.board, ctx.oracle, conn.net
     nid = orc.net_id(net)
     near = {l: orc.near_still(l, box, grow_max) for l in looked}
@@ -409,7 +359,7 @@ def _still_map(ctx, conn, tiles_mask, box, lays, looked, p, gx0, gy0, hw, cl, vr
     G, W, H = g.G, g.W, g.H
     nl = len(lays)
 
-    # ── base map: on the board, inside the corridor ───────────────────────
+    # ── base map: on the board ───────────────────────
     base = _NEG * G
     for o, holes in board.outline:
         for iy, i0, i1 in g.poly_spans(o):
@@ -424,37 +374,6 @@ def _still_map(ctx, conn, tiles_mask, box, lays, looked, p, gx0, gy0, hw, cl, vr
     for iy in range(H):
         base[iy * W] = MASKED
         base[iy * W + W - 1] = MASKED
-    col_tile = row_tile = None
-    tile_t = 0.0
-    if tiles_mask is not None:
-        if ctx.tiles is None:
-            raise ValueError("window.build: a tiles_mask needs ctx.tiles for the tile geometry")
-        tx0, ty0, tile_t = tile_origin(ctx.tiles)
-        col_tile = [int(math.floor((g.x0 + ix * p - tx0) / tile_t + 1e-9)) for ix in range(W)]
-        row_tile = [int(math.floor((g.y0 + iy * p - ty0) / tile_t + 1e-9)) for iy in range(H)]
-        runs = []                                           # (tx, i0, i1) over the interior columns
-        for ix in range(1, W - 1):
-            t = col_tile[ix]
-            if runs and runs[-1][0] == t:
-                runs[-1][2] = ix
-            else:
-                runs.append([t, ix, ix])
-        masked = array("i", [MASKED]) * G
-        rows = {}
-        for iy in range(1, H - 1):
-            ty = row_tile[iy]
-            sp = rows.get(ty)
-            if sp is None:
-                sp = rows[ty] = [(i0, i1) for t, i0, i1 in runs if (t, ty) in tiles_mask]
-            a = iy * W
-            for i0, i1 in sp:
-                masked[a + i0:a + i1 + 1] = base[a + i0:a + i1 + 1]
-        for t in (conn.a, conn.b):                          # the terminals are never masked off
-            for iy, i0, i1 in g.capsule_spans(t.x, t.y, t.x, t.y, TERMINAL_OPEN):
-                a = iy * W
-                masked[a + i0:a + i1 + 1] = base[a + i0:a + i1 + 1]
-        base = masked
-
     S = array("i", base) * nl
     SV = array("i", base) if use_vias else array("i", [-1]) * G
 
@@ -527,7 +446,6 @@ def _still_map(ctx, conn, tiles_mask, box, lays, looked, p, gx0, gy0, hw, cl, vr
         _plan_prices(g, lays, cmul, regs, nc, board.nets[net].pads if net in board.nets else ())
     out = _Still()
     out.grid, out.S, out.SV, out.cmul = g, S, SV, cmul
-    out.col_tile, out.row_tile, out.tile_t = col_tile, row_tile, tile_t
     out.shapes = sum(len(v) for v in near.values())
     return out
 
@@ -584,11 +502,10 @@ def _room(ctx, conn, g, lays, aim, hw: float, cl: float, near: dict, asked, hist
                 hist[i] += price
 
 
-def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: float, pitch: float | None = None,
+def build(ctx: Ctx, conn: ConnV2, box, *, width: float, pitch: float | None = None,
           soft: bool = False, layers: tuple | None = None, cache: bool = True) -> Window:
     """Rasterise the window for ``conn`` at track width ``width``.
 
-    tiles_mask  corridor tiles (needs ``ctx.tiles``); cells outside are MASKED. None = the whole box.
     box         (x0, y0, x1, y1) mm; clipped to the board.
     pitch       force the pitch (rescue: half pitch); default ``choose_pitch``.
     soft        copper may be crossed: a cell's owner is the first piece on it; ``on_cells`` names them all.
@@ -628,8 +545,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
     # Not the slanted ones, the spokes of round pads: they stay as long as the pad
     late = drawn and all(r.forbid for r in regs) and not getattr(nc, "corridor", None)
     still = (tuple(round(v, 6) for v in box), p, round(ox, 6), round(oy, 6), lays, net, round(width, 6),
-             round(cl, 6), round(vsize, 6), round(vdrill, 6), tiles_mask,
-             (round(conn.a.x, 6), round(conn.a.y, 6), round(conn.b.x, 6), round(conn.b.y, 6)) if tiles_mask is not None else None,
+             round(cl, 6), round(vsize, 6), round(vdrill, 6),
              orc.soft_ids(looked, box, max(grow_max, hw + p), late), late, tuple(orc._ally.items()),
              tuple((tuple(r.rect), r.cost, bool(r.forbid), None if r.layers is None else tuple(r.layers),
                     r.idx < PLAN_FIRST_AUTO) for r in regs), orc.mask_openings_hard)
@@ -652,7 +568,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
     kept = _STILL.setdefault(orc, _Kept())
     base = kept.get(still)
     if base is None:
-        base = _still_map(ctx, conn, tiles_mask, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late)
+        base = _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late)
         kept[still] = base
         kept.cells += base.grid.N
         while len(kept) > 1 and kept.cells > KEEP_CELLS:    # the oldest go
@@ -715,7 +631,6 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
     win.cmul, win.hist = cmul, hist
     win.net, win.net_id, win.width, win.clearance, win.via = net, nid, width, cl, (vsize, vdrill)
     win.soft = bool(soft)
-    win.col_tile, win.row_tile, win.tile_t = base.col_tile, base.row_tile, base.tile_t
     win.key, win.points = key, hist_pts     # (held, so that no later list of points can have the id in the key)
     win.shapes = base.shapes + n_dyn
     win.last_reject = None

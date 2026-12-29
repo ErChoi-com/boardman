@@ -1,4 +1,4 @@
-"""S6 polish: pad entry, pull-tight, staircase / odd-angle removal, via removal, re-widen (design §4.10).
+"""S6 polish: pad entry, pull-tight, staircase / odd-angle removal, via removal, re-widen.
 
 Polish only ever *replaces* copper of one routed connection by other copper of the same connection:
 
@@ -49,8 +49,8 @@ neighbours merged. Connections that are only joined by KiCad's rule (an end insi
 output: ``RouteState.connected(conn, loose=True)``) are polished too and judged by that rule.
 
 Not done here (see docs/internal/v2-interface-notes.md, W8): window search for via removal (patterns only),
-differential pairs (role 'pair' is left exactly as routed), protected pieces (escape stubs, dog-bones),
-connections that carry length-tuning meanders (pieces of stage 'tune', design §14.7: left exactly as tuned).
+differential pairs (role 'pair' is left exactly as routed), protected pieces (dog-bones),
+connections that carry length-tuning meanders (pieces of stage 'tune': left exactly as tuned).
 
 Deterministic: connections by index, pieces by id, candidates in generation order; no clock, no randomness.
 Budget: ``CHARGE_BUILD`` per connection view, ``CHARGE_TRY`` per candidate that reaches the oracle,
@@ -1490,15 +1490,13 @@ REVIA_ROUNDS = 2         # sweeps (a connection re-laid without vias frees room 
 
 def revia(ctx: Ctx, budget: Budget, only=None) -> StageReport:
     """Re-lay routed connections that carry vias with the window search at ``REVIA_SCALE`` x the via cost and a
-    hard limit of one via fewer than they have now (design §4.10 pass 4 asks for a window search at
-    ``max_vias = 0`` per span; this is the same idea for the whole connection, with every count from 0 up to
-    n - 1 allowed). One transaction per connection, kept only when
+    hard limit of one via fewer than they have now (every count from 0 up to n - 1 is allowed). One transaction per connection, kept only when
 
     * the connection is routed again with fewer vias, at most ``REVIA_GROW`` x / ``REVIA_MM_PER_VIA`` longer,
     * every connection of the net that was joined before is joined afterwards (other connections tee onto it),
     * ``state.score()`` is better than before (so nothing got necked or lost).
 
-    Not touched: differential pairs, protected pieces (escapes, dog-bones stay where they are; only the
+    Not touched: differential pairs, protected pieces (dog-bones stay where they are; only the
     connection's own copper is re-laid), nets the plan protects. Deterministic: most vias first, then idx."""
     from . import detail
     state = ctx.state
@@ -1533,7 +1531,7 @@ def revia(ctx: Ctx, budget: Budget, only=None) -> StageReport:
             ps = state.pieces(conn=c.idx)
             nv = sum(1 for p in ps if p.kind == "via" and not p.protected)
             if any(p.stage == "tune" for p in ps):
-                continue                    # length-tuned (design §14.6): re-laying it would throw the meanders away
+                continue                    # length-tuned: re-laying it would throw the meanders away
             if nv and not protected_net(c.net):
                 cands.append((-nv, c.idx, c))
         cands.sort(key=lambda e: e[:2])

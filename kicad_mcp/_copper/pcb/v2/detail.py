@@ -1,11 +1,12 @@
-"""S4 detail: each connection its own way (core/way.py), in ``rank`` order, the most constrained corridor first within equal plan rank; the two nets of
+"""S4 detail: each connection its own way (core/way.py), in ``rank`` order; the two nets of
 a coupled pair as one object (pairs.py)."""
 from __future__ import annotations
 
 from ..core import window as wnd
 from ..core.pieces import is_open
+from ..core.ripup import via_worth
 from ..core.types import CHARGE_PATTERN, Budget, Ctx, StageReport
-from ..core.way import _fail, _stats, emit, layer_width, pattern, route_conn  # noqa: F401 — the others go on by this module's name
+from ..core.way import _fail, _stats, route_conn
 
 PAIR_CAP = 300_000            # work units one coupled-pair attempt may use (its own allowance, 1.5 s of budget)
 
@@ -33,15 +34,9 @@ _pairs = None
 
 
 def order(ctx: Ctx, only=None) -> list:
-    """Connections in detail order: plan rank, then most corridor overflow first, then ``rank``."""
+    """Connections in detail order: plan rank, then ``rank``."""
     pick = None if only is None else set(only)
-    cs = [c for c in ctx.conns if pick is None or c.idx in pick]
-    cor = ctx.corridors or {}
-
-    def key(c):
-        ov = cor[c.idx].overflow if c.idx in cor else 0.0
-        return (c.rank[:1] if c.rank else (), -ov, c.rank, c.idx)
-    return sorted(cs, key=key)
+    return sorted((c for c in ctx.conns if pick is None or c.idx in pick), key=lambda c: (c.rank[:1] if c.rank else (), c.rank, c.idx))
 
 
 def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int | None = None) -> StageReport:
@@ -72,7 +67,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
             job = pair_jobs.get(conn.idx)
             if job is not None and state.status(conn.idx) != "routed" and (job.p, job.n) not in pairs_tried:
                 pairs_tried.add((job.p, job.n))
-                # a coupled differential pair: both nets as one object (design §14.8). When that is refused
+                # a coupled differential pair: both nets as one object. When that is refused
                 # nothing was added, and this connection and its partner are routed one by one as before
                 # the attempt has its own allowance: a pair that cannot be coupled must not cost the other
                 # connections their search budget (measured on cm5_minima: interface notes, step C)
@@ -80,7 +75,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
                 pr = _pairs.route_pair(ctx, job, pb)
                 pairs_work += pb.used
                 pairs_n[0 if pr["ok"] else 1] += 1
-            r = route_conn(ctx, conn, budget)
+            r = route_conn(ctx, conn, budget, lateral=via_worth(ctx))
         if r["ok"]:
             rep.routed += 1
             how[r["how"]] = how.get(r["how"], 0) + 1

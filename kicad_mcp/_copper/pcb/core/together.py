@@ -140,7 +140,6 @@ def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
     """``data``: {'before', 'after', 'tries': [open after the rounds, how many rounds it took, open after finish]}: pad-to-pad connections open.
     finish: work units ``ripup.contest`` may use on the few that are left after each try. Never ends with more open than before."""
     state, rep, used0 = ctx.state, StageReport(name="together"), budget.used
-    ctx.others.free(ctx)            # a fine-pitch part's ways out are tracks like any other here
     conns = [c for c in ctx.conns if not is_open(c.b)]
     signals = [c.idx for c in sorted(conns, key=rp.rank) if not rp.held(ctx, c.net)]
 

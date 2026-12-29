@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import pcbnew
 from pytest import fixture
@@ -16,7 +17,7 @@ from kicad_mcp.app import forget, load
 from kicad_mcp.pcb import board as B, pcb_extra, routing as R
 from kicad_mcp._copper.pcb.core import native
 from kicad_mcp._copper.pcb.guided import session
-from kicad_mcp._copper.pcb.core import pieces, together, window
+from kicad_mcp._copper.pcb.core import pieces, together, way, window
 from kicad_mcp._copper.pcb.v2 import engine, power, room
 from kicad_mcp._copper.pcb.v2.constraints import Stackup
 from kicad_mcp._copper.pcb.core.types import Budget, Score
@@ -116,12 +117,30 @@ def test_tracks_pack_as_close_as_the_rule_allows(board, monkeypatch):
             with monkeypatch.context() as m:
                 m.setattr(native, "lib", lib)
                 window.clear_cache()
-                w = window.build(ctx, c, None, (x - 1, y - 2, x + 20, y + 2), width=0.2, pitch=0.1)
+                w = window.build(ctx, c, (x - 1, y - 2, x + 20, y + 2), width=0.2, pitch=0.1)
                 col = round((x + 10 - w.grid.x0) / 0.1)
                 free = [w.grid.y0 + iy * 0.1 for iy in range(w.grid.H) if not w.cm.occ[iy * w.grid.W + col]]
                 out.append(min(abs(v - y) for v in free))
         return out
     assert all(math.isclose(v, 0.4, abs_tol=1e-3) for v in _at(board, monkeypatch, "detail", do))
+
+
+def test_fine_pins_can_be_left_in_a_wide_window(crowded, monkeypatch):
+    """A window over half a board took a grid of 0.3 mm to stay small. Between a USB socket's pins no cell was free on it, so a net there had no
+    start, and the wider the search looked the surer it failed."""
+    def do(ctx):
+        return window.choose_pitch(ctx.board, (100, 100, 160, 140), 0.127, 0.127, 4)[0]
+    assert _at(crowded, monkeypatch, "detail", do) <= 0.127
+
+
+def test_a_pin_that_its_nets_other_track_runs_across_is_joined(monkeypatch):
+    """All cells to start from were cells to arrive at too, so there was nothing to start from and the net stayed open, touching itself."""
+    monkeypatch.setattr(way, "_term_cells", lambda ctx, conn, win, term, *a: {5: (0.0, "pin")} if term == "a" else {9: (0.0, "far")})
+    monkeypatch.setattr(way, "_sides", lambda ctx, conn: ([], [], ()))
+    monkeypatch.setattr(way, "_tee_cells", lambda win, lays, soft, segs, vias, tgt: tgt.update({4: "track", 5: "track", 6: "track"}))
+    conn = SimpleNamespace(a="a", b="b", net="N", tree_target=True)
+    sources, _from, targets, _hit = way._ends(SimpleNamespace(board=SimpleNamespace(clusters=None, layers=())), conn, None, 0.2, (0,), False, False)
+    assert sources == {5: 0.0} and sorted(targets) == [4, 6, 9]
 
 
 def test_a_window_is_the_same_with_and_without_a_compiler(crowded, monkeypatch):
@@ -140,7 +159,7 @@ def test_a_window_is_the_same_with_and_without_a_compiler(crowded, monkeypatch):
                         with monkeypatch.context() as m:
                             m.setattr(native, "lib", lib)
                             window.clear_cache()
-                            w = window.build(ctx, c, None, (110, 105, 140, 135), width=c.width, soft=soft)
+                            w = window.build(ctx, c, (110, 105, 140, 135), width=c.width, soft=soft)
                             both.append([list(a) for a in (w.cm.occ, w.owner, w.cm.vocc, w.vowner, w.hist, w.cmul or [])])
                     assert both[0] == both[1]
                     seen.append(sum(map(bool, both[0][1])))

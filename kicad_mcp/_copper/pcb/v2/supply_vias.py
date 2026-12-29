@@ -1,4 +1,4 @@
-"""The vias that take supply pads down to their planes (power.py) and the ways out of fine-pitch parts (fanout.py), as the core may move them."""
+"""The vias that take supply pads down to their planes (power.py), as the core may move them."""
 from __future__ import annotations
 
 import math
@@ -85,11 +85,7 @@ class SupplyVias(Others):
         return bool(ctx.history.get("pairs")) and net in pairs.coupled_nets(ctx)
 
     def may_move(self, piece: Piece) -> bool:
-        return piece.conn < 0 if piece.stage == "power" else piece.stage == "fanout"
-
-    def free(self, ctx: Ctx) -> None:
-        from . import fanout
-        fanout.dissolve(ctx)
+        return piece.stage == "power" and piece.conn < 0
 
     def book(self, ctx: Ctx) -> dict:
         return (ctx.history.get("power") or {}).get("dogbones", {})

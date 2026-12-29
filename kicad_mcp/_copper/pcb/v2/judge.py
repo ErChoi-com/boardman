@@ -1,4 +1,4 @@
-"""S7 judge: commit, refill, DRC, blame, local re-route, keep best, pours pass (design §4.11).
+"""S7 judge: commit, refill, DRC, blame, local re-route, keep best, pours pass.
 
 KiCad is the judge. The whole route state is committed to a scratch board (always from the same *base* file:
 the board without any v2 copper), KiCad refills the zones and runs DRC, and every *new* error is blamed on the
@@ -39,7 +39,7 @@ POUR_ROUNDS = 4          # plain rounds while each one pays (a stub or stitch vi
 POUR_CULPRITS = 3         # pours pass: removal rounds for stubs KiCad rejects, before the whole round is undone
 POUR_BLAME_MM = 5.0       # ... how far from a marker a new stub is still a suspect
 GIVE_ROOM = 2             # pours pass: how often crowded pour pads are given room (re-route of the crowd)
-TUNE_ROUNDS = 3           # length tuning: tuner runs KiCad judges, each followed by one commit + DRC (design §14.6)
+TUNE_ROUNDS = 3           # length tuning: tuner runs KiCad judges, each followed by one commit + DRC
 TUNE_BLAME_MM = 1.0       # ... how far from a marker a meander is still the suspect when the marker names no item
 TUNE_AVOID_MM = 1.0       # ... half size of the square closed to that net's meanders round a marker KiCad raised
 POUR_RIPS = 8             # pours pass: bridges that move routed connections out of the way, tried by KiCad per run
@@ -143,7 +143,7 @@ def cleanup(ctx: Ctx) -> None:
 
 # ── one commit + DRC round trip ───────────────────────────────────────────
 def marker_key(m: dict) -> tuple:
-    """Canonical marker order (§7): type, x, y, description."""
+    """Canonical marker order: type, x, y, description."""
     at = marker_at(m) or (0.0, 0.0)
     return (str(m.get("type")), round(at[0], 4), round(at[1], 4), str(m.get("message") or m.get("description") or ""))
 
@@ -176,7 +176,7 @@ def _check(ctx: Ctx, pr, scratch, baseline_raw) -> dict:
     # KiCad's length / skew / pair / via-count markers are constraint verdicts, not copper errors: ripping a
     # connection up never makes a net longer or a pair better matched, so they are never blamed and never in the
     # score. They are read from the raw list (a `length (min ..)` rule already fails on the unrouted board with
-    # "actual 0" and changes its text once routed) and reported per group (design §14.6)
+    # "actual 0" and changes its text once routed) and reported per group
     new = [m for m in every if m.get("type") not in constraints.KICAD_TYPES]
     chk = {"new": new, "raw": res.get("raw") or [], "unconnected": res.get("unconnected"), "stats": res.get("stats") or {},
            "uuids": list(res.get("uuids") or []), "pids": list(pids), "ex": res.get("ex"),
@@ -265,7 +265,7 @@ def _late(ctx: Ctx, p: Piece) -> tuple:
             ranked = sorted(ctx.conns, key=lambda c: (c.rank, c.idx))
             order = ctx.history["_judge_order"] = {c.idx: i for i, c in enumerate(ranked)}
         return (1, order.get(p.conn, p.conn), p.id)
-    if p.protected or p.stage in ("power", "fanout"):
+    if p.protected or p.stage == "power":
         return (0, 0, p.id)             # reservations were placed first: the last to go
     return (2, 0, p.id)                 # pour stubs were added last
 
@@ -602,7 +602,7 @@ def _feedback(ctx: Ctx, key, v: dict) -> bool:
 def _remove(ctx: Ctx, key, v: dict) -> None:
     state = ctx.state
     if v["conn"] >= 0:
-        state.rip_conn(v["conn"])           # its escape stubs (protected) stay for the re-route ...
+        state.rip_conn(v["conn"])           # protected copper stays for the re-route ...
         if state_has(state, v.get("blamed_id", -1)):
             _rip_all(state, v["conn"])      # ... unless the blamed piece is one of them
         state.set_status(v["conn"], "todo")
@@ -1222,7 +1222,6 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
     used0 = budget.used
     rep = StageReport(name="pours")
     _ensure_base(ctx, scratch)
-    from . import power
     dru = model.dru_minimums(Path(pr.dir) / f"{pr.name}.kicad_dru") if getattr(pr, "dir", None) else {}
     baseline_raw = j.get("baseline_raw") or []
     acc = _Accepted(ctx, scratch, j["last"])
@@ -1376,7 +1375,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
     return rep
 
 
-# ── length tuning, judged (design §14.6 step 4) ───────────────────────────
+# ── length tuning, judged ───────────────────────────
 def _tune_blame(ctx: Ctx, chk: dict, acc) -> dict:
     """{net: [(type, x, y), ...]} — nets whose meanders KiCad blames: the new markers of ``chk`` that the accepted
     board did not have, by the tune pieces they name (uuid, else within ``kio.BLAME_RADIUS``; else the nearest

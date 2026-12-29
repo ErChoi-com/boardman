@@ -1,17 +1,17 @@
-"""The only orchestrator of router v2 (design §2, §9).
+"""The only orchestrator of router v2.
 
     route(pr, cfg, x, ex, *, scratch, baseline_raw, budget_units, progress=None) -> dict
 
 runs the stage pipeline on one ``Ctx`` and leaves the judged result in ``scratch.pcb``; the session-level write
 (checkpoint, all-or-nothing, dry_run) stays in ``guided/session.py``::
 
-    classify → power → fanout → global → detail → together → joins → repair → vias → room → polish → judge (+ pours pass)
+    classify → power → detail → together → joins → repair → vias → shorter → room → polish → judge → pours → tune
 
 Rules this file enforces:
 
 * **Keep-best gate**: after every search stage the state score is compared with the score before it; a stage that
-  made the result worse is undone. The reservation stages (power, fanout, global) are gated on their copper being
-  legal by the oracle instead (they do not close connections). The judge keeps its own best round.
+  made the result worse is undone. The reservation stage (power) is gated on its copper being
+  legal by the oracle instead (it doesn't close connections). The judge keeps its own best round.
 * **Budget** in deterministic work units (``time_budget_s × 200 000``): each stage gets ``STAGE_SHARE`` of it. No wall clock in any decision.
 * **Determinism**: stages run in a fixed order on canonical data; the commit list comes from ``RouteState.export``.
 * **No silent loss**: every connection ends as routed, or in ``failed[]`` with a reason, or in ``skipped[]`` /
@@ -25,29 +25,27 @@ from __future__ import annotations
 import copy
 import dataclasses
 import importlib
-import math
 import time
 from pathlib import Path
 
 from ...mcp.registry import ToolError
-from ..core import geom
 from ..guided import model, plan as planmod
 from .supply_vias import SupplyVias
 from ..core import ripup, way
 from ..core.types import WORK_PER_SECOND, Budget, ConnV2, Ctx, StageReport, Terminal
 
 # stage shares of the search budget (unused share rolls forward)
-STAGE_SHARE = {"power": 0.03, "fanout": 0.05, "global": 0.10, "detail": 0.45, "repair": 0.22, "polish": 0.10,
+STAGE_SHARE = {"power": 0.03, "detail": 0.45, "repair": 0.22, "polish": 0.10,
                "judge": 0.05}
-_MODULE = {"global": "globalroute", "together": ".core.together", "pieces": ".core.pieces", "kio": ".boardfile"}
+_MODULE = {"together": ".core.together", "pieces": ".core.pieces", "kio": ".boardfile"}
 # where each stage sits on the 0..1 progress bar the session shows (session uses 0..0.06 and the tail itself)
-_SPAN = {"classify": (0.06, 0.08), "power": (0.08, 0.10), "fanout": (0.10, 0.13), "global": (0.13, 0.18),
-         "detail": (0.18, 0.60), "repair": (0.60, 0.70), "polish": (0.70, 0.76), "judge": (0.76, 0.92),
+_SPAN = {"classify": (0.06, 0.08), "power": (0.08, 0.10),
+         "detail": (0.10, 0.60), "repair": (0.60, 0.70), "polish": (0.70, 0.76), "judge": (0.76, 0.92),
          "pours": (0.92, 0.95), "tune": (0.95, 0.96)}
 JUDGE_FLOOR = 0.10           # ... and at least this share of the whole budget, whatever the search stages used
 JUDGE_FLOOR_S = 2.0          # the judge's re-routes always get at least this much search (seconds of budget)
 POURS_SHARE = 0.2            # pads a pour misses are cheap to connect: they always get a slice
-TUNE_SHARE = 0.05            # length tuning (v2/tune.py, judged by judge.tune_pass): its slice, a floor (design §14.6)
+TUNE_SHARE = 0.05            # length tuning (v2/tune.py, judged by judge.tune_pass): its slice, a floor
 POLISH_SLACK = 0.02          # polish may add this share of the routed length for clean-up edits (odd angles, stubs)
 POLISH_SLACK_MIN = 1.0       # ... and at least this many mm
 PLANE_COST = 2.5             # plane rescue: cost multiplier of a plane layer for a connection that failed without it
@@ -177,7 +175,7 @@ class _Run:
         x = self.x
         if x is None:
             x = self.x = _module("planx").V2Cfg()
-        self.ctx = ctx = Ctx(board=board, cfg=cfg, x=x, others=SupplyVias(), oracle=oracle, state=None, conns=[], corridors={}, tiles=None,
+        self.ctx = ctx = Ctx(board=board, cfg=cfg, x=x, others=SupplyVias(), oracle=oracle, state=None, conns=[],
                              history={}, reports=[], progress=None)
         self.constraints(board, x)          # before S0: classify orders the members of tuned groups early
         # S0: connections (the state needs them before anything else can run)
@@ -194,7 +192,7 @@ class _Run:
         return ctx
 
     def constraints(self, board, x) -> None:
-        """Electrical constraints (design §14): the plan's declarations plus what KiCad's rules, net classes and
+        """Electrical constraints: the plan's declarations plus what KiCad's rules, net classes and
         net names say, resolved once per plan object (``x.cons``; a copy of ``x`` made for another pipeline run
         carries it) and listed in ``auto.constraints``. Nothing here changes copper."""
         cmod = _module("constraints")
@@ -316,44 +314,6 @@ class _Run:
                              f"removed with their connection(s) before the board was checked")
         return len(hits())
 
-    def drop_idle_escapes(self) -> int:
-        """Fan-out escape vias the search then did not use: the pad's connections left on the pad's own layer and
-        the via has copper on one layer only — KiCad reports it as ``via_dangling`` and it blocks the other layer
-        for nothing. Such a via is removed (its stub on the pad layer stays: other copper may tee onto it) unless
-        that would open a routed connection. Vias of a net with a pour, or left for one, stay: the pour is their
-        other side. Returns how many were removed."""
-        ctx, state, board = self.ctx, self.ctx.state, self.ctx.board
-        power = _module("power")
-        n = 0
-        for p in sorted(state.pieces(), key=lambda p: p.id):
-            if p.kind != "via" or p.stage != "fanout":
-                continue
-            net = board.nets.get(p.net)
-            if net is None or net.has_pour or power.left_for_pour(self.cfg, p.net):
-                continue
-            if any(len(pad.layers) > 1 and math.hypot(pad.x - p.x1, pad.y - p.y1) <= 1.0 for pad in net.pads):
-                continue                    # at a through-hole pad of its net: not an escape to judge here
-            reach = p.w / 2
-            layers = set()
-            for s in state.pieces(net=p.net):
-                if s.kind == "seg" and geom.pt_seg_dist(p.x1, p.y1, s.x1, s.y1, s.x2, s.y2) <= reach + s.w / 2:
-                    layers.add(s.layer)
-            for t in getattr(board, "kept_tracks", None) or ():
-                if t[0] == p.net and geom.pt_seg_dist(p.x1, p.y1, t[2], t[3], t[4], t[5]) <= reach + t[6] / 2:
-                    layers.add(t[1])
-            if len(layers) != 1:
-                continue                    # used on both sides — or touched by nothing at all (not ours to judge)
-            before = (state.dangling(p.net), state.dangling(p.net, True))
-            snap = state.snapshot()
-            state.remove(p.id)
-            if (state.dangling(p.net), state.dangling(p.net, True)) != before:
-                state.restore(snap)
-                continue
-            n += 1
-        if n:
-            self.notes.append(f"{n} fan-out escape via(s) the routes did not use were removed")
-        return n
-
     def _failed_ids(self) -> list[int]:
         st = self.ctx.state
         return [c.idx for c in sorted(self.ctx.conns, key=lambda c: (c.rank, c.idx)) if st.status(c.idx) != "routed"]
@@ -437,7 +397,7 @@ class _Run:
             #                 as it may, and the stages after that lay what is open
             self.stage("power", lambda b: _module("power").run(ctx, b), total.sub(STAGE_SHARE["power"]), "legal")
             self.stage("kept", lambda b: _module("kept").lay(ctx, kept, b), total.sub(STAGE_SHARE["power"]), "legal")
-        for name in ("fanout", "global") if kept else ("power", "fanout", "global"):
+        for name in () if kept else ("power",):
             mod = _module(name)
             self.stage(name, lambda b, m=mod: m.run(ctx, b), total.sub(STAGE_SHARE[name]), "legal")
         mod = _module("detail")
@@ -451,7 +411,7 @@ class _Run:
                 raise _NotEasy(f"{hard} connection(s) found no way at the frugal via cost")
         else:
             self.stage("detail", lambda b: mod.run(ctx, b), total.sub(STAGE_SHARE["detail"]), "score")
-        # what the search left open: supply pads their pour doesn't reach, then the repair ladder. Neither is capped at a fixed share: they get
+        # what the search left open: supply pads their pour doesn't reach, then what is still failed, by taking others up (ripup.contest). Neither is capped at a fixed share: they get
         # what the search budget still holds, minus what polish and the judge's re-routes are promised
         reserve = STAGE_SHARE["polish"] + STAGE_SHARE["judge"]
 
@@ -512,7 +472,6 @@ class _Run:
         work = sum(p["work"] for p in self.passes if p["pass"] in ("detail", "joins", "repair"))
         ctx.history["search"] = {"work": work, "conns": sum(1 for c in ctx.conns if state.status(c.idx) == "routed")}
         # ── S7: KiCad is the judge ────────────────────────────────────────
-        self.drop_idle_escapes()
         self.plan_audit()
         judge = _module("judge")
         if state.pieces() or self._pour_work():
@@ -597,7 +556,7 @@ class _Run:
 
     # ── length tuning: the last judged pass ───────────────────────────────
     def tune(self, judge) -> None:
-        """Meanders for the short members of the tuned length groups (design §14.6 / §14.7), after the judge and
+        """Meanders for the short members of the tuned length groups, after the judge and
         the pours pass so that the board KiCad accepted is the fixed point to fall back to. Runs only when the
         constraints name a group that may get copper: a board without one is not touched and KiCad is not asked
         again."""
@@ -729,7 +688,6 @@ class _Run:
                         continue
                     u = min(cand, key=lambda u: (abs(u.x - t.x) + abs(u.y - t.y), u.pad))
                     a0, b0, est0 = c.a, c.b, c.est
-                    cor0 = ctx.corridors.pop(c.idx, None) if ctx.corridors else None
                     fail0 = st.fail(c.idx)
                     dx, dy = abs(u.x - t.x), abs(u.y - t.y)
                     c.a, c.b, c.est = t, u, max(dx, dy) + 0.41421356 * min(dx, dy)
@@ -752,8 +710,6 @@ class _Run:
                     else:
                         rep.failed += 1
                         c.a, c.b, c.est = a0, b0, est0
-                        if cor0 is not None:
-                            ctx.corridors[c.idx] = cor0
                         st.set_status(c.idx, "failed", fail0 or r.get("fail"))
             if done:
                 pads = sorted({h for _n, _a, _b, h in done})
@@ -814,7 +770,7 @@ class _Run:
         if not conns2:
             return [], []
         o2 = self._pour_oracle(b2)
-        ctx2 = Ctx(board=b2, cfg=cfg, x=ctx.x, others=SupplyVias(), oracle=o2, state=None, conns=conns2, corridors={}, tiles=None,
+        ctx2 = Ctx(board=b2, cfg=cfg, x=ctx.x, others=SupplyVias(), oracle=o2, state=None, conns=conns2,
                    history={}, reports=[], progress=None)
         st2 = ctx2.state = pieces.RouteState(o2, conns2)
 
@@ -963,7 +919,7 @@ class _Run:
         if not conns3:
             return
         o3 = self._pour_oracle(b3)
-        ctx3 = Ctx(board=b3, cfg=cfg, x=ctx.x, others=SupplyVias(), oracle=o3, state=None, conns=conns3, corridors={}, tiles=None,
+        ctx3 = Ctx(board=b3, cfg=cfg, x=ctx.x, others=SupplyVias(), oracle=o3, state=None, conns=conns3,
                    history={}, reports=[], progress=None)
         st3 = ctx3.state = pieces.RouteState(o3, conns3)
         owner = {}                      # piece id in the second model -> connection idx in the run's state
@@ -1136,7 +1092,7 @@ class _Run:
             new = last.get("new") or []
             raw = last.get("raw") or []
             # new_errors is KiCad's truth (copper + constraint errors); constraint_errors says how many of them are
-            # length / skew / pair markers, which the judge reports per group and never repairs by ripping (§14.6)
+            # length / skew / pair markers, which the judge reports per group and never repairs by ripping
             cn = int(last.get("cons_new") or 0)
             out["drc"] = {"errors": sum(1 for v in raw if isinstance(v, dict) and v.get("severity") == "error"),
                           "new_errors": len(new) + cn, "new_top": [_brief(m) for m in new[:5]]}
@@ -1167,7 +1123,7 @@ class _Run:
 
     def _constraint_report(self, out: dict, last: dict | None) -> None:
         """out['constraints']: every length group, pair, keep-short net and width rule measured on the copper of
-        this result, with KiCad's own verdict when the board was judged (design §14.10). Absent on a board
+        this result, with KiCad's own verdict when the board was judged. Absent on a board
         without constraints."""
         cmod = _module("constraints")
         cons = getattr(self.ctx.x, "cons", None)
@@ -1490,7 +1446,7 @@ def _is_open_conn(ctx, idx: int) -> bool:
 
 def _key(out: dict) -> tuple:
     """(new copper errors, open connections). KiCad's constraint markers (length, skew, pair gap ...) are not in
-    it: no other pipeline or via cost repairs those, they are reported per group (design §14.6)."""
+    it: no other pipeline or via cost repairs those, they are reported per group."""
     drc = out.get("drc") or {}
     return (max(0, int(drc.get("new_errors") or 0) - int(drc.get("constraint_errors") or 0)),
             int(out.get("total") or 0) - int(out.get("routed") or 0))
@@ -1498,7 +1454,7 @@ def _key(out: dict) -> tuple:
 
 def _misses(out: dict) -> int:
     """Constraint rows of a result that miss their target (length groups, pairs, keep-short, widths): what
-    breaks a tie between two results KiCad judges equal in copper errors and open connections (design §14.6)."""
+    breaks a tie between two results KiCad judges equal in copper errors and open connections."""
     return int((out.get("constraints") or {}).get("missed") or 0)
 
 

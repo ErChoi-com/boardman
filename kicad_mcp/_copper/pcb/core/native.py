@@ -29,8 +29,7 @@ class Job(C.Structure):
                                        "src", "src_g", "tgt", "turn", "delta", "cost", "layers_ok")]
                 + [(n, _i32) for n in ("vias", "soft", "masked")] + [("via_cost", _f64), ("soft_cost", _f64)]
                 + [("price_key", _ptr), ("price", _ptr), ("n_price", _i32), ("hweight", _f64), ("tx", _i32), ("ty", _i32)]
-                + [("hc", _ptr), ("samples", _ptr), ("n_samples", _i32), ("col", _ptr), ("row", _ptr), ("tile", _ptr),
-                   ("n_col", _i32), ("slack", _f64), ("pitch", _f64), ("wall", _ptr), ("wall_unit", _f64), ("cap", C.c_int64)]
+                + [("hc", _ptr), ("samples", _ptr), ("n_samples", _i32), ("wall", _ptr), ("wall_unit", _f64), ("cap", C.c_int64)]
                 + [("expanded", C.c_int64)] + [(n, _i32) for n in ("goal", "best", "touched", "n_front")] + [("front", _i32 * 8)])
 
 
@@ -265,29 +264,18 @@ def path(grid, goal: int) -> list[int]:
 class Estimate:
     """v2's estimate of the way left, one number per cell, worked out by astar.c where a search asks for it. Kept with the
     ``Heur`` it stands for, because several searches of one window share it."""
-    def __init__(self, cells: int, samples, hweight: float, tiles=None):
+    def __init__(self, cells: int, samples, hweight: float):
         self.hc = array("d", [-1.0]) * cells
         self.samples = array("i", [x for p in samples for x in p])
-        self.hweight, self.tiles = hweight, tiles
+        self.hweight = hweight
 
     @classmethod
     def given(cls, values):
         e = cls.__new__(cls)
-        e.hc, e.samples, e.hweight, e.tiles = array("d", values), None, 1.0, None
+        e.hc, e.samples, e.hweight = array("d", values), None, 1.0
         return e
 
     def into(self, j: Job) -> None:
         j.hc, j.hweight = _at(self.hc), self.hweight
         if self.samples is not None:
             j.samples, j.n_samples = _at(self.samples), len(self.samples) // 2
-        if self.tiles is not None:
-            col, row, tile, n_col, slack, pitch = self.tiles
-            j.col, j.row, j.tile, j.n_col, j.slack, j.pitch = _at(col), _at(row), _at(tile), n_col, slack, pitch
-
-
-def tile_table(col, row, dist: dict, slack: float, pitch: float):
-    """{(tile x, tile y): mm} as a table over the window's columns and rows of tiles, -1 where the dict has none."""
-    xs, ys = sorted(set(col)), sorted(set(row))
-    ix, iy = {v: k for k, v in enumerate(xs)}, {v: k for k, v in enumerate(ys)}
-    tile = array("d", [-1.0 if (d := dist.get((x, y))) is None else d for y in ys for x in xs])
-    return array("i", [ix[c] for c in col]), array("i", [iy[r] for r in row]), tile, len(xs), slack, pitch

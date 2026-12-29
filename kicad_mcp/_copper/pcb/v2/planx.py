@@ -1,11 +1,11 @@
-"""v2 plan fields: schema extension and resolution into ``V2Cfg`` (design §6.1, §9).
+"""v2 plan fields: schema extension and resolution into ``V2Cfg``.
 
 The plan stays one JSON object. ``guided.plan`` owns the first fields and the validation helpers;
 this module adds the v2 fields to its field tables (``extend_schema``, called once when
 ``guided.plan`` is imported, so unknown fields still raise ``BAD_PLAN``) and turns their values into
 a ``V2Cfg`` (``resolve``, called at the end of ``guided.plan.resolve``; the result is ``cfg.x``).
 
-The first schema (design §6.1): width, clearance, corridor, avoid, layer
+The first schema: width, clearance, corridor, avoid, layer
 directions, neck and max_vias already exist and are reused unchanged; nothing here renames or
 shadows a field there. Every v2 field is optional and its default reproduces un-steered behaviour.
 
@@ -115,8 +115,8 @@ class V2Cfg:
         self.given = []                      # 'scope.field' of every v2 field the plan set (sorted)
         self.warnings = []
         self.auto = {"roles": {}, "buses": [], "widths": {}, "layer_dirs": {}}
-        self.cons_plan = cons_plan_default() # the plan's constraint declarations, validated (design §14.3)
-        self.cons = None                     # constraints.Constraints once the engine resolved them (design §14.2)
+        self.cons_plan = cons_plan_default() # the plan's constraint declarations, validated
+        self.cons = None                     # constraints.Constraints once the engine resolved them
         self.kept = None                     # copper of an earlier run that may move (kept.py), set by session.route
         self.cons_env = None                 # {'stack', 'die', 'use_height'} for constraints.net_length
 

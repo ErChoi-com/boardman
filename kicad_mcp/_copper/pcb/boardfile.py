@@ -36,7 +36,7 @@ COPPER_TYPES = {"clearance", "shorting_items", "tracks_crossing", "copper_edge_c
                 "drill_out_of_range", "items_not_allowed", "zones_intersect", "holes_co_located",
                 "diff_pair_gap_out_of_range", "length_out_of_range", "track_angle", "track_segment_length",
                 "connection_width", "solder_mask_bridge"}
-BLAME_RADIUS = 0.3        # mm: "pieces within 0.3 mm of the marker" (design §4.11)
+BLAME_RADIUS = 0.3        # mm: "pieces within 0.3 mm of the marker"
 
 
 def run(pcb: Path, ops: list[dict], save: bool, timeout: int = 600) -> list[dict]:

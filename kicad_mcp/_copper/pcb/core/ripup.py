@@ -1,7 +1,6 @@
 """Taking tracks up and laying them again: what a rip costs, what hangs on it, and ``contest``, which does it over the whole board at rising prices.
 
-Works on connections between points and the copper laid for them. What else lies on the board and may move (a supply pad's via, a way out of a
-fine-pitch part) is asked of ``ctx.others``."""
+Works on connections between points and the copper laid for them. What else lies on the board and may move (a supply pad's via) is asked of ``ctx.others``."""
 from __future__ import annotations
 
 from . import way
@@ -82,20 +81,16 @@ def save(ctx: Ctx, idxs, into: dict | None = None) -> dict:
         c = mem.conn(ctx, i)
         if c is None:
             continue
-        into[i] = (ctx.state.status(i), ctx.state.fail(i), c.a, c.b, ctx.corridors.get(i))
+        into[i] = (ctx.state.status(i), ctx.state.fail(i), c.a, c.b)
     return into
 
 
 def restore(ctx: Ctx, saved: dict) -> None:
     mem = memory(ctx)
     for i in sorted(saved):
-        st, fail, a, b, cor = saved[i]
+        st, fail, a, b = saved[i]
         c = mem.conn(ctx, i)
         c.a, c.b = a, b
-        if cor is None:
-            ctx.corridors.pop(i, None)
-        elif ctx.corridors.get(i) is not cor:
-            ctx.corridors[i] = cor
         if st == "failed":
             ctx.state.set_status(i, "failed", fail)
         elif ctx.state.status(i) != st:
@@ -162,7 +157,7 @@ def cascade(ctx: Ctx, ripped: list[int], saved: dict) -> list[int]:
 
 # ── rip price ───────────────────────────────────────────────────────────────────────────────────────
 def rip_price(ctx: Ctx, victim: int, piece: Piece | None = None) -> float:
-    """mm of detour the failed connection may spend to avoid ripping ``victim`` (design §4.9 step 1):
+    """mm of detour the failed connection may spend to avoid ripping ``victim``:
     ``4 mm x (w / w_min) x (8 if protected) / max(1, routed_len / est)``.
     ``piece``: price this piece of the victim (its ``protected`` flag counts); needed for reservations
     (``victim < 0``), which have no connection."""
@@ -217,8 +212,7 @@ def contest(ctx: Ctx, budget: Budget, only=None) -> StageReport:
     aside is laid again at once or goes to the end of the queue. Moving a connection gets dearer each time it had to
     move, and a spot gets dearer for everybody each time it was fought over, so nets with another way take it and the
     crowd thins out. The number of open connections may rise on the way: the best board seen is
-    what stays, so this never ends worse than it began. Fixed copper and pairs are not moved; the escapes
-    of fine-pitch parts are (``Others.free``), and a supply pad's via is where the pad has another place for one.
+    what stays, so this never ends worse than it began. Fixed copper and pairs are not moved; a supply pad's via is where the pad has another place for one.
     ``data``: {'before', 'after', 'turns', 'moved'}"""
     mem = memory(ctx)
     state = ctx.state
@@ -235,7 +229,6 @@ def contest(ctx: Ctx, budget: Budget, only=None) -> StageReport:
     spot, dearer = SPOT * lane(ctx), HEAT * via_worth(ctx)
     price: dict = {}                    # connection -> factor on its rip price
     idle = last = 0
-    ctx.others.free(ctx)
     bones = ctx.others.book(ctx)
     best_bones, walls = dict(bones), set()
     best = state.score()

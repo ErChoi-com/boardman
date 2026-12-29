@@ -1,4 +1,4 @@
-"""Coupled differential pairs (design §14.8): the two nets of a pair routed as ONE object.
+"""Coupled differential pairs: the two nets of a pair routed as ONE object.
 
     jobs(ctx)                      which connections of the coupled pairs match end for end -> [PairJob]
     job_map(ctx)                   {connection index: PairJob} for both members
@@ -9,10 +9,10 @@
     report(ctx)                    {P net: {coupled, why, gap, conns}} of this run, for the constraints block
 
 **How a pair is laid.** At each end the two terminals are *gathered*: each track leaves its terminal on a
-diagonal straight to its lane (the fan-in KiCad counts as coupled: design §14.9 "fanin"), the lanes run
+diagonal straight to its lane (the fan-in KiCad counts as coupled), the lanes run
 ``w + gap`` apart to the gather point G, which lies where a rung between the lanes is clear of the pair's own
 pads and where a track ``2w + gap`` wide is legal. Between the two gather points the *centre line* is searched by
-``detail.route_conn`` exactly like any connection — pattern, corridor windows, wider, wide search — on a virtual
+``detail.route_conn`` exactly like any connection — pattern, a window, wider, wide search — on a virtual
 connection ``2w + gap`` wide whose via is as large as the two vias of a layer change side by side. Every path
 it finds is handed to ``_accept``: the centre line is offset to both sides, each layer change becomes two vias
 across the direction of travel (joined to the lanes by diverging 45-degree pieces), and EVERY resulting segment
@@ -395,7 +395,7 @@ def gather(ctx: Ctx, job: PairJob, tp, tn, layer: int, u, g_fixed: float | None 
     if len(leads) > 1 and (_rides_edge(shp, _pt(M, u, n, ap + delta, k * half), u)
                            or _rides_edge(shn, _pt(M, u, n, -ap + delta, -k * half), u)):
         # the diagonal would put a lane exactly ON its pad's edge: KiCad then counts the stretch inside the pad
-        # either way (design §14.9: a numerical toss-up) and the two nets' lengths stop being comparable. The
+        # either way (a numerical toss-up) and the two nets' lengths stop being comparable. The
         # straight lead out of the pad comes first; the diagonal stays as the fallback
         leads = leads[1:] + leads[:1]
     for t in leads:
@@ -482,7 +482,7 @@ def _dirs(M, toward, tp, tn) -> list:
 def _layers_of(ctx: Ctx, job: PairJob, tp, tn) -> list:
     from ..core import window as wnd
     cp, cn = ctx.state.conn(job.p), ctx.state.conn(job.n)
-    ok = set(wnd.allowed_layers(ctx, cp, corridor=False)) & set(wnd.allowed_layers(ctx, cn, corridor=False))
+    ok = set(wnd.allowed_layers(ctx, cp)) & set(wnd.allowed_layers(ctx, cn))
     return sorted(l for l in tp.layers if l in tn.layers and l in ok)
 
 
@@ -741,46 +741,11 @@ def _nearest_centre(runs, layer, at):
 
 
 # ── one pair ──────────────────────────────────────────────────────────────
-def _unescape(ctx: Ctx, job: PairJob):
-    """Take the fan-out escapes of the pair's own pads out (terminals back on the pad centres): a pair fans in
-    from its pads, an escape stub per pad only adds uncoupled length. -> (undo, keep) or None when no pad of
-    the pair has an escape that serves these two connections alone."""
-    try:
-        from . import fanout
-        reg = fanout.registry(ctx)
-    except Exception:  # noqa: BLE001
-        return None
-    mine = {job.p, job.n}
-    recs = [(k, r) for k, r in sorted(reg["by_pad"].items())
-            if r.get("orig") and {ci for ci, _e in r["orig"]} <= mine]
-    if not recs:
-        return None
-    conns = {c.idx: c for c in ctx.conns}
-    saved = [(ci, end, getattr(conns[ci], end)) for _k, r in recs for ci, end in sorted(r["orig"]) if ci in conns]
-    state = ctx.state
-    tok = state.begin()
-    for k, r in recs:
-        fanout._drop(ctx, r)
-        del reg["by_pad"][k]
-
-    def undo():
-        state.rollback(tok)
-        for k, r in recs:
-            reg["by_pad"][k] = r
-        for ci, end, term in saved:
-            setattr(conns[ci], end, term)
-
-    def keep():
-        state.commit(tok)
-    return undo, keep
-
-
 def route_pair(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
     """Lay both connections of ``job`` as coupled lanes. -> {'ok', 'coupled', 'pieces', 'why'}. On failure
     NOTHING was added and the two connections are as they were: the caller routes them one by one.
 
-    A pad of the pair that the fan-out stage gave an escape stub is first tried from its centre (the stub is
-    dropped when that works, put back when it does not). A pair with a skew limit gets its skew bumps at once,
+    A pair with a skew limit gets its skew bumps at once,
     on the shorter lane, while the room beside the pair is still free (``tune.skew_pair``)."""
     state = ctx.state
     cp, cn = state.conn(job.p), state.conn(job.n)
@@ -789,14 +754,7 @@ def route_pair(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
         tune.forget(ctx, (cp.net, cn.net))           # laid afresh: bumps of an earlier lay went with its copper
     except Exception:  # noqa: BLE001
         tune = None
-    esc = _unescape(ctx, job) if any(t.escape for t in (cp.a, cp.b, cn.a, cn.b)) else None
     out = _lay(ctx, job, budget)
-    if esc is not None:
-        if out["ok"]:
-            esc[1]()
-        else:
-            esc[0]()
-            out = _lay(ctx, job, budget)
     if out["ok"] and tune is not None and job.pair.skew is not None:
         cons = getattr(ctx.x, "cons", None)
         if cons is not None and job.pair in cons.skew_pairs():

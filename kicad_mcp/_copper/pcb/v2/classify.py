@@ -1,10 +1,10 @@
-"""S0 classify: net roles, widths, buses, decoupling pairs, connections in Steiner order (design §4.3).
+"""S0 classify: net roles, widths, buses, decoupling pairs, connections in Steiner order.
 
 Pure functions over ``guided.model.Board`` + ``guided.plan.Config`` (+ the optional v2 hints ``x``); the only
 side effects are in ``run``: it fills ``ctx.conns``, ``ctx.x.auto`` and ``ctx.history["classify"]`` and raises
 the oracle clearance of nets whose plan clearance is above their class.
 
-Role of a net, first match (§4.3):
+Role of a net, first match:
     plan ``role`` > has a pour (``plane``) > ground / power name, power net class or a power-output pin
     (``power``) > declared differential pair (``pair``) > bus member (``bus``) > ``keep_short`` (``critical``)
     > ``signal``.
@@ -109,7 +109,7 @@ def _row_neighbours(pads: list) -> dict:
 
 
 def detect_buses(board) -> list[dict]:
-    """Conservative bus detection (§4.3): >= 4 two-pad nets between the same two footprints whose pads are
+    """Conservative bus detection: >= 4 two-pad nets between the same two footprints whose pads are
     consecutive (row neighbours at one constant step) on both, in the same or exactly reversed order.
     Ground / power / poured nets and nets with a pad anywhere else never take part.
 
@@ -595,7 +595,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
     by_net = {}
     for c in conns:
         by_net.setdefault(c.net, []).append(c)
-    # members of a length group that will be tuned go early (direct paths need less added length, design §14.6);
+    # members of a length group that will be tuned go early (direct paths need less added length);
     # empty on every board without a plan- or rule-backed group
     cons = x.get("cons") if isinstance(x, dict) else getattr(x, "cons", None)
     tuned = {n for g in cons.tuned() for n in g.nets} if cons is not None else set()

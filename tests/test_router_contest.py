@@ -6,7 +6,6 @@ apart from the geometry."""
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
@@ -72,32 +71,22 @@ class _State:
         return sorted((p.conn, p.slot) for p in self._pieces.values())
 
 
-@dataclass(frozen=True)
-class _Corridor:
-    layers: tuple = ()
-    layer_seq: tuple = ()
-
-
-def _world(allowed: dict, placed: dict, *, lifted: dict | None = None, cost: int = 10):
+def _world(allowed: dict, placed: dict, *, cost: int = 10):
     """allowed: conn -> the ways it may run, best first, each a slot or a tuple of slots it needs at once;
-    placed: conn -> the way it holds at the start; lifted: conn -> more ways once its layer assignment is lifted
-    (those connections get a corridor with layers); cost: work units one search charges."""
+    placed: conn -> the way it holds at the start; cost: work units one search charges."""
     ways = {c: [w if isinstance(w, tuple) else (w,) for w in ws] for c, ws in allowed.items()}
-    more = {c: [w if isinstance(w, tuple) else (w,) for w in ws] for c, ws in (lifted or {}).items()}
     state = _State(len(allowed))
     conns = [SimpleNamespace(idx=i, rank=0, width=0.2, net=f"N{i}", a=None, b=None) for i in sorted(allowed)]
     for c, w in placed.items():
         for slot in (w if isinstance(w, tuple) else (w,)):
             state.add(c, f"N{c}", slot)
-    corridors = {c: _Corridor(layers=("F.Cu",)) for c in more}
-    ctx = SimpleNamespace(conns=conns, history={}, state=state, corridors=corridors, x=None, others=Others(),
+    ctx = SimpleNamespace(conns=conns, history={}, state=state, x=None, others=Others(),
                           board=SimpleNamespace())
 
     def route_conn(ctx, conn, budget, soft_cost=None, **kw):
         budget.charge(cost)
         held = {p.slot: p for p in state.pieces()}
-        cor = ctx.corridors.get(conn.idx)
-        options = ways[conn.idx] + (more.get(conn.idx, []) if cor is not None and not cor.layers else [])
+        options = ways[conn.idx]
         for w in options:
             if not any(s in held for s in w):
                 for s in w:
@@ -228,3 +217,17 @@ def test_a_supply_via_stays_where_another_pad_hangs_on_it():
     with _patched(detail):
         ripup.contest(ctx, Budget(1_000))
     assert state.connected(1) and state.status(0) != "routed" and via in state.pieces()
+
+
+def test_a_supply_pads_way_moves_a_track_when_it_is_asked_for():
+    """0 is a supply pad that its copper area doesn't reach, and a signal lies in its one way there. Named in ``only``, the pad gets the way and the
+    signal its second choice; not named, neither is touched. (A USB hub: 4 such pads open for want of this, 1 with it.)"""
+    for only, layout in (({0}, [(0, 1), (1, 2)]), (None, [(1, 1)]), ({1}, [(1, 1)])):
+        ctx, detail = _world({0: [1], 1: [1, 2]}, {1: 1})
+        ctx.cfg = SimpleNamespace(effort=1.0)
+        for c in ctx.conns:
+            c.a = c.b = END
+        ctx.conns[0].b = SimpleNamespace(pad=None, cluster=0, layers=())
+        with _patched(detail):
+            ripup.contest(ctx, Budget(1_000), only)
+        assert ctx.state.layout() == layout

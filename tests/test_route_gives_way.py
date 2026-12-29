@@ -142,6 +142,35 @@ def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
     assert G._delicate_first(board, None, ["RAIL"]) == {}
 
 
+def test_a_pair_that_goes_first_leaves_the_pads_beside_it_room_for_a_via(board, monkeypatch):
+    """A drone's USB pair went first and ran 0.15 mm past pins of the GPS chip: they had nowhere to put a via, and three nets stayed open whatever
+    came after. It goes round them now, where there is a way round."""
+    B.place_footprint(board, R0603, "R1", "x", 110, 120, rotation_deg=90)
+    B.place_footprint(board, R0603, "R2", "x", 140, 120, rotation_deg=90)
+    for k in range(4):
+        B.place_footprint(board, R0603, f"C{k}", "x", 119 + 4 * k, 121.2, rotation_deg=90)
+        R.assign_net(board, f"S{k}", [f"C{k}.1"])
+        R.assign_net(board, f"T{k}", [f"C{k}.2"])
+    R.assign_net(board, "DP", ["R1.1", "R2.1"])
+    R.assign_net(board, "DN", ["R1.2", "R2.2"])
+    plan = {"diff_pairs": [{"p": "DP", "n": "DN", "gap": 0.2, "width": 0.2}]}
+    was = Path(board).read_bytes()
+
+    def beside():       # how near the pair comes to another net's pad, mm
+        Path(board).write_bytes(was)
+        forget(board)
+        assert G._delicate_first(board, plan, None)["closed"] == 2
+        b = load(board)
+        return min(t.GetEffectiveShape(t.GetLayer()).GetClearance(p.GetEffectiveShape(pcbnew.F_Cu)) for t in b.GetTracks() for p in b.GetPads()
+                   if p.GetNetname()[:1] in "ST") / 1e6
+    of = load(board).GetDesignSettings().m_NetSettings.GetEffectiveNetClass("S0")
+    via = (of.GetViaDiameter() + of.GetClearance()) / 1e6
+    far = beside()
+    monkeypatch.setattr(G, "ASIDE", 1)
+    near = beside()
+    assert near < via - 0.3 <= far, (near, far)        # (its middle line keeps the whole of it: 0.3 mm from there to a track's edge)
+
+
 def test_an_oscillators_supply_is_no_delicate_net_and_a_pair_is(board):
     """The oscillator's footprint has "crystal" kin in its name; its supply runs to many parts and waits its turn."""
     B.place_footprint(board, "Oscillator:Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm", "Y1", "25MHz", 120, 120)

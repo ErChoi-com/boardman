@@ -1,4 +1,4 @@
-"""RouteState: transactional copper (design §4.2).
+"""RouteState: transactional copper.
 
 Every segment / via v2 places is a ``Piece`` stored here by id, indexed by connection and by net,
 and mirrored into the oracle's dynamic layer (``add`` / ``remove``), so the oracle always judges
@@ -426,7 +426,7 @@ class RouteState:
             self._log.append(("rem", p))
 
     def rip_conn(self, conn: int, *, protected: bool = False) -> list[Piece]:
-        """Remove the pieces of one connection and set it back to 'todo'. Protected pieces (escape stubs,
+        """Remove the pieces of one connection and set it back to 'todo'. Protected pieces (supply
         dog-bones) stay unless ``protected=True``. Returns the removed pieces, by id."""
         out = []
         for pid in sorted(self._by_conn.get(conn, ())):
@@ -527,10 +527,10 @@ class RouteState:
         if not (cid and cid in g.cids) and t.pad:
             p = self._pad(t.pad, t.x, t.y, net)
             cid = p.cluster if p is not None else 0
-        if cid and cid in g.cids and not t.escape:
+        if cid and cid in g.cids:
             return [-cid]
         out = [-cid] if (cid and cid in g.cids) else []
-        # a bare point (tee point, escape end): the pieces that end there and the static copper under it
+        # a bare point (tee point): the pieces that end there and the static copper under it
         out += g.ends_at(t.x, t.y, t.layers, loose)
         for lay in (t.layers or range(g.L)):
             out += [-c for c in g.static_at(lay, t.x, t.y) if -c not in out]

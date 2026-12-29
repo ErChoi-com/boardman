@@ -1,12 +1,12 @@
-"""The way of one connection (``route_conn``): direct shapes, then a search inside its corridor, then a bounded wider one (design §4.8):
+"""The way of one connection (``route_conn``): direct shapes, then a search round both ends, then a bounded wider one:
 
     1 pattern     the <= 5 direct shapes (straight, two L postures with a 45 degree leg, two Z postures) on a
                   layer both terminals share, judged by the oracle only; the first legal one wins
     2 probe       a 2 000-expansion flood from the target side in the step-3 window: walled in by copper ->
                   fail fast with ``pad ... is boxed in`` (the source side shows up as a search that runs dry)
-    3 window A*   in the corridor at full width, on the layers the global stage planned
+    3 window A*   in a window round both terminals, at full width
     4 the same at neck width (pieces keep ``target_w`` = full width for polish)
-    5 corridor + 2 rings, both widths, on every layer the plan allows
+    5 the same in a window two steps larger, both widths
     6 bounded wide search: the box of both terminals grown by 25 % + 5 mm, at most 40 000 x effort expansions
     7 the best failure record goes back to the caller (repair)
 
@@ -36,7 +36,6 @@ RESEARCH = 3                  # re-searches after an emitted segment failed the 
 SEARCH_BASE, SEARCH_PER_STEP, SEARCH_MAX = 20_000, 1500, 120_000
 WIDE_CAP = 40_000             # expansions of the bounded wide search (x effort)
 WIDE_GROW, WIDE_PAD = 0.25, 5.0
-BOX_MARGIN = 1.0              # mm added round the corridor tiles
 RING_MM = 1.0                 # one "ring" when there is no tile graph
 STUB_REACH = 1.6              # mm beyond the pad a start / end stub may reach for a free cell
 THIN_COST = 4.0               # what a mm of the thinner stub out of a tight pad counts for (_thin_starts)
@@ -155,7 +154,7 @@ def _sides(ctx: Ctx, conn: ConnV2):
     """-> (pieces on terminal a's side, pieces on terminal b's side, cluster ids on b's side).
 
     Same-net copper that belongs to a routed connection is on the side of the terminal its connection is
-    joined to (union-find over routed connections of the net); loose pieces (reservations, escape stubs, this
+    joined to (union-find over routed connections of the net); loose pieces (reservations, this
     connection's own leftovers) are on a side when they touch its terminal point, directly or through each
     other."""
     state = ctx.state
@@ -250,20 +249,6 @@ def _plan_blocks_pattern(ctx: Ctx, conn: ConnV2) -> bool:
     return False
 
 
-def _in_corridor(ctx: Ctx, conn: ConnV2, pts) -> bool:
-    cor = (ctx.corridors or {}).get(conn.idx)
-    if cor is None or not cor.tiles or ctx.tiles is None:
-        return True
-    tiles, tile_of = cor.tiles, ctx.tiles.tile_of
-    step = float(ctx.tiles.t) / 2
-    for i in range(len(pts) - 1):
-        (x1, y1), (x2, y2) = pts[i], pts[i + 1]
-        n = max(1, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / step)))
-        for k in range(n + 1):
-            t = k / n
-            if tuple(tile_of(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) not in tiles:
-                return False
-    return True
 
 
 def _tee_points(ctx: Ctx, conn: ConnV2, lays) -> list:
@@ -302,7 +287,7 @@ def pattern(ctx: Ctx, conn: ConnV2) -> list[tuple] | None:
 
     Tries the straight line, else two L postures (one 45 degree leg) and two Z postures, on every layer both
     terminals share, and takes the first one every segment of which is oracle-legal, crosses no thermal /
-    reserve shape of another net and stays inside the connection's corridor. A ``tree_target`` connection first
+    reserve shape of another net. A ``tree_target`` connection first
     tries the same shapes to at most three tee points per layer on its net's routed tree that are nearer than terminal b."""
     st = _stats(ctx)
     orc = ctx.oracle
@@ -319,9 +304,8 @@ def pattern(ctx: Ctx, conn: ConnV2) -> list[tuple] | None:
         goals.append((bx, by, lays))
     for gx, gy, glays in goals:
         shapes = _pattern_shapes(ax, ay, gx, gy)
-        corridor_ok = {}
         for l in glays:
-            for k, pts in enumerate(shapes):
+            for pts in shapes:
                 st["pattern_tries"] += 1
                 good = True
                 for i in range(len(pts) - 1):
@@ -331,11 +315,8 @@ def pattern(ctx: Ctx, conn: ConnV2) -> list[tuple] | None:
                         break
                 if not good:
                     continue
-                if k not in corridor_ok:
-                    corridor_ok[k] = _in_corridor(ctx, conn, pts)
-                if corridor_ok[k]:
-                    st["pattern_hits"] += 1
-                    return [(x, y, l) for x, y in _simplify(pts)]
+                st["pattern_hits"] += 1
+                return [(x, y, l) for x, y in _simplify(pts)]
     return None
 
 
@@ -657,6 +638,8 @@ def _ends(ctx: Ctx, conn: ConnV2, win: Window, width: float, lays, soft: bool, s
                 vias.append((v[1], v[2]))
         _tee_cells(win, lays, soft, segs, vias, tgt)
     sources = {s: v[0] for s, v in src.items() if s not in tgt}
+    if not sources and set(tgt) - set(src):         # the other side's track runs across this very point: one step along it joins the two
+        sources, tgt = {s: v[0] for s, v in src.items()}, {s: a for s, a in tgt.items() if s not in src}
     return sources, {s: v[1] for s, v in src.items()}, tgt, victims
 
 
@@ -844,8 +827,7 @@ def emit(ctx: Ctx, conn: ConnV2, win: Window, path: list[int], width: float) -> 
 
 def layer_width(ctx: Ctx, conn: ConnV2, layer: int, width: float) -> float:
     """The width a segment of ``conn`` is laid at on ``layer``: ``width``, unless the net carries a per-layer
-    width rule (plan ``nets[..].widths`` or a KiCad ``track_width`` rule with a layer: design §14.8 "width
-    classes") and ``width`` is the connection's full width — the search ran at the widest of the layers, so the
+    width rule (plan ``nets[..].widths`` or a KiCad ``track_width`` rule with a layer) and ``width`` is the connection's full width — the search ran at the widest of the layers, so the
     narrower layer width is legal wherever the path is."""
     cons = getattr(ctx.x, "cons", None)
     if cons is None or abs(width - conn.width) > 1e-9:
@@ -977,38 +959,6 @@ def _moves(ctx: Ctx, conn: ConnV2, win: Window, lays) -> tuple:
     return tuple(out)
 
 
-def _tile_dist(win: Window, mask, tgt) -> dict | None:
-    """Reverse Dijkstra over the corridor's tiles from the tiles holding target cells: {(tx, ty): mm}."""
-    if mask is None or win.col_tile is None:
-        return None
-    g = win.grid
-    G, W = g.G, g.W
-    T = win.tile_t
-    seeds = set()
-    for s in tgt:
-        i = s % G
-        seeds.add((win.col_tile[i % W], win.row_tile[i // W]))
-    seeds = sorted(k for k in seeds if k in mask)
-    if not seeds:
-        return None
-    from heapq import heappop, heappush
-    dist = {k: 0.0 for k in seeds}
-    heap = [(0.0, k) for k in seeds]
-    while heap:
-        d, (tx, ty) = heappop(heap)
-        if d > dist[(tx, ty)]:
-            continue
-        for dx, dy in astar.DIRS:
-            k = (tx + dx, ty + dy)
-            if k not in mask:
-                continue
-            nd = d + (T if (dx == 0 or dy == 0) else T * 1.4142135623730951)
-            if nd < dist.get(k, 1e18):
-                dist[k] = nd
-                heappush(heap, (nd, k))
-    return dist
-
-
 def _soft_table(ctx: Ctx, conn: ConnV2, win: Window, soft_cost) -> dict:
     """Per-piece price (steps per halo cell) from a per-connection price in mm: a number, {conn idx: mm} or a
     callable(Piece) -> mm | None. Crossing a piece's halo costs about its connection's price in total."""
@@ -1030,7 +980,7 @@ def _soft_table(ctx: Ctx, conn: ConnV2, win: Window, soft_cost) -> dict:
     return out
 
 
-def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: float, limit: int, pitch_scale: float,
+def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, box, width: float, limit: int, pitch_scale: float,
                   extra_vias: int, soft_cost, lays, strict: bool, bridge=None, via_limit: int | None = None,
                   via_scale: float = 1.0, accept=None, over: bool = False) -> dict:
     """One rung of the ladder: build the window, find a path, emit it. -> {ok, ...} | {fail...} | {plan...}"""
@@ -1042,7 +992,7 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
         cl = max(conn.clearance or 0.0, orc.clearance(conn.net))
         pitch = max(0.025, round(wnd.choose_pitch(ctx.board, box, width, cl, len(lays))[0] * pitch_scale, 4))
     t0 = time.perf_counter()
-    win = wnd.build(ctx, conn, mask, box, width=width, pitch=pitch, soft=soft, layers=lays)
+    win = wnd.build(ctx, conn, box, width=width, pitch=pitch, soft=soft, layers=lays)
     budget.charge(CHARGE_WINDOW)
     st["windows"] += 1
     st["window_cells"] += win.grid.N
@@ -1092,8 +1042,7 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
         if not sources or not tgt:
             break
         # a bridge joins two regions that usually lie side by side: uniform-cost search (no aim at one target)
-        h = srch.heuristic(win, tgt, _tile_dist(win, mask, tgt),
-                           _cfg(ctx, "hweight", 1.15) if bridge is None else 0.0)
+        h = srch.heuristic(win, tgt, _cfg(ctx, "hweight", 1.15) if bridge is None else 0.0)
         t0 = time.perf_counter()
         path, info = srch.search(win, nid, sources, tgt, h=h, turn=turn,
                                  via_cost=None if via_cost is None else via_cost * via_mult, layers_ok=lays,
@@ -1168,39 +1117,11 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
 
 
 # ── the ladder ────────────────────────────────────────────────────────────
-def _dilate(ctx: Ctx, tiles: frozenset, rings: int) -> frozenset:
-    if rings <= 0:
-        return tiles
-    nx, ny = getattr(ctx.tiles, "nx", None), getattr(ctx.tiles, "ny", None)
-    cur = set(tiles)
-    for _ in range(rings):
-        add = set()
-        for tx, ty in cur:
-            for dx, dy in astar.DIRS:
-                k = (tx + dx, ty + dy)
-                if k not in cur and (nx is None or 0 <= k[0] < nx) and (ny is None or 0 <= k[1] < ny):
-                    add.add(k)
-        cur |= add
-    return frozenset(cur)
-
-
 def _terminal_box(conn: ConnV2, grow: float, pad: float):
     x0, x1 = min(conn.a.x, conn.b.x), max(conn.a.x, conn.b.x)
     y0, y1 = min(conn.a.y, conn.b.y), max(conn.a.y, conn.b.y)
     gx, gy = (x1 - x0) * grow + pad, (y1 - y0) * grow + pad
     return (x0 - gx, y0 - gy, x1 + gx, y1 + gy)
-
-
-def _corridor_box(ctx: Ctx, conn: ConnV2, rings: int):
-    """-> (tiles mask | None, box) of the connection's corridor widened by ``rings`` rings."""
-    cor = (ctx.corridors or {}).get(conn.idx)
-    if cor is not None and cor.tiles and ctx.tiles is not None:
-        mask = _dilate(ctx, frozenset(cor.tiles), rings)
-        b = wnd.tiles_box(ctx.tiles, mask)
-        box = (b[0] - BOX_MARGIN, b[1] - BOX_MARGIN, b[2] + BOX_MARGIN, b[3] + BOX_MARGIN)
-        tb = _terminal_box(conn, 0.0, BOX_MARGIN)
-        return mask, (min(box[0], tb[0]), min(box[1], tb[1]), max(box[2], tb[2]), max(box[3], tb[3]))
-    return None, _terminal_box(conn, 0.1, 1.5 + rings * RING_MM)
 
 
 def _limit(ctx: Ctx, conn: ConnV2, p: float) -> int:
@@ -1334,7 +1255,7 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                extra_vias: int = 0, soft_cost=None, bridge: dict | None = None, via_limit: int | None = None,
                via_scale: float = 1.0, rungs_max: int | None = None, lateral: float | None = None,
                accept=None, over: bool = False) -> dict:
-    """Route one connection (design §4.8 steps 1-6).
+    """Route one connection.
 
     accept       None = normal. Else ``accept(specs, win) -> [Piece] | Blocker | None``: the path found (piece
                  fields in path order, as ``emit`` returns them) is NOT added; the callback lays whatever it
@@ -1347,15 +1268,15 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                  [(layer, points)]}: the search starts from ALL copper of the source side and ends on ANY copper
                  of the target side (pads, tracks, vias, the inside of pour islands), in windows round ``box``
                  (then ``all``) — a stitch via between two overlapping islands is the shortest such path.
-                 ``conn.b`` may be an open terminal; no pattern, no corridor.
+                 ``conn.b`` may be an open terminal; no pattern.
 
-    widen        rings added to the corridor from the first rung on (repair: 2)
+    widen        steps the window is larger from the first rung on (rescue: 2)
     pitch_scale  window pitch multiplier (rescue: 0.5)
     extra_vias   added to the plan's ``max_vias``
     via_limit    a path with more vias than this is no result (on top of the plan's ``max_vias``)
     via_scale    multiplier of the via cost (polish.revia: the via-frugal re-route)
     rungs_max    at most this many rungs of the ladder (None = all)
-    lateral      None = the ladder. Else one rung only: a window without corridor mask round both terminals, grown
+    lateral      None = the ladder. Else one rung only: a window round both terminals, grown
                  by this many mm on every side (polish.revia: room for the detour a human takes instead of a via)
     soft_cost    None = normal. Else a rip price in mm per crossed connection (a number, {conn idx: mm, None:
                  default} or callable(Piece) -> mm | None): routed copper of other nets may be crossed at that
@@ -1391,8 +1312,7 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                            "where": [t.x, t.y], "blocked_by": [], "blockers": [], "static_share": 1.0, "tried": tried,
                            "probe": {"enclosed": "none"}, "frontier": [], "width": conn.width}
             return out
-    lays = wnd.allowed_layers(ctx, conn, corridor=False)     # every layer the plan allows
-    lays_cor = wnd.allowed_layers(ctx, conn)                 # ... narrowed to the layers the global stage planned
+    lays = wnd.allowed_layers(ctx, conn)
     for end, t in ((("a", conn.a),) if bridge is not None else (("a", conn.a), ("b", conn.b))):
         if not any(l in lays for l in t.layers):
             why = (f"pad {t.pad or 'terminal'} is not on any layer this net may use "
@@ -1442,7 +1362,7 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
     if conn.neck and conn.neck < conn.width - 1e-6:
         widths.append(conn.neck)
     effort = _cfg(ctx, "effort", 1.0)
-    rungs = [("corridor", widen, w) for w in widths] + [("corridor+2", widen + 2, w) for w in widths] \
+    rungs = [("near", widen, w) for w in widths] + [("near+2", widen + 2, w) for w in widths] \
         + [("wide", None, w) for w in widths]
     if bridge is not None:
         rungs = [(f"bridge{k}", k, w) for k in range(len(BRIDGE_GROW) + (1 if bridge.get("all") else 0))
@@ -1452,7 +1372,7 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
     if rungs_max is not None:
         rungs = rungs[:rungs_max]
     best = None
-    dead = set()          # widths for which a terminal is walled in whatever the corridor
+    dead = set()          # widths for which a terminal is walled in whatever the window
     for name, rings, width in rungs:
         if width in dead:
             continue
@@ -1466,28 +1386,27 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
             cx, cy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
             hx = min(BRIDGE_SPAN / 2, (bb[2] - bb[0]) / 2 + gr)
             hy = min(BRIDGE_SPAN / 2, (bb[3] - bb[1]) / 2 + gr)
-            mask, box = None, (cx - hx, cy - hy, cx + hx, cy + hy)
+            box = (cx - hx, cy - hy, cx + hx, cy + hy)
         elif rings == "lat":
-            mask, box = None, _terminal_box(conn, 0.0, float(lateral))
+            box = _terminal_box(conn, 0.0, float(lateral))
             rings = None
         elif rings is None:
-            mask, box = None, _terminal_box(conn, WIDE_GROW, WIDE_PAD)
+            box = _terminal_box(conn, WIDE_GROW, WIDE_PAD)
         else:
-            mask, box = _corridor_box(ctx, conn, rings)
-        rl = lays_cor if (rings == 0 and bridge is None) else lays   # planned layers bind only the un-widened corridor
+            box = _terminal_box(conn, 0.1, 1.5 + rings * RING_MM)
         cl = max(conn.clearance or 0.0, orc.clearance(conn.net))
-        p = wnd.choose_pitch(ctx.board, box, width, cl, len(rl))[0] * pitch_scale
+        p = wnd.choose_pitch(ctx.board, box, width, cl, len(lays))[0] * pitch_scale
         limit = int(WIDE_CAP * effort) if (rings is None or bridge is not None) else _limit(ctx, conn, p)
         label = f"{name}@{width:g}"
         tried.append(label)
         strict = False
-        r = _route_window(ctx, conn, budget, mask=mask, box=box, width=width, limit=limit, pitch_scale=pitch_scale,
-                          extra_vias=extra_vias, soft_cost=soft_cost, lays=rl, strict=strict, bridge=bridge,
+        r = _route_window(ctx, conn, budget, box=box, width=width, limit=limit, pitch_scale=pitch_scale,
+                          extra_vias=extra_vias, soft_cost=soft_cost, lays=lays, strict=strict, bridge=bridge,
                           via_limit=via_limit, via_scale=via_scale, accept=accept, over=over)
         if not r["ok"] and r.get("reason") == "not_connected" and conn.tree_target and bridge is None:
             tried.append(label + "/strict")
-            r = _route_window(ctx, conn, budget, mask=mask, box=box, width=width, limit=limit,
-                              pitch_scale=pitch_scale, extra_vias=extra_vias, soft_cost=soft_cost, lays=rl,
+            r = _route_window(ctx, conn, budget, box=box, width=width, limit=limit,
+                              pitch_scale=pitch_scale, extra_vias=extra_vias, soft_cost=soft_cost, lays=lays,
                               strict=True, via_limit=via_limit, via_scale=via_scale, over=over)
         if r["ok"]:
             state.set_status(conn.idx, "routed")
@@ -1515,8 +1434,7 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
             best = r
         if bridge is None and r.get("reason") in ("enclosed", "no_start", "no_target", "exhausted") \
                 and not r.get("open"):
-            dead.add(width)               # the search ran dry without ever touching the corridor mask or the
-            #                               window border: a wider corridor cannot help this width
+            dead.add(width)               # the search ran dry without ever touching the window border: a wider window can't help this width
         if r.get("reason") == "budget":
             break
     out["fail"] = _fail(ctx, conn, best, tried, budget)

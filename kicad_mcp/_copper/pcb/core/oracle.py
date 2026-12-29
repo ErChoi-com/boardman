@@ -1,4 +1,4 @@
-"""The oracle: router v2's single exact legality test (design §4.1).
+"""The oracle: router v2's single exact legality test.
 
 Wraps a ``board.Board`` (exact pad / track / via / hole / keep-out shapes in
 its ``ShapeIndex``) and adds
@@ -73,50 +73,6 @@ def raster_guard(pitch: float, reach: float) -> float:
     root cause of the one_air_max self-check failures (design Appendix A1). Grids stay accelerators: every
     emitted segment still goes through seg_ok."""
     return math.sqrt(reach * reach + pitch * pitch / 2.0) - reach
-
-
-def _rect_edges(b):
-    """Corners of a box's inner rectangle as 4 segments (degenerate boxes give coincident points)."""
-    cx, cy, ux, uy, ihw, ihh, _r = b
-    pts = []
-    for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
-        pts.append((cx + sx * ihw * ux - sy * ihh * uy, cy + sx * ihw * uy + sy * ihh * ux))
-    return [(pts[i][0], pts[i][1], pts[(i + 1) % 4][0], pts[(i + 1) % 4][1]) for i in range(4)]
-
-
-def shape_gap(a: Shape, b: Shape) -> float:
-    """Exact edge-to-edge distance between two shapes (<= 0 when they touch or overlap)."""
-    if a.kind == "box" and b.kind == "box":
-        ra, rb = a.g[6], b.g[6]
-        ia = (a.g[0], a.g[1], a.g[2], a.g[3], a.g[4], a.g[5], 0.0)
-        ib = (b.g[0], b.g[1], b.g[2], b.g[3], b.g[4], b.g[5], 0.0)
-        d = INF
-        for x1, y1, x2, y2 in _rect_edges(ia):
-            d = min(d, geom.seg_box_dist(x1, y1, x2, y2, ib))
-        for x1, y1, x2, y2 in _rect_edges(ib):
-            d = min(d, geom.seg_box_dist(x1, y1, x2, y2, ia))
-        return max(d, 0.0) - ra - rb
-    if a.kind == "poly" and b.kind == "poly":
-        d = INF
-        n = len(a.g)
-        for i in range(n):
-            x1, y1 = a.g[i]
-            x2, y2 = a.g[(i + 1) % n]
-            d = min(d, geom.seg_poly_dist(x1, y1, x2, y2, b.g))
-        if d > 0 and geom.pt_in_poly(a.g, b.g[0][0], b.g[0][1]):
-            return 0.0
-        return d
-    box, poly = (a, b) if a.kind == "box" else (b, a)
-    inner = (box.g[0], box.g[1], box.g[2], box.g[3], box.g[4], box.g[5], 0.0)
-    d = INF
-    n = len(poly.g)
-    for i in range(n):
-        x1, y1 = poly.g[i]
-        x2, y2 = poly.g[(i + 1) % n]
-        d = min(d, geom.seg_box_dist(x1, y1, x2, y2, inner))
-    if d > 0 and geom.pt_in_poly(poly.g, box.g[0], box.g[1]):
-        return -box.g[6]
-    return max(d, 0.0) - box.g[6]
 
 
 class Oracle:
@@ -647,23 +603,6 @@ class Oracle:
         out.sort(key=lambda b: (b.dist, b.rule, b.layer, b.at, b.net or "", b.tag or ""))
         return out[:limit]
 
-    def via_blockers(self, x, y, size: float, drill: float, net: str, limit: int = 8,
-                     clearance: float | None = None, ignore: frozenset = frozenset()) -> list[Blocker]:
-        self.checks += 1
-        x, y = q(x), q(y)
-        nid, clr, raised = self._args(net, clearance)
-        vs = self._scan_via(x, y, size / 2, drill, nid, clr, raised, ignore, False)
-        out = [self._blocker(v, 0, x, y, x, y) for v in sorted(vs, key=self._order)]
-        o = self._outside(x, y, x, y, 0)
-        if o:
-            out.append(o)
-        o = self._plan_blocker(net, 0, x, y, x, y, via=True) if self.plan_on else None
-        if o:
-            out.append(o)
-        for layer in self._allL:
-            out += self.soft_hits(layer, x, y, x, y, size, net)
-        out.sort(key=lambda b: (b.dist, b.rule, b.layer, b.at, b.net or "", b.tag or ""))
-        return out[:limit]
 
     # ── soft shapes ───────────────────────────────────────────────────────
     def add_soft(self, rule: str, net: str, layer: int, shape) -> int:
@@ -771,8 +710,6 @@ class Oracle:
         self.table.remove(e[0].id)
         self._version += 1
 
-    def has_piece(self, pid: int) -> bool:
-        return pid in self._pieces
 
     # ── geometry for the other stages ─────────────────────────────────────
     def near(self, layer: int, bbox, grow: float) -> list:
@@ -814,18 +751,6 @@ class Oracle:
             return []
         return sorted(self._soft.near(layer, bbox, grow), key=lambda s: s.tag[1])
 
-    def pad_gap(self, pad_a: str, pad_b: str, layer: int) -> float:
-        """Exact edge-to-edge copper gap (mm) between two pads ('U3.4') on ``layer``; inf when either has no
-        copper there. KeyError for an unknown pad name."""
-        best = INF
-        for pa in self._pads_by_name[pad_a]:
-            for pb in self._pads_by_name[pad_b]:
-                for sa in pa.shapes.get(layer, ()):
-                    for sb in pb.shapes.get(layer, ()):
-                        d = shape_gap(sa, sb)
-                        if d < best:
-                            best = d
-        return best
 
 
 NECK_STEP = 0.01                      # mm: resolution of the widest-legal-width search

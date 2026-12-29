@@ -40,6 +40,7 @@ WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries
 ROOM_S = 60             # time_budget_s at most for laying again what made room at one of them: there are up to PLACES of these searches
 PLACES = 16             # thin power tracks beside which signals make room one by one, at most (_room_for_power)
 CLOSE = 5               # lanes (_lane): how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
+ASIDE = 10              # times the length: what a pair's middle line pays within a via of another net's pad (_delicate_first). At 3 it still went there
 ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
 MOVES = 4               # of going on with all of this run's copper movable, at most, before any is taken up (_give_way)
 GIVE_WAY = (5, 10, 7, 15)       # lanes: how far round what failed copper is taken up again, a round each (_give_way): first
@@ -353,14 +354,23 @@ def _delicate(b, plan: dict | None) -> dict[str, set]:
     return out
 
 
-def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
+def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None, open_ends: list = ()) -> dict:
     """What has no second way goes before anything else (_delicate): a wide track or a ground via laid there first leaves
-    it none. {} when that closed nothing."""
+    it none. It stands from then on, so it leaves the pads of others the room for a via where it can, and more round those that found none
+    (``open_ends``). {} when that closed nothing."""
     from .._copper.pcb.guided import session
-    mine = sorted(n for n in _delicate(load(board_path), plan) if nets is None or any(_names(p, n) for p in nets))
+    b = load(board_path)
+    mine = sorted(n for n in _delicate(b, plan) if nets is None or any(_names(p, n) for p in nets))
     if not mine:
         return {}
-    out = session.route(_pr(board_path), plan=plan, ripup="none", nets=mine)
+    of, lane = b.GetDesignSettings().m_NetSettings.GetEffectiveNetClass, _lane(b)
+    via = {n: (of(n).GetViaDiameter() + of(n).GetClearance()) / 1e6 for n in {p.GetNetname() for p in b.GetPads()} if n and n not in mine}
+    room = [*((p.GetBoundingBox(), via[p.GetNetname()]) for p in b.GetPads() if p.GetNetname() in via),
+            *((pcbnew.BOX2I(p, pcbnew.VECTOR2L(0, 0)), CLOSE * lane) for p in open_ends)]
+    rects = sorted({tuple(round(v, 3) for v in (o.GetLeft() / 1e6 - mm, o.GetTop() / 1e6 - mm, o.GetRight() / 1e6 + mm, o.GetBottom() / 1e6 + mm))
+                    for o, mm in room})
+    out = session.route(_pr(board_path), ripup="none", nets=mine, plan={**(plan or {}), "regions": [
+        *((plan or {}).get("regions") or []), *({"rect": list(r), "cost": ASIDE, "name": "a way out"} for r in rects)]})
     forget(board_path)
     return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
 
@@ -524,7 +534,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         remove_dangling(board_path, had)
         forget(board_path)
         if whole:           # taken up or never laid: a crystal and a pair have one way, so it is theirs before the crowd's
-            _delicate_first(board_path, plan, sorted(whole))
+            _delicate_first(board_path, plan, sorted(whole), spots)
         if power and not idle:
             _power_first(board_path, plan, {n: wide[n] for n in power}, nets)
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))

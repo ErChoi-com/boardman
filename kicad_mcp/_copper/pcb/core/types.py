@@ -18,7 +18,7 @@ TOL_MM = 0.0003       # legal iff dist >= need - TOL_MM. Measured (KiCad 10.0): 
 #                       worker's extract rounds static geometry to 0.1 um. Keep-outs and mask rules get none.
 GUARD_MM = 0.002      # extra inflation used only when rasterising a window grid
 HOLE_TO_PAD = 0.05    # an open via's hole keeps this far from a surface-mount pad of its own net: the solder mask opens that much round it
-PROTECT_FACTOR = 8.0  # rip price multiplier of protected pieces (escape stubs, dog-bones)
+PROTECT_FACTOR = 8.0  # rip price multiplier of protected pieces (dog-bones)
 WORK_PER_SECOND = 200_000   # of a search on one core, about
 
 # work-unit charges
@@ -48,8 +48,8 @@ class Piece:
     y2: float
     w: float              # seg width | via size
     drill: float = 0.0    # via only
-    stage: str = "detail"       # 'power'|'fanout'|'detail'|'repair'|'polish'|'joins'|'tune'
-    protected: bool = False     # escape stub / dog-bone: rip price x PROTECT_FACTOR
+    stage: str = "detail"       # 'power'|'detail'|'repair'|'polish'|'joins'|'tune'
+    protected: bool = False     # dog-bone: rip price x PROTECT_FACTOR
     target_w: float = 0.0       # width polish should try to restore (== w when not necked; 0.0 means w)
 
     def __post_init__(self):
@@ -73,7 +73,6 @@ class Terminal:
     layers: tuple[int, ...]
     pad: str | None = None        # 'U3.4' when the terminal is a pad
     cluster: int = 0              # connectivity cluster id (board.py)
-    escape: bool = False          # True once fan-out moved the endpoint to the end of an escape stub
 
 
 @dataclass
@@ -91,16 +90,6 @@ class ConnV2:
     via: tuple[float, float] = (0.0, 0.0)    # (size, drill)
     rank: tuple = ()                         # canonical order key
     tree_target: bool = True                 # may tee onto any same-net piece
-
-
-@dataclass
-class Corridor:
-    conn: int
-    tiles: frozenset                         # {(tx, ty)}: 2-D tile coords, already dilated by 1 ring
-    layers: tuple[int, ...] = ()
-    layer_seq: tuple[tuple[int, int, int], ...] = ()   # (tile_i, from_layer, to_layer) via hints
-    lateral: dict = field(default_factory=dict)        # (tile_edge) -> rank among crossings (planarity hint)
-    overflow: float = 0.0                    # residual overflow on its path (0 = feasible by the model)
 
 
 @dataclass
@@ -214,9 +203,6 @@ class Others:
         """May a track be laid across this protected piece, because it can go elsewhere?"""
         return False
 
-    def free(self, ctx) -> None:
-        """Turn ways out that were drawn beforehand into ordinary tracks of the connections that use them."""
-
     def book(self, ctx) -> dict:
         """{pad: the via and stub it has}: the live record, changed by lift and put."""
         return {}
@@ -254,8 +240,6 @@ class Ctx:
     oracle: Any = None                      # oracle.Oracle
     state: Any = None                       # pieces.RouteState
     conns: list = field(default_factory=list)          # list[ConnV2]
-    corridors: dict = field(default_factory=dict)      # conn idx -> Corridor
-    tiles: Any = None                       # tiles.Tiles | None
     others: Others = field(default_factory=Others)     # what else may move
     history: dict = field(default_factory=dict)
     reports: list = field(default_factory=list)        # list[StageReport]

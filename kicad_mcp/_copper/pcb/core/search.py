@@ -1,4 +1,4 @@
-"""v2-owned A* on a window grid (design §4.7); forked from ``astar.py``.
+"""v2-owned A* on a window grid; forked from ``astar.py``.
 
 State = ``layer_index * G + cell`` (layer_index = position in ``win.layers``). Costs are in grid steps (1.0 = one
 orthogonal step on an unbiased layer): callers divide millimetre prices (via cost, rip prices, history) by
@@ -34,13 +34,10 @@ class Heur(list):
         return self.compiled
 
 
-def heuristic(win: Window, targets, tile_dist: dict | None = None, hweight: float = 1.0) -> list[float]:
-    """Heuristic for ``search``: ``hweight x max(octile distance to the nearest of <= 8 sampled target cells,
-    tile-level distance inside the corridor - T*sqrt(2))`` per 2-D cell, in grid steps.
+def heuristic(win: Window, targets, hweight: float = 1.0) -> list[float]:
+    """Heuristic for ``search``: ``hweight`` x the octile distance to the nearest of <= 8 sampled target cells, per 2-D cell, in grid steps.
 
     targets    search states (any layer); sampled evenly in sorted order.
-    tile_dist  {(tx, ty): mm to the target tiles inside the corridor} (reverse Dijkstra over the corridor's
-               tiles) or None. Needs a window built with a tiles mask.
     """
     g = win.grid
     G, W = g.G, g.W
@@ -52,11 +49,8 @@ def heuristic(win: Window, targets, tile_dist: dict | None = None, hweight: floa
     h = Heur([-1.0])
     h *= G
     h.samples, h.weight = samples, hweight
-    col, row, T, p = win.col_tile, win.row_tile, win.tile_t, win.pitch
-    use_tiles = bool(tile_dist) and col is not None
-    slack = T * SQ2
     one = samples[0] if len(samples) == 1 else None
-    h.compiled = lambda: native.Estimate(G, samples, hweight, native.tile_table(col, row, tile_dist, slack, p) if use_tiles else None)
+    h.compiled = lambda: native.Estimate(G, samples, hweight)
 
     def fill(i):
         y = i // W
@@ -83,12 +77,6 @@ def heuristic(win: Window, targets, tile_dist: dict | None = None, hweight: floa
                     best = d
             if best > 1e17:
                 best = 0.0
-        if use_tiles:
-            td = tile_dist.get((col[x], row[y]))
-            if td is not None:
-                td = (td - slack) / p
-                if td > best:
-                    best = td
         best *= hweight
         h[i] = best
         return best
@@ -138,7 +126,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
 
     -> (path states | None, info) with info = {expanded, reason: 'ok'|'limit'|'budget'|'exhausted',
        crossed: {piece id: cells}, frontier: [states nearest to the target], best: state | -1,
-       open: True when the search touched a MASKED cell (a wider corridor / window could go on)}.
+       open: True when the search touched a MASKED cell (a wider window could go on)}.
     """
     info = {"expanded": 0, "reason": "exhausted", "crossed": {}, "frontier": [], "best": -1, "open": False}
     avail = budget.left() - CHARGE_SEARCH
@@ -408,12 +396,12 @@ def probe(win: Window, net_id: int, sources: dict, limit: int, budget: Budget, *
 
     -> {enclosed, reached, frontier_blockers: [(piece id | 'static', cells)], static_share, open, frontier}
        enclosed   the flood ran dry before ``limit`` without touching a MASKED cell: these sources are walled
-                  in by copper / keep-outs / the board edge, whatever the corridor
+                  in by copper / keep-outs / the board edge, whatever the window
        reached    cells flooded
        frontier_blockers  distinct blocked cells next to the flood, per routed piece (dynamic copper, by piece
                   id) and for everything static together, most cells first
        static_share  static blocked cells / all blocked cells on the frontier (1.0 = no rip-up can help)
-       open       the flood touched a MASKED cell (corridor mask or window border)
+       open       the flood touched a MASKED cell (the window border)
        frontier   [(free state, blocked neighbour state)] samples, at most 16, in flood order
     Charges one unit per expansion.
     """

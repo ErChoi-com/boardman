@@ -52,8 +52,7 @@ def _case(rng, layers=3, side=6.0):
     free = [s for s in range(n_t) if cm.S[s] == 0]
     moves = tuple(astar.layer_moves(W, G, l, 1.0, 1.0 + 0.2 * l, 1.1) for l in range(layers))
     win = SimpleNamespace(grid=g, cm=cm, layers=tuple(range(layers)), lidx={l: l for l in range(layers)}, owner=owner, vowner=vowner,
-                          stamps=(), vstamps=(), pitch=0.1, tile_t=1.0,
-                          col_tile=[x // 10 for x in range(W)], row_tile=[y // 10 for y in range(H)])
+                          stamps=(), vstamps=(), pitch=0.1)
     return win, cmul, hist, free, moves
 
 
@@ -71,13 +70,12 @@ def test_the_window_search_is_the_same(monkeypatch):
         win, cmul, hist, free, moves = _case(rng)
         src = {s: rng.random() for s in rng.sample(free, 3)}
         tgt = set(rng.sample(free, rng.choice((1, 4, 20))))
-        dist = {(x, y): 0.3 * (x + y) for x in range(8) for y in range(8) if rng.random() < 0.9} if n % 3 == 0 else None
         soft = (None, 6.0, {k: 0.5 * k for k in range(1, 60)}, {None: 9.0, 3: None, 4: 1.0})[n % 4]
         kw = dict(turn=TURN, via_cost=None if n % 10 == 0 else 7.0, layers_ok=(0, 1, 2), cmul=cmul if n % 2 else None,
                   hist=hist if n % 5 else None, soft_cost=soft, limit=rng.choice((300, 10 ** 6)), moves=moves, wall=0.125 if n % 3 == 1 else 0.0)
 
         def do():
-            h = None if n % 7 == 0 else S2.heuristic(win, tgt, dist, 1.05)
+            h = None if n % 7 == 0 else S2.heuristic(win, tgt, 1.05)
             return S2.search(win, 1, src, tgt, h=h, budget=Budget(10 ** 7), **kw)
         a, b = _both(monkeypatch, do)
         assert a == b, n

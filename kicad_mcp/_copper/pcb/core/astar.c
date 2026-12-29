@@ -92,8 +92,6 @@ typedef struct {
     double hweight; int32_t tx, ty;                                     /* v1's estimate: octile to one cell */
     double *hc;                                                         /* v2's estimate, one per cell, < 0 = not known yet */
     const int32_t *samples; int32_t n_samples;                          /* what fills it: x, y of target cells */
-    const int32_t *col, *row; const double *tile; int32_t n_col;        /* and the way there by tiles, NULL = none */
-    double slack, pitch;
     const int32_t *wall; double wall_unit;                              /* what copper in the way costs from here on at least (route_walls), NULL = not asked */
     int64_t cap;
     /* answers */
@@ -120,13 +118,6 @@ static double estimate(job *j, int32_t i)
         if (d < best) best = d;
     }
     if (best > 1e17) best = 0.0;
-    if (j->tile) {
-        double td = j->tile[j->row[y] * j->n_col + j->col[x]];
-        if (td >= 0.0) {
-            td = (td - j->slack) / j->pitch;
-            if (td > best) best = td;
-        }
-    }
     return j->hc[i] = best * j->hweight;
 }
 

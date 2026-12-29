@@ -1,5 +1,4 @@
-"""S7t length tuning: serpentines on the straight runs of nets that are too short for their length group
-(design §14.7).
+"""S7t length tuning: serpentines on the straight runs of nets that are too short for their length group.
 
     run(ctx, budget, only=None, cal=None) -> StageReport     tune every member of ``cons.tuned()`` groups
     untune(ctx, nets, avoid=None) -> int                     put the routed shape of these nets back
@@ -15,7 +14,7 @@ transaction, and is kept only when every connection of the net is still connecte
 **Shape.** All pieces are axial or at 45 degrees to the run, so the board's octilinear style holds on diagonal
 runs as well. A *U bump* leaves the run through a 45-degree chamfer ``c``, runs perpendicular to it, crosses a
 top and comes back the same way: it takes ``S + 2c`` of the run and adds ``2a - 4c(2 - sqrt 2)`` mm for the
-amplitude ``a`` (KiCad's own length figure agrees to 0.1 um: design §14.9). A *shallow bump* (45 degrees up by
+amplitude ``a`` (KiCad's own length figure agrees to 0.1 um). A *shallow bump* (45 degrees up by
 ``h``, a flat, 45 degrees down) adds ``2h(sqrt 2 - 1)``: the fine adjustment below one U bump.
 
     leg spacing S   max(project tuning spacing or 0.6, 3 x width, width + clearance)   (centre to centre)
@@ -41,12 +40,12 @@ runs cannot hold the missing length the record says how many mm are missing and 
 Deterministic: canonical orders, no clock, no randomness; coordinates through ``q()``. Budget: ``CHARGE_TRY``
 per candidate shape, ``CHARGE_EDIT`` per transaction.
 
-**Intra-pair skew** (design §14.8, step C). A differential pair with a skew limit whose two nets differ by more
+**Intra-pair skew**. A differential pair with a skew limit whose two nets differ by more
 is brought inside it on the SHORTER net with shallow bumps only (height at most ``SKEW_H``, and never so high
 that the bump's flat would leave a KiCad ``diff_pair_gap`` rule's window), on the runs nearest that net's pads
 first. Beside a coupled lane the oracle leaves only the outer side: the bump can never close on the partner.
 
-Not here (design §14.13): meanders on copper that was on the board before the run, on arcs, serpentines of a
+Not here: meanders on copper that was on the board before the run, on arcs, serpentines of a
 coupled pair as a pair (a pair that is too short for its length GROUP is reported, not tuned).
 """
 from __future__ import annotations
@@ -70,7 +69,7 @@ STEP = 0.1                # mm: how far the survey slides along a run when a bum
 MAX_RUNS = 16             # candidate runs looked at per net (longest first)
 MAX_BUMPS = 400           # bumps on one run
 MAX_PASSES = 24           # runs used per net
-SKEW_H = 0.3              # mm: highest shallow bump of intra-pair skew compensation (design §14.8: min(3 x gap, 0.3))
+SKEW_H = 0.3              # mm: highest shallow bump of intra-pair skew compensation (at most three gaps)
 SKEW_BUMPS = 8            # shallow bumps on one run
 PAIR_GROUP = "pair:"      # record['group'] of a net tuned for its pair's skew: 'pair:<P net>'
 SKEW_LADDER = (1.0, 0.6, 0.0)   # skew-bump heights tried, as a share of the highest (0 = the lowest bump there is)

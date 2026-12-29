@@ -171,7 +171,7 @@ def _laid(pr, cfg, ex, before, *, ripup, rip_nets, ripped, dry_run, warnings, pr
     """The search and the KiCad judge run in ``pcb/v2/engine.py`` on a scratch copy
     of the project; this function owns the write. The board file is replaced once, by the scratch board KiCad
     judged, after a checkpoint — or not at all: dry_run, plan-only stages, and every run that closed no
-    connection (whatever copper it laid on the scratch copy: escape stubs, a rip-up). The file is then
+    connection (whatever copper it laid on the scratch copy: supply stubs, a rip-up). The file is then
     byte-identical to what it was."""
     from ..v2 import engine as v2engine
     scratch = F.scratch(pr)
@@ -193,7 +193,7 @@ def _laid(pr, cfg, ex, before, *, ripup, rip_nets, ripped, dry_run, warnings, pr
         removed = out.get("removed_after_drc") or []
         cp, reverted, written = None, False, False
         # a run that closed no connection (KiCad's ratsnest of the judged scratch board) writes nothing: copper that
-        # connects nothing (fan-out stubs, reserved vias) is no result, and a rip-up that bought nothing is undone
+        # connects nothing (reserved vias) is no result, and a rip-up that bought nothing is undone
         closed = int(out.get("routed") or 0) > 0 and new_copper
         discarded = judged and not dry_run and not closed and (new_copper or bool(ripped))
         # ... and so is a rip-up the engine had nothing to commit for (every connection failed in the search: the
@@ -261,7 +261,7 @@ def _laid(pr, cfg, ex, before, *, ripup, rip_nets, ripped, dry_run, warnings, pr
                 out["not_written"] = ("no connection could be routed with this plan, so the rip-up was undone: the "
                                       "board is unchanged (see failed / findings)")
             elif not total:
-                # nothing was open: the copper proposed on top (an escape stub, a reserved via) connects nothing
+                # nothing was open: the copper proposed on top (a reserved via) connects nothing
                 out["not_written"] = ("every connection the plan selects is already made, and the copper proposed "
                                       "on top of it connects nothing: nothing was written, the board is unchanged")
             else:

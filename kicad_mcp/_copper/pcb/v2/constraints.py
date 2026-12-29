@@ -1,12 +1,12 @@
-"""Electrical constraints of router v2 (design §14): model, detection, measurement, report.
+"""Electrical constraints of router v2: model, detection, measurement, report.
 
     read_project(pr)                       .kicad_dru rules + .kicad_pro settings + stackup / pad-to-die of the board file
     resolve(board, cfg, x, proj)           plan > KiCad rule > net class > net name  ->  Constraints
     preview(cons)                          what was found, for ``auto.constraints`` (pcb_route_plan, route result)
-    net_length(ctx, net)                   a net's length exactly as KiCad's DRC counts it (§14.5, measured §14.9)
+    net_length(ctx, net)                   a net's length exactly as KiCad's DRC counts it (measured)
     coupled_stats(segs_p, segs_n, ...)     how much of a pair runs side by side at its gap (geometry)
     kicad_markers(raw)                     KiCad's five constraint marker types, parsed
-    measure(ctx, kicad)                    the ``constraints`` block of a route result (§14.10)
+    measure(ctx, kicad)                    the ``constraints`` block of a route result
 
 Nothing here lays, moves or removes copper, and nothing calls a model: a plan carries the caller's heuristics
 (``planx`` validates them into ``V2Cfg.cons_plan``); what the plan leaves out is detected deterministically from
@@ -37,7 +37,7 @@ VIA_GAP = 0.25            # KiCad's default diff_pair_via_gap, mm
 COPPER_T, MASK_T, BOARD_T = 0.035, 0.01, 1.6      # KiCad's default stackup figures, mm
 
 
-# ── model (design §14.2) ──────────────────────────────────────────────────
+# ── model ──────────────────────────────────────────────────
 @dataclass(frozen=True)
 class LenGroup:
     """Nets whose lengths belong together. Checks, all of which must hold for a member of length L:
@@ -138,7 +138,7 @@ class Constraints:
         """The width copper of ``net`` is LAID at on ``layer`` when the connection's full width is ``full``:
         the layer's own width under a per-layer width rule (plan ``nets[..].widths``, a KiCad ``track_width``
         rule with a layer) — the rule's base width on a layer it does not list — else ``full``. Every stage
-        that lays full-width copper asks this (fan-out stubs, detail, the fallback search), so a layer the rule
+        that lays full-width copper asks this (supply stubs, detail), so a layer the rule
         does not name never carries the widest layer's width."""
         if not self.layered(net):
             return full
@@ -171,7 +171,7 @@ class Constraints:
         return bool(self.groups or self.pairs or self.widths or self.short or self.max_vias or self.unread)
 
 
-# ── KiCad custom rules (.kicad_dru), the subset §14.4 reads ───────────────
+# ── KiCad custom rules (.kicad_dru), the part that counts here ───────────────
 @dataclass(frozen=True)
 class DruRule:
     name: str
@@ -597,7 +597,7 @@ def read_project(pr, layers: int = 2) -> ProjectRules:
     return read_project_files(d / f"{name}.kicad_pro", d / f"{name}.kicad_dru", getattr(pr, "pcb", None), layers)
 
 
-# ── detection (design §14.4) ──────────────────────────────────────────────
+# ── detection ──────────────────────────────────────────────
 # kind, stem must contain (regex | None = any non-empty stem | "" = any stem), member, clock, other members,
 # fewest members, suggested tolerance mm (a typical value, not taken from an interface standard), confidence
 NECK_REACH = 3.0          # mm: a stretch thinner than its class width counts as a neck when both its ends are this near a pad
@@ -1101,7 +1101,7 @@ def preview(cons: Constraints | None, limit: int = PREVIEW_MAX) -> dict:
     return out
 
 
-# ── length, exactly as KiCad's DRC counts it (design §14.5) ───────────────
+# ── length, exactly as KiCad's DRC counts it ───────────────
 @dataclass(frozen=True)
 class LenParts:
     track: float = 0.0            # sum of every track segment of the net (tee stubs included)
@@ -1123,8 +1123,7 @@ def _inside(shapes, x: float, y: float) -> bool:
 
 def measure_net(segs, vias, pads, stack: Stackup | None = None, use_height: bool = True, die: float = 0.0) -> LenParts:
     """``segs``: [(layer, x1, y1, x2, y2), ...]; ``vias``: [(x, y) or (x, y, size), ...]; ``pads``: objects with
-    ``x``, ``y`` and ``shapes`` {layer: [geom.Shape]} (guided.model.Pad). Rules, each measured on KiCad 10.0
-    (design §14.9 and the engineer-A probes in docs/internal/v2-interface-notes.md):
+    ``x``, ``y`` and ``shapes`` {layer: [geom.Shape]} (guided.model.Pad). Rules, each measured with KiCad 10.0 on boards made for it:
 
     * every segment counts in full, a tee stub too;
     * a chain that ENDS on a pad's position (exactly one segment end there on that layer) is counted as the
@@ -1314,7 +1313,7 @@ def coupled_stats(segs_p, segs_n, width: float, gap: float, gap_lo: float | None
             "gap_seen": max(sorted(seen), key=lambda k: seen[k]) if seen else None}
 
 
-# ── KiCad's own verdict (design §14.9 message formats, KiCad 10.0, English) ──
+# ── KiCad's own verdict (KiCad 10.0, English) ──
 _M = {
     "length_out_of_range": re.compile(
         r"\(rule '(?P<rule>.*)' (?P<side>min|max|opt) length (?P<lim>-?[\d.]+) mm; actual (?P<len>-?[\d.]+) mm\)"),
@@ -1390,7 +1389,7 @@ def kicad_markers(raw, nets=None) -> dict:
     return out
 
 
-# ── the report (design §14.10) ────────────────────────────────────────────
+# ── the report ────────────────────────────────────────────
 def window(g: LenGroup, lengths: dict) -> tuple:
     """(low, high, reference) a member's length must lie in; reference = the explicit target, else the longest
     routed member. ``lengths``: {net: mm} of the members that are completely routed."""

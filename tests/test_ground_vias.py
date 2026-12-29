@@ -241,13 +241,13 @@ def test_the_vias_under_an_exposed_pad_come_before_any_track(board, monkeypatch)
 def test_no_via_in_the_shell_pad_of_a_plug(board, monkeypatch):
     """A ground via stood in the end of a USB-C shell's plated slot, 0.18 mm from the slot itself: KiCad's rule check compares round
     holes only, and the router asked of surface-mount pads alone whether its via comes into one."""
-    from kicad_mcp._copper.pcb.v2 import fanout
-    seen, finish = {}, fanout._finish
+    from kicad_mcp._copper.pcb.v2 import power
+    seen, run = {}, power.run
 
-    def watch(ctx, rep, budget, used0):
+    def watch(ctx, budget):
         seen.update({where: ctx.oracle.via_legal(x, y, 0.45, 0.2, "GND") for where, (x, y) in spots.items()})
-        return finish(ctx, rep, budget, used0)
-    monkeypatch.setattr(fanout, "_finish", watch)
+        return run(ctx, budget)
+    monkeypatch.setattr(power, "run", watch)
     B.place_footprint(board, "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", "J1", "usb", 120, 119)
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 135, 119)
     R.assign_net(board, "GND", ["J1.SH", "R1.1"])

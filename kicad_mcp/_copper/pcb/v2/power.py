@@ -1,4 +1,4 @@
-"""S1 power: pour dog-bone via sites, thermal-spoke capacity, decoupling stubs, local-only necking (design §4.4).
+"""S1 power: pour dog-bone via sites, thermal-spoke capacity, decoupling stubs, local-only necking.
 
 Runs before any signal is routed and reserves what power needs:
 
@@ -235,11 +235,11 @@ def pour_at_risk(ctx: Ctx, pad) -> bool:
     rows = c.setdefault("risk_rows", {})
     key = (pad.ref, pad.name, q(pad.x), q(pad.y))
     if pad.ref not in rows:
-        from . import fanout
+        from .rows import footprint_rows
         w = max(board.rules["default"].get("width") or 0.2, board.rules["track_width"])
         cl = board.default_clr
         fine = set()
-        for r in fanout.footprint_rows(board, pad.ref):
+        for r in footprint_rows(board, pad.ref):
             if not r.grid and r.pitch < 2 * (w + cl) + r.pad_w - 1e-9:
                 fine.update((p.ref, p.name, q(p.x), q(p.y)) for p in r.pads)
         rows[pad.ref] = fine
@@ -535,14 +535,6 @@ def congestion(ctx: Ctx, x: float, y: float) -> float:
             if dx or dy:
                 n += grid.get((ix + dx, iy + dy), 0)
     est = CONGESTION_MM * n / 2.0
-    tiles = ctx.tiles
-    if tiles is not None:
-        try:
-            tx, ty = tiles.tile_of(x, y)
-            if tiles.via_cap(tx, ty) <= 0:
-                est += 3.0
-        except (NotImplementedError, IndexError, KeyError, AttributeError):
-            pass
     return est
 
 
@@ -646,8 +638,7 @@ def _net_info(ctx: Ctx, name: str) -> dict:
 def _book(ctx: Ctx) -> dict:
     h = ctx.history.get("power")
     if h is None:
-        h = ctx.history["power"] = {"dogbones": {}, "soft": {}, "unreserved": [], "why": {}, "spokes": {}, "reserve": {},
-                                    "book": {"spokes": [], "vias": []}}
+        h = ctx.history["power"] = {"dogbones": {}, "soft": {}, "unreserved": [], "why": {}, "spokes": {}, "reserve": {}}
     return h
 
 
@@ -834,8 +825,6 @@ def _via_spokes(ctx: Ctx, pad, net, v, size: float) -> list[int]:
             d = size / 2 + L / 2
             sid = ctx.oracle.add_soft("thermal", net.name, layer, (v[0] + ux * d, v[1] + uy * d, ux, uy, L / 2, z["spoke"] / 2, 0.0))
             h["spokes"][sid] = (pad.name, layer, 4 + k)
-            h["book"]["spokes"].append((layer, v[0] + ux * size / 2, v[1] + uy * size / 2,
-                                        v[0] + ux * (size / 2 + L), v[1] + uy * (size / 2 + L), z["spoke"]))
             ids.append(sid)
     return ids
 
@@ -991,35 +980,6 @@ def thermal_spokes(board, pad, future: bool = False) -> list:
     return out
 
 
-def book(ctx: Ctx, tiles=None, force: bool = False) -> int:
-    """Book the power stage's reservations as demand in the tile graph (once, after the tiles exist): each
-    thermal spoke on the tile border it crosses (``Tiles.book``), each dog-bone via in its column
-    (``Tiles.book_via``). -> number of bookings made; 0 when they are booked already (this function, or
-    globalroute, which books every soft shape and protected piece itself and sets the same flag), unless
-    ``force``. Side 'E' = the border to (tx+1, ty), 'N' = to (tx, ty+1), as in tiles.py."""
-    tiles = tiles if tiles is not None else ctx.tiles
-    if tiles is None:
-        return 0
-    h = _book(ctx)
-    if h["book"].get("booked") and not force:
-        return 0
-    n = 0
-    for layer, x0, y0, x1, y1, w in h["book"]["spokes"]:
-        a, b = tiles.tile_of(x0, y0), tiles.tile_of(x1, y1)
-        if a[0] != b[0]:
-            tiles.book(layer, min(a[0], b[0]), a[1], "E", w)
-            n += 1
-        if a[1] != b[1]:
-            tiles.book(layer, b[0], min(a[1], b[1]), "N", w)
-            n += 1
-    for x, y in h["book"]["vias"]:
-        tx, ty = tiles.tile_of(x, y)
-        tiles.book_via(tx, ty, 1)
-        n += 1
-    h["book"]["booked"] = True
-    return n
-
-
 # ── the stage ─────────────────────────────────────────────────────────────
 def run(ctx: Ctx, budget: Budget) -> StageReport:
     """S1. Adds thermal-spoke and reserve soft shapes to the oracle, routes the decoupling connections, places
@@ -1059,9 +1019,6 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
             for s in thermal_spokes(board, pad, future=future):
                 sid = orc.add_soft("thermal", name, s.layers[0], s)
                 h["spokes"][sid] = (pad.name, s.layers[0], s.tag[2])
-                cx, cy, ux, uy, hl, _hw, _r = s.g
-                h["book"]["spokes"].append((s.layers[0], cx - ux * hl, cy - uy * hl, cx + ux * hl, cy + uy * hl,
-                                            2 * s.g[5]))
                 nspoke += 1
     h["pad_spokes"] = nspoke
     # 2. decoupling: capacitor pad -> IC pin, first, at power width
@@ -1113,9 +1070,6 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                     ok = True
                     break
                 if pieces:
-                    v = pieces[-1]
-                    if v.kind == "via":
-                        h["book"]["vias"].append((v.x1, v.y1))
                     served.add((pad.name, q(pad.x), q(pad.y)))
                     ok = True
                     break
@@ -1128,8 +1082,6 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
             for pad in pads if not budget.spent_out() and got is None else ():
                 got = (None if lanes else place_dogbone(ctx, pad, lanes=False)) or make_room(ctx, pad, tried, pay, lanes=lanes)
                 if got:
-                    if got[-1].kind == "via":
-                        h["book"]["vias"].append((got[-1].x1, got[-1].y1))
                     served.add((pad.name, q(pad.x), q(pad.y)))
                     break
             tried = set()
@@ -1153,9 +1105,6 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
         if pieces:
             risk += 1
             h.setdefault("risk_keys", []).append(k)
-            v = pieces[-1]
-            if v.kind == "via":
-                h["book"]["vias"].append((v.x1, v.y1))
         elif pieces is not None:
             h.setdefault("risk_keys", []).append(k)             # softly reserved
         elif pieces is None:
@@ -1165,11 +1114,6 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                 h["why"][k] = why0
     h["risk"] = risk
     h["unreserved"] = list(unreserved)
-    if ctx.tiles is not None and not h["book"].get("booked"):
-        try:
-            book(ctx)
-        except NotImplementedError:
-            pass
     have = set()
     for key in h["dogbones"]:
         p = pad_by_key(board, key)
