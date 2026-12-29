@@ -332,3 +332,23 @@ def test_a_crystal_may_go_to_its_chips_side():
     snap = {"footprints": [y], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
     body, = BC.problem(snap, both=True).bodies
     assert body.sides == (0, 1)
+
+
+def test_bodies_that_many_wires_cross_get_the_room_that_is_free():
+    from kicad_mcp.pcb.arrange.grow import grow
+    pb = _boxes()
+    at = arrange(pb)["at"]
+    here = [at[b.name] for b in pb.bodies]
+    pb.wire = 0.4
+    more = np.diag(grow(pb, here).want)
+    assert more.max() > 0 and (more == 0).any() and (more >= 0).all()       # only where there are more than elsewhere
+    pb.wire = 40.0
+    lots, w = np.diag(grow(pb, here).want), np.array([b.box[2] - b.box[0] for b in pb.bodies])
+    h = np.array([b.box[3] - b.box[1] for b in pb.bodies])
+    assert ((w + lots) * (h + lots)).sum() <= (pb.box[2] - pb.box[0]) * (pb.box[3] - pb.box[1]) * 1.001       # and never more than there is
+
+
+def test_only_small_parts_go_below_when_asked():
+    snap = _snap([*_board(3), _two("R1", 9, 9, "S2", "S3", "10k", fp="Resistor_SMD:R_0402_1005Metric"), _two("C9", 9, 15, "S4", "GND", "100u", fp="Capacitor_SMD:CP_Elec_6.3x7.7")])
+    sides = {b.name: b.sides for b in BC.problem(snap, both="small").bodies}
+    assert sides["U1"] == sides["C9"] == (0,) and sides["R1"] == sides["C0"] == (0, 1)

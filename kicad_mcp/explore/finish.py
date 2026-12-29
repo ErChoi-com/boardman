@@ -23,7 +23,6 @@ from . import explore_pcb as XP
 from . import told as T
 from ..app import check_not_open, forget, load, mcp, mm, progress
 from ..pcb.edge_silk import outline_of, stands_on
-from ..pcb.placer import SIDES
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
 BELOW_TOO = 0.6         # sides='both': room the bottom adds, as a share of the top's (a board that comes out open grows anyway)
@@ -188,7 +187,7 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, sid
         ground, supply = _largest_net(b, GROUND), _largest_net(b, POWER, SUPPLY_NAME) if inside else None
         last = b.GetCopperLayerCount() - 2      # from six layers on: ground beside both outer layers, the supply between
         pours = [(ground, "In1.Cu" if inside else "B.Cu"), (supply, f"In{max(2, last - 1)}.Cu")] + [(ground, f"In{last}.Cu")] * (last > 3)
-        two = sides == "both" and not inside        # parts and tracks cut up a pour on either side, so each side's joins what the other's can't
+        two = sides != "top" and not inside        # parts and tracks cut up a pour on either side, so each side's joins what the other's can't
         if two:
             pours = [(ground, "F.Cu"), (ground, "B.Cu")]
         pours = [(net, layer) for net, layer in pours if net]
@@ -213,6 +212,7 @@ def _joined_solidly(pcb: str) -> None:
     save(b, pcb)
 
 
+SIDES = ("top", "small", "both")
 OWN_POUR = "ground on top, by finish_board"
 
 
@@ -470,7 +470,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     this long. fab: 'jlcpcb' | 'pcbway' | 'oshpark'. order_files=True: fab_package too, when the board is clean.
     layers: 4 (or 6, 8) for a board that two layers can't hold: ground and the busiest supply each get a layer inside,
     ground a second one from six on.
-    sides: "both" places parts on the bottom too, for a small or crowded board (auto_place's help says which parts); put
+    sides: "both" places parts on the bottom too, for a small or crowded board, "small" only resistors, beads and ceramic capacitors; put
     connectors that belong there on the bottom first (set_footprint_side), as those stay on their side.
     constraints: the big choices, as auto_place takes them: {"regions": {"U1": "center", "U4": "right"}, "edge": {"J1": "left"},
     "room": {"U1": 3}, "apart": [{"refs": ["U3", "U5"], "min_mm": 15}], "hot": ["U2"], "at_pin": {"C2": "U2.5"},
@@ -492,7 +492,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     if not 1 <= tries <= 24 or not 10 <= seconds <= 3600:
         raise ValueError("tries wants 1 to 24, seconds 10 to 3600")
     if sides not in SIDES:
-        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
+        raise ValueError(f"sides must be 'top', 'small' or 'both', got {sides!r}")
     if layers not in (None, 2, 4, 6, 8):
         raise ValueError("layers wants 2, 4, 6 or 8")
     if until not in ("place", "finish"):

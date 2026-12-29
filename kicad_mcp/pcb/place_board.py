@@ -51,14 +51,14 @@ def place_board(board_path: str, constraints: dict | None = None, refs: list[str
     """Place every part that isn't locked inside the outline, by its circuit: plugs at the edge with their openings outwards, capacitors at the
     pins they serve, a crystal and a converter's parts close, warm parts away from what heat harms, chips where their lines are short, and room for
     tracks between. finish_board does this and routes it too; use this for the placing alone.
-    refs: only these (the others stay put); keep: these stay. Holes and locked parts always do. sides="both": small parts may go below.
+    refs: only these (the others stay put); keep: these stay. Holes and locked parts always do. sides="small": resistors, beads and ceramic capacitors may go below; "both": chips too.
     seeds: so many layouts from `seed` on are made side by side, and the best stays; the same call gives the same layout. mend: work on the
     layout as it stands. apply=False only says how it would come out.
     constraints, all optional: the big choices (placement_guide says when each is worth making); mm in board coordinates:
       regions {ref: "left" | "right" | "top" | "bottom" | "center" | "top left" ... or [x0,y0,x1,y1]}  the part of the board it stays in
       edge {ref: "left"|"right"|"top"|"bottom"}  the board edge a plug or header goes to
       rotation {ref: 0|90|180|270}  the angle it stands at, as KiCad shows it
-      side {ref: "top"|"bottom"}  its side (with sides="both")
+      side {ref: "top"|"bottom"}  its side (with sides="small" or "both")
       at_pin {ref: "U2.5"}  the pin a capacitor or resistor is there for, where the drawing doesn't say it; kept with the part until null
       together [[refs],...], apart [{"refs": [a, b], "min_mm": d}], hot [refs] with hot_spacing_mm (5)
       room {ref: mm}  kept clear round a part whose lines find no way out: `trouble.room` of finish_board and check(layout) has the figures

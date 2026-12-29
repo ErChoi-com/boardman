@@ -19,7 +19,7 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     """Place every part that isn't locked, to a list of conditions: the board's own, worked out by formula from its circuit, those saved with
     the project (layout_conditions), and `conditions`, in the same form: {"quantity": "gap", "of": ["Y1", "L1"], "lower": 10, "why": "..."}.
     Each is a quantity with a lower or an upper bound or both; several on the same things hold together, and those that leave no range are
-    refused by name, as is a board or an area too small for the parts it has to hold. sides "top" or "both". keep: parts that stay. The same board, conditions and seed give the same layout; another seed
+    refused by name, as is a board or an area too small for the parts it has to hold. sides "top", "both", or "small": resistors and ceramic capacitors on both, chips on top. keep: parts that stay. The same board, conditions and seed give the same layout; another seed
     starts from other places. mend: work on the layout as it stands. effort: how many tries each part gets; twice as many take twice as long. seeds: so
     many from `seed` on are tried side by side, and the best layout stays. Answers {ok, unplaced, missed: [...], conditions: each with its range, who set it, the value reached and the
     margin, wire_mm, crossings}. ok: every part has a place and every hard condition holds."""
@@ -61,8 +61,8 @@ def arranged(board_path, conditions=None, sides="top", keep=None, seed=0, grid_m
 def asked(board_path, conditions=None, sides="top", keep=None, grid_mm=.5, edge_clearance_mm=.5, pins=None, shape=None, together=(), figures=None) -> tuple:
     """(the board, its snapshot, the problem as arrange() takes it), or ValueError saying what of it can't be. shape(problem): the last word on
     how its bodies may stand; together: groups of parts to be drawn to each other; figures: the formulas' inputs that aren't at their defaults."""
-    if sides not in ("top", "both"):
-        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
+    if sides not in ("top", "small", "both"):
+        raise ValueError(f"sides must be 'top', 'small' or 'both', got {sides!r}")
     from .layout import _tech, snapshot
     b = load(board_path)
     snap = snapshot(b, board_path)
@@ -70,7 +70,7 @@ def asked(board_path, conditions=None, sides="top", keep=None, grid_mm=.5, edge_
         raise ValueError("No board outline. Call set_board_outline first.")
     snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path)
     snap["footprints"] = [{**d, "near": pins[d["ref"]]} if d["ref"] in (pins or {}) else d for d in snap["footprints"]]
-    pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both=sides == "both", edge=edge_clearance_mm, step=grid_mm, figures=figures, together=together, keep=keep or ())
+    pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both={"top": False, "both": True}.get(sides, sides), edge=edge_clearance_mm, step=grid_mm, figures=figures, together=together, keep=keep or ())
     if shape:
         shape(pb)
     if full := board_conditions.too_much(pb):

@@ -65,7 +65,7 @@ What is worth deciding: the few big things that a list of connections doesn't sa
    for its large one at its output.
  F apart [{refs, min_mm}], hot [refs]: warm parts, converters and radios away from clocks, sensors and wet capacitors.
  G room {ref: mm}: free space round a fine-pitch or ball-grid chip whose lines find no way out.
- H sides="both" with side {ref: "bottom"}: for a board that one side can't hold. Chips and tall parts on top; small parts may go below.
+ H sides="both" with side {ref: "bottom"}: for a board that one side can't hold; sides="small" sends only small parts below, which is cheaper to solder. Tall parts stay on top.
  Fewer choices are better than many, and each has a reason that you could tell the board's owner.
 
 The rounds: two or three calls

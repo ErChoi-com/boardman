@@ -38,6 +38,8 @@ Three steps. Each takes a place for every part and gives one back, so each can b
 3. **Redo** (`redo.py`). A few parts that stand near each other or hang together are lifted and set down again one after the other, each at
    its best free place. If the layout got no worse, that stays; at first a little worse will do too, less and less as time goes on. A
    condition still missed after everything had its turn twice counts double from then on, up to what an average part costs with all its wires.
+   Halfway, a part that more wires cross than is usual on this board gets more room round it (`grow.py`), for the tracks they will become.
+   All of them together get no more than the area that is free.
 
 What "better" means is in `layout.py`: mm of wire, plus what crossings, changes of side and missing room cost in mm, plus how far each
 condition is outside its bounds times its weight. Hard conditions come first when two layouts are compared. The best free place is found
@@ -55,3 +57,9 @@ The same board, conditions, seed and effort give the same layout, whatever the p
 `arrange_and_route` places, routes and looks where the router got stuck. The parts there get a condition that keeps more room round
 them, and the same layout is worked on. When that no longer helps, the next seed is tried. The answer says which seed won and which nets
 stayed open on every seed: those are a matter of the design, not of the layout.
+
+## Which side
+
+`sides="top"` puts everything on top, `"both"` lets chips and small parts go below too, and `"small"` only resistors, beads and ceramic
+capacitors, which hold by themselves when the other side is soldered. A chip that stands below another takes the way down from its pins, so
+`"both"` is for boards that are too small for their chips on one side.
