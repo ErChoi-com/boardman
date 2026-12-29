@@ -78,8 +78,8 @@ once if the contacts bounce for 3 ms and USB gives only 4.4 V?"
 - **The simulated PC is there for two chips only:** the STM32F042 and the STM32F072. An RP2040's USB can be taken by a real Linux PC instead, see
   [docs/usb-real-drivers.md](docs/usb-real-drivers.md).
 - **It is slower than real time.** A second with a motor running takes many minutes.
-- **Neither example board is ready to order.** The gamepad's thumbstick footprint hasn't been checked against its datasheet, and
-  [NodeX-F407](examples/NodeX-F407/DO_NOT_ORDER.txt) joins connections that should be separate.
+- **Neither example board has been ordered.** For the gamepad, [three things](examples/gamepad-two-stick/build-and-measure.md) want a person's
+  eye first, and [NodeX-F407](examples/NodeX-F407/DO_NOT_ORDER.txt) joins connections that should be separate.
 - **Known gaps are written down:** [limits](docs/limits.md) and [faults](docs/known-faults.md).
 
 ## Setup

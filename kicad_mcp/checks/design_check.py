@@ -559,9 +559,11 @@ def _leds(b: _Board, findings, needs):
         if not a or not k or not b.two_pin(ref):
             continue
         d = {"vf": None, "vf_tol": 0.2, "min_ma": 1.0, "max_ma": 20.0, **led_it.get("default", {}), **led_it.get(ref, {})}
+        guessed = None
         if d["vf"] is None:
             low = str(info.get("value", "")).lower()
             d["vf"] = next((v for c, v in _LED_VF if c in low), 2.0)
+            guessed = f"Vf {d['vf']:g} V is a guess from the value {info.get('value')!r}, not this part's figure: give leds.{ref}.vf from its datasheet"
         series = None
         for side, net, other in (("A", a, k), ("K", k, a)):
             pins = b.nets.get(net, [])
@@ -592,6 +594,8 @@ def _leds(b: _Board, findings, needs):
         findings.append(_finding("led_current", ref, [ref, r],
                                  f"({src} {vs[0]:g} V − Vf {vf:g} V − {sink} {vk[0]:g} V) / {r} {R:g} Ω",
                                  f(vs[0], vk[0], vf, R), "mA", rng, (d["min_ma"], d["max_ma"])))
+        if guessed:
+            findings[-1]["guessed"] = guessed
 
 
 def _crystals(b: _Board, findings, needs):
@@ -1256,6 +1260,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if not res["findings"] and not res["needs"] and (absent := _no_design_maths(_Board(str(sch), it))):
             return {"absent": absent}
         warns += [f"{f['check']}: {f['part']}: {f['formula']}" for f in res["findings"] if f.get("stated")]
+        warns += [f"{f['check']}: {f['part']}: {f['guessed']}" for f in res["findings"] if f.get("guessed")]
         gaps = [f"{n['part']}: {n['why']}" for n in res["needs"]]
         return {"gaps": gaps} if gaps and any(not f.get("stated") for f in res["findings"]) else {"why": res.get("why"), "gaps": gaps}
 
