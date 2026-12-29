@@ -340,3 +340,25 @@ def test_a_part_with_no_place_is_told_apart_before_any_routing(tmp_path):
     app.save(b, pcb)
     r = place_board(pcb, constraints={"regions": {"U1": [x0, y0, x0 + w + 2, y0 + w + 2]}}, seeds=1)
     assert "U1" not in r.get("unplaced", []) or others["ref"] in r["no_place"][0], r
+
+
+def test_a_kind_under_another_verb_is_pointed_to(tmp_path):
+    """Catches: a list of fifty kinds for an answer, when the one asked for is there under another verb."""
+    with pytest.raises(Exception, match=r"did you mean set\(net_class=...\)"):
+        asyncio.run(app.mcp.call_tool("tool_help", {"name": "add.net_class"}))
+    with pytest.raises(Exception, match="near it here: .*footprint_properties"):
+        asyncio.run(app.mcp.call_tool("get", {"footprint": {"board_path": "x"}}))
+
+
+def test_a_pin_named_for_a_part_can_be_taken_back(tmp_path):
+    """Catches: at_pin that stays with a part for good, whatever the caller learns later."""
+    from kicad_mcp.pcb.arrange_choices import placed
+    from kicad_mcp.pcb.layout import snapshot
+    pcb = _chip_board(tmp_path)
+    near = lambda: next(d.get("near") for d in snapshot(app.load(pcb), pcb)["footprints"] if d["ref"] == "R1")  # noqa: E731
+    placed(pcb, {"at_pin": {"R1": "U1.1"}})
+    assert near() == "U1.1"
+    placed(pcb)
+    assert near() == "U1.1"
+    placed(pcb, {"at_pin": {"R1": None}})
+    assert near() is None

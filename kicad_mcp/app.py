@@ -390,12 +390,18 @@ def call_family(name: str, /, **kw):       # a kind may be called name, too
     if unknown or not jobs:
         listed = sorted(FAMILIES.get(name) or kinds)
         near = [k for k in listed if any(u.rstrip("s") in k or k.rstrip("s") in u for u in unknown)]
-        raise ValueError(f"{name}: give one or more of {listed}, each with its arguments or a list of them; got {unknown or 'none'}"
-                         + (f". Near: {', '.join(near)}" if near else ""))
+        raise ValueError(f"{name}: " + (f"no kind {', '.join(unknown)}; {elsewhere(unknown, near)}. " if unknown else "")
+                         + f"Give one or more of {listed}, each with its arguments or a list of them")
     if len(jobs) > 1:
         return several.run(name, kinds, jobs)
     kind, args = jobs[0]
     return _ALL[kinds[kind]][0](**_member_args(kinds[kind], args))
+
+
+def elsewhere(kinds: list[str], near: list[str]) -> str:
+    """Where a kind is that the family asked for doesn't have: under another verb, or here by a similar name."""
+    under = [f"{f}({k}=...)" for k in kinds for f, ks in FAMILIES.items() if k in ks]
+    return "; ".join(x for x in (f"did you mean {' or '.join(under)}" if under else "", f"near it here: {', '.join(near)}" if near else "") if x) or "nothing near it"
 
 
 @functools.lru_cache(maxsize=None)

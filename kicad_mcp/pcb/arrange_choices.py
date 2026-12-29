@@ -162,7 +162,8 @@ def limits_missed(board_path: str, constraints: dict | None = None, rules: dict 
 
 
 def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
-    fps = [{**d, "near": pin} if (pin := (constraints.get("at_pin") or {}).get(d["ref"])) else d for d in snap["footprints"]]
+    named = constraints.get("at_pin") or {}
+    fps = [{**d, "near": named[d["ref"]]} if d["ref"] in named else d for d in snap["footprints"]]
     snap = {**snap, "tech": tech, "facts": facts, "footprints": fps}
     own, both = {d["ref"] for d in fps if d.get("locked")}, any(d.get("side") == "bottom" for d in fps)
     asked = [c for c in C.read(as_conditions(constraints, fps, snap["outline"]["bbox"])) if c.quantity != "area"]

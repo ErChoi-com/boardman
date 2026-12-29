@@ -45,11 +45,13 @@ def both(ref: str, edge: str, along: list, region) -> list[float]:
 
 
 def pins(v, footprints: list[dict]) -> dict:
-    """{ref: "REF.number"} of parts that are there for one pin; the two have to share a net."""
+    """{ref: "REF.number"} of parts that are there for one pin; the two have to share a net. None: what was said of that part before no longer holds."""
     if not isinstance(v, dict):
         raise ValueError(f"at_pin must be a dict {{ref: 'U2.5'}}, got {v!r}")
     nets = {d["ref"]: {str(p["num"]): p.get("net") for p in d["pad_list"]} for d in footprints}
     for ref, pin in v.items():
+        if pin is None and ref in nets:
+            continue
         to, _, num = str(pin).partition(".")
         if ref not in nets or to not in nets:
             raise KeyError(f"at_pin: no footprint {ref if ref not in nets else to!r} on the board")

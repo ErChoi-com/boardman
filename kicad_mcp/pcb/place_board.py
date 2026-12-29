@@ -59,7 +59,7 @@ def place_board(board_path: str, constraints: dict | None = None, refs: list[str
       edge {ref: "left"|"right"|"top"|"bottom"}  the board edge a plug or header goes to
       rotation {ref: 0|90|180|270}  the angle it stands at, as KiCad shows it
       side {ref: "top"|"bottom"}  its side (with sides="both")
-      at_pin {ref: "U2.5"}  the pin a capacitor or resistor is there for, where the drawing doesn't say it; kept with the part
+      at_pin {ref: "U2.5"}  the pin a capacitor or resistor is there for, where the drawing doesn't say it; kept with the part until null
       together [[refs],...], apart [{"refs": [a, b], "min_mm": d}], hot [refs] with hot_spacing_mm (5)
       room {ref: mm}  kept clear round a part whose lines find no way out: `trouble.room` of finish_board and check(layout) has the figures
       keepouts [[x0,y0,x1,y1],...]  no part there; rule areas on the board count always

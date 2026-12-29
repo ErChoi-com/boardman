@@ -153,7 +153,7 @@ def snapshot(b, board_path: str | None = None) -> dict:
         d = {"ref": fp.GetReference(), "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(),
              "x": mm(pos.x), "y": mm(pos.y), "rot": round(fp.GetOrientationDegrees(), 3) % 360,
              "side": "bottom" if fp.IsFlipped() else "top", "locked": fp.IsLocked()}
-        if fp.HasField(P.NEAR):
+        if fp.HasField(P.NEAR) and fp.GetFieldText(P.NEAR):
             d["near"] = fp.GetFieldText(P.NEAR)
         d.update(_local_geom(fp))
         if d["ref"] in sch:

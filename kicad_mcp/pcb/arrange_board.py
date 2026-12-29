@@ -44,7 +44,7 @@ def arranged(board_path, conditions=None, sides="top", keep=None, seed=0, grid_m
             f.SetPosition(pcbnew.VECTOR2I(iu(x), iu(y)))
             f.SetOrientationDegrees(90 * turn)
         for ref, pin in (pins or {}).items():       # later judgements and layouts go by it too
-            by[ref].SetField(NEAR, pin)
+            by[ref].SetField(NEAR, pin or "")
             by[ref].GetField(NEAR).SetVisible(False)
         save(b, board_path)
     bd = board_conditions.Board(snap)
