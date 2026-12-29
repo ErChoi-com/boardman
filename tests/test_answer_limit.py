@@ -301,7 +301,7 @@ def test_all_that_finish_board_leaves_open_can_be_read(work, monkeypatch):
 
     def rounds(base, *_):
         return [{"name": f"placement-{i}", "pcb": base, **({"error": f"no room for U{i}"} if i % 3 == 2 else
-                 {"open": 400 + i, "errors": i, "tracks_mm": 900.5 - i, "vias": 80, "seconds": 61.5, "unplaced": [f"C{i}"]})} for i in range(24)]
+                 {"open": 400 + i, "errors": i, "tracks_mm": 900.5 - i, "vias": 80, "seconds": 61.5, "unplaced": [f"C{i}"] if i else []})} for i in range(24)]
     monkeypatch.setattr(finish, "_rounds", rounds)
     monkeypatch.setattr(finish, "_finishing", lambda pcb, unplaced: {"left": left, "open": 400, "errors": 0, "tracks_mm": 900.5, "vias": 80})
     found, fit = [], answer.fit
