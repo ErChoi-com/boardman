@@ -1,7 +1,7 @@
 """High-speed helpers around the built-in router: net length / skew / coupling report and KiCad
 length, skew and diff-pair rules. The routing itself (coupled differential pairs, serpentine length
-tuning, buses) is copper-kicad-mcp's v2 engine (vendored in _copper, MIT), driven by route_board's
-plan: {"diff_pairs":[{"p","n","gap","width","skew"}], "groups":[{"nets":[..],"tol":..}], "buses":[..]}.
+tuning) is copper-kicad-mcp's v2 engine (vendored in _copper, MIT), driven by route_board's
+plan: {"diff_pairs":[{"p","n","gap","width","skew"}], "groups":[{"nets":[..],"tol":..}]}.
 Pairs named like USB_D+/USB_D- or LVDS_P/LVDS_N are found by name without a plan (KiCad's rule)."""
 from __future__ import annotations
 

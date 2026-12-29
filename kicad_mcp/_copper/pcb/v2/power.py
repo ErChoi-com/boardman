@@ -40,7 +40,6 @@ _S2 = math.sqrt(2.0)
 # the 8 stub directions in canonical order (axial first), and the 3 stub lengths
 DIRS = ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1))
 STUB_EXTRA = (0.0, 0.3, 0.8)          # mm added to "pad edge + via radius + clearance"
-RESERVE_REACH = 6.0                   # mm: a plan reserve site serves the nearest pad of its net within this distance
 SHARE_REACH = 5.0                     # mm of stub: a pad without a site of its own may use a neighbour's dog-bone via
 
 LANE_LENGTH = 2.0                     # mm: how far the exit lane of a pad reaches beyond the pad edge
@@ -378,22 +377,6 @@ def dogbone_candidates(pad, via: tuple[float, float], clearance: float) -> list[
     return out
 
 
-def _reserve_sites(ctx: Ctx, net_name: str) -> list[tuple]:
-    return [at for name, at in _plan_reserve(ctx) if name == net_name]
-
-
-def _plan_reserve(ctx: Ctx) -> list[tuple]:
-    """Plan ``reserve`` sites as [(net name, (x, y))] (planx: {'at': (x, y), 'net': name}; raw plan: 'for')."""
-    out = []
-    for d in classify._hint(ctx.x, "reserve") or []:
-        try:
-            name = d.get("net") or d.get("for")
-            out.append((name, (q(float(d["at"][0])), q(float(d["at"][1])))))
-        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-            continue
-    return out
-
-
 # ── escape lanes, pad-pair cuts, congestion ───────────────────────────────
 def _lanes(board) -> dict:
     """Bucketed exit lanes and pad-pair cuts of every footprint.
@@ -707,18 +690,14 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
     cands = [(v, False) for _se, v in dogbone_candidates(pad, (size, drill), clr)]
     key = pad_key(board, pad)
     mine = _book(ctx)["soft"].get(key)
-    sites = _reserve_sites(ctx, net.name)
-    if mine is not None and not soft:                       # the site S1 kept for this pad: first choice now
-        sites = [tuple(mine["site"])] + sites               # (the soft disc goes when copper is really placed)
-    elif mine is not None:
-        return []
-    for site in sites:
-        if (mine is not None and site == tuple(mine["site"])) or (
-                math.hypot(site[0] - px, site[1] - py) <= RESERVE_REACH and _site_pad(ctx, net, site) is pad):
-            if (site, False) in cands:
-                cands[cands.index((site, False))] = (site, True)
-            elif (site, True) not in cands:
-                cands.append((site, True))
+    if mine is not None:
+        if soft:
+            return []
+        site = tuple(mine["site"])                          # the site S1 kept for this pad: first choice now
+        if (site, False) in cands:                          # (the soft disc goes when copper is really placed)
+            cands[cands.index((site, False))] = (site, True)
+        else:
+            cands.append((site, True))
     reach = size / 2 + clr
     scored = []
     for i, (v, planned) in enumerate(cands):
@@ -889,13 +868,6 @@ def _gc(ctx: Ctx) -> None:
             pad = pad_by_key(ctx.board, key)
             if via is not None and via.kind == "via" and pad is not None and rec["net"] in ctx.board.nets:
                 rec["spokes"] = _via_spokes(ctx, pad, ctx.board.nets[rec["net"]], tuple(rec["site"]), rec["size"])
-    # a plan reserve site whose dog-bone was rolled back is a reservation again
-    used = {tuple(r["site"]) for r in h["dogbones"].values()}
-    for name, at in _plan_reserve(ctx) if h.get("pad_spokes") is not None else ():
-        if at not in h["reserve"] and at not in used and name in ctx.board.nets:
-            info = _net_info(ctx, name)
-            h["reserve"][at] = ctx.oracle.add_soft("reserve", name, -1,
-                                                   geom.box_circle(at[0], at[1], info["via"][0] / 2 + info["clearance"]))
 
 
 def signal_layers(ctx: Ctx) -> frozenset:
@@ -929,17 +901,6 @@ def _drop_soft(ctx: Ctx, key: str):
         for sid in rec["ids"]:
             ctx.oracle.remove_soft(sid)
     return rec
-
-
-def _site_pad(ctx: Ctx, net, site):
-    """The pad a plan reserve site is meant for: the nearest pad of its net that needs a dog-bone."""
-    best = None
-    for p in net.pads:
-        if needs_dogbone(ctx.board, p):
-            k = (round(math.hypot(p.x - site[0], p.y - site[1]), 6), classify._pad_key(p))
-            if best is None or k < best[0]:
-                best = (k, p)
-    return best[1] if best else None
 
 
 def _stub_to(ctx: Ctx, layer: int, px, py, v, width, neck, net_name, clr):
@@ -1103,13 +1064,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                                             2 * s.g[5]))
                 nspoke += 1
     h["pad_spokes"] = nspoke
-    # 2. plan reserve sites: soft discs (via + clearance) owned by their net
-    for name, at in _plan_reserve(ctx):
-        if name in board.nets and at not in h["reserve"]:
-            info = _net_info(ctx, name)
-            h["reserve"][at] = orc.add_soft("reserve", name, -1,
-                                            geom.box_circle(at[0], at[1], info["via"][0] / 2 + info["clearance"]))
-    # 3. decoupling: capacitor pad -> IC pin, first, at power width
+    # 2. decoupling: capacitor pad -> IC pin, first, at power width
     conns = {c.idx: c for c in ctx.conns}
     done, failed = [], []
     for idx in (ctx.history.get("classify") or {}).get("decaps") or []:

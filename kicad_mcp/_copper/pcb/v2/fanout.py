@@ -457,16 +457,6 @@ class _Job:
                  "near", "has_copper", "options", "all_options", "result", "blocker")
 
 
-def _opt(ctx, ref) -> tuple:
-    """-> ({'style', 'side', 'layer'}, explicit). style: out | in | via | auto | none."""
-    x = ctx.x
-    parts = getattr(x, "fanout_parts", None) or {}
-    if ref in parts:
-        d = parts[ref] or {}
-        return {"style": d.get("style") or "auto", "side": d.get("side"), "layer": d.get("layer")}, True
-    return {"style": "auto", "side": None, "layer": None}, False
-
-
 def _status(ctx, conn) -> str:
     try:
         return ctx.state.status(conn.idx)
@@ -505,9 +495,6 @@ def _jobs(ctx: Ctx) -> dict:
                 j.clr = max(orc.clearance(net.name), j.cl)
                 j.via = tuple(c.via) if c.via and c.via[0] > 0 else (net.via, net.drill)
                 j.layer = pad.layers[0]
-                want = _opt(ctx, pad.ref)[0].get("layer")
-                if want is not None and want in pad.layers:
-                    j.layer = want
                 _layer_width(ctx, j)
                 o = getattr(c, other)
                 j.partner = (o.x, o.y)
@@ -557,8 +544,8 @@ class _Geo:
     __slots__ = ("n", "t", "p", "rs", "R", "unit")
 
 
-def _row_normal(ctx, row, jobs, opt) -> tuple:
-    """Exit direction of a row; for a single-row part (no outward side) the plan's side, else the side most
+def _row_normal(ctx, row, jobs) -> tuple:
+    """Exit direction of a row; for a single-row part (no outward side) the side most
     partners are on (kept for the whole run)."""
     if not row.ambiguous:
         return row.n
@@ -567,23 +554,19 @@ def _row_normal(ctx, row, jobs, opt) -> tuple:
     if k in reg["normals"]:
         return reg["normals"][k]
     n = row.n
-    side = SIDE_VEC.get(opt.get("side") or "")
-    if side is not None and abs(side[0] * n[0] + side[1] * n[1]) > 0.5:
-        s = side[0] * n[0] + side[1] * n[1]
-    else:
-        s = 0.0
-        for p in row.pads:
-            j = jobs.get(_key(p))
-            if j is not None:
-                f = (j.partner[0] - p.x) * n[0] + (j.partner[1] - p.y) * n[1]
-                s += (f > 1e-6) - (f < -1e-6)
+    s = 0.0
+    for p in row.pads:
+        j = jobs.get(_key(p))
+        if j is not None:
+            f = (j.partner[0] - p.x) * n[0] + (j.partner[1] - p.y) * n[1]
+            s += (f > 1e-6) - (f < -1e-6)
     if s < 0:
         n = (-n[0], -n[1])
     reg["normals"][k] = n
     return n
 
 
-def _row_geo(ctx, row, jobs, opt) -> _Geo:
+def _row_geo(ctx, row, jobs) -> _Geo:
     """Rings and lattice of a row, from every connected pad on it (escaped or not), so repeated calls agree."""
     reg = registry(ctx)
     ws, cls = [], []
@@ -608,7 +591,7 @@ def _row_geo(ctx, row, jobs, opt) -> _Geo:
         count[k] = count.get(k, 0) + 1
     unit, w0, c0 = min(count, key=lambda k: (-count[k], k))
     g = _Geo()
-    g.n = _row_normal(ctx, row, jobs, opt)
+    g.n = _row_normal(ctx, row, jobs)
     g.t = row.t
     g.unit = unit
     g.p = lattice_pitch(row.pitch, w0, c0)
@@ -851,14 +834,9 @@ def _as_pads(board, ref, row) -> list:
     return out
 
 
-def _lean(job, geo, opt) -> int:
-    """-1 / +1: the row direction the escape should lean to (bearing of the partner, or the plan's side);
+def _lean(job, geo) -> int:
+    """-1 / +1: the row direction the escape should lean to (bearing of the partner);
     0: the partner is straight ahead, keep the straight stub."""
-    side = SIDE_VEC.get(opt.get("side") or "")
-    if side is not None:
-        s = side[0] * geo.t[0] + side[1] * geo.t[1]
-        if abs(s) > 0.5:
-            return 1 if s > 0 else -1
     vx, vy = job.partner[0] - job.pad.x, job.partner[1] - job.pad.y
     fwd = vx * geo.n[0] + vy * geo.n[1]
     lat = vx * geo.t[0] + vy * geo.t[1]
@@ -890,10 +868,10 @@ def _try_ring(ctx, job, geo, lanes, cands, ignore=frozenset()):
     return fallback, last
 
 
-def _fan_row(ctx, row, pads, jobs, opt) -> dict:
+def _fan_row(ctx, row, pads, jobs) -> dict:
     """Ring fan of the requested pads of one row -> {key: result}."""
     out = {}
-    geo = _row_geo(ctx, row, jobs, opt)
+    geo = _row_geo(ctx, row, jobs)
     short = geo.R[0] + 2 * geo.rs
     active = []
     for p in pads:
@@ -923,7 +901,7 @@ def _fan_row(ctx, row, pads, jobs, opt) -> dict:
             placed[j.key] = o
     # pass 2a: pads without a straight exit try a leg, towards the partner first
     for j in failed:
-        d0 = _lean(j, geo, opt) or 1
+        d0 = _lean(j, geo) or 1
         cands = [(a, b, d) for d in (d0, -d0) for a, b in ((1, 2), (1, 3), (2, 3))]
         o, why = _try_ring(ctx, j, geo, _row_lanes(ctx, row, geo, jobs, j.key), cands)
         if o is None:
@@ -933,7 +911,7 @@ def _fan_row(ctx, row, pads, jobs, opt) -> dict:
             placed[j.key] = o
     # pass 2b: pads whose partner is off to one side lean their slot that way when a lane is free; the pad
     # nearest the row end the fan heads to goes first
-    lean = [(j, _lean(j, geo, opt)) for j in active if j.key in placed and placed[j.key]["desc"]["ring"] == 1]
+    lean = [(j, _lean(j, geo)) for j in active if j.key in placed and placed[j.key]["desc"]["ring"] == 1]
     order = sorted((jd for jd in lean if jd[1] < 0), key=lambda jd: (_tco(geo, jd[0].pad), jd[0].key)) + \
         sorted((jd for jd in lean if jd[1] > 0), key=lambda jd: (-_tco(geo, jd[0].pad), jd[0].key))
     reg = registry(ctx)
@@ -949,10 +927,9 @@ def _fan_row(ctx, row, pads, jobs, opt) -> dict:
     return out
 
 
-def ring_fan(ctx: Ctx, ref: str, row: list, style: str = "auto") -> list[dict]:
+def ring_fan(ctx: Ctx, ref: str, row: list) -> list[dict]:
     """Escape the pads ``row`` (Pad objects, pad names 'U1.3' or pad numbers) of footprint ``ref`` on their
-    own layer: straight stubs to the first ring, legs to slots where a lane is free. ``style`` 'in' / 'via'
-    hands the pads to ``via_escape``.
+    own layer: straight stubs to the first ring, legs to slots where a lane is free.
 
     Returns one dict per pad, in input order:
       {'pad', 'ok': True, 'kind': 'ring', 'pieces': [Piece], 'terminal': Terminal, 'desc': {ring, from, dir}, 'width'}
@@ -963,10 +940,7 @@ def ring_fan(ctx: Ctx, ref: str, row: list, style: str = "auto") -> list[dict]:
     pads = _as_pads(board, ref, row)
     if not pads:
         return []
-    if style in ("in", "via"):
-        return via_escape(ctx, ref, pads)
     jobs = _jobs(ctx)
-    opt, _explicit = _opt(ctx, ref)
     groups, order, out = {}, [], {}
     for p in pads:
         r = _row_of(board, p)
@@ -981,12 +955,12 @@ def ring_fan(ctx: Ctx, ref: str, row: list, style: str = "auto") -> list[dict]:
         groups[r.idx][1].append(p)
     for i in order:
         r, plist = groups[i]
-        out.update(_fan_row(ctx, r, plist, jobs, opt))
+        out.update(_fan_row(ctx, r, plist, jobs))
     return [out[_key(p)] for p in pads]
 
 
 # ── via escape ────────────────────────────────────────────────────────────
-def _via_options(ctx, job, row, geo, opt) -> list:
+def _via_options(ctx, job, row, geo) -> list:
     """Candidate (stub, via) pairs of one pad in generation order, unchecked. Row pads: outwards and inwards,
     3 depths, straight or with a 45 degree leg to either side. Grid pads: the 4 interstitial sites. Lone pads:
     8 directions, 2 depths."""
@@ -994,9 +968,7 @@ def _via_options(ctx, job, row, geo, opt) -> list:
     size, _drill = job.via
     vr = size / 2
     cl = job.clr
-    style = opt.get("style") or "auto"
-    side = SIDE_VEC.get(opt.get("side") or "")
-    layers = tuple(range(ctx.board.L)) if opt.get("layer") is None else (opt["layer"],)
+    layers = tuple(range(ctx.board.L))
     unit = job.width + cl
     out = []
     x0, y0 = q(pad.x), q(pad.y)
@@ -1004,8 +976,6 @@ def _via_options(ctx, job, row, geo, opt) -> list:
     def add(segs, via, tag):
         ln = sum(math.hypot(s[2] - s[0], s[3] - s[1]) for s in segs)
         cost = ln + _congestion(ctx, via[0], via[1], unit)
-        if side is not None and (via[0] - pad.x) * side[0] + (via[1] - pad.y) * side[1] <= 0:
-            cost += 4 * unit                                # the plan wants the escapes to head the other way
         out.append({"kind": "via", "segs": segs, "via": via, "w": job.width, "end": via, "layers": layers,
                     "desc": tag, "lane": None, "cost": cost, "soft": 0, "seq": len(out)})
 
@@ -1020,11 +990,7 @@ def _via_options(ctx, job, row, geo, opt) -> list:
         p = geo.p
         lv = _snap_up(size + cl, p)
         dl = _snap_up(job.width + cl, p)
-        dirs = []
-        if style != "in":
-            dirs.append(("out", geo.n))
-        if style != "out":
-            dirs.append(("in", (-geo.n[0], -geo.n[1])))
+        dirs = (("out", geo.n), ("in", (-geo.n[0], -geo.n[1])))
         t = geo.t
         for name, d in dirs:
             base = _snap_up(_support(pad, d, job.layer) + cl + vr, p)
@@ -1376,7 +1342,6 @@ def via_escape(ctx: Ctx, ref: str, pads: list) -> list[dict]:
     board = ctx.board
     pads = _as_pads(board, ref, pads)
     jobs = _jobs(ctx)
-    opt, _explicit = _opt(ctx, ref)
     reg = registry(ctx)
     batch = {_key(p) for p in pads}
     out = {}
@@ -1403,13 +1368,13 @@ def via_escape(ctx: Ctx, ref: str, pads: list) -> list[dict]:
         hard = ()
         if row is not None and not row.grid:
             if row.idx not in geos:
-                g = _row_geo(ctx, row, jobs, opt)
+                g = _row_geo(ctx, row, jobs)
                 geos[row.idx] = (g, _hard_lanes(ctx, row, g, jobs, batch))
             geo, hard = geos[row.idx]
         first = None
         j.options = []
         vr = j.via[0] / 2
-        for o in _via_options(ctx, j, row, geo, opt):
+        for o in _via_options(ctx, j, row, geo):
             if hard and o["desc"]["dir"] == "out":
                 lat = _via_lat(geo, o["via"])
                 if any(_closes(lat, vr, j.clr, lt, lw, lc) for lt, lw, lc in hard):
@@ -1645,7 +1610,6 @@ def re_escape(ctx: Ctx, conn: ConnV2, end: str, avoid_side: str) -> bool:
         j.conns = list(pj.conns)
         if not any(c is conn for c, _e in j.conns):
             j.conns.append((conn, end))
-    opt, _explicit = _opt(ctx, pad.ref)
     row = _row_of(board, pad)
     ignore = frozenset(rec["pieces"]) if rec is not None else frozenset()
     cur = (rec["kind"], tuple(sorted(rec["desc"].items()))) if rec is not None else None
@@ -1656,9 +1620,9 @@ def re_escape(ctx: Ctx, conn: ConnV2, end: str, avoid_side: str) -> bool:
         jobs_geo = dict(jobs)
         if rec is None:
             jobs_geo[j.key] = j
-        geo = _row_geo(ctx, row, jobs_geo, opt)
+        geo = _row_geo(ctx, row, jobs_geo)
         lanes = _row_lanes(ctx, row, geo, jobs, j.key)
-        d0 = _lean(j, geo, opt) or 1
+        d0 = _lean(j, geo) or 1
         cands = [(1, 1, 0)] + [(a, b, d) for d in (d0, -d0) for a, b in ((1, 2), (1, 3), (2, 3))]
         probe = (geo.n, geo.t, geo.rs)
     vias = None
@@ -1677,9 +1641,9 @@ def re_escape(ctx: Ctx, conn: ConnV2, end: str, avoid_side: str) -> bool:
                         break
                 if chosen is not None:
                     break
-        if chosen is None and (opt.get("style") or "auto") != "out":
+        if chosen is None:
             if vias is None:
-                vias = _via_options(ctx, j, row, geo, opt)
+                vias = _via_options(ctx, j, row, geo)
             hard = _hard_lanes(ctx, row, geo, jobs, {j.key}) if geo is not None else ()
             for o in sorted(vias, key=lambda o: (o["cost"], o["seq"])):
                 if (o["kind"], tuple(sorted(o["desc"].items()))) == cur or _avoided(o, pad, avoid):
@@ -1709,10 +1673,10 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     """Fan out every footprint that needs it. Fills ``registry(ctx)``, moves connection terminals to the
     escape ends, marks the connections of boxed-in pads failed (with their Cut). ``StageReport.data``:
     parts {ref: {escaped, ring, via, unescaped, boxed}}, escapes [...], unescaped [...], boxed [...],
-    cuts [Cut], critique [...], failed [v1-format entries of the connections failed here]."""
+    cuts [Cut], failed [v1-format entries of the connections failed here]."""
     rep = StageReport(name="fanout")
     used0 = budget.used
-    data = {"parts": {}, "escapes": [], "unescaped": [], "boxed": [], "cuts": [], "critique": [], "failed": []}
+    data = {"parts": {}, "escapes": [], "unescaped": [], "boxed": [], "cuts": [], "failed": []}
     rep.data = data
     jobs = _jobs(ctx)
     registry(ctx)["_jobs"] = jobs                           # one table for the whole stage
@@ -1741,24 +1705,17 @@ def _run(ctx, budget, rep, data, jobs) -> None:
 
     out_of_budget = False
     for ref in refs:
-        opt, explicit = _opt(ctx, ref)
-        style = opt["style"]
-        if style == "none":
-            continue
-        if not explicit and not needs_fanout(board, ref, refw, refcl):
+        if not needs_fanout(board, ref, refw, refcl):
             continue
         if budget.spent_out():
             out_of_budget = True
             break
         rows = footprint_rows(board, ref)
         stat = {"escaped": 0, "ring": 0, "via": 0, "unescaped": 0, "boxed": 0}
-        in_rows = set()
-        results = edge_escape(ctx, ref) if style in ("auto", "out") else []         # (job, result)
+        results = edge_escape(ctx, ref)         # (job, result)
         charge(len(results))
         for row in rows:
-            for p in row.pads:
-                in_rows.add(id(p))
-            if not row.smd and not explicit:
+            if not row.smd:
                 continue                                    # through-hole rows reach every layer from every side
             rjobs = [jobs[_key(p)] for p in row.pads if _key(p) in jobs]
             if not rjobs:
@@ -1767,16 +1724,14 @@ def _run(ctx, budget, rep, data, jobs) -> None:
                 out_of_budget = True
                 break
             pads = [j.pad for j in rjobs]
-            if row.grid or style in ("via", "in") or not row.smd:
-                res = via_escape(ctx, ref, pads) if row.smd else ring_fan(ctx, ref, pads, "out")
+            if row.grid:
+                res = via_escape(ctx, ref, pads)
                 charge(len(pads))
             else:
-                # auto / out: pads that must change layer try a via first (an outward via never closes a
+                # pads that must change layer try a via first (an outward via never closes a
                 # neighbour's exit); everybody else, and whoever got no via, takes the ring; whoever the ring
                 # cannot serve tries a via last
-                want_layer = opt.get("layer")
-                first = [j.pad for j in rjobs if style == "auto" and
-                         (j.offlayer or (want_layer is not None and want_layer != j.layer))]
+                first = [j.pad for j in rjobs if j.offlayer]
                 by = {}
                 if first:
                     for p, r in zip(first, via_escape(ctx, ref, first)):
@@ -1785,11 +1740,11 @@ def _run(ctx, budget, rep, data, jobs) -> None:
                 ring_pads = [p for p in pads if not by.get(_key(p), {}).get("ok")]
                 tried = set(by)
                 if ring_pads and not budget.spent_out():
-                    for p, r in zip(ring_pads, ring_fan(ctx, ref, ring_pads, style)):
+                    for p, r in zip(ring_pads, ring_fan(ctx, ref, ring_pads)):
                         if r.get("ok") or _key(p) not in by:
                             by[_key(p)] = r
                     charge(len(ring_pads))
-                if style == "auto" and not budget.spent_out():
+                if not budget.spent_out():
                     last = [p for p in ring_pads if "fail" in by.get(_key(p), {}) and _key(p) not in tried]
                     if last:
                         for p, r in zip(last, via_escape(ctx, ref, last)):
@@ -1799,14 +1754,6 @@ def _run(ctx, budget, rep, data, jobs) -> None:
                 res = [by[_key(p)] for p in pads if _key(p) in by]
                 pads = [p for p in pads if _key(p) in by]
             results += [(jobs[_key(p)], r) for p, r in zip(pads, res)]
-        if explicit and style in ("via", "auto", "in"):
-            # pads of the part that sit on no row (a lone fine-pitch pad): dog-bone candidates around the pad
-            lone = [j.pad for k, j in sorted(jobs.items()) if j.pad.ref == ref and id(j.pad) not in in_rows
-                    and j.pad.kind in SMD_KINDS and j.offlayer]
-            if lone:
-                results += [(jobs[_key(p)], r) for p, r in zip(lone, via_escape(ctx, ref, lone))]
-                charge(len(lone))
-        grid_fail = 0
         for j, r in results:
             if r.get("ok"):
                 stat["escaped"] += 1
@@ -1839,14 +1786,6 @@ def _run(ctx, budget, rep, data, jobs) -> None:
                 else:
                     stat["unescaped"] += 1
                     data["unescaped"].append({"pad": r["pad"], "net": j.net, **r["fail"]})
-                row = _row_of(board, j.pad)
-                if row is not None and row.grid:
-                    grid_fail += 1
-        if grid_fail:
-            data["critique"].append({"kind": "bga_escape", "ref": ref, "value": grid_fail, "limit": 0,
-                                     "where": None, "net": None,
-                                     "note": f"{grid_fail} pad(s) of {ref} have no legal dog-bone via site: a "
-                                             f"BGA this dense needs a smaller via or a hand-made escape"})
         if any(stat.values()):
             data["parts"][ref] = stat
         if out_of_budget:

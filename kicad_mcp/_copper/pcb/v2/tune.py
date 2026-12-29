@@ -692,14 +692,13 @@ class _Tuner:
     def _via_sites(self, R: _Run, size: float, drill: float) -> list:
         """Distances along the run (every HOP_STEP / 2) where it may be cut with a via: legal for the oracle on
         every layer, on no reserved site, with no copper of the via inside a forbidden area of the plan (the
-        oracle tests a via's centre: here its whole pad stays out of ``regions[].forbid``, ``nets[..].avoid``
-        and ``regions[].no_vias``), and not in or against a pad of its own net (the oracle has no same-net
+        oracle tests a via's centre: here its whole pad stays out of ``regions[].forbid`` and
+        ``nets[..].avoid``), and not in or against a pad of its own net (the oracle has no same-net
         rule; the clearance is kept from it)."""
         o, net, clr = self.oracle, R.net, R.P.clr
         nid, vr = o.net_id(net), size / 2.0
         k = vr * math.sqrt(0.5)
         spokes = ((vr, 0.0), (0.0, vr), (k, k), (k, -k))
-        no_vias = getattr(self.ctx.x, "no_vias", None)
         closed = self.h["avoid"].get(net, ())
         vk = max(R.P.keep, vr + MIN_STRAIGHT)       # the via centres stay this far from the run's ends
         out, t = [], vk
@@ -713,9 +712,6 @@ class _Tuner:
                 good = False                        # where KiCad rejected a meander of this net before
             if good and o.plan_on:
                 good = all(o.plan_hit(net, None, x - dx, y - dy, x + dx, y + dy) is None for dx, dy in spokes)
-            if good and callable(no_vias):
-                good = not any(no_vias(x + sx * dx, y + sx * dy, net) for dx, dy in spokes + ((0.0, 0.0),)
-                               for sx in (1.0, -1.0))
             if good:
                 for l in range(self.board.L):
                     if any(sh.cls == "cu" and sh.net == nid and hasattr(sh.tag, "name")

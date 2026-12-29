@@ -3,6 +3,8 @@ so a name that is gone would show as a board routed a little worse, and nowhere 
 from __future__ import annotations
 
 import ast
+import builtins
+import dis
 import importlib
 import types
 from pathlib import Path
@@ -53,8 +55,27 @@ def _missing(path: Path, engine) -> list[str]:
     return out
 
 
+def _files() -> list[Path]:
+    files = [p for p in (ROOT / "kicad_mcp/_copper/pcb").rglob("*.py") if "workers" not in p.parts]
+    return files + [ROOT / "kicad_mcp/pcb" / f"{n}.py" for n in ("guided_route", "pour_vias", "track_ends", "route_conditions")]
+
+
+def _unknown(path: Path) -> list[str]:
+    """Names a function reads from its module that the module doesn't have."""
+    module = importlib.import_module(".".join(path.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__"))
+    todo, out = [compile(path.read_text(encoding="utf-8"), path.name, "exec")], []
+    while todo:
+        code = todo.pop()
+        todo += [c for c in code.co_consts if isinstance(c, types.CodeType)]
+        out += [f"{path.name}:{code.co_firstlineno} {i.argval}" for i in dis.get_instructions(code)
+                if i.opname == "LOAD_GLOBAL" and not hasattr(module, i.argval) and not hasattr(builtins, i.argval)]
+    return out
+
+
+def test_every_name_a_function_reads_is_there():
+    assert not [m for p in _files() for m in _unknown(p)]
+
+
 def test_every_name_taken_from_a_module_of_the_router_is_there():
     from kicad_mcp._copper.pcb.v2 import engine
-    files = [p for p in (ROOT / "kicad_mcp/_copper/pcb").rglob("*.py") if "workers" not in p.parts]
-    files += [ROOT / "kicad_mcp/pcb" / f"{n}.py" for n in ("guided_route", "pour_vias", "track_ends", "route_conditions")]
-    assert not [m for p in files for m in _missing(p, engine)]
+    assert not [m for p in _files() for m in _missing(p, engine)]

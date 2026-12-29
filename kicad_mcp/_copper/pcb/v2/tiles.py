@@ -267,7 +267,6 @@ class Tiles:
         self.version = 0                     # bumps on book / book_via / scale (globalroute re-reads capacities)
         self.reservations_booked = False     # set by whoever booked the reservations (power / fanout copper, thermal
         #                                      spokes): globalroute.run books them once when nobody has
-        self.regions_scaled = False          # region.capacity_scale applied (globalroute.run, once)
         self.full = math.floor((T + self.ref_cl) / self.pitch + _EPS) * self.pitch     # an empty border
         N = self.N
         self.slack0 = (T + self.ref_cl - self.full) if self.full > 0 else 0.0
@@ -605,14 +604,6 @@ class Tiles:
         that pad crosses them inside its own pad's shadow and puts no demand there."""
         return frozenset(self._shadow.get(pad, ())) if pad else frozenset()
 
-    def own_shadow(self, code: int, pos: float, net_id: int, half: float = 0.0) -> bool:
-        """Is position ``pos`` along border ``code`` inside the shadow of static copper of net ``net_id``?"""
-        if not net_id:
-            return False
-        for lo, hi, nid, _t in self._blk.get(code, ()):
-            if nid == net_id and lo - half <= pos <= hi + half:
-                return True
-        return False
 
     # ── vias ──────────────────────────────────────────────────────────────
     def _via_sites(self, col: int) -> int:
@@ -725,23 +716,6 @@ class Tiles:
         (self._sclN if e[1] else self._sclE)[e[0]] *= factor
         self._refresh(*e)
 
-    def scale_rect(self, rect, factor: float, layers=None) -> int:
-        """``scale`` every border whose midpoint lies in rect [x0, y0, x1, y1]; returns how many."""
-        x0, y0, x1, y1 = rect
-        T = self.t
-        n = 0
-        for l in (range(self.nl) if layers is None else layers):
-            for ty in range(self.ny):
-                for tx in range(self.nx):
-                    ex, ey = self.x0 + (tx + 1) * T, self.y0 + (ty + 0.5) * T
-                    if x0 <= ex <= x1 and y0 <= ey <= y1 and tx < self.nx - 1:
-                        self.scale(l, tx, ty, "E", factor)
-                        n += 1
-                    ex, ey = self.x0 + (tx + 0.5) * T, self.y0 + (ty + 1) * T
-                    if x0 <= ex <= x1 and y0 <= ey <= y1 and ty < self.ny - 1:
-                        self.scale(l, tx, ty, "N", factor)
-                        n += 1
-        return n
 
     # ── cuts ──────────────────────────────────────────────────────────────
     def pad_cut(self, pad_a: str, pad_b: str, layer: int, w: float, cl: float) -> Cut:

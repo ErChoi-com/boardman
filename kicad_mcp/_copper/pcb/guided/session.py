@@ -266,7 +266,7 @@ def _laid(pr, cfg, ex, before, *, ripup, rip_nets, ripped, dry_run, warnings, pr
             else:
                 out["not_written"] = ("no connection could be routed with this plan: nothing was written, the board "
                                       "is unchanged (see failed / findings)")
-            for k in ("removed_after_drc", "repairs", "critique"):
+            for k in ("removed_after_drc", "repairs"):
                 out.pop(k, None)            # they describe copper that was not kept (constraints: see above)
         elif not judged and not dry_run and out.get("not_committed") and (new_copper or total):
             out["not_written"] = out["not_committed"]

@@ -18,7 +18,7 @@ one a cheap rung repairs):
   feedback      capacity of the tile borders at the failure is booked away, S3 and S4 re-run for the
                 connections crossing them (at most 2 loops per board).
   certificate   the ``failed[]`` record: reason, cut (named, capacity vs demand), blocked_by, static_share,
-                mincut_nets, probe, tried, suggest.
+                mincut_nets, probe, tried.
 
 Everything goes through the sibling interfaces of design §9 (``pieces.RouteState``, ``detail.route_conn``,
 ``fanout.re_escape`` / ``registry`` / ``sync``, ``power.place_dogbone``, ``tiles.Tiles``, ``globalroute.run``).
@@ -1052,58 +1052,10 @@ def _edge_cut(ctx: Ctx, conn: ConnV2):
         return None
 
 
-def _suggest(ctx: Ctx, conn: ConnV2, cert: dict, cut) -> list[dict]:
-    """Ready plan fragments (existing plan fields only) or a placement move, most specific first."""
-    mem = memory(ctx)
-    out = []
-    cl = _clearance(ctx, conn)
-    w = conn.neck if 0 < conn.neck < conn.width else conn.width
-    if cut is not None and cut.demand_mm > cut.capacity_mm:
-        short = round(cut.demand_mm - cut.capacity_mm, 3)
-        pa, pb = mem.pad(ctx, cut.a), mem.pad(ctx, cut.b)
-        if pa is not None and pb is not None and pa.ref != pb.ref:
-            dx, dy = pb.x - pa.x, pb.y - pa.y
-            n = math.hypot(dx, dy) or 1.0
-            by = math.ceil((short + 0.05) * 20) / 20
-            out.append({"why": f"the gap between {cut.a} and {cut.b} on {cut.layer} carries {cut.capacity_mm} mm of "
-                               f"track + clearance but {cut.demand_mm} mm is wanted ({', '.join(cut.nets[:4])}): "
-                               f"move {pb.ref} {by} mm away from {pa.ref}",
-                        "patch": {"move": {"ref": pb.ref, "by": [round(dx / n * by, 3), round(dy / n * by, 3)]}}})
-        elif cut.a == "edge" or cut.b == "edge":
-            part = cut.b if cut.a == "edge" else cut.a
-            pp = mem.pad(ctx, part)
-            if pp is not None:
-                out.append({"why": f"only {cut.capacity_mm} mm between {part} and the board edge on {cut.layer} for "
-                                   f"{cut.demand_mm} mm of track + clearance: move {pp.ref} {short + 0.05:.2f} mm inwards "
-                                   f"or route {conn.net} on another layer",
-                            "patch": {"nets": {conn.net: {"priority": 90}}}})
-    wmin = (getattr(ctx.board, "rules", None) or {}).get("track_width") or 0.0
-    if cut is not None and 0 < wmin < w and cut.capacity_mm < cut.demand_mm <= cut.capacity_mm + (w - wmin) + 1e-9:
-        out.append({"why": f"{conn.net} fits the cut at the board minimum width {wmin} mm",
-                    "patch": {"nets": {conn.net: {"width": wmin}}}})
-    nets = cert.get("mincut_nets") or []
-    if nets:
-        out.append({"why": f"{conn.net} is walled in by {', '.join(nets[:4])}, routed before it: route it first",
-                    "patch": {"nets": {conn.net: {"priority": 90}}}})
-    reason = cert.get("reason") or ""
-    if "time budget" in reason or "effort" in reason:
-        tb = getattr(ctx.cfg, "time_budget", None)
-        if isinstance(tb, (int, float)) and tb < 600:
-            out.append({"why": "the search budget ran out before the repair ladder finished",
-                        "patch": {"global": {"time_budget_s": int(min(600, max(tb * 2, tb + 30)))}}})
-    seen = []
-    uniq = []
-    for s in out:
-        if s["patch"] not in seen:
-            seen.append(s["patch"])
-            uniq.append(s)
-    return uniq[:4]
-
-
 def certificate(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> dict:
     """The ``failed[]`` record of a connection the ladder gave up on (design §4.9 step 5, §6.2). Keeps every key
     of the detail stage's fail record and adds / completes: reason, where, cut, blocked_by (ranked), blockers,
-    static_share, mincut_nets, probe, tried, suggest."""
+    static_share, mincut_nets, probe, tried."""
     mem = memory(ctx)
     c0 = ctx.oracle.checks
     old = dict(_fail_of(ctx, conn.idx) or {})
@@ -1185,7 +1137,6 @@ def certificate(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> dict:
         "tried": [str(t) for t in (old.get("tried") or []) if str(t) not in LADDER] + tried,
         "ladder": tried,
     })
-    cert["suggest"] = _suggest(ctx, conn, cert, cut)
     _charge_checks(ctx, budget, c0)
     return cert
 

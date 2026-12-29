@@ -14,8 +14,6 @@ Imports from v2: ``types`` only.
 from __future__ import annotations
 
 import difflib
-import fnmatch
-import re
 
 
 ROLES = ("plane", "power", "pair", "bus", "critical", "signal")
@@ -23,12 +21,6 @@ ROLE_ORDER = {"critical": 0, "pair": 1, "bus": 2, "signal": 3, "power": 4, "plan
 
 TIME_BUDGET_MAX_S = 14400          # a crowded board (600 connections, a 121-ball chip) still gains after an hour of search work
 STAGES = ("classify", "power", "fanout", "global", "detail", "repair", "polish", "judge")
-TREES = ("star", "chain", "mst")
-FANOUT_STYLES = ("out", "in", "via", "auto")
-SIDES = ("n", "e", "s", "w")
-_SIDE_ALIAS = {"north": "n", "east": "e", "south": "s", "west": "w", "up": "n", "right": "e", "down": "s", "left": "w",
-               "-y": "n", "+x": "e", "+y": "s", "-x": "w"}
-
 # ── schema (name -> help text; also what a model reads) ───────────────────
 V2_GLOBAL: dict = {
     "stages": "v2: which stages run, any of classify, power, fanout, global, detail, repair, polish, judge "
@@ -46,30 +38,12 @@ CONSTRAINT_MODES = ("auto", "plan", "report", "off")
 V2_NET: dict = {
     "role": "v2: plane | power | pair | bus | critical | signal (overrides the automatic role)",
     "protect": "v2: true = this net's copper is never ripped up to let another net through",
-    "via_budget": "v2: vias per connection the layer planner should aim for (soft; max_vias stays the hard limit)",
-    "waypoints": "v2: [[x, y] or [x, y, layer], ...] points (mm) the route must visit in order",
-    "between": "v2: [['U3.4','U3.5'], ...] route through the gap between these two pads",
-    "side_of": "v2: [{ref:'U3', side:'cw'|'ccw'}] pass that part on this side",
-    "tree": "v2: star | chain | mst — how a net with more than two pads is split into connections",
     "widths": "v2: {layer: mm} track width per layer (controlled impedance); `width` stays the value elsewhere",
     "z": "v2: 10..300 ohm, impedance label of the net (reported with the width; never changes a width)",
 }
 V2_TOP: dict = {
-    "buses": "v2: [{nets:[...], order:[...], layer, spacing}] nets that travel together, side by side in `order`",
-    "fanout": "v2: {'<ref or glob>': {style: out|in|via|auto, side: n|e|s|w, layer}} escape style per part",
-    "reserve": "v2: [{at:[x,y], for:'<net>'}] a via site kept free for that net",
     "groups": "v2: [{nets:[...], tol, len, amp, name, off}] nets whose lengths must match within tol mm",
 }
-V2_REGION: dict = {
-    "capacity_scale": "v2: 0.05..4 multiplier on how many tracks the global router plans through the rectangle",
-    "no_vias": "v2: true = no vias inside the rectangle",
-}
-BUS_FIELDS = {"nets": "[net or glob, ...] at least two nets (required)",
-              "order": "[net, ...] the same nets in lateral order (default: natural sort)",
-              "layer": "layer the bundle should run on", "spacing": "centre-to-centre pitch mm (default width + clearance)"}
-FANOUT_FIELDS = {"style": "out | in | via | auto (default auto)", "side": "n | e | s | w: where the escapes head "
-                 "(board directions, y grows downwards so n = smaller y)", "layer": "layer the escapes should end on"}
-RESERVE_FIELDS = {"at": "[x, y] mm (required)", "for": "net name (required)"}
 GROUP_FIELDS = {"nets": "[net or glob, ...] the members (required; one net is enough with len)",
                 "tol": "0.01..100 mm allowed spread: every member within [longest - tol, longest], or within "
                        "len +- tol when len is given (required unless off)",
@@ -92,10 +66,7 @@ SCHEMA_V2 = """
 // further fields:
  global: {stages:["classify","power","fanout","global","detail","repair","polish","judge"],
           plane_rescue:true}
- nets: {"<name|glob>": {role:"plane"|"power"|"pair"|"bus"|"critical"|"signal", protect:true, via_budget:2,
-          waypoints:[[x,y,layer?]], between:[["U3.4","U3.5"]], side_of:[{ref,side:"cw"|"ccw"}], tree:"star"|"chain"|"mst"}}
- buses: [{nets:[..], order:[..], layer, spacing}], fanout: {"<ref>": {style:"out"|"in"|"via"|"auto", side:"n|e|s|w", layer}},
- reserve: [{at:[x,y], for:"<net>"}], regions[]: + capacity_scale:0.5, no_vias:true (cost/forbid then optional)
+ nets: {"<name|glob>": {role:"plane"|"power"|"pair"|"bus"|"critical"|"signal", protect:true}}
  global.constraints:"auto"|"plan"|"report"|"off", groups: [{nets:[..], tol:0.5, len, amp, name, off}] (length match),
  diff_pairs[]: + skew, uncoupled, coupled, z; nets: + widths:{"F.Cu":0.15}, z:50"""
 _MARK = "// further fields"
@@ -107,12 +78,7 @@ def extend_schema(plan_module) -> None:
         plan_module.GLOBAL_FIELDS.setdefault(k, v)
     for k, v in V2_NET.items():
         plan_module.NET_FIELDS.setdefault(k, v)
-    for k, v in V2_REGION.items():
-        plan_module.REGION_FIELDS.setdefault(k, v)
     pf = plan_module.PLAN_FIELDS
-    pf.setdefault("buses", [BUS_FIELDS])
-    pf.setdefault("fanout", {"<footprint reference or glob>": FANOUT_FIELDS})
-    pf.setdefault("reserve", [RESERVE_FIELDS])
     pf.setdefault("groups", [GROUP_FIELDS])
     for k, v in PAIR_X_FIELDS.items():
         plan_module.PAIR_FIELDS.setdefault(k, v)
@@ -125,38 +91,19 @@ def extend_schema(plan_module) -> None:
 # ── resolved configuration ────────────────────────────────────────────────
 class NetX:
     """Resolved v2 hints of one net."""
-    __slots__ = ("role", "protect", "via_budget", "waypoints", "between", "side_of", "tree")
+    __slots__ = ("role", "protect")
 
     def __init__(self):
         self.role = None          # None = decide automatically (classify)
         self.protect = False
-        self.via_budget = None    # None = no soft target
-        self.waypoints = ()       # ((x, y, layer index | None), ...)
-        self.between = ()         # (('U3.4', 'U3.5'), ...)
-        self.side_of = ()         # (('U3', 'cw'|'ccw'), ...)
-        self.tree = None          # None = incremental Steiner order
 
     def as_dict(self) -> dict:
         d = {}
         for k in self.__slots__:
             v = getattr(self, k)
-            if v not in (None, False, ()):
-                d[k] = [list(t) for t in v] if isinstance(v, tuple) else v
+            if v:
+                d[k] = v
         return d
-
-
-class RegionX:
-    """v2 part of one plan region (same index as cfg.regions[idx])."""
-    __slots__ = ("idx", "rect", "layers", "nets", "exc", "name", "capacity_scale", "no_vias")
-
-    def applies(self, net) -> bool:
-        if self.exc and net in self.exc:
-            return False
-        return self.nets is None or net in self.nets
-
-    def contains(self, x, y, layer=None) -> bool:
-        x0, y0, x1, y1 = self.rect
-        return x0 <= x <= x1 and y0 <= y <= y1 and (layer is None or self.layers is None or layer in self.layers)
 
 
 _NO_NET = NetX()
@@ -170,10 +117,6 @@ class V2Cfg:
         self.spread = True                   # polish's spread pass: True | False | target gap in mm
         self.plane_rescue = True             # failed connections may cross a plane layer (engine, after the ladder)
         self.nets = {}                       # net name -> NetX (only nets with a v2 hint)
-        self.buses = []                      # [{'nets': [...], 'order': [...], 'layer': int | None, 'spacing': float | None}]
-        self.fanout_parts = {}               # ref -> {'style', 'side': 'n'|'e'|'s'|'w'|None, 'layer': int | None}
-        self.reserve = []                    # [{'at': (x, y), 'net': name}]
-        self.regions = []                    # [RegionX] regions that carry capacity_scale / no_vias
         self.given = []                      # 'scope.field' of every v2 field the plan set (sorted)
         self.warnings = []
         self.auto = {"roles": {}, "buses": [], "widths": {}, "layer_dirs": {}}
@@ -181,7 +124,6 @@ class V2Cfg:
         self.cons = None                     # constraints.Constraints once the engine resolved them (design §14.2)
         self.kept = None                     # copper of an earlier run that may move (kept.py), set by session.route
         self.cons_env = None                 # {'stack', 'die', 'use_height'} for constraints.net_length
-        self._bus_of = {}
 
     # ── lookups the stages use ────────────────────────────────────────────
     def net(self, name) -> NetX:
@@ -194,36 +136,11 @@ class V2Cfg:
     def last_stage(self) -> str:
         return self.stages[-1]
 
-    def bus_of(self, net):
-        """The declared bus this net belongs to (dict) or None."""
-        i = self._bus_of.get(net)
-        return None if i is None else self.buses[i]
-
-
-    def capacity_scale(self, x, y, layer=None, net=None) -> float:
-        """Product of region.capacity_scale of every region covering the point."""
-        s = 1.0
-        for r in self.regions:
-            if r.capacity_scale != 1.0 and r.contains(x, y, layer) and (net is None or r.applies(net)):
-                s *= r.capacity_scale
-        return s
-
-    def no_vias(self, x, y, net=None) -> bool:
-        for r in self.regions:
-            if r.no_vias and r.contains(x, y) and (net is None or r.applies(net)):
-                return True
-        return False
-
     def as_dict(self) -> dict:
         """Everything resolved, as plain data (auto{} excluded): equal dicts = equal steering."""
         return {
             "stages": list(self.stages), "spread": self.spread, "plane_rescue": self.plane_rescue,
             "nets": {n: self.nets[n].as_dict() for n in sorted(self.nets) if self.nets[n].as_dict()},
-            "buses": [dict(b) for b in self.buses],
-            "fanout_parts": {r: dict(self.fanout_parts[r]) for r in sorted(self.fanout_parts)},
-            "reserve": [{"at": list(r["at"]), "net": r["net"]} for r in self.reserve],
-            "regions": [{"idx": r.idx, "rect": list(r.rect), "capacity_scale": r.capacity_scale, "no_vias": r.no_vias}
-                        for r in self.regions],
             "constraints": cons_plan_dict(self.cons_plan),
         }
 
@@ -250,14 +167,6 @@ def cons_plan_dict(cp: dict) -> dict:
                       if any(d.get(k) is not None for k in PAIR_X_FIELDS)},
             "widths": {n: [list(t) for t in w] for n, w in sorted(cp["widths"].items())},
             "z": dict(sorted(cp["z"].items()))}
-
-
-def _natural(s: str):
-    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s)]
-
-
-def _is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e7
 
 
 def resolve(board, plan: dict | None, cfg) -> V2Cfg:
@@ -312,10 +221,6 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
         cp["mode"] = g["constraints"]
 
     # ── nets: globs in plan order first, exact names last (same precedence as the v1 fields) ──
-    pad_names = {}
-    for p in board.pads:
-        pad_names.setdefault(p.name, p)
-    refs = sorted({p.ref for p in board.pads})
     keyed = []
     for pat, d in (plan.get("nets") or {}).items():
         v2 = {k: d[k] for k in V2_NET if d.get(k) is not None}
@@ -350,74 +255,6 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
             if not isinstance(d["protect"], bool):
                 bad(f"plan.{where}.protect must be true or false, got {d['protect']!r}")
             nx.protect = d["protect"]
-        if "via_budget" in d:
-            nx.via_budget = int(num(d["via_budget"], f"{where}.via_budget", 0, 50))
-            if nc.max_vias is not None and nx.via_budget > nc.max_vias:
-                x.warnings.append(f"{n}: via_budget {nx.via_budget} is above max_vias {nc.max_vias} — using {nc.max_vias}")
-                nx.via_budget = nc.max_vias
-        if "tree" in d:
-            if d["tree"] not in TREES:
-                bad(f"plan.{where}.tree must be one of {list(TREES)}, got {d['tree']!r}")
-            nx.tree = d["tree"]
-        if "waypoints" in d:
-            wp = d["waypoints"]
-            if not isinstance(wp, (list, tuple)) or not wp:
-                bad(f"plan.{where}.waypoints must be a list of [x, y] or [x, y, layer] points in mm")
-            out = []
-            for i, pt in enumerate(wp):
-                if not (isinstance(pt, (list, tuple)) and len(pt) in (2, 3) and _is_num(pt[0]) and _is_num(pt[1])):
-                    bad(f"plan.{where}.waypoints[{i}] must be [x, y] or [x, y, layer] in mm, got {pt!r}")
-                px, py = float(pt[0]), float(pt[1])
-                if not board.inside(px, py):
-                    bx = board.bbox
-                    bad(f"plan.{where}.waypoints[{i}]=({px}, {py}) is not on the board",
-                        fix=f"the board spans x {round(bx[0], 2)}..{round(bx[2], 2)}, y {round(bx[1], 2)}..{round(bx[3], 2)} mm")
-                lay = None
-                if len(pt) == 3 and pt[2] is not None:
-                    lay = P._layer(board, pt[2], f"{where}.waypoints[{i}]")
-                    if lay not in nc.layers_ok:
-                        bad(f"plan.{where}.waypoints[{i}]: layer {board.layers[lay]} is not allowed for {n}",
-                            fix=f"allowed here: {[board.layers[l] for l in nc.layers_ok]} (plan.{where}.layers / global.layers)")
-                out.append((px, py, lay))
-            nx.waypoints = tuple(out)
-        if "between" in d:
-            bt = d["between"]
-            if isinstance(bt, (list, tuple)) and len(bt) == 2 and all(isinstance(s, str) for s in bt):
-                bt = [bt]                                    # one pair written without the outer list
-            if not isinstance(bt, (list, tuple)) or not bt:
-                bad(f"plan.{where}.between must be a list of pad pairs like [['U3.4', 'U3.5']]")
-            out = []
-            for i, pr_ in enumerate(bt):
-                if not (isinstance(pr_, (list, tuple)) and len(pr_) == 2 and all(isinstance(s, str) for s in pr_)):
-                    bad(f"plan.{where}.between[{i}] must be two pad names like ['U3.4', 'U3.5'], got {pr_!r}")
-                for s in pr_:
-                    if s not in pad_names:
-                        close = difflib.get_close_matches(s, list(pad_names), 4, 0.5)
-                        bad(f"plan.{where}.between[{i}]: there is no pad '{s}' on the board",
-                            fix=(f"did you mean {', '.join(close)}? " if close else "") + "pads are named <ref>.<number>")
-                if pr_[0] == pr_[1]:
-                    bad(f"plan.{where}.between[{i}] names the same pad twice ({pr_[0]})")
-                out.append((pr_[0], pr_[1]))
-            nx.between = tuple(out)
-        if "side_of" in d:
-            so = d["side_of"]
-            if isinstance(so, dict):
-                so = [so]
-            if not isinstance(so, (list, tuple)) or not so:
-                bad(f"plan.{where}.side_of must be a list like [{{'ref': 'U3', 'side': 'cw'}}]")
-            out = []
-            for i, e in enumerate(so):
-                if not isinstance(e, dict) or set(e) - {"ref", "side"} or "ref" not in e or "side" not in e:
-                    bad(f"plan.{where}.side_of[{i}] must be {{ref, side}}, got {e!r}")
-                if e["ref"] not in refs:
-                    close = difflib.get_close_matches(str(e["ref"]), refs, 4, 0.5)
-                    bad(f"plan.{where}.side_of[{i}]: there is no part '{e['ref']}' on the board",
-                        fix=f"did you mean {', '.join(close)}?" if close else None)
-                if e["side"] not in ("cw", "ccw"):
-                    bad(f"plan.{where}.side_of[{i}].side must be 'cw' or 'ccw', got {e['side']!r}",
-                        fix="cw = pass the part clockwise as seen from the route's first pad, ccw = the other way")
-                out.append((e["ref"], e["side"]))
-            nx.side_of = tuple(out)
         if "widths" in d:
             wd = d["widths"]
             if not isinstance(wd, dict) or not wd:
@@ -511,145 +348,12 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
         cp["off"] = tuple(sorted(set(off) - set(in_group)))
         cfg.used["groups"] = used_g
 
-    # ── buses ─────────────────────────────────────────────────────────────
-    buses = plan.get("buses")
-    if buses is not None:
-        if buses:
-            given.add("buses")
-        if not isinstance(buses, (list, tuple)):
-            bad("plan.buses must be a list of {nets, order, layer, spacing}")
-        used_b = []
-        for i, d in enumerate(buses):
-            P._fields(d, BUS_FIELDS, f"buses[{i}]")
-            if not isinstance(d.get("nets"), (list, tuple)) or not d["nets"]:
-                bad(f"plan.buses[{i}] needs nets: [net or glob, ...]")
-            members = []
-            for pat in d["nets"]:
-                for n in names.match(pat, f"buses[{i}].nets"):
-                    if n not in members:
-                        members.append(n)
-            members = [n for n in members if n in cfg.nets]
-            if len(members) < 2:
-                bad(f"plan.buses[{i}] needs at least two routable nets, got {members}")
-            if d.get("order") is not None:
-                if not isinstance(d["order"], (list, tuple)):
-                    bad(f"plan.buses[{i}].order must be a list of net names")
-                order = []
-                for pat in d["order"]:
-                    for n in names.match(pat, f"buses[{i}].order"):
-                        if n not in order:
-                            order.append(n)
-                if sorted(order) != sorted(members):
-                    miss = sorted(set(members) - set(order))
-                    extra = sorted(set(order) - set(members))
-                    bad(f"plan.buses[{i}].order must list exactly the bus nets"
-                        + (f"; missing {miss}" if miss else "") + (f"; not in nets {extra}" if extra else ""))
-            else:
-                order = sorted(members, key=_natural)
-            for n in order:
-                if n in x._bus_of:
-                    bad(f"plan.buses[{i}]: {n} is already in buses[{x._bus_of[n]}] — a net can be in one bus")
-                x._bus_of[n] = i
-            lay = P._layer(board, d["layer"], f"buses[{i}].layer") if d.get("layer") is not None else None
-            sp = num(d["spacing"], f"buses[{i}].spacing", 0.05, 10.0) if d.get("spacing") is not None else None
-            x.buses.append({"nets": sorted(members), "order": order, "layer": lay, "spacing": sp})
-            used_b.append({"nets": list(order), **({"layer": board.layers[lay]} if lay is not None else {}),
-                           **({"spacing": sp} if sp is not None else {})})
-        if used_b:
-            cfg.used["buses"] = used_b
-
-    # ── per-part fan-out ──────────────────────────────────────────────────
-    fo = plan.get("fanout")
-    if fo is not None:
-        if fo:
-            given.add("fanout")
-        if not isinstance(fo, dict):
-            bad("plan.fanout must be an object {'<ref>': {style, side, layer}}",
-                fix="to leave the escape stage out, name the others in plan.global.stages")
-        used_f = {}
-        for pat, d in fo.items():
-            P._fields(d, FANOUT_FIELDS, f"fanout['{pat}']")
-            if pat in refs:
-                hits = [pat]
-            else:
-                hits = [r for r in refs if fnmatch.fnmatchcase(r, pat)] if any(c in pat for c in "*?[") else []
-            if not hits:
-                close = difflib.get_close_matches(str(pat), refs, 4, 0.5)
-                bad(f"plan.fanout: there is no part '{pat}' on the board",
-                    fix=f"did you mean {', '.join(close)}?" if close else f"parts: {', '.join(refs[:40])}")
-            style = d.get("style", "auto")
-            if style not in FANOUT_STYLES:
-                bad(f"plan.fanout['{pat}'].style must be one of {list(FANOUT_STYLES)}, got {style!r}")
-            side = d.get("side")
-            if side is not None:
-                side = _SIDE_ALIAS.get(side, side)
-                if side not in SIDES:
-                    bad(f"plan.fanout['{pat}'].side must be 'n', 'e', 's' or 'w', got {d['side']!r}",
-                        fix="board directions: n = towards smaller y (up on screen), e = larger x")
-            lay = P._layer(board, d["layer"], f"fanout['{pat}'].layer") if d.get("layer") is not None else None
-            for r in hits:
-                x.fanout_parts[r] = {"style": style, "side": side, "layer": lay}
-            used_f[pat] = dict(d)
-        if used_f:
-            cfg.used["fanout"] = used_f
-
-    # ── reserved via sites ────────────────────────────────────────────────
-    rs = plan.get("reserve")
-    if rs is not None:
-        if rs:
-            given.add("reserve")
-        if not isinstance(rs, (list, tuple)):
-            bad("plan.reserve must be a list of {at: [x, y], for: net}")
-        for i, d in enumerate(rs):
-            P._fields(d, RESERVE_FIELDS, f"reserve[{i}]")
-            at = d.get("at")
-            if not (isinstance(at, (list, tuple)) and len(at) == 2 and _is_num(at[0]) and _is_num(at[1])):
-                bad(f"plan.reserve[{i}] needs at: [x, y] in mm, got {at!r}")
-            if not d.get("for"):
-                bad(f"plan.reserve[{i}] needs for: '<net name>'")
-            hit = names.match(d["for"], f"reserve[{i}].for")
-            if len(hit) != 1:
-                bad(f"plan.reserve[{i}].for must name exactly one net, '{d['for']}' matches {len(hit)}")
-            px, py = float(at[0]), float(at[1])
-            if not board.inside(px, py):
-                bad(f"plan.reserve[{i}].at=({px}, {py}) is not on the board")
-            x.reserve.append({"at": (px, py), "net": hit[0]})
-        if x.reserve:
-            cfg.used["reserve"] = [{"at": list(r["at"]), "for": r["net"]} for r in x.reserve]
-
-    # ── regions: capacity_scale / no_vias ride on the v1 region of the same index ──
-    for i, d in enumerate(plan.get("regions") or []):
-        if d.get("capacity_scale") is None and d.get("no_vias") is None:
-            continue
-        base = cfg.regions[i]
-        r = RegionX()
-        r.idx, r.rect, r.layers, r.nets, r.exc, r.name = base.idx, base.rect, base.layers, base.nets, base.exc, base.name
-        r.capacity_scale = 1.0
-        if d.get("capacity_scale") is not None:
-            r.capacity_scale = num(d["capacity_scale"], f"regions[{i}].capacity_scale", 0.05, 4.0)
-            given.add("regions.capacity_scale")
-        r.no_vias = False
-        if d.get("no_vias") is not None:
-            if not isinstance(d["no_vias"], bool):
-                bad(f"plan.regions[{i}].no_vias must be true or false, got {d['no_vias']!r}")
-            r.no_vias = d["no_vias"]
-            given.add("regions.no_vias")
-        x.regions.append(r)
-
     x.given = sorted(given)
     cfg.warnings.extend(x.warnings)
     return x
 
 
 # ── helpers for the engine, the tools and the tests ───────────────────────
-
-
-def _copy(v):
-    if isinstance(v, dict):
-        return {k: _copy(w) for k, w in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [_copy(w) for w in v]
-    return v
 
 
 def pad_minor(pad) -> float:

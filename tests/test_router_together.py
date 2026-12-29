@@ -304,10 +304,13 @@ def test_the_same_board_gives_the_same_file(crowded, tmp_path):
     import os
     import subprocess
     import sys
+    # KiCad's Windows python ignores PYTHONPATH, so the child finds the package itself (and takes an order of its own each time)
+    code = (f"import sys; sys.path.insert(0, {str(Path(together.__file__).parents[4])!r}); from kicad_mcp.pcb.guided_route import route_board as r; "
+            f"r({str(crowded)!r}, plan={PLAN!r})")
     was, got = Path(crowded).read_bytes(), []
     for order in ("1", "2"):
         Path(crowded).write_bytes(was)
-        subprocess.run([sys.executable, "-c", f"from kicad_mcp.pcb.guided_route import route_board as r; r({str(crowded)!r}, plan={PLAN!r})"],
-                       check=True, capture_output=True, env={**os.environ, "PYTHONHASHSEED": order, "PYTHONPATH": str(Path(together.__file__).parents[4])})
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "PYTHONHASHSEED": order})
+        assert not done.returncode, done.stderr[-2000:]
         got.append(Path(crowded).read_bytes())
     assert got[0] == got[1] and got[0].count(b"(segment") > 30

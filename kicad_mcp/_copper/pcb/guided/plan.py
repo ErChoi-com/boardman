@@ -485,9 +485,8 @@ def resolve(board, plan: dict | None) -> Config:
         r.idx = i
         r.rect = _rect(d["rect"], f"regions[{i}].rect")
         r.forbid = bool(d.get("forbid"))
-        if not r.forbid and d.get("cost") is None and not any(d.get(k) is not None for k in _planx.V2_REGION):
-            _bad(f"plan.regions[{i}] needs either cost: <multiplier> or forbid: true"
-                 f" (or {' / '.join(_planx.V2_REGION)})")
+        if not r.forbid and d.get("cost") is None:
+            _bad(f"plan.regions[{i}] needs either cost: <multiplier> or forbid: true")
         r.cost = _num(d.get("cost", 1.0), f"regions[{i}].cost", 1.0, 1000.0)
         r.layers = _layers(board, d["layers"], f"regions[{i}].layers") if d.get("layers") else None
         r.nets = None

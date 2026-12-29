@@ -1435,7 +1435,6 @@ class _Run:
         if notes:
             out["notes"] = notes[:20]
         self._constraint_report(out, last if self.judged else None)
-        self._diagnostics(out)
         return out
 
     def _constraint_report(self, out: dict, last: dict | None) -> None:
@@ -1653,34 +1652,6 @@ class _Run:
         elif r.get("ok"):
             e["note"] = "a later search found a way: run the router again or raise global.time_budget_s"
 
-    def _diagnostics(self, out: dict) -> None:
-        ctx = self.ctx
-        diag = _module("diag")
-        crit = []
-        for key, fn in (("congestion", lambda: diag.congestion(ctx)), ("cuts", lambda: diag.cuts(ctx)),
-                        ("critique", lambda: diag.critique(ctx))):
-            try:
-                v = fn()
-            except Exception as e:  # noqa: BLE001
-                if STRICT:
-                    raise
-                self.warnings.append(f"v2 diagnostics '{key}' failed ({type(e).__name__}: {e})")
-                out["warnings"] = list(self.warnings)
-                continue
-            if v:
-                out[key] = v
-                if key == "critique":
-                    crit = v
-        try:
-            sug = diag.suggest(ctx, out["failed"], crit)
-            if sug:
-                out["suggest"] = sug
-        except Exception as e:  # noqa: BLE001
-            if STRICT:
-                raise
-            self.warnings.append(f"v2 diagnostics 'suggest' failed ({type(e).__name__}: {e})")
-            out["warnings"] = list(self.warnings)
-
 
 def _fmt(score) -> str:
     return "/".join(str(round(v, 2)) if isinstance(v, float) else str(v) for v in score.key())
@@ -1701,8 +1672,7 @@ def _brief(m: dict) -> dict:
 def route(pr, cfg, x, ex: dict, *, scratch, baseline_raw, budget_units: int, progress=None) -> dict:
     """Run the v2 pipeline for a board extract. The judged copper ends up in ``scratch.pcb`` (never in ``pr.pcb``:
     the caller writes). Returns the dict shape session.route builds from v1 results (routed, total, percent, failed,
-    skipped, nets, added, drc, passes, plan_used, _board, _cfg, _scratch) plus the §6.2 keys (stages, auto,
-    congestion, cuts, critique, suggest) and, for the session hook, ``_judged`` (scratch.pcb holds a committed and
+    skipped, nets, added, drc, passes, plan_used, _board, _cfg, _scratch) plus stages and auto and, for the session hook, ``_judged`` (scratch.pcb holds a committed and
     DRC-checked result), ``_unconnected`` and ``_stats`` of that result.
 
     **Second opinion** (keep-best across pipelines, design §1: a stage that has not passed its gate on every board

@@ -45,7 +45,8 @@ MOVES = 4               # of going on with all of this run's copper movable, at 
 GIVE_WAY = (5, 10, 7, 15)       # lanes: how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
-_ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
+DETOUR_LIMIT = 2.0      # a net this many times as long as its pads need is named in the answer (_long_ways)
+_ADVICE = ("portfolio", "judge", "stages", "passes")
 
 
 def _pr(board_path: str) -> Project:
@@ -796,9 +797,8 @@ def _too_thin(board_path: str, had: set) -> dict:
 
 def _long_ways(board_path: str, had: set, plan: dict | None) -> list[dict]:
     """The nets this run laid track on that go a long way round, worst first: net, track_mm (all of the net's), direct_mm (the shortest tree
-    over its pads, at 45 degrees). Long is what the router's own report calls a detour (diag.DETOUR_LIMIT), and by more than a via is worth.
+    over its pads, at 45 degrees). Long is DETOUR_LIMIT times that, and by more than a via is worth.
     Not a poured net, whose way the copper area is."""
-    from .._copper.pcb.v2.diag import DETOUR_LIMIT
     b, g = load(board_path), (plan or {}).get("global") or {}
     worth, poured = float(g.get("via_cost") or 5.0), _poured(b)
     pads, track, mine = {}, {}, set()

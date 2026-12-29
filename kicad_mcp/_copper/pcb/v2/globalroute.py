@@ -56,7 +56,6 @@ WALL = 8.0                 # extra cost factor of a border without capacity (sof
 WALL_VIA = 2.0             # same for a column without a legal via site
 MAX_ITERS = 30
 AUTO_DIR_BIAS = 0.3        # automatic layer directions: soft penalty 1.3
-VIA_BUDGET_FACTOR = 3.0    # layer DP: a via above the net's via_budget costs this many times more
 MAX_DP_VIAS = 6
 SHARE = 0.5                # 1 / (1 + share) with share = 1
 TURN_AT_TRAFFIC = 1.0      # × via cost: a turn in a tile that carries straight-through traffic (jog-crossing proxy)
@@ -68,36 +67,6 @@ _push, _pop = heapq.heappush, heapq.heappop
 
 
 # ── access to the plan objects ────────────────────────────────────────────
-def _xget(x, name, default=None):
-    v = getattr(x, name, None)
-    return default if v is None else v
-
-
-_NET_HINTS = ("via_budget", "waypoints", "between", "side_of")
-
-
-def _xnet(x, net) -> dict:
-    """v2 per-net hints {via_budget, waypoints, between, side_of}: ``x.nets[net]`` as a dict or an object."""
-    nets = getattr(x, "nets", None) if x is not None else None
-    if not nets:
-        return {}
-    try:
-        h = nets.get(net)
-    except AttributeError:
-        return {}
-    if h is None:
-        return {}
-    if isinstance(h, dict):
-        return h
-    return {k: getattr(h, k) for k in _NET_HINTS if getattr(h, k, None) is not None}
-
-
-def _field(o, name, default=None):
-    if isinstance(o, dict):
-        v = o.get(name)
-    else:
-        v = getattr(o, name, None)
-    return default if v is None else v
 
 
 def _netcfg(cfg, net):
@@ -109,8 +78,7 @@ def _netcfg(cfg, net):
 
 class _Hint:
     """Everything the search needs to know about one net (cached per net)."""
-    __slots__ = ("lays", "lok", "stepE", "stepN", "via_cost", "max_vias", "via_budget", "mul", "hscale", "waypoints",
-                 "bus", "minstep", "novia")
+    __slots__ = ("lays", "lok", "stepE", "stepN", "via_cost", "max_vias", "mul", "hscale", "minstep", "novia")
 
 
 class GlobalState:
@@ -158,26 +126,6 @@ class GlobalState:
         self._prev = [0] * N
         self._gen = 0
         self._tv = -1
-        self.buses = {}
-        for bi, bus in enumerate(_xget(x, "buses", []) or []):
-            nets = list(_field(bus, "nets", []) or [])
-            order = list(_field(bus, "order", []) or nets)
-            lay = _field(bus, "layer")
-            for n in nets:
-                self.buses[n] = (bi, order.index(n) if n in order else len(order), lay, tuple(nets))
-        self._novia_nets = []                         # [(region, bytearray)] of no-via regions that name nets
-        for r in _xget(x, "regions", []) or []:
-            if _field(r, "no_vias") and _field(r, "rect"):
-                x0, y0, x1, y1 = _field(r, "rect")
-                general = not _field(r, "nets") and not _field(r, "exc")
-                mask = self.novia if general else bytearray(G)
-                for ty in range(self.ny):
-                    for tx in range(self.nx):
-                        cx, cy = tiles.center(tx, ty)
-                        if x0 <= cx <= x1 and y0 <= cy <= y1:
-                            mask[ty * self.nx + tx] = 1
-                if not general:
-                    self._novia_nets.append((r, mask))
         self.add_conns(conns)
         self.refresh()
 
@@ -249,8 +197,7 @@ class GlobalState:
         return m
 
     def hint(self, c) -> _Hint:
-        xn = _xnet(self.x, c.net)
-        key = (c.net, bool(c.tree_target), c.idx if xn.get("side_of") else -1)
+        key = (c.net, bool(c.tree_target))
         h = self._hints.get(key)
         if h is not None:
             return h
@@ -263,15 +210,6 @@ class GlobalState:
         lcost = dict(nc.layer_cost) if nc is not None else {}
         ldir = dict(nc.layer_dir) if nc is not None else {}
         bias = float(getattr(self.cfg, "direction_bias", 0.5) or 0.0)
-        h.bus = self.buses.get(c.net)
-        if h.bus is not None and h.bus[2] is not None:
-            want = h.bus[2]
-            if not isinstance(want, int):
-                want = t.board.layers.index(want) if want in t.board.layers else None
-            if want is not None:
-                for l in h.lays:
-                    if l != want:
-                        lcost[l] = max(lcost.get(l, 1.0), 2.5)
         h.stepE, h.stepN = [], []
         for l in range(nl):
             base = T * float(lcost.get(l, 1.0))
@@ -284,18 +222,7 @@ class GlobalState:
         h.minstep = min(min(h.stepE[l], h.stepN[l]) for l in h.lays)
         h.via_cost = float(nc.via_cost if nc is not None else getattr(self.cfg, "via_cost", 5.0))
         h.max_vias = nc.max_vias if nc is not None else None
-        h.via_budget = xn.get("via_budget")
-        h.waypoints = list(xn.get("waypoints") or [])
         h.novia = self.novia
-        for r, mask in self._novia_nets:
-            ap = getattr(r, "applies", None)
-            nets_, exc_ = _field(r, "nets"), _field(r, "exc")
-            if ap(c.net) if ap is not None else ((not nets_ or c.net in nets_) and not (exc_ and c.net in exc_)):
-                if h.novia is self.novia:
-                    h.novia = bytearray(self.novia)
-                for i, v in enumerate(mask):
-                    if v:
-                        h.novia[i] = 1
         # node multipliers: regions, avoid rectangles, guide corridor, 'between' cuts, 'side_of'
         mul = self._region_mul(c.net)
         own = False
@@ -338,45 +265,11 @@ class GlobalState:
                 if dmin > half:
                     for l in range(nl):
                         m[l * G + r] *= f
-        for pair in xn.get("between") or []:
-            mid = _pad_mid(t.board, pair)
-            if mid is None:
-                continue
-            m = writable()
-            tx0, ty0 = t.tile_of(*mid)
-            for ty in range(max(0, ty0 - 1), min(self.ny, ty0 + 2)):
-                for tx in range(max(0, tx0 - 1), min(nx, tx0 + 2)):
-                    cx, cy = t.center(tx, ty)
-                    if math.hypot(cx - mid[0], cy - mid[1]) <= T * 0.75 or (tx, ty) == (tx0, ty0):
-                        for l in range(nl):
-                            m[l * G + ty * nx + tx] *= 0.2
-        for so in xn.get("side_of") or []:
-            if isinstance(so, (tuple, list)):
-                so = {"ref": so[0], "side": so[1] if len(so) > 1 else "cw"}
-            box = _ref_box(t.board, _field(so, "ref"))
-            if box is None:
-                continue
-            m = writable()
-            px, py = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-            ux, uy = c.b.x - c.a.x, c.b.y - c.a.y
-            n = math.hypot(ux, uy) or 1.0
-            ux, uy = ux / n, uy / n
-            band = (abs(ux) * (box[2] - box[0]) + abs(uy) * (box[3] - box[1])) / 2 + T
-            cw = str(_field(so, "side", "cw")).lower() == "cw"
-            for tx, ty, r in tiles_all():
-                cx, cy = t.center(tx, ty)
-                dx, dy = cx - px, cy - py
-                if abs(dx * ux + dy * uy) > band:
-                    continue
-                cross = ux * dy - uy * dx            # < 0: the path passes clockwise (on screen, y down)
-                if (cross > 0) if cw else (cross < 0):
-                    for l in range(nl):
-                        m[l * G + r] *= 5.0
         h.mul = mul
         lo = 1.0
         if mul is not None:
             lo = min(1.0, min(v for v in mul))
-        if h.bus is not None or not c.tree_target:
+        if not c.tree_target:
             lo *= SHARE
         h.hscale = lo
         self._hints[key] = h
@@ -619,12 +512,8 @@ class GlobalState:
         return tg
 
     def _shared(self, c, h):
-        """Borders used by bus siblings (or same-net connections of a non-tree connection): cost ÷ 2 there."""
+        """Borders used by same-net connections of a non-tree connection: cost ÷ 2 there."""
         ids = []
-        if h.bus is not None:
-            for n in h.bus[3]:
-                if n != c.net:
-                    ids += self.by_net.get(n, [])
         if not c.tree_target:
             ids += [i for i in self.by_net.get(c.net, ()) if i != c.idx]
         if not ids:
@@ -901,29 +790,12 @@ class GlobalState:
         d = self.dem[c.idx]
         srcs = self._nodes(c.a, h)
         tg = self._targets(c, h)
-        legs = []
-        G, nx = self.G, self.nx
-        for wp in h.waypoints:
-            tx, ty = self.tiles.tile_of(wp[0], wp[1])
-            lay = wp[2] if len(wp) > 2 else None
-            if lay is not None and not isinstance(lay, int):
-                lay = self.tiles.board.layers.index(lay) if lay in self.tiles.board.layers else None
-            ls = [lay] if lay is not None else list(h.lays)
-            legs.append({l * G + ty * nx + tx: -1 for l in ls})
-        legs.append(tg)
         shared = self._shared(c, h)
         undo = self._patch(c.idx, d) if self.free[c.idx] else None
         try:
-            path = []
-            for leg in legs:
-                part = self._astar(srcs, leg, h, d, pres, shared, self.margin)
-                if part is None and self.margin is not None:
-                    part = self._astar(srcs, leg, h, d, pres, shared)       # walled in inside the box: look wider
-                if part is None:
-                    path = None
-                    break
-                path = path + part[1:] if path else part
-                srcs = [part[-1]]
+            path = self._astar(srcs, tg, h, d, pres, shared, self.margin)
+            if path is None and self.margin is not None:
+                path = self._astar(srcs, tg, h, d, pres, shared)       # walled in inside the box: look wider
         finally:
             if undo:
                 self._unpatch(undo)
@@ -1161,7 +1033,6 @@ class GlobalState:
         cols = [ty * nx + tx for tx, ty in path2d]
         n = len(cols)
         vmax = MAX_DP_VIAS if h.max_vias is None else min(h.max_vias, MAX_DP_VIAS)
-        vb = h.via_budget
         lays = h.lays
         last = tuple(sorted(set(lays) | {l for l in end_layers if 0 <= l < self.nl}))
         cur = {}
@@ -1184,7 +1055,7 @@ class GlobalState:
                 for (l, v) in sorted(cur):
                     if v >= vmax:
                         continue
-                    g = cur[(l, v)][0] + (vc * VIA_BUDGET_FACTOR if (vb is not None and v >= vb) else vc)
+                    g = cur[(l, v)][0] + vc
                     for l2 in (lays if i < n - 1 else last):
                         if l2 == l or (i < n - 1 and h.mul is not None and h.mul[l2 * G + r] == INF):
                             continue
@@ -1268,8 +1139,6 @@ class GlobalState:
             end = sorted({n // G for n in self.paths[j] if n % G == end_col})
         else:
             end = sorted({n // G for n in self._nodes(c.b, h)})
-        if h.waypoints:
-            return False
         self._apply(idx, p, -1)
         res = self.assign(c, path2d, start, end)
         new = None
@@ -1356,28 +1225,6 @@ def _pt_seg(px, py, ax, ay, bx, by):
     return math.hypot(px - ax - t * dx, py - ay - t * dy)
 
 
-def _pad_mid(board, pair):
-    try:
-        a, b = pair
-    except (TypeError, ValueError):
-        return None
-    pts = []
-    for name in (a, b):
-        hit = [p for p in board.pads if p.name == name]
-        if not hit:
-            return None
-        pts.append((hit[0].x, hit[0].y))
-    return (pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2
-
-
-def _ref_box(board, ref):
-    xs = [p.x for p in board.pads if p.ref == ref]
-    ys = [p.y for p in board.pads if p.ref == ref]
-    if not xs:
-        return None
-    return min(xs), min(ys), max(xs), max(ys)
-
-
 def _signal_layers(cfg, conns, nl) -> list[int]:
     lays = set()
     for c in conns:
@@ -1434,8 +1281,7 @@ def _lateral(st: GlobalState, ids) -> tuple[dict, dict]:
                     k = (c.b.x, c.a.x) if fwd else (c.a.x, c.b.x)
                 else:
                     k = (c.b.y, c.a.y) if fwd else (c.a.y, c.b.y)
-                bus = st.buses.get(c.net)
-                cross.setdefault(lo * 2 + side, []).append((k, bus, c.rank, idx))
+                cross.setdefault(lo * 2 + side, []).append((k, c.rank, idx))
             a = b
     per = {}
     counts = {}
@@ -1444,30 +1290,10 @@ def _lateral(st: GlobalState, ids) -> tuple[dict, dict]:
         key = st.tiles.edge_of(code)
         counts[key] = len(items)
         if len(items) > 1:
-            # declared buses keep their plan order: members get the bus's mean coordinate and are ordered by
-            # their index in the bus, in the direction that agrees with their coordinates
-            groups = {}
-            for k, bus, _r, idx in items:
-                if bus is not None:
-                    groups.setdefault(bus[0], []).append((bus[1], k[0]))
-            fix = {}
-            for bi, mem in groups.items():
-                if len(mem) < 2:
-                    continue
-                mean = sum(m[1] for m in mem) / len(mem)
-                mi = sum(m[0] for m in mem) / len(mem)
-                cov = sum((m[0] - mi) * (m[1] - mean) for m in mem)
-                fix[bi] = (mean, -1.0 if cov < 0 else 1.0)
-            ordered = []
-            for k, bus, r, idx in items:
-                if bus is not None and bus[0] in fix:
-                    mean, sgn = fix[bus[0]]
-                    ordered.append(((mean, 0, sgn * bus[1], k[1]), r, idx))
-                else:
-                    ordered.append(((k[0], 1, 0.0, k[1]), r, idx))
+            ordered = [((k[0], k[1]), r, idx) for k, r, idx in items]
             ordered.sort()
         else:
-            ordered = [(0, items[0][2], items[0][3])]
+            ordered = [(0, items[0][1], items[0][2])]
         for rank, (_k, _r, idx) in enumerate(ordered):
             if idx in ids:
                 per.setdefault(idx, {})[key] = rank
@@ -1574,24 +1400,6 @@ def _book_reservations(ctx: Ctx, tiles: Tiles) -> int:
     return n
 
 
-def _apply_regions(tiles: Tiles, x) -> int:
-    if tiles.regions_scaled:
-        return 0
-    tiles.regions_scaled = True
-    n = 0
-    for r in _xget(x, "regions", []) or []:
-        f = _field(r, "capacity_scale")
-        rect = _field(r, "rect")
-        if f is None or rect is None or f == 1.0 or _field(r, "nets"):
-            continue                                  # (a border has one capacity: per-net scales are not expressible)
-        lays = _field(r, "layers")
-        if lays is not None:
-            lays = [l if isinstance(l, int) else tiles.board.layers.index(l) for l in lays
-                    if isinstance(l, int) or l in tiles.board.layers]
-        n += tiles.scale_rect(rect, float(f), lays)
-    return n
-
-
 def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     """S3: global routing of ``ctx.conns`` (or re-routing of the connections ``only`` after capacity feedback).
 
@@ -1616,7 +1424,6 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
         ctx.tiles = tiles_mod.make(board, ctx.oracle, conns)
     tiles = ctx.tiles
     booked = _book_reservations(ctx, tiles)
-    scaled = _apply_regions(tiles, x)
     st = ctx.history.get("global_state")
     fresh = only is None or not isinstance(st, GlobalState) or st.tiles is not tiles
     if fresh:
@@ -1740,6 +1547,6 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
                             "cuts": [vars(c) for c in cuts], "vias": sum(len(ctx.corridors[i].layer_seq)
                                                                          for i in ctx.corridors if i in idset),
                             "layer_dirs": {board.layers[l]: d for l, d in sorted(st.dirs.items())},
-                            "booked": booked, "regions_scaled": scaled,
+                            "booked": booked,
                             "out_of_budget": info["out_of_budget"]})
     return rep
