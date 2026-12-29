@@ -5,6 +5,7 @@ the snapshot it reads is built here from pcbnew.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from pathlib import Path
@@ -163,7 +164,16 @@ def snapshot(b, board_path: str | None = None) -> dict:
     # the same board then places the same every time.
     fps.sort(key=lambda d: (_natural(d["ref"]), d["footprint"], d["x"], d["y"]))
     keep = sorted(_footprint_keepouts(b), key=lambda d: (d["name"], d["bbox"]))
-    return {"footprints": fps, "outline": _outline(b), "keepouts": keep}
+    return {"footprints": fps, "outline": _outline(b), "keepouts": keep, **({"courtyards": "ignore"} if board_path and _courtyards_ignored(board_path) else {})}
+
+
+def _courtyards_ignored(board_path: str) -> bool:
+    """Whether the project's owner lets courtyards overlap (the rule set to "ignore"): parts then stand by their pads and bodies."""
+    try:
+        rules = json.loads(Path(board_path).with_suffix(".kicad_pro").read_text(encoding="utf-8"))["board"]["design_settings"]["rule_severities"]
+        return rules.get("courtyards_overlap") == "ignore"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def _tech(b, board_path: str) -> dict:

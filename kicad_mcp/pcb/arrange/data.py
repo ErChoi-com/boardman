@@ -127,6 +127,6 @@ def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int 
     to = order(pb)
     ix = np.ix_(to, to)
     pb = replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
-    down = [set_down(pb, at) for at in ([[places[b.name] for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
+    down = [set_down(pb, at) for at in ([[places.get(b.name) for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
     best = min(down, key=lambda at: Layout(pb, at).rank())
     return Layout(pb, redo(pb, best, seed, effort * len(to))).answer()

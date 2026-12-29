@@ -13,7 +13,7 @@ One entry says what is measured, between which parts, and where it has to lie:
 
     {"quantity": "gap", "of": ["Y1", "L1"], "lower": 10, "why": "the coil's field reaches the crystal"}
 
-- `quantity`: distance, gap, loop inductance, stray capacitance, voltage drop, temperature rise, area; length difference, track width and
+- `quantity`: distance, gap, loop inductance, stray capacitance, voltage drop, temperature rise, to edge (a part to the board's edges), area; length difference, track width and
   wire length are in the list for the router. A quantity that isn't a length is turned into one by its formula and this board's copper.
 - `lower`, `upper`: at least one of them. `hard`: whether it must hold (it does unless you say otherwise) or is a wish.
 - The board's own conditions come from its circuit (`board_conditions.py`, one function for each kind). Those saved with the project

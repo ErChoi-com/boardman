@@ -14,7 +14,7 @@ from kicad_mcp.pcb import board_conditions as BC
 from kicad_mcp.pcb import bounds as B
 from kicad_mcp.pcb import conditions as C
 from kicad_mcp.pcb.arrange import Body, Problem, Rule, arrange
-from kicad_mcp.pcb.arrange.data import box_at
+from kicad_mcp.pcb.arrange.data import box_at, moved
 from test_place_stages import _board, _two
 
 CORE = Path(kicad_mcp.__file__).parent / "pcb" / "arrange"
@@ -184,12 +184,22 @@ def test_a_ceramic_capacitor_keeps_off_edges_and_screws_where_the_board_bends():
     bd = BC.Board(_snap(fps))
     got = list(BC.bending(bd))
     clear = B.bend_clear(bd.fig, bd.tech)
-    area, = [c for c in got if c.quantity == "area"]
-    gap, = [c for c in got if c.quantity == "gap"]
-    assert area.of == ("C1",) and 0 < area.inside[0] <= clear and gap.of == ("C1", "H1") and gap.lower == round(clear, 2) > 1
-    pb = BC.problem(_snap(fps), C.read([{"quantity": "area", "of": ["C1"], "inside": [0, 5, 40, 40]}]))
-    inside = next(b.inside for b in pb.bodies if b.name == "C1")
-    assert inside == (area.inside[0], 5, area.inside[2], area.inside[3])       # both hold
+    edge, gap = (next(c for c in got if c.quantity == q) for q in ("to edge", "gap"))
+    assert edge.of == ("C1",) and 0 < edge.lower <= clear and gap.of == ("C1", "H1") and gap.lower == edge.lower
+    pb = BC.problem(_snap(fps))
+    off = arrange(pb)["values"]
+    x0, y0, x1, y1 = bd.outline
+    at = arrange(pb)["at"]["C1"]
+    box = moved(box_at(bd.by["C1"].box, at[2], at[3]), *at[:2])
+    real = min(box[0] - x0, box[1] - y0, x1 - box[2], y1 - box[3])
+    rows = [r.tag.row(bd, v) for r, v in off if r.tag.first.quantity == "to edge"]
+    assert len(rows) == 4 and math.isclose(min(r["value"] for r in rows), real, abs_tol=.011) and all(r["ok"] for r in rows)      # each edge counts
+
+
+def test_two_areas_for_one_part_hold_both():
+    fps = [_two("C1", 20, 20, "A", "GND"), _two("R1", 10, 10, "A", "B", "10k", fp="Resistor_SMD:R_0603_1608Metric")]
+    pb = BC.problem(_snap(fps), C.read([{"quantity": "area", "of": ["C1"], "inside": v} for v in ([0, 5, 40, 40], [3, 0, 30, 50])]))
+    assert next(b.inside for b in pb.bodies if b.name == "C1") == (3, 5, 30, 40)
 
 
 def test_an_area_too_small_for_its_parts_is_named_before_placing():
@@ -275,3 +285,26 @@ def test_a_part_that_stands_askew_on_the_far_side_is_there():
     c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
     corners = [(x * c + y * s, -x * s + y * c) for x in (-2, 3) for y in (-1, 1)]
     assert (x0, y0, x1, y1) == pytest.approx((min(x for x, _ in corners), min(y for _, y in corners), max(x for x, _ in corners), max(y for _, y in corners)), abs=1e-3)
+
+
+def test_two_pins_of_one_part_are_never_asked_nearer_than_both_can_come():
+    wide = _two("C1", 20, 20, "A", "GND")
+    chip = _two("U1", 10, 10, "A", "GND")
+    for p, x in zip(wide["pad_list"], (-6, 6)):
+        p["lx"] = x
+    wide["lbbox"], wide["lsolids"] = [-7, -3, 7, 3], [[-6.75, -2.75, 6.75, 2.75]]
+    bd = BC.Board(_snap([wide, chip]))
+    asked = [C.Condition("distance", (f"C1#{k}", f"U1#{k}"), upper=2.0) for k in (0, 1)]
+    more = BC._beyond(bd, "C1", "U1", asked)
+    assert more > 2                 # 12 mm between its own pins, and the chip's are far closer together
+    for c in asked:
+        c.upper += more
+    assert BC._beyond(bd, "C1", "U1", asked) == 0
+
+
+def test_a_resistor_in_a_line_stands_at_the_pin_that_sends():
+    r = _two("R1", 20, 20, "CLK_A", "CLK", "33", fp="Resistor_SMD:R_0402_1005Metric")
+    a, b = (_board(0)[0] | {"ref": ref, "x": x} for ref, x in (("U1", 10), ("U2", 30)))
+    a, b = ({**u, "pad_list": [{**p, "net": n if k == 4 else None, "pt": pt if k == 4 else "passive"} for k, p in enumerate(u["pad_list"])]} for u, n, pt in ((a, "CLK", "input"), (b, "CLK_A", "output")))
+    got, = BC.related(BC.Board(_snap([r, a, b])))
+    assert got.of[1].startswith("U2") and got.of[0] == "R1.1"

@@ -134,7 +134,7 @@ def no_place(board_path: str, refs: list[str], constraints: dict | None = None, 
             out.append(f"{size} would find a place {where} beside the locked parts, but the others took it: a wider region, sides='both' or a larger board")
             continue
         area = b.inside or pb.box
-        shut = [pb.bodies[k].name for k in stand if any(s in b.sides or b.back for s in lay.boxes(k, lay.at[k])) and gap(lay.around[k], area) <= 0]
+        shut = [pb.bodies[k].name for k in stand if pb.bodies[k].name[0] != "\0" and any(s in b.sides or b.back for s in lay.boxes(k, lay.at[k])) and gap(lay.around[k], area) <= 0]
         alone = [r for r in shut if lay._free(i, [k for k in stand if k != name[r]])]
         why = f"any one of {', '.join(alone)} out of the way would make room" if alone else f"{', '.join(shut) or 'the board itself'} leave{'s' if len(shut) < 2 else ''} no space as large as that"
         if b.inside and all(min(b.inside[2] - b.inside[0], b.inside[3] - b.inside[1]) < v for v in (w, h)):
@@ -168,23 +168,17 @@ def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
     own, both = {d["ref"] for d in fps if d.get("locked")}, any(d.get("side") == "bottom" for d in fps)
     asked = [c for c in C.read(as_conditions(constraints, fps, snap["outline"]["bbox"])) if c.quantity != "area"]
     pb = board_conditions.problem(snap, [*(c for c in project if c.quantity != "area"), *asked], both=both, figures=figures, keep=[d["ref"] for d in fps])
-    lay, out = Layout(pb), []
+    lay, out, rim = Layout(pb), [], board_conditions.Board(snap).rim
     _alike(lay, {d["ref"]: (d.get("value"), d.get("footprint"), *sorted({p.get("net") or "" for p in d["pad_list"]})) for d in fps})
     for k, (a, i, b, _, rule) in enumerate(lay.rules):
         c, v = rule.tag.first, lay.value(k)
+        off = rim if c.quantity == "to edge" else 0.0           # the edge the search sees stands that far outside the board
         if rule.hard and v is not None and rule.off(v) > .01 and not {pb.bodies[a].name, pb.bodies[b].name} <= own:
-            out.append({"bound": c.limit or ASKED, "what": " to ".join([f"{pb.bodies[a].name}.{c.of[0].partition('.')[2]}", c.of[1]] if i is not None and "." in c.of[0] else c.of), "parts": sorted({pb.bodies[a].name, pb.bodies[b].name}),
-                        "wanted_mm": round(rule.lower if v < rule.lower else rule.upper, 2), "reached_mm": round(v, 2), "means": c.why})
-    whole = snap["outline"]["bbox"]
+            out.append({"bound": c.limit or ASKED, "what": " to ".join([f"{pb.bodies[a].name}.{c.of[0].partition('.')[2]}", c.of[1]] if i is not None and "." in c.of[0] else c.of), "parts": sorted(n for n in {pb.bodies[a].name, pb.bodies[b].name} if n[0] != "\0"),
+                        "wanted_mm": round((rule.lower if v < rule.lower else rule.upper) - off, 2), "reached_mm": round(v - off, 2), "means": c.why})
     for a, one in enumerate(pb.bodies):
-        if one.inside and one.name not in own:      # those asked for are left out above, so this is the board's own: off its edges, where it bends
-            free, want = [abs(lay.around[a][k] - whole[k]) for k in range(4)], [abs(one.inside[k] - whole[k]) for k in range(4)]
-            k = min(range(4), key=lambda k: free[k] - want[k])
-            if free[k] < want[k] - .01:
-                out.append({"bound": "bending", "what": "to the board's edge", "parts": [one.name], "wanted_mm": round(want[k], 2), "reached_mm": round(free[k], 2),
-                            "means": "near an edge the board bends and cracks it"})
         for b, two in enumerate(pb.bodies[:a]):
-            if lay.on[a] != lay.on[b] or pb.need[a, b] <= 0 or {one.name, two.name} <= own:
+            if "\0" in one.name + two.name or lay.on[a] != lay.on[b] or pb.need[a, b] <= 0 or {one.name, two.name} <= own:
                 continue
             got = float(gap(lay.around[a], lay.around[b]))
             if got < pb.need[a, b] - .01:
