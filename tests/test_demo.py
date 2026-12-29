@@ -10,7 +10,9 @@ import json
 import random
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -125,9 +127,23 @@ def test_between_the_recorded_places(work):
     assert _played(work, html, [[{"usb:out": "12"}, .1]])[0]["error"]
 
 
-def _drawn(told: dict) -> dict:
-    """The sheets and the sources, without the moment KiCad writes into a drawing."""
-    return {k: re.sub(r"<title>.*?</title>", "", v, flags=re.S) for k, v in told["files"].items()}
+def _shapes(svg: str) -> Counter:
+    """Every shape and text of one of KiCad's drawings, each with its place and the style that holds for it, and how often it is there. The order
+    is KiCad's own affair: on Windows it draws the same sheet's parts one after the other in another one."""
+    out = Counter()
+
+    def walk(e, style: dict):
+        tag = e.tag.rpartition("}")[2]
+        style = {**style, **{k.strip(): v.strip() for k, _, v in (x.partition(":") for x in e.get("style", "").split(";")) if v}}
+        if tag in ("title", "desc"):        # the title holds the moment it was drawn
+            return
+        if tag not in ("svg", "g"):
+            style = {k: v for k, v in style.items() if style.get(k.split("-")[0]) != "none" or k in ("fill", "stroke")}       # how thick or clear nothing is
+            out[tag, " ".join((e.text or "").split()), *sorted((k, " ".join(v.split())) for k, v in e.attrib.items() if k != "style"), *sorted(style.items())] += 1
+        for x in e:
+            walk(x, style)
+    walk(ElementTree.fromstring(svg), {})
+    return out
 
 
 def _ways(run: dict) -> set:
@@ -172,11 +188,14 @@ def test_the_gamepads_page_against_a_fresh_run(work):
         demo.controls = every
     fresh = _pairs(new)
     assert len(fresh) == len(wanted) and new["mode"] == told["mode"] == "circuit"
-    a, b = _drawn(new), _drawn(told)
+    a, b = new["files"], told["files"]
     assert a.keys() == b.keys()
-    for name in a:      # line by line: pytest needs many minutes to set out how two whole drawings differ
-        now, then = a[name].split("\n"), b[name].split("\n")
-        assert [(i, x[:200], y[:200]) for i, (x, y) in enumerate(zip(now, then), 1) if x != y][:5] == [] and len(now) == len(then), name
+    for name in a:
+        if name.startswith("schematic/"):
+            now, then = _shapes(a[name]), _shapes(b[name])
+            assert len(then) > 1000 and (list((now - then).items())[:3], list((then - now).items())[:3]) == ([], []), name
+        else:
+            assert a[name].splitlines() == b[name].splitlines(), name
     for pair in fresh:
         for now, then in zip(pair, old[json.dumps(pair[0]["give"], sort_keys=True)]):
             a, b = _ends(new, now), _ends(told, then)
