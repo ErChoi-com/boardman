@@ -105,7 +105,8 @@ def test_decap_distance_follows_the_parameter(work):
 def test_every_drawing_rule_is_a_term(work):
     """Mistake caught: a rule added to the drawing check that the search doesn't know. power_entry_late was one: a
     sheet that broke it couldn't be scored at all (KeyError, seen on examples/NodeX-F407)."""
-    rules = set(re.findall(r'\badd\("(\w+)"', Path(DR.__file__).read_text(encoding="utf-8")))
+    rules = set(re.findall(r"^- (\w+) ", DR.__doc__, re.M))
+    assert rules >= set(re.findall(r'\badd\("(\w+)"', Path(DR.__file__).read_text(encoding="utf-8")))
     assert "wires_cross" in rules and rules == set(XS.CHECK_KINDS)
     late = TD._entry_case(work, 203.2, 50.8)
     assert _counts(late)["power_entry_late"] == 1

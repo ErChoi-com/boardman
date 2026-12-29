@@ -28,7 +28,7 @@ What the tools do, the usual order, and what to know while working. What they ca
 
 A whole design can come in as one compact netlist (`design_from_netlist`), and `finish_board` lays it out.
 
-There are 49 tools (355 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`,
+There are 49 tools (356 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`,
 `list(nets={...})`, `set(board_shape={...})`, or several at once, `move(footprint=[{...}, {...}])`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load
 single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 

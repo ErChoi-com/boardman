@@ -110,7 +110,7 @@ GROUP_OF_MODULE = {
     "netlist_design": "core", "finish": "core", "tool_profiles": "meta",
     "schematic": "sch", "schematic_extra": "sch", "hierarchy": "sch", "sch_units_buses": "sch",
     "sch_graphics_variants": "sch", "sch_router": "sch", "sch_power": "sch", "sch_autoplace": "sch",
-    "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch",
+    "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch", "redraw": "sch",
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "specctra": "pcb",
     "guided_route": "pcb", "place_route": "pcb", "arrange_board": "pcb", "arrange_route": "pcb", "place_board": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb",

@@ -150,8 +150,9 @@ class Live:
     def __init__(self, cosim, chip, limits: Limits | None = None, check: bool = True):
         self.c, bd = cosim, cosim.board
         self.chip = chip
-        self.watch = sorted(bd.save)
         lines = bd.netlist()
+        names = {w.lower() for ln in lines[1:] for w in ln.split()}
+        self.watch = sorted(v for v in bd.save if not v.startswith("v(") or v[2:-1].lower() in names)      # a net no part is on has no volts
         self.waves = {b["drv"] for b in bd.pins.values()}
         cosim._mcu_outputs()
         start = pin_levels(bd, cosim._want)
@@ -279,10 +280,13 @@ class Live:
 
 
 class Rows:
-    """The slices of a live run, looking like Cosim.trace's list of {"t", "v": {vector: {last, min, max, mean}}}."""
+    """The slices of a live run, looking like Cosim.trace's list of {"t", "v": {vector: {last, min, max, mean}}}: `del rows[:n]` forgets the
+    oldest too, for a run that goes on for long."""
 
     def __init__(self, watch: list, slice_s: float):
-        self.watch, self.slice, self.parts, self.n = watch, slice_s, [], 0
+        self.watch, self.slice, self.parts = watch, slice_s, []
+        self.n = 0                      # all there ever were, and how many of them were forgotten
+        self.gone = 0
 
     def add(self, block: np.ndarray):
         if len(block):
@@ -295,16 +299,23 @@ class Rows:
         return self.parts[0] if self.parts else np.zeros((0, len(self.watch), 4), "<f4")
 
     def __len__(self):
-        return self.n
+        return self.n - self.gone
 
     def __getitem__(self, i):
         if isinstance(i, slice):
-            return [self[k] for k in range(*i.indices(self.n))]
-        k = i + self.n if i < 0 else i
-        if not 0 <= k < self.n:
+            return [self[k] for k in range(*i.indices(len(self)))]
+        k = i + len(self) if i < 0 else i
+        if not 0 <= k < len(self):
             raise IndexError(i)
         row = self.all()[k]
-        return {"t": (k + 1) * self.slice, "v": {w: dict(zip(("last", "min", "max", "mean"), map(float, r))) for w, r in zip(self.watch, row)}}
+        return {"t": (self.gone + k + 1) * self.slice, "v": {w: dict(zip(("last", "min", "max", "mean"), map(float, r))) for w, r in zip(self.watch, row)}}
+
+    def __delitem__(self, i: slice):
+        first, end, step = i.indices(len(self))
+        if first or step != 1:
+            raise IndexError("only the oldest slices can be forgotten")
+        self.parts = [self.all()[end:].copy()]
+        self.gone += end
 
 
 class LiveCosim(Cosim):
@@ -358,9 +369,13 @@ class LiveCosim(Cosim):
         """Which engine runs the circuit and, live, how far its values can be off: {engine, why_exact, error, compile_s, blocks, path, outside}."""
         return self.live.info() if self.live else {"engine": self.engine, "why_exact": list(self.why_exact), "error": None}
 
-    def run(self, seconds: float):
+    def prepare(self):
+        """Bake the circuit now, not at the first run()."""
         if not self._began:
             self._begin()
+
+    def run(self, seconds: float):
+        self.prepare()
         return self._run_live(seconds) if self.live else super().run(seconds)
 
     def _run_live(self, seconds: float):
@@ -377,9 +392,9 @@ class LiveCosim(Cosim):
                                 "two states to rest in may start in the other one): don't rely on this one live; engine 'exact' runs it as it is.")
         self.bench.run(n * self.slice)
         rows = self.live.take()
-        first = len(self.trace) == 0
+        first = self.trace.n == 0
         self.trace.add(rows)
-        self.t = len(self.trace) * self.slice
+        self.t = self.trace.n * self.slice
         if first and len(rows):
             self._check_supply(self.trace[0]["v"])
         at = {w: k for k, w in enumerate(self.live.watch)}
@@ -406,7 +421,7 @@ class LiveCosim(Cosim):
         if not self.live:
             return super().rail(net, since, until)
         key = net if net.startswith(("v(", "i(")) else f"v({_node(net)})"
-        a, z = round(since / self.slice), len(self.trace) if until is None else round(until / self.slice)
+        a, z = (max(round(t / self.slice) - self.trace.gone, 0) for t in (since, self.t if until is None else until))
         got = self.trace.all()[a:z, self.live.watch.index(key)] if key in self.live.watch else ()
         if not len(got):
             raise KeyError(f"nothing recorded for {net} ({key}) in that span")

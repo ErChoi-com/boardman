@@ -57,14 +57,14 @@ def _upward(pkg: Path) -> set[tuple[str, str]]:
     """The links from a folder to a higher one, or from a folder to a module at the package's top (app and answer apart)."""
     out = set()
     for folder in ORDER:
-        for p in sorted((pkg / folder).glob("*.py")):
+        for p in sorted((pkg / folder).rglob("*.py")):
             for to in _imports(p, pkg):
                 if to[0] in ORDER:
                     up = ORDER.index(to[0]) > ORDER.index(folder)
                 else:
                     up = to[0] not in ("app", "answer", "installed") and not to[0].startswith("_")   # _copper, _mixelpixx: vendored, below all
                 if up:
-                    out.add((f"{folder}.{p.stem}", ".".join(to)))
+                    out.add((".".join(p.relative_to(pkg).with_suffix("").parts), ".".join(to)))
     return out
 
 
@@ -75,9 +75,11 @@ def test_folders_only_use_lower_ones(work):
 
 
 def _loops(folder: str, pkg: Path) -> set[str]:
-    """The folder's modules that can reach themselves through its other modules."""
-    uses = {p.stem: {to[1] for to in _imports(p, pkg) if len(to) == 2 and to[0] == folder}
-            for p in (pkg / folder).glob("*.py")}
+    """The folder's modules that can reach themselves through its other modules. A package in the folder counts as one module."""
+    uses: dict[str, set] = {}
+    for p in (pkg / folder).rglob("*.py"):
+        name = p.relative_to(pkg / folder).with_suffix("").parts[0]
+        uses.setdefault(name, set()).update(to[1] for to in _imports(p, pkg) if len(to) == 2 and to[0] == folder and (to[1] != name or p.parent == pkg / folder))
 
     def reaches(start: str) -> set[str]:
         seen, todo = set(), [start]
@@ -108,7 +110,7 @@ def test_every_module_is_in_a_folder_of_the_map(work):
     named = set(re.findall(r"^- `(\w+)/`", (ROOT / "MAP.md").read_text(encoding="utf-8"), re.M))
     assert set(ORDER) <= named, f"not in MAP.md: {sorted(set(ORDER) - named)}"
     told = (ROOT / "docs" / "modules.md").read_text(encoding="utf-8")
-    untold = [f"{f}/{p.name}" for f in ORDER for p in sorted((PKG / f).glob("*.py"))
+    untold = [str(p.relative_to(PKG)) for f in ORDER for p in sorted((PKG / f).rglob("*.py"))
               if p.stem != "__init__" and not re.search(rf"\b{p.stem}\.py", told)]
     assert not untold, f"no line in docs/modules.md: {untold}"
 
@@ -120,5 +122,7 @@ def test_the_scan_sees_an_upward_import_inside_a_function(work):
     (work / "kicad" / "d.py").write_text("import kicad_mcp.sim.e\nfrom kicad_mcp.lib import f\nfrom pathlib import Path\n",
                                          encoding="utf-8")
     (work / "checks" / "b.py").write_text("from ..calc import a\nfrom ..app import mcp\nc = 1\n", encoding="utf-8")
-    assert _upward(work) == {("calc.a", "checks.b"), ("calc.a", "recipes"), ("kicad.d", "sim.e"),
+    (work / "sim" / "deep").mkdir()
+    (work / "sim" / "deep" / "g.py").write_text("from ...output import h\nfrom ..i import j\n", encoding="utf-8")
+    assert _upward(work) == {("sim.deep.g", "output.h"), ("calc.a", "checks.b"), ("calc.a", "recipes"), ("kicad.d", "sim.e"),
                              ("kicad.d", "lib.f")}

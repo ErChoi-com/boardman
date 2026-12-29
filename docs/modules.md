@@ -46,6 +46,12 @@ kicad_mcp/
                          (finish_board options, route_board pour_vias)
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
+    sch_compose.py       how auto-layout draws: each many-pinned part with all that hangs on its pins as one block, every
+                         box and wire a set gap from the rest, blocks packed by wire length and flow, near names made wires
+    symbol_stretch.py    a longer copy of a symbol, with more room between its pins and nothing else changed, kept in
+                         the project's own library
+    text_size.py         how much room text takes, letter by letter, and where labels, names and pin numbers lie
+    sch_scene.py         everything drawn on a sheet with its box, for the drawing check
     nets_kept.py         reads a new drawing's nets back (KiCad's netlist) before it is written
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
     style.py             the project's drawing choices (kicad_mcp_style.json), which every drawing tool follows
@@ -131,7 +137,7 @@ kicad_mcp/
     conditions.py        the list itself: quantities, bounds, reading and checking, ranges that only narrow
     board_conditions.py  a board as that list and as bodies: which capacitor serves which pin, what belongs where, by the formulas in bounds.py
     arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), redo.py (lift a few
-                         and set them down better, over and over), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
+                         and set them down better, over and over), grow.py (more room round what many wires cross), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
     pairs.py             which nets are the two lines of a pair, and the parts that stand in both alike
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
     choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps
@@ -282,8 +288,17 @@ kicad_mcp/
     bench_flow.py        places elements in rows without holes, on the wide page and on a phone's
     bench_suggest.py     the first arrangement, from what the board has and the firmware does
     bench_signals.py     the addresses an element can be joined to, their units and ranges, and the numbers in printed text
-    bench_circuit.py     the co-simulation behind the page, in a thread of its own, a slice at a time
+    bench_circuit.py     the co-simulation behind the page, in a thread of its own, compiled (cosim_live.py) or exact (cosim.py)
     bench_web.py         serves the page (127.0.0.1 only): bench_ui/ and the board drawn from the PCB
+    inside/              the bench's inside view: what a press sets off in the circuit, the chip and the firmware. docs/bench.md
+      events.py          one thing that happened, whoever tells it: when, where, what it changed, what it goes back to
+      source.py          Source, what tells the events, and sources/: circuit.py (nets), outside.py (presses, lamps, reports, print),
+                         probe.py (registers, memory, interrupts and pins, the same for every simulator), with renode.py for Renode and
+                         worker.py for avr8js and rp2040js; the probes themselves are in data/inside/
+      recorder.py        joins the sources and finds what each event goes back to; steps.py tells a story as someone reads it
+      elf_code.py        an address of the firmware as a function, a source line or a variable, and the way back to its caller
+      pane.py            Pane, one way to look at it, and panes/: schematic.py, chip.py, firmware.py; drawn by bench_ui/panes/*.js
+      view.py            open while a page looks, and nothing at all when none does
     hid_report.py        HID report descriptor parser (fields, sizes, logical ranges) for fw_props
     cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
     renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
@@ -318,6 +333,8 @@ kicad_mcp/
     project.py           create_project, list_projects, open_in_kicad
     netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                          validated hierarchical schematic + ERC + synced board; every error reported at once
+    redraw.py            redraw_schematic: draws a project's sheets afresh by the drawing rules; every net stays as it was,
+                         or nothing is changed
     batch.py             sch_apply / pcb_apply: many schematic or board edits in one call, all-or-nothing
     sync.py              sync_pcb_from_schematic (headless "Update PCB"), get_netlist
     checkpoints.py       checkpoint / list_checkpoints / restore_checkpoint (copies of every design file under
@@ -451,6 +468,8 @@ tests/
                        page draws the board and only takes same-origin JSON
   test_bench_page.py   the bench's page: its elements and arrangement, a display compared with the firmware's memory, an encoder on
                        a chip of one's own, a character display, the circuit behind the same page
+  test_inside.py       the inside view: a source and a pane made up by the test; a press followed to the USB report in Renode; a
+                       board whose pins and names are drawn by lot with its circuit; an interrupt from a pin on three kinds of chip
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
   test_install.py      install.py on made-up lists (a wrong hash, a failure, a second run), and that dependencies.json is whole and nothing disagrees with it
   setup_check.py       after an installation: the server as a client starts it, and a small job for each group

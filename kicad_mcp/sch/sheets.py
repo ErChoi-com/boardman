@@ -8,6 +8,8 @@ from pathlib import Path
 from ..kicad import sexpr as S
 from ..kicad.files import read_text
 
+MADE_FROM = "Stretched from"     # the property in which a longer copy of a symbol (symbol_stretch) names what it is a copy of
+
 
 def _file_uuid(path: Path) -> str:
     m = re.search(r'^\t\(uuid "([^"]+)"\)', read_text(path), re.M)
@@ -75,12 +77,15 @@ def instance_paths(sch_file) -> tuple[str, list[str]]:
     return root.stem, paths
 
 
-def used_refs(start) -> set[str]:
-    """Every reference used anywhere in the project (all sheets, all instances)."""
+def used_refs(start, text: str | None = None) -> set[str]:
+    """Every reference used anywhere in the project (all sheets, all instances). text: what the sheet `start` holds now,
+    where it isn't on disk yet."""
     refs = set()
     files = {n["file"] for n in tree(start=start)} | {Path(start).resolve()}
     for f in files:
-        if f.exists():
+        if text is not None and f == Path(start).resolve():
+            refs.update(re.findall(r'\(reference "([^"]+)"\)', text))
+        elif f.exists():
             refs.update(re.findall(r'\(reference "([^"]+)"\)', read_text(f)))
     return refs
 

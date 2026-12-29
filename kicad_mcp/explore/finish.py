@@ -614,11 +614,11 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
                  options: dict | None = None, sides: str = "top", constraints: dict | None = None, rules: dict | None = None,
                  keep: list[str] | None = None, keep_better: bool = True, until: str = "finish") -> dict:
     """Lay a board out in one call: the step after design_from_netlist (or sync_pcb_from_schematic). Read placement_guide first if you want
-    a say in it: `constraints` takes your big choices, and calling again with one of them changed never leaves the board worse.
-    until="place" stops once the parts are placed; place=false routes the parts as they stand. Sets what is still
-    missing (the fab's limits, a net class fine enough for the closest pins, a board size, a ground pour), then places
-    and routes the board in several ways side by side, pours ground on the top, tidies the labels, runs DRC
-    and keeps the one with nothing open, no DRC error, room for every label, and the smallest board or least copper. What
+    a say in it: `constraints` takes your big choices, and a second call that changes one never leaves the board worse.
+    until="place" stops once the parts are placed; place=false routes them as they stand. Sets what is missing
+    (the fab's limits, a net class for the closest pins, a size, a ground pour), places and routes in several ways
+    side by side, pours ground on top, tidies the labels, runs DRC and keeps the best: nothing open, no error, room for
+    every label, then the smallest board or least copper. What
     you have set or placed yourself stays; mounting holes nobody has placed go to its corners. size_mm keeps the top left
     corner of an outline that is there.
     size_mm: [width, height] of the board; left out, an outline already drawn stays, else one is picked from the parts.

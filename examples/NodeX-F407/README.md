@@ -10,13 +10,38 @@ ADS1115, 24 free pins on headers, 12 V in with 7.6 V, 5 V and 3.3 V made on the 
 ![The board from the top](board-3d-top.png)
 
     python examples/NodeX-F407/build.py          # the schematic, from nothing: about a minute
-    python examples/NodeX-F407/pcb.py            # the board and its order files: about 10 minutes
+    python examples/NodeX-F407/pcb.py            # the board and its order files: a few minutes
 
 - `build.py` holds the design: each part, each net, and what the board has to stand (`INTENT`). It ends by reading the
   drawn schematic back through KiCad's own netlist and stops if a single pin is on another net than it asked for.
-- `pcb.py` makes the board: `setup`, `place`, `route`, `finish`, one at a time if you like. The converters, the motor
-  driver and the plugs stand where the script says; boardman places the other 120 or so parts and routes everything.
-- `NodeX-F407/` is what they made, to open in KiCad 10. The order files aren't kept here: `pcb.py finish` makes them.
+- `pcb.py` makes the board: `setup`, `place`, `route`, `finish`, one at a time if you like. It holds where each part stands
+  and the tracks that were drawn by hand; boardman routes everything else.
+- `NodeX-F407/` is the design to open in KiCad 10. The order files aren't kept here: `pcb.py finish` makes them.
+
+## How it was laid out
+Laid out anew on 29 December 2026 with boardman's newer placer and router (pull requests 52 to 54). The circuit, the outline, the
+plugs' places and the design rules stayed as they were.
+
+- **Not all of it is automatic.** The placer proposed eight layouts and the best was taken. Then some parts were moved by hand:
+  the motor driver to its plug, the 5 V converter, the capacitors beside U1 and a few small ones. The main power tracks were drawn
+  by hand too: the motor's outputs and supply, the 12 V to the 5 V converter. So were the crystal's.
+- **The saved tracks come from one run of that router.** Running `pcb.py` puts every part in the same place, but the router's
+  tracks can differ. A run from nothing with that router came out clean as well; with the router from before pull request 53 it
+  left two connections open. Look at what it prints before you order what it made.
+
+| Against the layout of 28 December | Then | Now |
+|---|---|---|
+| Parts further from their pin or plug than the newer placer's rules allow | 29, by 257 mm in all | 3, by 7 mm |
+| Track | 3,891 mm | 3,174 mm |
+| Vias | 452 | 329 |
+| Thinnest track of the motor supply | 0.15 mm, beside poured copper | 0.4 mm at U11's pins, 0.8 mm or more elsewhere |
+| **Worse:** switching track of each converter | 10 mm | 19 mm |
+| **Worse:** USB data lines, from U1 to their resistors | 43 and 48 mm | 60 and 66 mm |
+| **Worse:** analog supply | 92 mm | 142 mm |
+
+![The copper on the front](board-copper-front.png)
+
+Orange is the 12 V input, the motor's supply and the motor's outputs.
 
 ## What was checked
 - **Connections:** all 492 pins against the script, three times: in the schematic by KiCad's own netlist, on the board's
@@ -24,10 +49,9 @@ ADS1115, 24 free pins on headers, 12 V in with 7.6 V, 5 V and 3.3 V made on the 
   were here before joined 19 nets in 7 groups, and passed every check that only compared the board with its schematic.
 - **KiCad:** no error in ERC or DRC, nothing left to route, within JLCPCB's limits for four layers.
 - **`check_board`:** design, stress, signals, board and copper pass, at 1.3 A through the motor supply and through each motor
-  output alone. Voltages and worst case are partly checked: the CAN and encoder lines hang on parts with no simulation
-  model, and stress names 33 resistors and capacitors whose voltage it couldn't work out for the same reason. `analog`
-  isn't checked. Its answer as a whole is still "failed", for the way the schematic is drawn: 12 breaks of its rules of
-  looks, such as capacitors lying down or far from their pin.
+  output alone. Its answer as a whole is "partly checked": the CAN and encoder lines hang on parts with no simulation model, so
+  voltages and worst case are only partly known, and `analog` isn't checked. Stress names 33 resistors and capacitors whose
+  voltage it couldn't work out for the same reason. The drawing breaks 8 of boardman's rules of looks.
 - **Firmware:** a first program from `create_firmware`, run in Renode on this board: it starts, prints on USART3 and blinks
   the LEDs. The flash and the ADS1115 have no model there.
 - **Datasheets:** pin numbers, limits and the parts around each chip, where the datasheet could be opened (below).
@@ -36,9 +60,9 @@ ADS1115, 24 free pins on headers, 12 V in with 7.6 V, 5 V and 3.3 V made on the 
 - 10 to 14 V in, and 1.3 A for both motors together: F1 and F2 hold 2 A, and the converters take what is left.
 - The two LM2596 were not simulated switching, and the heat was not simulated either: measure both on a first board.
 - The datasheets of Q1, the inductors, the ferrite and the big capacitors were not opened: their figures are a shop's.
-- 19 capacitors and the crystal miss the placer's own distances, 3 and 5 mm from their pin: nine by under 2 mm; C50, one
-  of the motor chip's supply capacitors, by 2.5 mm; the crystal's far pad by 2.8 mm. The other nine, 6 to 20 mm off, are
-  mostly those of filters, which the placer takes for a chip's.
+- Three distances miss the newer placer's rules: C6, a big capacitor, stands 9.5 mm from the warm converter U3 and not 12.4;
+  C26 (reset) and C40 (a filter) are 5.3 mm from their pins on U1 and not 3.
+- The switching tracks are longer than they could be, which can mean more noise. Nothing here checks radiated noise.
 
 ## Where the parts come from
 Any part with the same figures will do. These are the ones the figures in `INTENT` belong to.

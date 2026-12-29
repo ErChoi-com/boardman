@@ -167,6 +167,8 @@ _MAIN_SUPPLY = re.compile(r"[ADP]?(V(DD|CC|SS|EE)(IO|A|D)?|GND[AD]?)\d*(_\d+(V\d
 def _joined_inside(schematic_path: str) -> dict:
     """{lib id: [sets of pin numbers]} that a symbol says are joined inside the part (KiCad's jumper pin groups)."""
     from ..sch.hierarchy import project_root
+    from ..sch.schematic import _prop
+    from ..sch.symbol_stretch import MADE_FROM
     out: dict = {}
     for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
         text = f.read_text(encoding="utf-8", errors="replace")
@@ -176,6 +178,8 @@ def _joined_inside(schematic_path: str) -> dict:
         for sym in S.find(S.first(tree, "lib_symbols") or [], "symbol"):
             if groups := S.first(sym, "jumper_pin_groups"):
                 out[str(sym[1])] = [{str(p) for p in g} for g in groups[1:] if isinstance(g, list)]
+                if short := _prop(sym, MADE_FROM):
+                    out.setdefault(short, out[str(sym[1])])
         for t in S.find(tree, "symbol"):        # KiCad's netlist names the library's symbol, not the sheet's drawing of it
             if S.first(t, "lib_name") and (g := out.get(str(S.first(t, "lib_name")[1]))):
                 out.setdefault(str(S.first(t, "lib_id")[1]), g)

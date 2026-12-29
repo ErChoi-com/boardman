@@ -20,12 +20,52 @@ Another board and program, another page: [a thermostat with a display](bench/roo
 
 - **Live** runs the firmware in its simulator at about the board's own pace, or slower when the computer can't keep up (the
   page says how fast it is). Inputs are ideal: a knob puts its exact volts on the net.
-- **Circuit** runs the same firmware beside the board's real circuit in ngspice, from the firmware's reset. Volts and amps
-  come from the circuit. It is much slower: the gamepad takes 15 to 60 seconds for each simulated second, a board whose PWM
-  drives a motor about three minutes. The page says the pace. Run a stretch, then play it back at any speed. A part without
-  a circuit model is listed under Not simulated.
+- **Circuit** runs the same firmware beside the board's real circuit, from the firmware's reset. Volts and amps come from the
+  circuit. The circuit is compiled first, which takes some seconds and is kept for the next time; then a second of the gamepad takes
+  one to two seconds. The compiled circuit is compared with ngspice over a trial, and the page says how far off it was. The link
+  "Use ngspice itself" runs ngspice itself: 15 to 60 seconds for each simulated second of the gamepad, about three minutes for a
+  board whose PWM drives a motor. A circuit that can't be compiled runs that way by itself, and the page says why. Run a stretch,
+  then play it back at any speed. A part without a circuit model is listed under Not simulated.
 
 An element that only the circuit can fill, like a rail's voltage, stays empty in Live and says so. The two runs never mix.
+
+## Looking inside
+
+"Look inside" opens a second window beside the bench. Press something on the bench, and it shows what that set off, step by step:
+the net on the board's own KiCad sheet with its volts, the block of the chip that saw it, the function and source line that read
+it, and so on to the lamp or the USB report. Each step names the one it goes back to. Play goes through them slowly; the arrows go
+one by one, also while the board runs on.
+
+![A press of A in the inside view: the sheet, the chip and the firmware, with the steps below](bench/inside.png)
+
+Everything on it comes from the run: the simulator tells of every register and variable the firmware touches, the circuit of every
+net. What it can't tell, it lists under "What this view can't show". In general:
+
+- **Time.** It is slowed down to be read. Each step says when it really was.
+- **Volts** need the circuit (above). In Live a net has only the ideal level of the chip's pin on it.
+- **Source lines** need firmware built with `-g` (AVR: `-gdwarf-4`). Without it there are only the functions' names.
+- **What changes all the time**, like a counter, is told of a few times and then only counted.
+- **"because" and "right after".** "Because" means that the step looked at just what the other one changed. "Right after" means only that
+  the same code did it next.
+- **ADC readings** are joined to any of the pins that the converter reads, since the simulator doesn't say which channel it was.
+- **DMA** transfers aren't told. The RP2040's registers have no names in its simulator, so their offsets show.
+
+It costs time while it is open, measured on one computer: a second of the gamepad took 0.8 s closed and 1.3 s open in Live, 1.3 s and
+2.6 s with the circuit; the ATmega328P board took 0.11 s and 0.15 s. Closed, it costs nothing.
+
+### How it is built
+
+`kicad_mcp/sim/inside/` has one kind of event and three small roles. None knows a board, and only the sources know a simulator.
+
+- A **Source** tells events: what changed, where, and which places it looked at. There is one for what goes into and comes out of the
+  bench, one for the circuit, and one for each simulator. To add one, put a class into `sources/`.
+- The **Recorder** joins the sources into stories by those places.
+- A **Pane** says what it draws on (`panes/<name>.py`), and its script (`bench_ui/panes/<name>.js`) draws a step. To add one, put both
+  files there; the page asks which there are.
+
+The names and positions come from readers that boardman has anyway: the netlist and the sheets, the pin file or the bench's plan, the
+ELF's debug information, and the simulator's own list of its blocks and registers. A chip that runs in one of the simulators needs nothing
+more. Another simulator needs a source, and a probe like those in `kicad_mcp/data/inside/`.
 
 ## Arranging the page
 

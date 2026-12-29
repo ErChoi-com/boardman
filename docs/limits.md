@@ -9,7 +9,15 @@ What boardman leaves out or does differently than you might expect. Faults are i
 - Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
 - `move_schematic_symbol` drags wires like Eeschema (stubs to labels / power symbols move rigidly, other wires get one bend); it doesn't avoid other symbols when re-drawing, so run `lint_schematic` or `run_erc` after big moves.
 - The schematic router routes nets one at a time, short nets first; when some can't be wired it routes the whole job again with those first (up to four rounds, the best kept), and a net still boxed in gets net labels instead of wires (reported as `labelled`, with the reason in `why_labelled`). Wires keep off symbol bodies, Reference / Value text and labels.
-- `auto_layout_schematic` draws no wire across another net's wire, except a short hop (the whole wire at most 12.7 mm over a power rail, 10.16 mm over a signal) and the wire a capacitor to ground needs to reach the pin it serves; a net that would cross anything else is a pair of labels. `route_schematic_nets` and `connect_pins` still cross at right angles when that is shorter.
+- `auto_layout_schematic` keeps the gaps in the project's style and draws no wire across another net's wire: a net that
+  finds no way within them is named instead (`now_named` in the answer of `redraw_schematic`). Defaults: 2.54 mm between
+  parts (`min_clearance`) and between wires of two nets side by side (`wire_gap`), 1.27 mm round any text (`text_gap`), no
+  crossings (`max_crossings`). The drawing check fails a sheet below them. `set_schematic_style` changes them.
+  `route_schematic_nets` and `connect_pins` still cross at right angles when that is shorter.
+- `tidy(redraw=...)` (`redraw_schematic`) draws a whole project afresh by those rules and writes nothing unless KiCad's
+  netlist stays the same. A chip whose pins have no room for what hangs on them is drawn longer, as a copy in the project's
+  own library (`stretched.kicad_sym`) with the same pins and footprint. A chip of several units (an FPGA in banks) is not
+  drawn longer yet, so more than about four capacitors on one of its pins can end up further away than `decap_max`.
 - Schematic re-layout (`tidy_schematic`, `arrange_symbols`, `untangle_labels`, `auto_layout_schematic`) moves whole parts and redraws; it is not copper-kicad-mcp's `sch_tidy` engine, which was not ported.
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
@@ -26,8 +34,4 @@ What boardman leaves out or does differently than you might expect. Faults are i
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
 - `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
-- On a sheet as dense as the NodeX example's 100-pin MCU page, auto-layout wires the decaps in a bank by the
-  supply pins, but the bank is crowded, some text overlaps, and a cap can still end up joined only by name. The
-  drawing check names those caps and the overlapping text; caps a row or two from their pin are within the
-  default decap_max and are not named.
 - Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.

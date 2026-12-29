@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inside</title>
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/inside.css">
+</head>
+<body>
+<header>
+  <div class="name"><h1 id="title">Inside</h1><span id="how"></span></div>
+  <div class="run" role="group" aria-label="Go through the steps">
+    <button id="back" aria-label="One step back" title="One step back (←)">‹</button><button id="play" class="main">Play</button><button id="on" aria-label="One step on" title="One step on (→)">›</button>
+    <select id="pace" aria-label="How long each step shows"><option value="600">Fast</option><option value="1300" selected>Steady</option><option value="2800">Slow</option></select>
+  </div>
+</header>
+<div id="trouble" role="status"></div>
+<nav id="tabs" role="tablist"></nav>
+<main id="panes"></main>
+<section id="chain" aria-label="What led to what">
+  <div id="now" aria-live="polite"><span id="count"></span><b id="say"></b><span id="why"></span></div>
+  <div id="row"><div id="stories" aria-label="Stories"></div><ol id="steps"></ol></div>
+</section>
+<details id="limits"><summary></summary><ul></ul></details>
+<script type="module" src="/inside.js"></script>
+</body>
+</html>

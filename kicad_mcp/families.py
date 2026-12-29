@@ -128,11 +128,11 @@ _family("connect", """Connect pins on a schematic. label: a pin to a named net, 
          "wire_power": "wire_power", "decouple": "decouple", "reconnect": "reconnect_pin", "name": "name_net",
          "rename": "rename_net"}, retired={"label_unit_pin": "label_unit_pin"})
 _family("tidy", """Make a drawing readable; no connection changes. A schematic: schematic (lay the sheet out again),
-    labels (texts off parts and wires), fields (Reference and Value beside the body), symbols (a row, column or grid
+    redraw (every sheet drawn afresh by the style's gaps), labels (texts off parts and wires), fields (Reference and Value beside the body), symbols (a row, column or grid
     of parts), grid (everything back on it), annotate (number the references). A board: silkscreen (reference texts to
     free spots). Example: tidy(schematic={'schematic_path': ...}).""",
-        {"schematic": "tidy_schematic", "labels": "untangle_labels", "fields": "autoplace_fields",
-         "symbols": "arrange_symbols", "grid": "snap_schematic_to_grid", "annotate": "annotate_schematic",
+        {"schematic": "tidy_schematic", "redraw": "redraw_schematic", "labels": "untangle_labels",
+         "fields": "autoplace_fields", "symbols": "arrange_symbols", "grid": "snap_schematic_to_grid", "annotate": "annotate_schematic",
          "silkscreen": "tidy_silkscreen"})
 _family("route", """Route a board's copper. board: autoroute every open connection with the built-in router, the parts staying where they are; analyze: what is
     hard to route and a plan to edit, nothing changed; pads: one simple track between two pads; repair: after an edit,

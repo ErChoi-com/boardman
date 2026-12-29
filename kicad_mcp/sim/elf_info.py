@@ -10,10 +10,10 @@ import struct
 import subprocess
 from pathlib import Path
 
-ARM, RISCV, XTENSA = 40, 243, 94
+ARM, RISCV, XTENSA, AVR = 40, 243, 94, 83
 FUNC, OBJECT, FILE = 2, 1, 4
 TOOLS = {ARM: ("arm-none-eabi-", "arm-none-linux-gnueabihf-"), RISCV: ("riscv64-unknown-elf-", "riscv32-unknown-elf-", "riscv-none-elf-"),
-         XTENSA: ("xtensa-esp32-elf-",)}
+         XTENSA: ("xtensa-esp32-elf-",), AVR: ("avr-",)}
 _AT = re.compile(r"\s*([A-Za-z_.$][\w.$]*(?:@[\w.$\-]+){0,2})?\s*(?:([+-])?\s*(0x[0-9A-Fa-f]+|\d+))?\s*\Z")
 
 
