@@ -9,6 +9,10 @@ GET  /api/state             what the board does now; ?since=<uart>:<count>,... r
 GET  /api/desk              the kinds of element, the arrangement, and what each joined address is
 GET  /api/offered           everything an element can be joined to, and the elements that suit this board
 GET  /api/samples           how the run stands and what changed since; ?after=<number>&mode=live|circuit
+GET  /inside                the inside view (inside/view.py, bench_ui/inside.*): firmware, chip and schematic at work, in a window of its own
+GET  /panes/<name>.js       the file that draws one of its panes
+GET  /api/inside            what happened inside since; ?after=<count>&starts=<number>, or ?story=<id>: one of them whole
+GET  /api/inside/<pane>     what a pane draws on; /api/inside/<pane>/<file>: a file it asks for
 POST /api/act               {"do": press|release|set|uart|run|pause|step|restart|speed|mips|give|mode, ...}
 POST /api/desk              {"edit": [steps]} (bench_layout.Layout.edit) or {"suggest": true}
 """
@@ -21,7 +25,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .bench_desk import Desk
 from .bench_layout import COLUMNS, PHONE
@@ -29,7 +33,8 @@ from .bench_suggest import suggest
 
 UI = Path(__file__).with_name("bench_ui")
 FILES = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"), "/bench.css": ("bench.css", "text/css"),
-         "/bench.js": ("bench.js", "text/javascript"), "/arrange.js": ("arrange.js", "text/javascript")}
+         "/bench.js": ("bench.js", "text/javascript"), "/arrange.js": ("arrange.js", "text/javascript"),
+         "/inside": ("inside.html", "text/html"), "/inside.css": ("inside.css", "text/css"), "/inside.js": ("inside.js", "text/javascript")}
 # the page's scripts, an element's own file included, can reach this server and nothing else
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -259,6 +264,11 @@ def _handler(bench):
                 elif u.path.startswith("/elements/"):
                     f = _desk(bench).kinds.code.get(u.path[len("/elements/"):].removesuffix(".js"))
                     self._send(200, f.read_bytes(), "text/javascript; charset=utf-8") if f else self._send(404, b"no such kind", "text/plain")
+                elif u.path.startswith("/panes/"):
+                    f = next((UI / "panes" / f"{p['name']}.js" for p in _desk(bench).inside.panes() if u.path == f"/panes/{p['name']}.js"), None)
+                    self._send(200, f.read_bytes(), "text/javascript; charset=utf-8") if f else self._send(404, b"no such pane", "text/plain")
+                elif u.path.startswith("/api/inside"):
+                    self._inside([unquote(x) for x in u.path.split("/")[3:]], q)
                 elif u.path == "/api/desk":
                     self._json(_page_desk(_desk(bench)))
                 elif u.path == "/api/offered":
@@ -283,6 +293,15 @@ def _handler(bench):
                     self._send(404, b"not found", "text/plain")
             except Exception as e:      # noqa: BLE001  (an error on the page, not a dead server)
                 self._json({"error": str(e)}, 500)
+
+        def _inside(self, where: list, q: dict):
+            view = _desk(bench).inside
+            if not where:
+                return self._json(view.story(int(q["story"])) if "story" in q else {"panes": view.panes(), **view.look(int(q.get("after", 0)), int(q.get("starts", 0)))})
+            if len(where) == 1:
+                return self._json(view.ground(where[0]))
+            got = view.more(where[0], where[1])
+            return self._send(200, *got) if got else self._send(404, b"no such file", "text/plain")
 
         def do_POST(self):
             if not self._host_ok():

@@ -496,6 +496,6 @@ class Rp2040 {
 export async function create(cfg) {
   const esm = join(cfg.lib, 'dist', 'esm');
   const load = f => import(pathToFileURL(join(esm, f)).href);
-  const [{ RP2040 }, { SimulationClock }] = await Promise.all([load('rp2040.js'), load(join('clock', 'simulation-clock.js'))]);
-  return new Rp2040(cfg, { RP2040, SimulationClock });
+  const [{ RP2040 }, { SimulationClock }, { IRQ }] = await Promise.all([load('rp2040.js'), load(join('clock', 'simulation-clock.js')), load('irq.js')]);
+  return new Rp2040(cfg, { RP2040, SimulationClock, IRQ });
 }

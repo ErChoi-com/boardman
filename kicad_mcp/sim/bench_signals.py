@@ -289,6 +289,18 @@ class Signals:
         return {"button": f"button:{row['id']}", "analog": f"input:{row.get('net')}", "digital": f"pin:{row['pin']}"}[kind]
 
     # -- reading
+    def of_slice(self, addrs, vectors: dict) -> dict:
+        """{address: value} of the voltages and currents among them, in one slice of the co-simulation."""
+        out = {}
+        for a in addrs:
+            head, _, name = a.partition(":")
+            if head in ("input", "volts", "amps"):
+                try:
+                    out[a] = self._circuit(vectors, head, name)
+                except (KeyError, ValueError):
+                    continue
+        return {a: v for a, v in out.items() if v is not None}
+
     def read(self, addrs) -> dict:
         """{address: value} now; an address that says nothing in this mode is left out. In a co-simulation a voltage or a
         current is [last, least, most] over the slice, since it moves within one."""

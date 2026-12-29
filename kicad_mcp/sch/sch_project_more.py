@@ -1184,12 +1184,14 @@ class _Conn:
         return out
 
 
-def _kicad_refs(sch: SC.Sch) -> dict:
-    """{symbol uuid: the reference KiCad gives it} for a sheet used once. KiCad reads it from the symbol's instances; the
-    Reference field may hold another project's, as after a sheet is copied."""
+def _kicad_refs(sch: SC.Sch, path: str | None = None) -> dict:
+    """{symbol uuid: the reference KiCad gives it} for a sheet used once, or for one use of it (path, as sheets.tree has it). KiCad reads
+    it from the symbol's instances; the Reference field may hold another project's, as after a sheet is copied."""
     refs = {str(S.first(t, "uuid")[1]): {str(q[1]): str(S.first(q, "reference")[1]) for p in S.find(S.first(t, "instances"), "project")
                                          for q in S.find(p, "path")} for _, _, t in sch.placed()
             if S.first(t, "instances") and S.first(t, "uuid")}
+    if path is not None:
+        return {u: r[path] for u, r in refs.items() if path in r}
     if all(len(set(r.values())) < 2 for r in refs.values()):
         return {}
     _, paths = H.instance_paths(sch.path)
@@ -1250,8 +1252,8 @@ def _not_read(sch: SC.Sch, refs=None) -> dict:
     return {"not_looked_at": [f"{r}: its symbol's drawing is not in the sheet, so its pins and body are not known" for r in gone]} if gone else {}
 
 
-def _symbol_boxes(sch: SC.Sch) -> list[tuple[str, int, list]]:
-    """(ref, unit, [(l, t, r, b) per drawn shape]) of every placed unit."""
+def _symbol_boxes(sch: SC.Sch, refs: dict | None = None) -> list[tuple[str, int, list]]:
+    """(ref, unit, [(l, t, r, b) per drawn shape]) of every placed unit. refs: as _kicad_refs() gives them."""
     from . import sch_router as R
     out = []
     for _, _, t in sch.placed():
@@ -1261,7 +1263,7 @@ def _symbol_boxes(sch: SC.Sch) -> list[tuple[str, int, list]]:
         except KeyError:
             continue
         if boxes:
-            out.append((info["ref"], info["unit"], boxes))
+            out.append(((refs or {}).get(str((S.first(t, "uuid") or [None, None])[1]), info["ref"]), info["unit"], boxes))
     return out
 
 
