@@ -2,17 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
-import pickle
-import tempfile
 from pathlib import Path
 
 import pcbnew
 
 from ..app import iu, load, mcp, save
-from ..kicad.workers import run_all
+from ..explore.layout_seeds import side_by_side
 from . import board_conditions, bounds, conditions as C
-from .arrange import arrange
 
 
 @mcp.tool()
@@ -37,7 +33,7 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     if full := board_conditions.too_much(pb):
         raise ValueError("More area is asked for than there is: " + "; ".join(full))
     here = {d["ref"]: (d["x"], d["y"], round(d.get("rot", 0) / 90) % 4, int(d.get("side") == "bottom")) for d in snap["footprints"]} if mend else None
-    got, tried = _side_by_side(pb, range(seed, seed + max(seeds, 1)), here, effort)
+    got, tried = side_by_side(pb, range(seed, seed + max(seeds, 1)), here, effort)
     if apply:
         by = {f.GetReference(): f for f in b.GetFootprints()}
         still = {i.name for i in pb.bodies if i.at}
@@ -54,27 +50,6 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     rows = [r.tag.row(bd, v) for r, v in got["values"] if v is not None]
     missed = [r for r in rows if not r["ok"] and r["hard"]]
     return {"ok": not got["left"] and not missed, "unplaced": got["left"], "missed": missed, "conditions": rows, "wire_mm": got["wire"], "crossings": got["crossings"], "seed": got["seed"], **({"seeds": tried} if tried else {})}
-
-
-def _side_by_side(pb, seeds, here, effort) -> tuple[dict, list]:
-    """(the best answer, [{"seed", "rank"}]) of these seeds, each in a process of its own. Which one is done first changes nothing."""
-    if len(seeds) == 1:
-        return {**arrange(pb, seeds[0], here, effort), "seed": seeds[0]}, []
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        (work / "problem").write_bytes(pickle.dumps((pb, here, effort)))
-        said = run_all([{"name": str(s), "worker": f"{__name__}:_one", "work": tmp, "seed": s} for s in seeds], os.cpu_count() or 1, work)
-        if bad := [r["error"] for r in said if "error" in r]:
-            raise RuntimeError(bad[0])
-        got = [{**pickle.loads((work / str(s)).read_bytes()), "seed": s} for s in seeds]
-    return min(got, key=lambda r: (r["rank"], r["seed"])), [{"seed": r["seed"], "rank": r["rank"]} for r in got]
-
-
-def _one(spec) -> dict:
-    work = Path(spec["work"])
-    pb, here, effort = pickle.loads((work / "problem").read_bytes())
-    (work / str(spec["seed"])).write_bytes(pickle.dumps(arrange(pb, spec["seed"], here, effort)))
-    return {}
 
 
 @mcp.tool()

@@ -286,6 +286,7 @@ kicad_mcp/
                          flow direction, caps away from their chip's pins, labels and wire length; a candidate that
                          changes the netlist is never kept, nor one with more unwired parts or decaps joined only by
                          name than the sheet has now
+    layout_seeds.py      one layout problem from several seeds side by side, and the best answer
     layout_checks.py     check_impedance (routed tracks and the planes along them against impedance targets),
                          check_part_heat (each part's dissipation and junction temperature, hot parts passed to the
                          search)
