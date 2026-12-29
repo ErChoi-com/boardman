@@ -102,7 +102,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 circuit = Load((JObject)q["model"]);
                 slice = (double)q["slice"];
                 f1 = (string)q["layout"] == "f1";
-                clock = (double)q["timer_clock"];
+                clock = (double?)q["timer_clock"] ?? 0;        // of every timer; without it each has the one that it has here
                 pins.Clear();
                 foreach(var p in (JArray)q["pins"])
                 {
@@ -122,7 +122,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 timers.Clear();
                 foreach(var t in ((JObject)q["timers"]).Properties())
                 {
-                    timers[t.Name] = new Timer { At = (ulong)t.Value["at"], Moe = (bool)t.Value["moe"] };
+                    timers[t.Name] = new Timer
+                    {
+                        At = (ulong)t.Value["at"], Moe = (bool)t.Value["moe"],
+                        Counter = machine["sysbus." + t.Name] as LimitTimer
+                    };
                 }
                 adc = q["adc"].Type == JTokenType.Null ? null : machine["sysbus." + (string)q["adc"]] as IADC;
                 vref = (double)q["vref"];
@@ -307,7 +311,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 if(mode == 2 && (p.Timers.TryGetValue(af, out var ch) || p.Timers.TryGetValue(-1, out ch)) && timers.TryGetValue(ch.Item1, out var t))
                 {
                     duty = Duty(t, ch.Item2, ch.Item3);
-                    hz = clock / ((t.Psc + 1.0) * (t.Arr + 1.0));
+                    hz = (clock > 0 ? clock : t.Counter?.Frequency ?? 8e6) / ((t.Psc + 1.0) * (t.Arr + 1.0));
                 }
                 p.Driven = mode == 1 || duty >= 0;
                 circuit.SetLevel(p.On, p.Driven ? 1 : 0);
@@ -371,6 +375,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private class Timer
         {
             public ulong At;
+            public LimitTimer Counter;
             public bool Moe, Read, On;
             public uint Cr1, Ccmr1, Ccmr2, Ccer, Psc, Arr;
         }
