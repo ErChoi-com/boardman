@@ -1,0 +1,2 @@
+{"like": "knob", "title": "Bench supply", "about": "The volts the board is fed. It counts in the circuit run only.", "size": [4, 4],
+ "props": {"min": 0, "max": 6, "unit": "V", "colour": "#7a1f12"}, "fits": {"supply": 10}}

@@ -21,6 +21,7 @@ import pytest
 import kicad_mcp  # noqa: F401
 from kicad_mcp.sim import bench as B
 from kicad_mcp.sim.backend_renode import RenodeBackend
+from kicad_mcp.sim import bench_tools as T
 from kicad_mcp.sim import bench_web as W
 
 DATA = Path(__file__).resolve().parent / "testdata" / "gamepad"
@@ -247,7 +248,7 @@ def test_bench_page_shows_the_board_and_takes_presses(work):
     a press from the page reaches the firmware.
     Catches: the board picture or part positions missing, the page's state not following the board."""
     board, elf = _copy(work)
-    r = B.bench_open(board, elf, run=False, open_browser=False)
+    r = T.bench_open(board, elf, run=False, open_browser=False)
     try:
         url = r["url"]
         assert r["controls"]["sticks"] == ["U4: x=STICK_X y=STICK_Y press=STICK_SW"], r["controls"]
@@ -277,10 +278,10 @@ def test_bench_page_shows_the_board_and_takes_presses(work):
             s = json.load(f)
         assert s["buttons"]["SW5"]["pressed"] is True and s["t"] >= 1.2
         assert _reports(s["uart"]["usart1"])[-1][4] == "A", s["uart"]
-        out = B.bench(r["id"], release=["SW5"], run_s=0.6)
+        out = T.bench(r["id"], release=["SW5"], run_s=0.6)
         assert _reports(out["uart"]["usart1"])[-1][4] == "-"
     finally:
-        B.bench_close(r["id"])
+        T.bench_close(r["id"])
 
 
 def test_a_log_line_does_not_hide_the_prompt():

@@ -39,6 +39,7 @@ COMMAND_S = 60.0                # wall-clock allowance for one monitor command (
 
 
 EM_ARM = 40
+NUMBER_TYPES = ("Decimal", "Double", "Single", "Int32", "UInt32", "Int16", "UInt16", "Byte", "Boolean")      # of a part's settings
 UNKNOWN_LINES = 2000            # warnings in one step after which Renode is told to stop giving them
 
 
@@ -179,6 +180,8 @@ class Renode:
 
 # IronPython defined once in Renode: taps on every UART and LED, input helpers, one-call snapshot.
 _SETUP_PY = r'''
+import clr
+import json
 from Antmicro.Renode.Peripherals.UART import IUART
 _m = monitor.Machine
 _bus = _m.SystemBus
@@ -271,10 +274,35 @@ def _free(port, n, ext, f1):
         q = (int(p.ReadDoubleWord(12)) >> 2 * n) & 3
         up = q == 1 or q == 0 and ext == 'up'
     p.OnGPIO(n, bool(up))
+def _back(port, n, part, out):                  # a pin someone held, to the simulated part that drives it
+    _board.pop((port, n), None)
+    line = _m[part].Connections[int(out)] if out.isdigit() else getattr(_m[part], out)
+    _m['sysbus.' + port].OnGPIO(n, line.IsSet)
 def _uin(name, codes):
     u = _m['sysbus.' + name]
     for c in codes:
         u.WriteChar(c)
+def _peek(places):
+    print('PEEK' + json.dumps([[int(_bus.ReadByte(a + i)) for i in range(n)] for a, n in places]))
+def _values(path):                              # the numbers and switches a sensor's or a chip's model lets one set
+    p, out = _m[path], {}
+    for q in clr.GetClrType(type(p)).GetProperties():
+        if q.CanWrite and q.GetSetMethod() is not None and q.PropertyType.Name in NUMBERS:
+            try:
+                v = q.GetValue(p, None)
+                out[q.Name] = [q.PropertyType.Name, str(v)]
+            except Exception:
+                pass
+    print('VALUES' + json.dumps(out))
+_shown = {}
+def _frames():
+    out = {}
+    for name, path in SCREENS:
+        p = _m[path]
+        if _shown.get(name) != p.Version:
+            _shown[name] = p.Version
+            out[name] = str(p.Frame())
+    return json.dumps(out)
 def _snap():
     t = _m.ElapsedVirtualTime.TimeElapsed.TotalSeconds
     regs = ','.join(['%d' % int(_bus.ReadDoubleWord(a)) for a in ADDRS])
@@ -289,7 +317,7 @@ def _snap():
     del _led_ev[:]
     usb = _m['sysbus.' + USB].Drain() if USB else '[]'
     hz = ','.join(['"%s":%d' % (n, int(_m['sysbus.' + n].Frequency)) for n in TIMERS])     # an H7's change with its clock registers
-    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s,"hz":{%s}}' % (t, regs, leds, ','.join(uarts), ev, usb, hz))
+    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s,"hz":{%s},"screens":%s}' % (t, regs, leds, ','.join(uarts), ev, usb, hz, _frames()))
 '''
 
 
@@ -445,7 +473,9 @@ class RenodeBackend(Backend):
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\nTIMERS = {self._timers!r}\n"
+        screens = [(d["ref"], d["path"]) for d in self.plan["screens"]]
+        setup.write_text(f"LEDS = {leds!r}\nSCREENS = {screens!r}\nNUMBERS = {tuple(NUMBER_TYPES)!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\n"
+                         f"TIMERS = {self._timers!r}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
@@ -462,14 +492,20 @@ class RenodeBackend(Backend):
             if self._buttons.get(b["id"]) != want:
                 py.append(f"_btn('{b['path']}', {want})")
                 self._buttons[b["id"]] = want
+        own = p.get("driven") or {}             # a simulated part's to say, unless someone holds one
+        paths = {d["path"].rsplit(".", 1)[-1]: d["path"] for d in p.get("parts", ())} if own else {}
         for d in p["digital"]:
             pin = p["pins"][d["pin"]]
             level = pins.get(d["pin"])
+            if level is None and d["pin"] in own:
+                if self._levels.pop(d["pin"], None) is not None and own[d["pin"]][0] in paths:
+                    py.append(f"_back('{pin['port']}', {pin['line']}, '{paths[own[d['pin']][0]]}', '{own[d['pin']][1]}')")
+                continue
             if self._levels.get(d["pin"], "") != level:
                 py.append(f"_free('{pin['port']}', {pin['line']}, {pin['pull_external']!r}, {p['gpio_layout'] == 'f1'})"
                           if level is None else f"_pin('{pin['port']}', {pin['line']}, {bool(level)})")
                 self._levels[d["pin"]] = level
-        held = {pin for pin, v in pins.items() if v is not None}
+        held = {pin for pin, v in pins.items() if v is not None} | set(own)
         for when, scripts in (("AfterPeripheralRead", self._pull_hooks(held)), ("BeforePeripheralWrite", self._pull_edges(held))):
             for port, script in scripts.items():
                 if self._hooks.get((when, port)) != script:
@@ -578,7 +614,8 @@ class RenodeBackend(Backend):
             t=float(s["t"]), pins=pins, leds=leds,
             uart={n: self._text.setdefault(n, codecs.getincrementaldecoder("utf-8")(errors="replace")).decode(bytes(codes)).replace("\r", "")
                   for n, codes in s["uart"].items()},
-            led_events=events, usb=s["usb"], errors=errors, notes=notes, regs=regs)
+            led_events=events, usb=s["usb"], errors=errors, notes=notes, regs=regs,
+            screens={k: json.loads(v) for k, v in s["screens"].items()})
 
     def _accesses(self, errors: list) -> list:
         """The firmware's accesses to addresses where Renode has nothing, once for each peripheral (or 1 KB). Fetching an
@@ -650,6 +687,28 @@ class RenodeBackend(Backend):
     def read_memory(self, address, n):
         with self._quiet():
             return bytes(int(re.findall(r"0x[0-9A-Fa-f]+", self._r.cmd(f"sysbus ReadByte {address + i:#x}"))[-1], 16) for i in range(n))
+
+    def _answer(self, word: str, code: str):
+        out = self._r.py(code)
+        line = next((ln for ln in out.splitlines() if ln.startswith(word)), None)
+        if line is None:
+            raise RenodeError(f"no answer from Renode: {out[-300:]}")
+        return json.loads(line[len(word):])
+
+    def read_many(self, places):
+        with self._quiet():
+            return [bytes(x) for x in self._answer("PEEK", f"_peek({[(int(a), int(n)) for a, n in places]!r})")]
+
+    def part_values(self, path):
+        self._kinds = getattr(self, "_kinds", {})
+        got = self._answer("VALUES", f"_values('{path}')")
+        self._kinds.update({(path, k): t for k, (t, _) in got.items()})
+        return {k: (v == "True") * 1.0 if t == "Boolean" else float(v.replace(",", ".")) for k, (t, v) in got.items()}
+
+    def set_part(self, path, name, value):
+        kind = self._kinds.get((path, name)) or (self.part_values(path) and self._kinds[path, name])
+        text = str(bool(value)).lower() if kind == "Boolean" else f"{float(value):.6f}" if kind in ("Decimal", "Double", "Single") else str(round(value))
+        self._r.cmd(f"{path} {name} {text}")
 
     def write_memory(self, address, data):
         with self._quiet():

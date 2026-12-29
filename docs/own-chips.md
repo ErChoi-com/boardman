@@ -143,7 +143,7 @@ every change of an output comes back, however short. The microcontroller waits w
 - Files the Verilog reads (`$readmemh`) are looked for from the chip's folder. End such a file with a line break: without one, Verilator
   5.020 gets its last value wrong.
 - The chip isn't reset with the microcontroller, unless its reset pin is wired to it.
-- Only with the microcontrollers Renode runs: not yet beside an ATmega328P or an RP2040, and not on the bench (`bench_open`).
+- Only with the microcontrollers Renode runs: not yet beside an ATmega328P or an RP2040.
 
 ## On an FPGA
 

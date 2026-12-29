@@ -1,0 +1,56 @@
+{
+    "mcu": "STM32F072C8T6",
+    "pins": {
+        "PA0": {
+            "function": "ADC_IN0",
+            "label": "SET_POINT"
+        },
+        "PA2": {
+            "function": "GPIO_Input",
+            "label": "BTN_MENU",
+            "pull": "up"
+        },
+        "PA3": {
+            "function": "GPIO_Input",
+            "label": "BTN_OK",
+            "pull": "up"
+        },
+        "PA6": {
+            "function": "TIM3_CH1",
+            "label": "FAN_PWM"
+        },
+        "PA9": {
+            "function": "USART1_TX",
+            "label": "UART_TX"
+        },
+        "PA10": {
+            "function": "USART1_RX",
+            "label": "UART_RX"
+        },
+        "PB0": {
+            "function": "GPIO_Output",
+            "label": "LED_HEAT"
+        },
+        "PB1": {
+            "function": "TIM14_CH1",
+            "label": "BUZZER"
+        },
+        "PB6": {
+            "function": "I2C1_SCL",
+            "label": "SCL"
+        },
+        "PB7": {
+            "function": "I2C1_SDA",
+            "label": "SDA"
+        },
+        "PA13": {
+            "function": "SYS_SWDIO",
+            "label": "SWDIO"
+        },
+        "PA14": {
+            "function": "SYS_SWCLK",
+            "label": "SWCLK"
+        }
+    },
+    "sysclk_hz": 8000000
+}

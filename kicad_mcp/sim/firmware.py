@@ -876,6 +876,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     includes = _table_models(rp["attached"], out) + _chip_models(rp, own, out)
+    includes += sorted({d["code"] for d in rp["attached"] if "screen" in d})
     usb = usb_overlay.overlay(cpu, fw["pins"], [p for p, (num, net) in S.gpio.items() if S.wired(net, num)])
     if usb:
         lines += usb["lines"]

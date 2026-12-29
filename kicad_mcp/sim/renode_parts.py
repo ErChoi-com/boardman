@@ -59,6 +59,7 @@ from ..datasheets import renode_stub as RS
 from ..sch.netlist import pin_alternates
 
 DATA = Path(__file__).parents[1] / "data" / "renode_classes.json"
+DISPLAYS = DATA.with_name("displays.json")    # boardman's own models of displays, in data/renode/
 TABLES_DIR = Path(__file__).parents[1] / "data" / "register_tables"
 PROJECT_TABLES = "register_tables"   # folder next to the project's root schematic for the user's own tables
 REGISTER_TABLE = "register_table"    # `model` of an attached part whose Renode model is generated from a table
@@ -92,7 +93,11 @@ PIN_ALIASES = "aliases"           # strap key: other names the datasheet / symbo
 # ----------------------------------------------------------------------------- catalogue
 @lru_cache(maxsize=1)
 def catalogue() -> dict:
-    return json.loads(DATA.read_text(encoding="utf-8"))
+    out = json.loads(DATA.read_text(encoding="utf-8"))
+    own = json.loads(DISPLAYS.read_text(encoding="utf-8"))["classes"]
+    for name, c in own.items():
+        out["classes"][name] = {**own.get(c.get("like"), {}), **c, "renode": c.get("like", name)}
+    return out
 
 
 def _norm(s: str) -> str:
@@ -119,8 +124,7 @@ def class_token(cls: str) -> str | None:
 def _tokens() -> dict:
     out: dict = {}
     for cls in catalogue()["classes"]:
-        t = class_token(cls)
-        if t:
+        for t in catalogue()["classes"][cls].get("names") or filter(None, [class_token(cls)]):
             out.setdefault(t, []).append(cls)
     return out
 
@@ -550,9 +554,10 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     pins_of: dict = {}                     # own chip's ref -> silicon.renode.wire's answer
     taken: dict = {}                       # (bus, addr) -> ref
     spi: dict = {}                         # controller -> [device dicts]
+    screens, on_pins = [], {}              # displays read straight from the pins, and {port: [[pin, target]]} of theirs
     for ref in sorted(S.parts):
         info = S.parts[ref]
-        if ref == S.mcu or ref.startswith("#") or _head(ref) in NOT_ICS or _head(ref) in CONNECTOR_PREFIXES:
+        if ref == S.mcu or ref.startswith("#") or _head(ref) in NOT_ICS or _head(ref) in CONNECTOR_PREFIXES and not _screen(info):
             continue
         table, why = match_table(info, chips or {})
         if table:                                       # the caller named it: it wins over the rest
@@ -574,6 +579,17 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 continue
         if why:
             not_modelled.append({"ref": ref, "why": why})
+            continue
+        if tok is not None and not table and _screen(info) and catalogue()["classes"][classes[0]]["bus"] == ["gpio"]:
+            lines, why = _on_pins(S, info, catalogue()["classes"][classes[0]]["pins"])
+            if why:
+                not_modelled.append({"ref": ref, "why": why})
+                continue
+            screens.append(ref)
+            attached.append({"ref": ref, "cls": catalogue()["classes"][classes[0]]["renode"], "bus": lines[0][0], "addr": own.FREE_LINE - len(screens),
+                             "name": _ident(ref), "body": [], "mem": [], **_own_model(classes[0])})
+            for port, n, pin in lines:
+                on_pins.setdefault(port, []).append([n, f"{_ident(ref)}@{pin}"])
             continue
         if tok is None:
             if inst:
@@ -627,6 +643,8 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 control, uncompared = own.spi_control(cpu, ctrl)
                 not_modelled += [{"ref": ref, "why": w} for w in notes + uncompared]
                 d.update(model=OWN_CHIP, chip=table["path"], body=control + wired + chip["lines"])
+            elif cls in _boardmans():
+                d.update(cls=catalogue()["classes"][cls]["renode"], **_own_model(cls))
             elif table:
                 d.update(model=REGISTER_TABLE, table=table["path"], datasheet=table["table"]["datasheet"])
             part_out.append(d)
@@ -676,6 +694,8 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
             port, n = _renode_port(d["cs"])
             gpio.setdefault(port, []).append([n, f"{mux}@{i}"])
             attached.append(d)
+    for port, conns in on_pins.items():
+        gpio.setdefault(port, []).extend(conns)
     simulated = {d["ref"] for d in attached}
     for ref in sorted(set(pins_of) & simulated):
         for port, conns in pins_of[ref]["gpio"].items():
@@ -694,6 +714,38 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     differs = [f"{d['ref']}: {why}" for d in attached for cls, pat, why in DIFFERS
                if d["cls"] == cls and any(pat.match(_split(n)[0]) for n in part_names(S.parts[d["ref"]]))]
     return {"attached": out, "not_modelled": not_modelled, "differs": differs, "lines": lines, "gpio": gpio}
+
+
+def _boardmans() -> set:
+    return {n for n, c in catalogue()["classes"].items() if "screen" in c}
+
+
+def _own_model(cls: str) -> dict:
+    c = catalogue()["classes"][cls]
+    return {"code": (DATA.with_name("renode") / c["code"]).resolve().as_posix(), "screen": c["screen"]}
+
+
+def _screen(info: dict) -> bool:
+    """Whether a part is a display boardman has a model of; a module on a pin header is named in the header's value."""
+    return bool(set(match_part(info)[1] or ()) & _boardmans())
+
+
+def _on_pins(S, info: dict, inputs: dict) -> tuple[list, str | None]:
+    """([(port, its pin, the model's input)], None) of a part read straight from the MCU's pins, or (.., why not)."""
+    from .firmware import _renode_port, pin_name
+    out = []
+    for number, names in inputs.items():
+        for num, d in info.get("pins", {}).items():
+            named = str(d.get("name", "")).upper() not in ("", "~") and not re.fullmatch(r"(?i)pin_?\d+", str(d.get("name", "")))
+            if not (any(t in names[:-1] for t in _pin_tokens(d.get("name", ""))) if named else num == names[-1]):
+                continue
+            at = [p for mp in _mcu_pins_on(S, d.get("net", "")) if d.get("net") and not S.supply(d["net"])
+                  if (p := _renode_port(pin_name(S.pin(S.mcu, mp).get("name")) or ""))]
+            out += [(*at[0], int(number))] if at else []
+    have = {n for _, _, n in out}
+    if not {0, 2} <= have or not {7, 8, 9, 10} <= have:
+        return [], f"{info.get('value')}: its RS, E and D4 to D7 have to be on pins of the microcontroller"
+    return out, None
 
 
 def _kind_of(d: dict) -> str:

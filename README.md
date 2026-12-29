@@ -60,7 +60,7 @@ half a minute.
 Add a file name, such as `run.svg`, to get the picture at the top of this page.
 
 To play with it yourself, open the board in your browser, then hold its buttons and drag its sticks. Run the example first, because it builds
-the firmware. This page runs the firmware alone, without the circuit:
+the firmware. The page starts with the firmware alone; its Circuit button runs the real circuit too, slower ([the test bench](docs/bench.md)):
 
 ```bash
 .venv/bin/python -m kicad_mcp.bench examples/gamepad-two-stick/board examples/gamepad-two-stick/firmware/out/gamepad.elf
@@ -79,7 +79,7 @@ once if the contacts bounce for 3 ms and USB gives only 4.4 V?"
   [docs/usb-real-drivers.md](docs/usb-real-drivers.md).
 - **The full simulation is slower than real time.** A second with a motor running takes many minutes. A [quicker one](docs/live-cosim.md)
   runs at about real time, with values that are close to the full one's and not the same.
-- **Neither example board has been ordered.** For the gamepad, [three things](examples/gamepad-two-stick/build-and-measure.md) want a person's
+- **No example board has been ordered.** For the gamepad, [three things](examples/gamepad-two-stick/build-and-measure.md) want a person's
   eye first. [NodeX-F407](examples/NodeX-F407/README.md) says what was checked on it, and what wasn't.
 - **Known gaps are written down:** [limits](docs/limits.md) and [faults](docs/known-faults.md).
 
@@ -120,10 +120,10 @@ as it is, so it can be run again at any time. It ends with the command that adds
 Test bench by hand: `.venv/bin/python -m kicad_mcp.bench <board folder> <firmware.elf>` (Windows:
 `.venv\Scripts\python.exe`) opens the board's page in the browser (pins.json beside the ELF is found by
 itself), e.g. `python -m kicad_mcp.bench tests/testdata/gamepad/board tests/testdata/gamepad/firmware/gamepad.elf`.
-Hold a button on the board picture to press it (shift-click keeps it pressed), drag the thumbstick, set pins
-and voltages in the side panel, type into the serial console. On an STM32F042 or F072 a simulated
-PC enumerates the board over USB, reads its HID reports and carries a CDC device's serial data; on the other
-chips USB isn't simulated. The supply voltage isn't either.
+The page has the controls and displays that suit the board and its program (buttons, sticks, sensors, gauges, displays, plots, serial
+text), which can be moved, changed and added to; Circuit runs the board's real circuit behind the same page. See
+[docs/bench.md](docs/bench.md). On an STM32F042 or F072 a simulated PC enumerates the board over USB, reads its HID reports and
+carries a CDC device's serial data; on the other chips USB isn't simulated.
 
 **Install every dependency before running the tests** (`python3 install.py all`), and before reading a failure as a bug: most failures
 on a fresh machine are a missing tool.
