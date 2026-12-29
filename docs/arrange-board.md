@@ -38,6 +38,8 @@ Three steps. Each takes a place for every part and gives one back, so each can b
 3. **Redo** (`redo.py`). A few parts that stand near each other or hang together are lifted and set down again one after the other, each at
    its best free place. If the layout got no worse, that stays; at first a little worse will do too, less and less as time goes on. A
    condition still missed after everything had its turn twice counts double from then on, up to what an average part costs with all its wires.
+   Halfway, a part that more wires cross than is usual on this board gets more room round it (`grow.py`), for the tracks they will become.
+   All of them together get no more than the area that is free.
 
 What "better" means is in `layout.py`: mm of wire, plus what crossings, changes of side and missing room cost in mm, plus how far each
 condition is outside its bounds times its weight. Hard conditions come first when two layouts are compared. The best free place is found

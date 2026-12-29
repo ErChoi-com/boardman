@@ -241,3 +241,17 @@ def test_a_resistor_in_a_line_stands_at_the_pin_that_sends():
     a, b = ({**u, "pad_list": [{**p, "net": n if k == 4 else None, "pt": pt if k == 4 else "passive"} for k, p in enumerate(u["pad_list"])]} for u, n, pt in ((a, "CLK", "input"), (b, "CLK_A", "output")))
     got, = BC.related(BC.Board(_snap([r, a, b])))
     assert got.of[1].startswith("U2") and got.of[0] == "R1.1"
+
+
+def test_bodies_that_many_wires_cross_get_the_room_that_is_free():
+    from kicad_mcp.pcb.arrange.grow import grow
+    pb = _boxes()
+    at = arrange(pb)["at"]
+    here = [at[b.name] for b in pb.bodies]
+    pb.wire = 0.4
+    more = np.diag(grow(pb, here).want)
+    assert more.max() > 0 and (more == 0).any() and (more >= 0).all()       # only where there are more than elsewhere
+    pb.wire = 40.0
+    lots, w = np.diag(grow(pb, here).want), np.array([b.box[2] - b.box[0] for b in pb.bodies])
+    h = np.array([b.box[3] - b.box[1] for b in pb.bodies])
+    assert ((w + lots) * (h + lots)).sum() <= (pb.box[2] - pb.box[0]) * (pb.box[3] - pb.box[1]) * 1.001       # and never more than there is

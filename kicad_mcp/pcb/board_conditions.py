@@ -507,7 +507,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
-    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
+    return Problem(box, bodies, row, need, want, shut, poly, step, wire=tech["track"] + tech["clearance"], crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
 
 
 def too_much(pb: Problem) -> list[str]:

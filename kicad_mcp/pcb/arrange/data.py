@@ -51,6 +51,7 @@ class Problem:
     shut: list = field(default_factory=list)        # (side or None for both, box) nothing may stand on
     border: list | None = None      # corners of the area to stay in, where that is no rectangle
     step: float = 0.5               # origins lie on a grid this fine
+    wire: float = 0.0               # the width one wire takes up, with what keeps it from the next
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
     through: float = 0.0            # ... a net that is on both sides
     tight: float = 1.0              # ... each mm that is missing of a wished gap,
@@ -116,6 +117,7 @@ def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int 
     The same problem, seed and effort give the same answer, whatever the bodies are called and whichever comes first. Seed 0 starts from the
     nets' own picture (rest.starts); any other from a chance mix of it. effort: tries for each body in the last step; twice as many take
     twice as long. places, {name: (x, y, turn, side)}: nothing is made anew, that layout is worked on."""
+    from .grow import grow
     from .layout import Layout
     from .redo import redo
     from .rest import settle, starts
@@ -125,4 +127,6 @@ def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int 
     pb = replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
     down = [set_down(pb, at) for at in ([[places.get(b.name) for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
     best = min(down, key=lambda at: Layout(pb, at).rank())
-    return Layout(pb, redo(pb, best, seed, effort * len(to))).answer()
+    half = math.ceil(effort * len(to) / 2)
+    best = redo(pb, best, seed, half)
+    return Layout(pb, redo(grow(pb, best), best, seed, half)).answer()       # the one it was given: only by that can two answers be compared
