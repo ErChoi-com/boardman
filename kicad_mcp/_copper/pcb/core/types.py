@@ -48,7 +48,7 @@ class Piece:
     y2: float
     w: float              # seg width | via size
     drill: float = 0.0    # via only
-    stage: str = "detail"       # 'power'|'fanout'|'detail'|'repair'|'polish'|'legacy'|'tune'
+    stage: str = "detail"       # 'power'|'fanout'|'detail'|'repair'|'polish'|'joins'|'tune'
     protected: bool = False     # escape stub / dog-bone: rip price x PROTECT_FACTOR
     target_w: float = 0.0       # width polish should try to restore (== w when not necked; 0.0 means w)
 
@@ -163,7 +163,7 @@ class StageReport:
 
 
 class Budget:
-    """Deterministic work units, same scale as v1 (time_budget_s x 200 000). No wall clock.
+    """Deterministic work units (time_budget_s x 200 000). No wall clock.
 
     Charges: 1 per A* expansion (tile or cell); 4000 per window search started; 2000 per window
     build; 1 per 8 oracle checks; 200 per pattern attempt.

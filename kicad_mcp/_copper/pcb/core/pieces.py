@@ -25,7 +25,7 @@ Connectivity rules (per net; an "end" is a segment end point or a via centre):
                      kept track or via, a pour island (the same in strict and loose mode).
 
 ``strict`` is what v2's own stages should produce (centre-line joins) and implies KiCad connectivity;
-``loose`` is for copper made by v1's search (legacy.py), whose paths may end anywhere inside a wide
+``loose`` is for copper from before this run (``kept``), whose tracks may end anywhere inside a wide
 pad, a track or a pour.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ _PIECE_FIELDS = ("net", "conn", "kind", "layer", "x1", "y1", "x2", "y2", "w", "d
 
 
 def is_open(t: Terminal) -> bool:
-    """An *open* terminal: "anything else of this net" (v1's pad-to-pour connection). Convention: no pad,
+    """An *open* terminal: "anything else of this net" (a pad's way to its pour). Convention: no pad,
     no cluster and no layers."""
     return t.pad is None and not t.cluster and not t.layers
 

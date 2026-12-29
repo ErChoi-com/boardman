@@ -12,7 +12,7 @@ Nothing here lays, moves or removes copper, and nothing calls a model: a plan ca
 (``planx`` validates them into ``V2Cfg.cons_plan``); what the plan leaves out is detected deterministically from
 net names, KiCad net classes and the project's custom rules. No clock, no randomness.
 
-Imports from v2: ``types``; ``oracle.dp_complement`` (KiCad's pair-name rule). From v1: ``guided.plan`` (names).
+Imports from v2: ``types``; ``oracle.dp_complement`` (KiCad's pair-name rule). From ``guided``: ``plan`` (names).
 """
 from __future__ import annotations
 
@@ -1610,9 +1610,7 @@ def measure(ctx, kicad=None, cons: Constraints | None = None, unconnected: dict 
         elif not p.coupled and lanes_on and not opened:
             # never attempted as a pair: say which decision that was (detection confidence, the plan, the mode)
             row["lanes"] = False
-            if str(p.why).startswith("completion first"):
-                row["why"] = str(p.why)             # engine._pairs_opinion: as lanes it cost connections
-            elif cons.mode == "plan" and p.src != "plan":
+            if cons.mode == "plan" and p.src != "plan":
                 row["why"] = "not declared in the plan (global.constraints: 'plan'): routed as two nets"
             elif p.src in ("name", "class") and p.conf < COUPLE_CONF:
                 row["why"] = (f"routed as two nets: {str(p.why).split('; ')[-1]} (confidence {p.conf}); "

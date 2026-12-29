@@ -31,7 +31,6 @@ GLOBAL_FIELDS = {
                      "result does not depend on machine speed); what is left when it runs out is reported as failed "
                      "(default 90)",
     "effort": "0.2..5 multiplier on the per-connection search limit (default 1)",
-    "stages": "[stage, ...] of classify, power, fanout, global, detail, repair, polish, judge (default all)",
 }
 NET_FIELDS = {
     "priority": "0..100, higher routes earlier (ignored for nets matched by 'order')",
@@ -249,7 +248,6 @@ class Config(Limits):
         self.time_budget = 90.0
         self.warnings = []
         self.used = {}              # the plan actually applied (defaults merged with the caller's plan)
-        self.stages = None          # v2 stage subset (plan.global.stages), canonical order
         self.limits = {}            # net -> {"track width": [least, most], ...}: see _narrowed
         self.skews = ()             # (net, net, mm): how far two lengths may differ
 
@@ -600,7 +598,6 @@ def resolve(board, plan: dict | None) -> Config:
         used["nets"] = used_nets
     cfg.used = used
     cfg.x = _planx.resolve(board, plan, cfg)      # the further fields
-    cfg.stages = cfg.x.stages
     return cfg
 
 

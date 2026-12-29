@@ -728,7 +728,7 @@ def _check(ctx, job, o, ignore=frozenset(), probe=None) -> Blocker | str | None:
 
 
 def _in_smd_pad(ctx, x, y, vr) -> bool:
-    """v1's no-via-in-pad rule: a via may touch an SMD pad of its net but not sit on it."""
+    """No via in a pad: a via may touch an SMD pad of its net but not sit on it."""
     lim = vr * 0.6
     for l in (0, ctx.board.L - 1):
         for s in ctx.board.index.near(l, (x, y, x, y), lim):
@@ -1673,7 +1673,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
     """Fan out every footprint that needs it. Fills ``registry(ctx)``, moves connection terminals to the
     escape ends, marks the connections of boxed-in pads failed (with their Cut). ``StageReport.data``:
     parts {ref: {escaped, ring, via, unescaped, boxed}}, escapes [...], unescaped [...], boxed [...],
-    cuts [Cut], failed [v1-format entries of the connections failed here]."""
+    cuts [Cut], failed [entries of the connections failed here]."""
     rep = StageReport(name="fanout")
     used0 = budget.used
     data = {"parts": {}, "escapes": [], "unescaped": [], "boxed": [], "cuts": [], "failed": []}

@@ -206,27 +206,6 @@ def held(ctx: Ctx, net: str) -> bool:
     return net in (getattr(x, "protect", None) or ())
 
 
-def loose_trees(ctx: Ctx) -> bool:
-    """Does this run work on trees the v1 search laid (``x.v1_trees``: the engine's second opinion)? There a
-    connection's copper joins clusters, not the two pads it names, and the two rules below apply. On trees the
-    window search laid they do not pay (measured: 2 connections lost on one 6-layer board, 1 on two others)."""
-    return bool(getattr(ctx.x, "v1_trees", False))
-
-
-def still_connected(ctx: Ctx, idx: int) -> bool:
-    """Is a routed connection still joined after a rip? By the strict rule, or by KiCad's (an end inside the other
-    piece's copper): copper laid by the v1 search joins that way, and a connection that never touched the ripped
-    copper must not be dragged along."""
-    if ctx.state.connected(idx):
-        return True
-    if not loose_trees(ctx):
-        return False
-    try:
-        return bool(ctx.state.connected(idx, loose=True))
-    except TypeError:                                    # a state without the loose rule
-        return False
-
-
 def cascade(ctx: Ctx, ripped: list[int], saved: dict) -> list[int]:
     """Routed connections that teed onto copper just ripped are no longer connected: rip them as well."""
     mem = memory(ctx)
@@ -238,7 +217,7 @@ def cascade(ctx: Ctx, ripped: list[int], saved: dict) -> list[int]:
         for c in sorted(ctx.conns, key=rank):
             if c.net not in nets or c.idx in ripped or c.idx in extra or ctx.state.status(c.idx) != "routed":
                 continue
-            if not still_connected(ctx, c.idx):
+            if not ctx.state.connected(c.idx):
                 save(ctx, [c.idx], saved)
                 rip(ctx, c.idx)
                 extra.append(c.idx)
@@ -372,7 +351,7 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                 aside = crossed + cascade(ctx, crossed, before)
                 laid = pads is not None and route(ctx, c, budget, **how)["ok"] and \
                     all(ctx.others.put(ctx, pad, exclude=sites) for pad, sites in pads) and \
-                    all(still_connected(ctx, i) for i in hung if state.status(i) == "routed")       # what teed onto a via that moved
+                    all(state.connected(i) for i in hung if state.status(i) == "routed")       # what teed onto a via that moved
                 if not laid and (pads is None or pads):         # a supply pad finds no other place for its via: it keeps this one
                     state.rollback(step)
                     restore(ctx, before)

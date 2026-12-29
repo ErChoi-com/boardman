@@ -30,7 +30,7 @@ kicad-cli 10.0 DRC, see docs/internal/ROUTER_V2_DESIGN.md Appendix A2 and bench/
                 and a strict corridor. The centre line of a track / the centre of a via of a net they apply to may
                 not enter or touch them (reported as rule 'keepout', static). Every stage that asks this oracle
                 honours the plan that way, whatever its own search looked at.
-    mask        graphics on the mask layers (hard for every net, as in v1 — stricter than KiCad);
+    mask        graphics on the mask layers (hard for every net; stricter than KiCad);
                 foreign pads on outer layers: pad mask margin + half the minimum web (no tolerance)
 
 Tolerance: KiCad flags clearance / hole / edge only when the gap is more than 0.5 um short, so
@@ -68,7 +68,7 @@ _TOLERANT = frozenset(("clearance", "hole", "edge"))   # rules KiCad judges with
 def raster_guard(pitch: float, reach: float) -> float:
     """Extra inflation (mm) a grid of ``pitch`` needs so that a straight step between two free neighbouring
     cell centres (axial or diagonal) keeps ``reach`` (= half width + need) to a point obstacle such as a pad
-    corner: the sagitta ``sqrt(reach^2 + pitch^2 / 2) - reach``. v1's fixed EPS of 12 um is smaller than this
+    corner: the sagitta ``sqrt(reach^2 + pitch^2 / 2) - reach``. A fixed 12 um is smaller than this
     whenever pitch^2 > ~0.05 x reach (0.15 mm grid, 0.25 mm track, 0.1 mm clearance: 23.7 um) — the measured
     root cause of the one_air_max self-check failures (design Appendix A1). Grids stay accelerators: every
     emitted segment still goes through seg_ok."""
@@ -142,7 +142,7 @@ class Oracle:
         ov = overrides or {}
         self.mask_margin = float(ov.get("mask_margin") or 0.0)
         self.mask_web = float(ov.get("mask_web") or 0.0)
-        self.mask_openings_hard = True      # graphics on the mask layers block every net (v1 behaviour)
+        self.mask_openings_hard = True      # graphics on the mask layers block every net
         self.net_clr = {}                   # net name -> clearance raised by the plan (set_clearance)
         self.checks = 0                     # seg_ok / via_ok / blockers calls (budget: 1 unit per 8)
         self._version = 0

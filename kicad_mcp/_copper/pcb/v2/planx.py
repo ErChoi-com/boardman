@@ -1,13 +1,13 @@
 """v2 plan fields: schema extension and resolution into ``V2Cfg`` (design §6.1, §9).
 
-The plan stays one JSON object. ``guided.plan`` owns the v1 fields and the validation helpers;
+The plan stays one JSON object. ``guided.plan`` owns the first fields and the validation helpers;
 this module adds the v2 fields to its field tables (``extend_schema``, called once when
 ``guided.plan`` is imported, so unknown fields still raise ``BAD_PLAN``) and turns their values into
 a ``V2Cfg`` (``resolve``, called at the end of ``guided.plan.resolve``; the result is ``cfg.x``).
 
-Reconciliation with the v1 schema (design §6.1): width, clearance, corridor, avoid, layer
+The first schema (design §6.1): width, clearance, corridor, avoid, layer
 directions, neck and max_vias already exist and are reused unchanged; nothing here renames or
-shadows a v1 field. Every v2 field is optional and its default reproduces un-steered behaviour.
+shadows a field there. Every v2 field is optional and its default reproduces un-steered behaviour.
 
 Imports from v2: ``types`` only.
 """
@@ -20,11 +20,8 @@ ROLES = ("plane", "power", "pair", "bus", "critical", "signal")
 ROLE_ORDER = {"critical": 0, "pair": 1, "bus": 2, "signal": 3, "power": 4, "plane": 5}
 
 TIME_BUDGET_MAX_S = 14400          # a crowded board (600 connections, a 121-ball chip) still gains after an hour of search work
-STAGES = ("classify", "power", "fanout", "global", "detail", "repair", "polish", "judge")
 # ── schema (name -> help text; also what a model reads) ───────────────────
 V2_GLOBAL: dict = {
-    "stages": "v2: which stages run, any of classify, power, fanout, global, detail, repair, polish, judge "
-              "(default all). With dry_run, stages ending at 'global' returns cuts + the corridor sketch in seconds",
     "spread": "v2: true (default) = after pulling tight, slide track runs away from other nets' copper where there "
               "is room, up to where a neighbour sees 5 % of a signal (from the height over the plane); a number = that target gap in mm "
               "(a net whose clearance is already that wide is left alone); false = off",
@@ -64,8 +61,7 @@ FIELD_ALIASES = {"tolerance": "tol", "tolerance_mm": "tol", "target": "len", "ta
 
 SCHEMA_V2 = """
 // further fields:
- global: {stages:["classify","power","fanout","global","detail","repair","polish","judge"],
-          plane_rescue:true}
+ global: {plane_rescue:true}
  nets: {"<name|glob>": {role:"plane"|"power"|"pair"|"bus"|"critical"|"signal", protect:true}}
  global.constraints:"auto"|"plan"|"report"|"off", groups: [{nets:[..], tol:0.5, len, amp, name, off}] (length match),
  diff_pairs[]: + skew, uncoupled, coupled, z; nets: + widths:{"F.Cu":0.15}, z:50"""
@@ -113,7 +109,6 @@ class V2Cfg:
     """Resolved v2 hints + auto{} (everything the router decided on its own, filled by the stages)."""
 
     def __init__(self):
-        self.stages = STAGES                 # canonical order, always contains 'classify'
         self.spread = True                   # polish's spread pass: True | False | target gap in mm
         self.plane_rescue = True             # failed connections may cross a plane layer (engine, after the ladder)
         self.nets = {}                       # net name -> NetX (only nets with a v2 hint)
@@ -129,17 +124,10 @@ class V2Cfg:
     def net(self, name) -> NetX:
         return self.nets.get(name, _NO_NET)
 
-    def has(self, stage: str) -> bool:
-        return stage in self.stages
-
-    @property
-    def last_stage(self) -> str:
-        return self.stages[-1]
-
     def as_dict(self) -> dict:
         """Everything resolved, as plain data (auto{} excluded): equal dicts = equal steering."""
         return {
-            "stages": list(self.stages), "spread": self.spread, "plane_rescue": self.plane_rescue,
+            "spread": self.spread, "plane_rescue": self.plane_rescue,
             "nets": {n: self.nets[n].as_dict() for n in sorted(self.nets) if self.nets[n].as_dict()},
             "constraints": cons_plan_dict(self.cons_plan),
         }
@@ -172,7 +160,7 @@ def cons_plan_dict(cp: dict) -> dict:
 def resolve(board, plan: dict | None, cfg) -> V2Cfg:
     """v2 part of the plan -> V2Cfg. Raises ToolError(code='BAD_PLAN') via guided.plan._bad.
 
-    Called by guided.plan.resolve after the v1 part is validated (so plan / global / nets / regions
+    Called by guided.plan.resolve after that part is validated (so plan / global / nets / regions
     have the right shapes and only known fields). Adds the top-level v2 fields to cfg.used and its
     own notes to cfg.warnings."""
     from ..guided import plan as P
@@ -187,18 +175,6 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
     for k in V2_GLOBAL:
         if g.get(k) is not None:
             given.add(f"global.{k}")
-    if g.get("stages") is not None:
-        st = g["stages"]
-        if not isinstance(st, (list, tuple)) or not st or not all(isinstance(s, str) for s in st):
-            bad(f"plan.global.stages must be a non-empty list of stage names, got {st!r}", fix=f"stages: {list(STAGES)}")
-        unknown = [s for s in st if s not in STAGES]
-        if unknown:
-            hint = [difflib.get_close_matches(s, STAGES, 1) for s in unknown]
-            bad(f"plan.global.stages: unknown stage(s) {unknown}; valid: {list(STAGES)}",
-                fix="; ".join(f"'{s}' → '{h[0]}'" for s, h in zip(unknown, hint) if h) or None)
-        x.stages = tuple(s for s in STAGES if s in st or s == "classify")
-        if "classify" not in st:
-            x.warnings.append("global.stages: 'classify' always runs (every other stage needs its connections)")
     if g.get("layers"):
         x.plane_rescue = False          # the caller named the layers: a cut in a plane is not theirs to find out later
     if g.get("spread") is not None:
@@ -220,7 +196,7 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
                 "what the plan declares; 'report' = measure, lay no extra copper; 'off' = ignore constraints")
         cp["mode"] = g["constraints"]
 
-    # ── nets: globs in plan order first, exact names last (same precedence as the v1 fields) ──
+    # ── nets: globs in plan order first, exact names last (same precedence as the first fields) ──
     keyed = []
     for pat, d in (plan.get("nets") or {}).items():
         v2 = {k: d[k] for k in V2_NET if d.get(k) is not None}
@@ -275,7 +251,7 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
         if nx.as_dict():
             x.nets[n] = nx
 
-    # ── constraints: differential-pair extras (the v1 part validated p / n / gap / width) ──
+    # ── constraints: differential-pair extras (``guided.plan`` validated p / n / gap / width) ──
     cp["pairs_given"] = plan.get("diff_pairs") is not None
     for i, d in enumerate(plan.get("diff_pairs") or []):
         pn, nn = names.match(d["p"], f"diff_pairs[{i}].p")[0], names.match(d["n"], f"diff_pairs[{i}].n")[0]

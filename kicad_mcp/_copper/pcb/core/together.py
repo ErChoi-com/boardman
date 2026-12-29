@@ -129,7 +129,7 @@ def _move_vias(ctx: Ctx, pids, price: float, heat: dict) -> None:
             ok = ok and bool(got)
             done.update(p.id for p in got)
         nets = {ctx.board.net_by_id[pad.net].name for pad, _ in pads}
-        if pads and ok and all(rp.still_connected(ctx, c.idx) for c in ctx.conns if c.net in nets and state.status(c.idx) == "routed"):
+        if pads and ok and all(state.connected(c.idx) for c in ctx.conns if c.net in nets and state.status(c.idx) == "routed"):
             state.commit(mark)
         else:
             state.rollback(mark)

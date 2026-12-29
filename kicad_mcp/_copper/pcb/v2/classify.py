@@ -255,7 +255,7 @@ def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
     """{net: (width, neck)}. Plan ``width`` wins; ``power``: min(class x ``POWER_WIDTH_FACTOR``, 0.8 x the smallest
     pad minor dimension on the net, 1.0 mm), floored to 0.01 mm and never below the class width; everything
     else: the class (or pair) width. ``neck`` is the narrowest width a segment of the net may fall back to where
-    the full width does not fit: min(width, class width, Default-class width) — v1's ``neck_widths`` rule, so a
+    the full width does not fit: min(width, class width, Default-class width): so a
     0.4 mm power class can still leave a 0.5 mm-pitch pad; == width for pairs and with plan ``neck: false``; a plan
     ``neck`` in mm is that narrowest width itself."""
     out = {}

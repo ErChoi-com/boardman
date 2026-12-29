@@ -3,6 +3,7 @@ a coupled pair as one object (pairs.py)."""
 from __future__ import annotations
 
 from ..core import window as wnd
+from ..core.pieces import is_open
 from ..core.types import CHARGE_PATTERN, Budget, Ctx, StageReport
 from ..core.way import _fail, _stats, emit, layer_width, pattern, route_conn  # noqa: F401 — the others go on by this module's name
 
@@ -44,7 +45,8 @@ def order(ctx: Ctx, only=None) -> list:
 
 
 def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int | None = None) -> StageReport:
-    """Route every connection that is not routed yet (``only``: these connection indexes).
+    """Route every connection between two pads that is not routed yet (``only``: these connection indexes). A pad's way to its pour comes after
+    them (engine.join_pads).
     ``max_failed``: stop (``data['aborted']``) once more pad-to-pad connections than this have failed for a
     reason other than budget — the engine's via-frugal trial gives up early on a board that is not easy."""
     st = _stats(ctx)
@@ -53,7 +55,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
     used0 = budget.used
     b0, h0 = wnd.STATS["builds"], wnd.STATS["hits"]
     rep = StageReport(name="detail")
-    todo = [c for c in order(ctx, only) if state.status(c.idx) != "routed"]
+    todo = [c for c in order(ctx, only) if state.status(c.idx) != "routed" and not is_open(c.b)]
     how = {"pattern": 0, "window": 0, "already": 0}
     codes = {}
     failed = []
@@ -87,7 +89,7 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None, max_failed: int
             codes[r["fail"]["code"]] = codes.get(r["fail"]["code"], 0) + 1
             state.set_status(conn.idx, "failed", r["fail"])
             f = r["fail"]
-            if f["code"] not in ("budget", "layer_pad", "outside") and (conn.b.pad or conn.b.cluster or conn.b.layers):
+            if f["code"] not in ("budget", "layer_pad", "outside"):
                 hard += 1
             failed.append({"conn": conn.idx, "net": conn.net, "from": conn.a.pad, "to": conn.b.pad,
                            "reason": f["reason"], "code": f["code"], "where": f["where"],

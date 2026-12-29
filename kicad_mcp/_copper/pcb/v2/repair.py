@@ -32,7 +32,7 @@ import dataclasses
 import importlib
 import math
 
-from ..core.ripup import (cascade as _cascade, fail_of as _fail_of, held as _net_protected, loose_trees as _v1_trees, memory, pricer as _pricer, rank as _rank,
+from ..core.ripup import (cascade as _cascade, fail_of as _fail_of, held as _net_protected, memory, pricer as _pricer, rank as _rank,
                           restore as _restore, rip as _rip, route as _route, save as _save, set_failed as _set_failed, soft_table as _soft_table)
 from ..core.types import CHARGE_SEARCH, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, Cut, Piece, StageReport, q
 from .supply_vias import _dogbone_of, _piece_map
@@ -92,42 +92,6 @@ def _reroute(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
     return r
 
 
-def _replace(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
-    """Put a ripped connection back without ripping anything: ``_reroute``, then a bridge between the two
-    parts of its tree. Every rip-up rung uses this for its victims."""
-    r = _reroute(ctx, conn, budget)
-    if not r["ok"] and not budget.spent_out():
-        r = _bridge(ctx, conn, budget) or r
-    return r
-
-
-def _bridge(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict | None:
-    """The two parts of the net this connection is there to join, bridged wherever they come nearest: from ANY
-    copper of terminal a's part (pads, tracks, vias) to ANY copper of terminal b's. The connection's own pad can
-    be closed in by its net's other tracks while the tree it hangs on has a free way two pads further on (trees
-    laid by the v1 search join clusters, not the two named pads). None = not applicable."""
-    if not _bridging(ctx) or pieces_open(conn.b) or not conn.a.cluster or not conn.b.cluster:
-        return None
-    try:
-        from . import engine
-        spec = engine._bridge_spec(ctx.board, ctx.state, conn, to=conn.b.cluster)
-    except Exception:  # noqa: BLE001 — a state / board without what the spec needs: the rung is skipped
-        return None
-    if spec is None:
-        return None
-    memory(ctx).stats["bridges"] = memory(ctx).stats.get("bridges", 0) + 1
-    r = _route(ctx, conn, budget, record=False, bridge=spec, extra_vias=1)
-    if not r["ok"] and not budget.spent_out():
-        r2 = _route(ctx, conn, budget, record=False, bridge=spec, extra_vias=1, pitch_scale=0.5)
-        if r2["ok"]:
-            return r2
-    return r
-
-
-def pieces_open(t) -> bool:
-    return not getattr(t, "pad", None) and not getattr(t, "cluster", None) and not getattr(t, "layers", None)
-
-
 def _clearance(ctx: Ctx, conn: ConnV2) -> float:
     if conn.clearance > 0:
         return conn.clearance
@@ -144,14 +108,6 @@ def _charge_checks(ctx: Ctx, budget: Budget | None, before: int) -> None:
 
 def _unrouted(ctx: Ctx, idxs) -> int:
     return sum(1 for i in idxs if ctx.state.status(i) != "routed")
-
-
-def _lazy(ctx: Ctx) -> bool:
-    return _v1_trees(ctx)
-
-
-def _bridging(ctx: Ctx) -> bool:
-    return _v1_trees(ctx)
 
 
 def _bump(ctx: Ctx, conn: ConnV2, victims, pids=None) -> None:
@@ -354,7 +310,7 @@ def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Bud
             return fail([-1], "no other escape")
         if any(ctx.oracle.has_piece(i) for i in ids):
             return fail([-1], "escape not moved")
-    extra = [] if _lazy(ctx) else _cascade(ctx, victims, saved)
+    extra = _cascade(ctx, victims, saved)
     if budget.spent_out():
         return fail([], "budget")
     r = _route(ctx, conn, budget, record=False, widen=2)
@@ -391,7 +347,7 @@ def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Bud
     for v in sorted(victims + extra, key=lambda i: _rank(mem.conn(ctx, i))):
         if budget.spent_out():
             return fail([], "budget")
-        rv = _replace(ctx, mem.conn(ctx, v), budget)
+        rv = _reroute(ctx, mem.conn(ctx, v), budget)
         if rv["ok"]:
             continue
         stuck.append(v)
@@ -415,16 +371,6 @@ def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Bud
                 return fail([], "budget")
             rv = dict(rv, fail={"reason": f"{_why(rv)}; moving others: {why} (at {at})"})
         return give_up(v, rv)
-    if _lazy(ctx):
-        # connections of a victim's net that are apart now that the victim runs elsewhere (they teed onto its old
-        # copper, or their terminals were joined through it): those are routed again, and only those
-        extra = _cascade(ctx, victims + sorted(chained), saved)
-        for v in sorted(extra, key=lambda i: _rank(mem.conn(ctx, i))):
-            if budget.spent_out():
-                return fail([], "budget")
-            rv = _reroute(ctx, mem.conn(ctx, v), budget)
-            if not rv["ok"]:
-                return fail([v], f"connection {v} that hung on a victim cannot be re-routed: " + _why(rv))
     after = state.score()
     if not (after < before) or _unrouted(ctx, victims + extra + sorted(chained)):
         return fail(None, "score not improved")
@@ -559,15 +505,6 @@ def _cluster(ctx: Ctx, conn: ConnV2) -> list[ConnV2]:
     return sorted([conn] + [t[3] for t in cands[:CLUSTER_MAX - 1]], key=_rank)
 
 
-def _route_perm(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
-    """A member of a permuted cluster: the plain route, then a bridge between the two parts of its tree."""
-    r = _route(ctx, conn, budget, record=False)
-    if r["ok"] or budget.spent_out():
-        return r
-    r2 = _bridge(ctx, conn, budget)
-    return r2 if r2 is not None and r2["ok"] else r
-
-
 def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
     """Design §4.9 step 2: rip the whole cluster and route it in every order (lexicographic over ``rank``, at
     most 120 orders, a shared prefix is routed once). The first order that routes all of them is kept; else the
@@ -587,9 +524,7 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
     outer = state.begin()
     for c in conns:
         _rip(ctx, c.idx)
-    extra = [] if _lazy(ctx) else _cascade(ctx, idxs, saved)
-    core = list(idxs)
-    late_all: list = []
+    extra = _cascade(ctx, idxs, saved)
     if extra:
         # tee-dependents come along as members of the cluster while there is room
         if len(conns) + len(extra) > CLUSTER_MAX:
@@ -608,7 +543,7 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
         if saved[c.idx][0] == "routed" or budget.spent_out():
             continue
         tok = state.begin()
-        r = _route_perm(ctx, c, budget)
+        r = _route(ctx, c, budget, record=False)
         state.rollback(tok)
         if state.status(c.idx) != "todo":
             state.set_status(c.idx, "todo")
@@ -626,32 +561,16 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
         if not remaining:
             box["orders"] += 1
             mem.stats["perm_orders"] += 1
-            t2 = state.begin() if _lazy(ctx) else None
-            late = _cascade(ctx, core, saved) if _lazy(ctx) else []
-            for c in sorted((mem.conn(ctx, i) for i in late), key=_rank):
-                if fails >= best["fails"]:
-                    break
-                if not _route_perm(ctx, c, budget)["ok"]:
-                    fails += 1
             if fails < best["fails"]:
                 best["fails"], best["order"] = fails, list(order)
             if fails == 0:
                 box["found"] = True
-                late_all.extend(late)
-                if t2 is not None:
-                    state.commit(t2)
-                return
-            if t2 is not None:
-                state.rollback(t2)
-                for i in late:
-                    if state.status(i) != "routed":
-                        state.set_status(i, "routed")
             return
         for c in remaining:
             if box["found"] or box["orders"] >= PERM_MAX or budget.spent_out():
                 return
             tok = state.begin()
-            r = _route_perm(ctx, c, budget)
+            r = _route(ctx, c, budget, record=False)
             f2 = fails + (0 if r["ok"] else 1)
             if f2 < best["fails"]:
                 dfs([x for x in remaining if x is not c], order + [c], f2)
@@ -667,17 +586,11 @@ def permute_cluster(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> bool:
     dfs(conns, [], 0)
     if not box["found"] and best["order"] is not None:   # replay the best partial order (deterministic)
         for c in best["order"]:
-            r = _route_perm(ctx, c, budget)
-            if not r["ok"]:
-                _set_failed(ctx, c.idx, r.get("fail") or saved[c.idx][1])
-        late = _cascade(ctx, core, saved) if _lazy(ctx) else []
-        late_all.extend(late)
-        for c in sorted((mem.conn(ctx, i) for i in late), key=_rank):
-            r = _route_perm(ctx, c, budget)
+            r = _route(ctx, c, budget, record=False)
             if not r["ok"]:
                 _set_failed(ctx, c.idx, r.get("fail") or saved[c.idx][1])
     improved = (box["found"] or best["order"] is not None) and state.score() < before \
-        and _unrouted(ctx, idxs + late_all) < base_fails
+        and _unrouted(ctx, idxs) < base_fails
     mem.event("permute", conns[0].idx, cluster=list(idxs), orders=box["orders"], ok=bool(improved),
               fails=best["fails"], was=base_fails)
     if improved:
@@ -1223,7 +1136,7 @@ def _displace(ctx: Ctx, root: ConnV2, queue: list, moved: set, saved: dict, pair
         if budget.spent_out():
             return False, "budget", idx
         c = mem.conn(ctx, idx)
-        if idx != root.idx and idx not in placed and _replace(ctx, c, budget)["ok"]:
+        if idx != root.idx and idx not in placed and _reroute(ctx, c, budget)["ok"]:
             continue
         if budget.spent_out():
             return False, "budget", idx
@@ -1256,7 +1169,7 @@ def _displace(ctx: Ctx, root: ConnV2, queue: list, moved: set, saved: dict, pair
         for v in crossed:
             _rip(ctx, v)
         pairs += [(idx, v) for v in crossed]
-        extra = [] if _lazy(ctx) else _cascade(ctx, crossed, saved)
+        extra = _cascade(ctx, crossed, saved)
         if len(moved | set(crossed) | set(extra)) > NEG_MOVES:
             return False, "too many moves", idx
         if budget.spent_out():
@@ -1303,14 +1216,6 @@ def _chain(ctx: Ctx, conn: ConnV2, npass: int, budget: Budget, memo: dict) -> tu
     ok, why, at = _displace(ctx, conn, [(conn.idx, 0)], moved, saved, pairs, budget, memo, npass)
     if not ok:
         return fail(why, at)
-    if _lazy(ctx):
-        # as in the min-cut rung: connections of a moved net that came apart are routed again, and only those
-        for v in sorted(_cascade(ctx, sorted(moved), saved), key=lambda i: _rank(mem.conn(ctx, i))):
-            moved.add(v)
-            if budget.spent_out():
-                return fail("budget", v)
-            if not _replace(ctx, mem.conn(ctx, v), budget)["ok"]:
-                return fail("a connection that hung on a moved one cannot be re-routed", v)
     after = state.score()
     if not (after < before) or _unrouted(ctx, [conn.idx] + sorted(moved)):
         return fail("score not improved")

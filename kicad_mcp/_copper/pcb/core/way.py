@@ -26,7 +26,8 @@ from . import astar, geom
 from . import search as srch
 from . import window as wnd
 from .oracle import neck_split
-from .types import (CHARGE_PATTERN, CHARGE_WINDOW, ORACLE_CHECKS_PER_UNIT, Blocker, Budget, ConnV2, Ctx, q)
+from .pieces import is_open
+from .types import (CHARGE_PATTERN, CHARGE_WINDOW, ORACLE_CHECKS_PER_UNIT, Blocker, Budget, ConnV2, Ctx, Terminal, q)
 from .window import Window
 
 PROBE_LIMIT = 2000            # expansions of the target-side flood
@@ -400,7 +401,23 @@ def _term_cells(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, s
                         break
                 last = c
                 t += p
-    return out or _thin_starts(ctx, conn, win, term, width, lays, soft, victims)
+    return out or _thin_starts(ctx, conn, win, term, width, lays, soft, victims) or _on_pad(ctx, win, term, lays, free)
+
+
+def _on_pad(ctx: Ctx, win: Window, term, lays, free) -> dict:
+    """``_term_cells`` for a pad whose centre is too near other copper for the track: the free cells on the pad's own copper, the track
+    then starts there. (A solder jumper's halves are like that.)"""
+    g, out = win.grid, {}
+    pad = next((p for p in ctx.board.pads if p.name == term.pad and p.x == term.x and p.y == term.y), None) if term.pad else None
+    for l in term.layers if pad is not None else ():
+        for s in pad.shapes.get(l) or () if l in lays and l in win.lidx else ():
+            (ix0, iy0), (ix1, iy1) = g.cell(*s.bbox[:2]), g.cell(*s.bbox[2:])
+            for iy in range(iy0, iy1 + 1):
+                for ix in range(ix0, ix1 + 1):
+                    c, x, y = win.lidx[l] * g.G + iy * g.W + ix, g.mx(ix), g.my(iy)
+                    if s.dist_seg(x, y, x, y) <= 0 and free(c):
+                        out[c] = (math.hypot(x - term.x, y - term.y) / win.pitch, ("pt", x, y))
+    return out
 
 
 def _thin_starts(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, soft: bool, victims=None) -> dict:
@@ -520,6 +537,81 @@ def _island_cells(win: Window, lays, soft: bool, islands, out: dict) -> None:
             if not (o and o != nid) and s not in out and (cmul is None or cmul[s] >= 0):
                 x, y = g.xy(i)
                 out[s] = (0.0, ("pt", x, y))
+
+
+BRIDGE_POINTS = 400           # of a side at most, to find where the two come nearest
+
+
+def bridge_spec(board, state, conn) -> dict | None:
+    """The two sides of a connection from a pad to anything else of its net (``route_conn``'s ``bridge``): everything joined to the pad's cluster
+    (the board's own copper and the run's) against the rest of the net. 'box' spans the nearest pair of points of the two sides, 'all' the
+    whole source side. None = no other side."""
+    b2, st2, c = board, state, conn
+    cl = b2.clusters.get(c.net) or {}
+    if c.a.cluster not in cl:
+        return None
+    src_c, src_p = {c.a.cluster}, set()
+    held = set()                    # pieces that hang on some cluster (a loose piece is no target)
+    for cs, ps in st2.net_groups(c.net, True):
+        if c.a.cluster in cs:
+            src_c, src_p = set(cs), set(ps)
+        elif cs:
+            held.update(ps)
+    layer_of = {n: i for i, n in enumerate(b2.layers)}
+
+    def side(cids, pieces):
+        sp = {"pads": [], "segs": [], "vias": [], "islands": []}
+        pts = []
+        for cid in sorted(cids):
+            k = cl[cid]
+            for p in sorted(k["pads"], key=lambda p: (p.name, p.x, p.y)):
+                if p.layers:
+                    sp["pads"].append(Terminal(p.x, p.y, tuple(p.layers), pad=p.name, cluster=cid))
+                    pts.append((p.x, p.y))
+            for t in k["tracks"]:
+                l = t[1] if isinstance(t[1], int) else layer_of.get(t[1], -1)
+                sp["segs"].append((l, t[2], t[3], t[4], t[5]))
+                pts += [(t[2], t[3]), (t[4], t[5])]
+            for v in k["vias"]:
+                sp["vias"].append((v[1], v[2]))
+                pts.append((v[1], v[2]))
+            for l, poly in k["islands"]:
+                sp["islands"].append((l, poly))
+                pts += list(poly)
+        for p in pieces:
+            if p.kind == "via":
+                sp["vias"].append((p.x1, p.y1))
+                pts.append((p.x1, p.y1))
+            else:
+                sp["segs"].append((p.layer, p.x1, p.y1, p.x2, p.y2))
+                pts += [(p.x1, p.y1), (p.x2, p.y2)]
+        return sp, pts
+    mine = list(st2.pieces(net=c.net))
+    src, sp = side(src_c, [p for p in mine if p.id in src_p])
+    tgt, tp = side([cid for cid in cl if cid not in src_c],
+                   [p for p in mine if p.id in held])
+    if not sp or not tp:
+        return None
+    x0, y0 = min(x for x, _y in sp), min(y for _x, y in sp)
+    x1, y1 = max(x for x, _y in sp), max(y for _x, y in sp)
+
+    def thin(pts):
+        pts = sorted(set(pts))
+        if len(pts) > BRIDGE_POINTS:
+            n = len(pts)
+            pts = [pts[(k * (n - 1)) // (BRIDGE_POINTS - 1)] for k in range(BRIDGE_POINTS)]
+        return pts
+    near = [t for t in tp if x0 - 10 <= t[0] <= x1 + 10 and y0 - 10 <= t[1] <= y1 + 10] or tp
+    best = None
+    tpl = thin(near)
+    for ax, ay in thin(sp):
+        for bx, by in tpl:
+            d = abs(ax - bx) + abs(ay - by)
+            if best is None or (d, ax, ay, bx, by) < best:
+                best = (d, ax, ay, bx, by)
+    _d, ax, ay, bx, by = best
+    return {"src": src, "tgt": tgt, "box": (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)),
+            "all": (x0, y0, x1, y1), "gap": round(best[0], 3), "at": [round((ax + bx) / 2, 2), round((ay + by) / 2, 2)]}
 
 
 def _bridge_side(ctx: Ctx, conn: ConnV2, win: Window, width: float, lays, soft: bool, spec: dict, victims) -> dict:
@@ -1273,7 +1365,7 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
     over         with soft_cost: the path is laid although it crosses other nets' copper (together.py takes that apart again)
 
     -> {ok, pieces: [Piece], fail: {...} | None, crossed: {conn: n}, how: 'pattern'|'window'|'already', width, step}
-       fail = {reason (text, v1 phrases), code ('enclosed'|'no_start'|'no_target'|'exhausted'|'limit'|'budget'|
+       fail = {reason (text), code ('enclosed'|'no_start'|'no_target'|'exhausted'|'limit'|'budget'|
                'max_vias'|'rejected'|'not_connected'|'outside'|'layer_pad'|'plan'), where [x, y],
                blocked_by [net names of ROUTED copper in the way, ranked], blockers [{net, tag, static, conn, count}],
                static_share (1.0 = no rip-up can help), tried [rungs], probe {'enclosed': 'a'|'b'|'none'},
@@ -1289,6 +1381,8 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
         state.set_status(conn.idx, "routed")
         out.update(ok=True, how="already")
         return out
+    if bridge is None and is_open(conn.b):
+        bridge = bridge_spec(ctx.board, state, conn)
     for t in ((conn.a,) if bridge is not None else (conn.a, conn.b)):
         if not orc.inside(q(t.x), q(t.y)):
             name = t.pad or "terminal"

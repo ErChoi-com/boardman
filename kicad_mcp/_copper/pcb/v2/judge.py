@@ -71,7 +71,7 @@ def _jst(ctx: Ctx) -> dict:
       protected         {pad name: [rect]} pads that were given room (starved thermal, unreachable pour pad)
       repairs           [str]              human-readable list of the above
       last              the accepted check: {new, raw, unconnected, stats, uuids, pids, score}
-      pour_failed       [v1-format failed dicts of the last pours round]
+      pour_failed       [failed dicts of the last pours round]
       pour_pieces       [piece ids added by the pours pass]
       rounds            [{round, new_errors, opens, removed, rerouted}]
     """
@@ -273,7 +273,7 @@ def _key(state, p: Piece):
 
 
 def _late(ctx: Ctx, p: Piece) -> tuple:
-    """Sort key 'routed later = removed first' (v1: of two new items, drop the one routed later)."""
+    """Sort key 'routed later = removed first' (of two new items, drop the one routed later)."""
     if p.conn >= 0:
         order = ctx.history.get("_judge_order")
         if order is None or len(order) != len(ctx.conns):
@@ -392,7 +392,7 @@ def _pads_in(board, rect) -> set:
 
 
 def _protect_pad(ctx: Ctx, pad, net: str, rect, spokes: bool = True) -> None:
-    """Keep other nets out of a pad's neighbourhood: plan regions (what v1's search and every region-aware search
+    """Keep other nets out of a pad's neighbourhood: plan regions (what every region-aware search
     reads) and, for a starved thermal relief (``spokes``), the pad's spoke corridors as hard shapes in the oracle
     when the power module can give them."""
     inside = _pads_in(ctx.board, rect) - {net}
@@ -589,7 +589,7 @@ def _feedback(ctx: Ctx, key, v: dict) -> bool:
             return (pad.name, rect) in j.get("fresh", ())
         if not seen:
             j["repairs"].append(f"gave room to the {pnet} pad {pad.name} at ({round(pad.x, 2)}, {round(pad.y, 2)})")
-        seen.append(rect)                   # the close rectangle first, the wide one the next time (v1 does the same)
+        seen.append(rect)                   # the close rectangle first, the wide one the next time
         j.setdefault("fresh", set()).add((pad.name, rect))
         if v.get("spokes") is not None:
             _protect_spokes(ctx, pad, pnet, v["spokes"])
@@ -1082,7 +1082,7 @@ def _room_cost(ctx: Ctx, n: int) -> int:
 
 def _crowd(ctx: Ctx, failed: list[dict]) -> dict:
     """{pad name: (pad, net, rect, [connection idx])}: routed connections of other nets inside the neighbourhood
-    of a pour pad the search could not connect (v1: "give the pad room")."""
+    of a pour pad the search could not connect."""
     j = _jst(ctx)
     out = {}
     pieces = [p for p in ctx.state.pieces() if p.conn >= 0 and not p.protected]
@@ -1218,7 +1218,7 @@ def _rip_phase(ctx: Ctx, pr, scratch, baseline_raw, budget: Budget, acc, rip, dr
 
 
 def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None = None,
-               reroute: Callable[[list[int], Budget], None] | None = None, dogbones: bool | None = None,
+               reroute: Callable[[list[int], Budget], None] | None = None,
                rip: Callable | None = None, rip_budget: Budget | None = None) -> StageReport:
     """Pour pads still unconnected after the refill get their reserved dog-bone / a new one
     (``power.place_dogbone``, first round) or a searched stub (``connect``, the engine's pours search): ≤ 2 rounds,
@@ -1229,10 +1229,9 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
     its neighbourhood is closed to other nets, the crowding connections are re-routed through ``reroute`` and the
     pours search runs again. The whole attempt is kept only if the board ends up better than before it.
 
-    ``connect(board2, budget) -> (piece ids added to ctx.state, failed dicts in v1's format)``: ``board2`` is
+    ``connect(board2, budget) -> (piece ids added to ctx.state, failed dicts)``: ``board2`` is
     the ``guided.model.Board`` of the committed, refilled scratch board; the new pieces are ``conn == -1``.
-    ``dogbones``: use ``power.place_dogbone`` first (default; the engine passes
-    False when the plan's stages leave 'power' out). Dog-bones that do not help are undone and the search runs."""
+    First ``power.place_dogbone``. Dog-bones that do not help are undone and the search runs."""
     j = _jst(ctx)
     state = ctx.state
     used0 = budget.used
@@ -1254,7 +1253,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
             break
         nets = sorted({n for n, _p in clusters})
         _prog(ctx, rnd / float(limit), f"connecting {', '.join(nets[:4])} pads the pour does not reach")
-        bones = dogbones is not False and rnd == 0
+        bones = rnd == 0
         if bones:
             added, n = _dogbones(ctx, clusters)
             failed = []
@@ -1317,7 +1316,7 @@ def pours_pass(ctx: Ctx, pr, scratch, budget: Budget, connect: Callable | None =
             break                           # the room that was made bought nothing / nothing left to try
         # pads the search could not reach: is this run's own copper in the way? Only once the plain rounds are
         # through (a second round often reaches what the first one's stubs opened up), and only when the budget
-        # can finish the re-route (v1: never rip up and then run out)
+        # can finish the re-route (never rip up and then run out)
         plain_done = rnd + 1 >= POUR_ROUNDS or not added
         crowd = _crowd(ctx, failed) if (failed and reroute is not None and gave < GIVE_ROOM and plain_done) else {}
         if crowd and _room_cost(ctx, len({i for _p, _n, _r, conns in crowd.values() for i in conns})) > budget.left():

@@ -39,7 +39,7 @@ MAX_STATES = 400_000              # cells x layers of one window
 FINE_PITCH = 1.3                  # mm: footprints whose pad pitch is at most this constrain the window pitch
 MASKED = -2
 PAD_REPEL = 1.25                  # cost multiplier within one cell of a foreign pad's halo (0 = off)
-VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from a pad of its own net (v1 policy),
+VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from a pad of its own net,
 #                                   and its hole HOLE_TO_PAD
 TERMINAL_OPEN = 1.0               # mm round both terminals that the corridor mask never closes
 LRU_SIZE = 8
@@ -784,7 +784,7 @@ def _rect_spans(g, rect):
 
 
 def _plan_prices(g, lays, cmul, regs, nc, pads):
-    """Plan regions (cost / forbid), per-net avoid rectangles and the plan corridor, as in v1's ``_cmul``."""
+    """Plan regions (cost / forbid), per-net avoid rectangles and the plan corridor."""
     G, W = g.G, g.W
     cor = getattr(nc, "corridor", None) if nc is not None else None
     if cor:

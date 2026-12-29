@@ -117,7 +117,7 @@ class GlobalState:
         self.overflow_first = None
         self.pres = 0.0
         self.margin = BOX_MARGIN                      # search box around a connection, tiles (grows per iteration)
-        self.hweight = float(getattr(cfg, "hweight", 1.0) or 1.0)     # v1's A* weight (1.15): fewer expansions
+        self.hweight = float(getattr(cfg, "hweight", 1.0) or 1.0)     # A* weight: fewer expansions
         self._hints = {}
         self._mulbase = {}
         self._dist = [0.0] * N

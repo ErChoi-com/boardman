@@ -76,32 +76,6 @@ class ClassMap:
             elif o != own:
                 occ[i] = -1
 
-    def unmark(self, via, cells, nid):
-        if via:
-            cnt, s1, s2, occ, S = self.vcnt, self.vs1, self.vs2, self.vocc, self.SV
-        else:
-            cnt, s1, s2, occ, S = self.cnt, self.s1, self.s2, self.occ, self.S
-        sq = nid * nid
-        for i in cells:
-            c = cnt[i] - 1
-            cnt[i] = c
-            a = s1[i] - nid
-            s1[i] = a
-            b = s2[i] - sq
-            s2[i] = b
-            s = S[i]
-            if c == 0:
-                occ[i] = s
-            elif s == -1 or b * c != a * a:
-                occ[i] = -1
-            else:
-                n = a // c
-                if n == BLOCK:
-                    occ[i] = -1
-                elif s == 0 or s == n:
-                    occ[i] = n
-                else:
-                    occ[i] = -1
 
 
 class Grid:

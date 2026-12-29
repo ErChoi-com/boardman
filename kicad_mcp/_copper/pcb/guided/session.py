@@ -14,7 +14,8 @@ import time
 from ... import project as projmod
 from ...mcp.registry import ToolError
 from .. import board as boardmod, boardfile as F
-from . import model, plan as planmod, router as routermod
+from . import model, plan as planmod
+from ..core.types import WORK_PER_SECOND
 
 
 def load_board(pr, ripup: str = "none", nets: list[str] | None = None, with_before: bool = False):
@@ -181,7 +182,7 @@ def _laid(pr, cfg, ex, before, *, ripup, rip_nets, ripped, dry_run, warnings, pr
         prog(0.04, "KiCad DRC of the board before routing (new errors are counted against it)")
         baseline_raw = F.violations(scratch)
         out = v2engine.route(pr, cfg, cfg.x, ex, scratch=scratch, baseline_raw=baseline_raw,
-                             budget_units=int(cfg.time_budget * routermod.WORK_PER_SECOND), progress=prog)
+                             budget_units=int(cfg.time_budget * WORK_PER_SECOND), progress=prog)
         judged = bool(out.pop("_judged", False))
         targets = out.pop("_targets", None) or {n for n, nc in cfg.nets.items() if not nc.skip}
         touched = out.pop("_touched", None) or []

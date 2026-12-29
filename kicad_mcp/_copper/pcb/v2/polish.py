@@ -45,7 +45,7 @@ Passes (``run(ctx, budget, passes)``, each to a fixed point or until the budget 
              the terminal of a connection that is still open (the pours pass and the judge need that room)
 
 Every geometry pass first tidies the connection: dead ends and loops that lead nowhere are removed, collinear
-neighbours merged. Connections that are only joined by KiCad's rule (an end inside other copper, v1's legacy
+neighbours merged. Connections that are only joined by KiCad's rule (an end inside other copper, tracks from before this
 output: ``RouteState.connected(conn, loose=True)``) are polished too and judged by that rule.
 
 Not done here (see docs/internal/v2-interface-notes.md, W8): window search for via removal (patterns only),
@@ -571,7 +571,7 @@ class _Polisher:
                 for px, py, m, oc, pid in pb.get(c, ()):
                     if pid == p.id or not (m & bit):
                         continue
-                    # joins are on centre lines; on a net with loosely joined (v1) copper an end of another
+                    # joins are on centre lines; on a net with loosely joined copper an end of another
                     # connection also attaches wherever it lies inside this copper, unless a pad holds it anyway
                     tol = hw if (cx.tolerant and oc >= 0 and oc != me and hw > EPS) else EPS
                     d = geom.pt_seg_dist(px, py, x1, y1, x2, y2)
@@ -1402,7 +1402,7 @@ class _Polisher:
                 continue
             if st.connected(c.idx):
                 self.ok.add(c.idx)
-            elif has_loose and st.connected(c.idx, True):   # v1 copper: ends inside pads / tracks, not on centre lines
+            elif has_loose and st.connected(c.idx, True):   # tracks from before this run: ends inside pads / tracks, not on centre lines
                 self.ok.add(c.idx)
                 self.loose.add(c.idx)
         self.open_pts = [(t.x, t.y, t.layers) for c in self.conns if st.status(c.idx) != "routed" for t in (c.a, c.b)]
