@@ -31,7 +31,8 @@ def check_layout(board_path: str, constraints: dict | None = None) -> dict:
         routed = any(t.Type() != pcbnew.PCB_VIA_T for t in load(pcb).GetTracks())
         m = _measure(pcb)
         t = T.trouble_of(pcb, steer) if rep["has_outline"] else {}
-        now = {"unplaced": len(rep["outside_outline"]), "overlaps": rep["overlaps"], "off_the_board": rep["outside_outline"], "open": m["open"] if routed else 0,
+        facing = T.facing_in(pcb) if rep["has_outline"] else []
+        now = {"unplaced": len(rep["outside_outline"]), "facing_in": len(facing), "overlaps": rep["overlaps"], "off_the_board": rep["outside_outline"], "open": m["open"] if routed else 0,
                "errors": m["errors"], "limits_missed": len(t.get("limits_missed") or ()),
                **({"tracks_mm": m["tracks_mm"], "vias": m["vias"]} if routed else {"wires_mm": rep["ratsnest_mm"], "not_routed": rep["unrouted_connections"]})}
         told = T.trouble(pcb, now, steer)
@@ -39,8 +40,8 @@ def check_layout(board_path: str, constraints: dict | None = None) -> dict:
     finally:
         forget()
         shutil.rmtree(work, ignore_errors=True)
-    said = T.next_step(now, told, {}, "both" if any(f.IsFlipped() for f in load(board_path).GetFootprints()) else "top", None)
-    fails = now["unplaced"] or now["overlaps"] or now["open"] or now["errors"] or now["limits_missed"]
+    said = T.next_step(now, {**told, "facing_in": facing}, {}, "both" if any(f.IsFlipped() for f in load(board_path).GetFootprints()) else "top", None)
+    fails = now["unplaced"] or now["facing_in"] or now["overlaps"] or now["open"] or now["errors"] or now["limits_missed"]
     if not rep["has_outline"]:
         said["next"] = ["the board has no outline yet: finish_board picks one, set(board_shape=...) draws one", *said.get("next", ())]
     return {"ok": bool(routed and not fails), "routed": routed, **said, "now": {k: v for k, v in now.items() if v not in ([], None)}, **told, **look}

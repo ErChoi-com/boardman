@@ -147,6 +147,11 @@ def _from_above(fp) -> bool:
     return "vertical" in name or "horizontal" not in name and bool(re.search(r"\bvert(ical)?\b", fp.GetLibDescription(), re.I))
 
 
+def _over_the_board(ahead, behind) -> bool:
+    """The opening looks over more of the board than a hand and a cable need, with a nearer edge behind it."""
+    return ahead is not None and behind is not None and ahead > max(behind, PLUG_ROOM_MM)
+
+
 def edge_connectors(board) -> list[dict]:
     """Each edge connector on a loaded board: ref, footprint, mouth side, how far its mouth sits
     inside the board edge (mm, negative = past it) and the move that makes it flush."""
@@ -174,6 +179,7 @@ def edge_connectors(board) -> list[dict]:
                 e["note"] = f"no board edge lies {_DIRS[d]} of its mouth"
             else:
                 e["set_back_mm"] = round(gap, 3) + 0.0   # + 0.0: no -0.0
+                e["turned_in"] = _over_the_board(gap, _to_edge(segs, at, (-d[0], -d[1])))
                 e["move_mm"] = [round(gap * d[0], 3) + 0.0, round(gap * d[1], 3) + 0.0]
         out.append(e)
     for fp in board.GetFootprints():
@@ -181,7 +187,8 @@ def edge_connectors(board) -> list[dict]:
             at, d = m
             ahead, behind = _to_edge(segs, at, d), _to_edge(segs, at, (-d[0], -d[1]))
             e = {"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "faces": _DIRS[d], "marked": False}
-            if ahead is not None and behind is not None and ahead > max(behind, PLUG_ROOM_MM):
+            e["turned_in"] = _over_the_board(ahead, behind)
+            if e["turned_in"]:
                 e["inwards"] = (f"its cable side faces {_DIRS[d]}, over {ahead:.0f} mm of board, with an edge {behind:.0f} mm behind it: "
                                 "turn it round, or no plug gets in past the parts before it")
             out.append(e)

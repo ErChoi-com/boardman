@@ -320,6 +320,7 @@ def layout_worker(spec: dict) -> dict:
             out["unplaced"] = r["unplaced"]
             if spec.get("until") == "place":
                 out["wires_mm"] = r["wire_mm"]
+            out["facing_in"] = len(T.facing_in(pcb))
             how = {k: steer.get(k) for k in ("constraints", "rules")}
             out["limits_missed"] = len(limits_missed(pcb, **how))
             out.update(loosened(pcb, **how))
@@ -512,11 +513,11 @@ def _copper_errors(r: dict) -> int:
 
 
 def _rank(r: dict, via_as_mm: float = OPTIONS["via_as_mm"][0]) -> tuple:
-    """Fewest parts left off, then nets left open, then DRC errors, then limits of the placement that are missed, then power copper too
+    """Fewest parts left off, then plugs that face into the board, then nets left open, then DRC errors, then limits of the placement that are missed, then power copper too
     thin for its current, then what an engineer would want to see (told.look_at: a line that goes all round, a pair that differs), then
     labels with no room, then the smallest board where the tries differ in size, then copper."""
     done = r.get("done") or {}
-    return (len(r.get("unplaced") or ()), r["open"], _copper_errors(r), r.get("limits_missed") or 0,
+    return (len(r.get("unplaced") or ()), r.get("facing_in") or 0, r["open"], _copper_errors(r), r.get("limits_missed") or 0,
             len(done.get("left") or ()) + len(done.get("print_flaws") or ()),
             len(done.get("power_too_thin") or ()), len(done.get("look_at") or ()), len(done.get("labels_with_no_room") or ()),
             math.prod(r.get("board_mm") or ()),
@@ -524,7 +525,7 @@ def _rank(r: dict, via_as_mm: float = OPTIONS["via_as_mm"][0]) -> tuple:
 
 
 def _clean(r: dict) -> bool:
-    return "error" not in r and not (r.get("unplaced") or r["open"] or _copper_errors(r) or r.get("limits_missed"))
+    return "error" not in r and not (r.get("unplaced") or r.get("facing_in") or r["open"] or _copper_errors(r) or r.get("limits_missed"))
 
 
 def _starved(pcb: str) -> list[str]:
@@ -696,6 +697,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         out = (best.get("done") or _finishing(best["pcb"], best.get("unplaced") or [], fab)) if until == "finish" else _only_placed(best)
         now = {**T.judged(best, out), **({"not_routed": True} if until == "place" else {})}
         worse = T.why_worse(old, now) if old and "board_mm" not in did else None
+        facing = T.facing_in(best["pcb"])
         told = T.trouble(best["pcb"], now, steer) if place else {}
         if best.get("unplaced"):
             told = {"trouble": {"no_place": no_place(best["pcb"], best["unplaced"], constraints, rules, keep, sides), **told.get("trouble", {})}}
@@ -714,7 +716,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         forget()
         shutil.rmtree(work, ignore_errors=True)
     x0, y0, x1, y1 = _board_box(load(str(pcb)))
-    said = T.next_step(now, told, steer, sides, worse)
+    said = T.next_step(now, {**told, "facing_in": facing}, steer, sides, worse)
     thin = [t for t in out.get("power_too_thin") or () if PIN_WIDE not in t]
     if thin:
         said["verdict"] += f"; {len(thin)} supply tracks or vias too thin for their current"
@@ -723,7 +725,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     from ..pcb.rules import fab_limits
     limits, _ = fab_limits(str(pcb), fab)
     below = _limit_spots(load(str(pcb)), limits, below_fab_limits(str(pcb), fab)) if limits else []
-    res = {"ok": not out["left"] and not below and not now["limits_missed"] and not worse and not thin, **said, **({"compared": shown} if old else {}), **out, **told, **look,
+    res = {"ok": not out["left"] and not below and not now["facing_in"] and not now["limits_missed"] and not worse and not thin, **said, **({"compared": shown} if old else {}), **out, **told, **look,
            **({"loosened": best["loosened"]} if best.get("loosened") else {}),
            **({"below_fab": f"{len(below)} spot(s) {fab} can't make: {_spots_text(below)}. place=true lays the board out again "
                             "within its limits; fab_package's waive orders it as it is"} if below else {}), "board_mm": [round(x1 - x0, 1), round(y1 - y0, 1)],
@@ -731,7 +733,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
            "fab": fab, "decided": opt,
            "placed": "every part" if place is True else
                      place or "nothing: the parts stay where they stood (place=true places them again)",
-           "tries": [{k: r[k] for k in ("name", "board_mm", "open", "errors", "label_errors", "limits_missed", "wires_mm", "tracks_mm", "vias",
+           "tries": [{k: r[k] for k in ("name", "board_mm", "open", "errors", "label_errors", "facing_in", "limits_missed", "wires_mm", "tracks_mm", "vias",
                                      "unplaced", "seconds", "stopped", "error")
                       if r.get(k) not in (None, [])}
                      | {k: len(r["done"][k]) for k in ("power_too_thin", "look_at", "labels_with_no_room") if (r.get("done") or {}).get(k)}

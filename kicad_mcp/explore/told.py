@@ -30,18 +30,21 @@ def standing(pcb: str, measure) -> dict | None:
     if not any(t.Type() != pcbnew.PCB_VIA_T for t in load(pcb).GetTracks()):
         return None
     m = measure(pcb)
-    return {"unplaced": 0, **{k: m[k] for k in ("open", "errors")}, "limits_missed": len(trouble_of(pcb).get("limits_missed") or ()),
+    return {"unplaced": 0, "facing_in": len(facing_in(pcb)), **{k: m[k] for k in ("open", "errors")}, "limits_missed": len(trouble_of(pcb).get("limits_missed") or ()),
             **{k: m[k] for k in ("tracks_mm", "vias")}}
 
 
 def judged(best: dict, out: dict) -> dict:
-    return {"unplaced": len(best.get("unplaced") or ()), "open": out["open"], "errors": out["errors"],
+    return {"unplaced": len(best.get("unplaced") or ()), "facing_in": len(facing_in(best["pcb"])), "open": out["open"], "errors": out["errors"],
             "limits_missed": best.get("limits_missed") or 0, "tracks_mm": out.get("tracks_mm"), "vias": out.get("vias")}
 
 
+FAILS = ("unplaced", "facing_in", "open", "errors", "limits_missed")       # what fails, in the order in which it matters
+
+
 def rank(j: dict) -> tuple:
-    """Whether a board is better: by what fails, in the order in which it matters."""
-    return j["unplaced"], j["open"], j["errors"], j["limits_missed"]
+    """Whether a board is better: by what fails."""
+    return tuple(j.get(k) or 0 for k in FAILS)
 
 
 LONGER = 1.1            # so much more copper is allowed for a change that somebody had a reason for, where nothing fails either way
@@ -50,8 +53,8 @@ LONGER = 1.1            # so much more copper is allowed for a change that someb
 def why_worse(old: dict, now: dict) -> str | None:
     """Why a new board isn't written over the one that was there: the figure that lost, or None when it is as good or better."""
     if rank(now) != rank(old):
-        lost = next(k for k in ("unplaced", "open", "errors", "limits_missed") if now[k] != old[k])
-        return f"{lost.replace('_', ' ')} {now[lost]}, {old[lost]} before" if rank(now) > rank(old) else None
+        lost, is_, was = next((k, a, b) for k, a, b in zip(FAILS, rank(now), rank(old)) if a != b)
+        return f"{lost.replace('_', ' ')} {is_}, {was} before" if rank(now) > rank(old) else None
     cost = lambda j: (j["tracks_mm"] or 0) + 2 * (j["vias"] or 0)  # noqa: E731 - a via as 2 mm of track, as finish_board counts it
     if any(rank(now)) and cost(now) >= cost(old):
         return "as much still fails, with no less track and vias"
@@ -105,12 +108,12 @@ FEW = 6                 # open connections that are less work to lay by hand tha
 
 def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
     """{verdict, next}: one sentence on where it stands, and what is worth changing, made from this board's own trouble."""
-    bad = [f"{n} {w}" for n, w in ((now["unplaced"], "parts with no place"), (now["open"], "connections open"), (now["errors"], "rule errors"),
+    bad = [f"{n} {w}" for n, w in ((now["unplaced"], "parts with no place"), (now.get("facing_in"), "plugs that face into the board"), (now["open"], "connections open"), (now["errors"], "rule errors"),
                                    (now["limits_missed"], "placement limits missed")) if n]
     verdict = ", ".join(bad) or f"every part placed, {'nothing routed yet' if now.get('not_routed') else 'every connection routed'}, every limit kept"
     if worse:
         verdict += f"; not written over the board that was there ({worse}): it is kept as a checkpoint, compared.kept_as_checkpoint"
-    t, say = told.get("trouble") or {}, []
+    t, say = told.get("trouble") or {}, list(told.get("facing_in") or ())
     if now["unplaced"]:
         say += t.get("no_place") or ["no room for every part: a larger size_mm" + (", sides='both'" if sides != "both" else "") + " or wider regions"]
     for n in t.get("no_pour", ()):
@@ -142,13 +145,26 @@ def look_at(pcb: str) -> dict:
     """{look_at: [...]}: what no rule check calls an error and an engineer would still want to see."""
     from ..pcb.edge_check import check_edge_connectors
     forget(pcb)
-    said = [f"{c['ref']}'s opening is {c['set_back_mm']} mm inside the board's edge: constraints.edge puts it there"
-            for c in check_edge_connectors(pcb)["connectors"] if (c.get("set_back_mm") or 0) > 0.1]
+    turned = facing_in(pcb, locked=None)
+    said = facing_in(pcb, locked=True)      # where its owner locked it: said, and no fault of the layout
+    said += [f"{c['ref']}'s opening is {c['set_back_mm']} mm inside the board's edge: constraints.edge puts it there"
+             for c in check_edge_connectors(pcb)["connectors"] if (c.get("set_back_mm") or 0) > 0.1 and not any(s.startswith(f"{c['ref']} faces") for s in turned)]
     b = load(pcb)
     if any(t.Type() != pcbnew.PCB_VIA_T for t in b.GetTracks()):
         said += [f"{r.partition('.')[0]}'s heat pad ({r}) has no via under it: its heat stays on one side" for r in bare_heat_pads(b)]
         said += _long_way_round(b) + _pairs_apart(pcb) + _thinner_than_asked(b)
     return {"look_at": said} if said else {}
+
+
+def facing_in(pcb: str, locked: bool | None = False) -> list[str]:
+    """The plugs and sockets that open into the board, over its parts, where no cable gets in, each with the choice that turns it.
+    locked: those that aren't locked (False), those that are (True), all (None)."""
+    from ..pcb.edge_check import check_edge_connectors
+    behind = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
+    held = {f.GetReference() for f in load(pcb).GetFootprints() if f.IsLocked()}
+    return [f"{c['ref']} faces {c['faces']}, into the board, so no plug gets in: constraints.edge {{{c['ref']!r}: {behind[c['faces']]!r}}} puts it at an edge with its opening outwards"
+            for c in check_edge_connectors(pcb)["connectors"]
+            if c.get("turned_in") and (locked is None or (c["ref"] in held) == locked)]
 
 
 DETOUR, DETOUR_MM = 2.0, 15.0   # a net drawn this many times as long as its pads are apart, and this much longer, goes round something

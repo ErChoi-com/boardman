@@ -493,3 +493,22 @@ def test_a_ground_that_was_never_routed_says_so(tmp_path):
     got = check_layout(pcb)
     assert got["trouble"]["no_pour"] == [{"net": "GNDA", "pads": 8}] and "GNDA" in got["next"][0] and "pour" in got["next"][0], got
     assert not any(o["net"] == "GNDA" for o in got["trouble"].get("open", ()))
+
+
+def test_a_plug_that_faces_into_the_board_comes_first(tmp_path):
+    """Catches: two serial sockets with their openings over the board, and an answer that speaks of track and capacitors only."""
+    from kicad_mcp.explore import finish as F, told as T
+    from kicad_mcp.explore.stands import check_layout
+    pcb = _chip_board(tmp_path)
+    place_footprint(pcb, "Connector_JST:JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal", x_mm=133, y_mm=106, ref="J1", value="x", rotation_deg=0)
+    from kicad_mcp.pcb.edge_check import check_edge_connectors
+    faces = check_edge_connectors(pcb)["connectors"][0]["faces"]
+    assert faces == "bottom"                                  # 6 mm from the top edge, 24 mm of board before it
+    got = check_layout(pcb)
+    assert not got["ok"] and got["verdict"].startswith("1 plugs that face into the board") and "constraints.edge {'J1': 'top'}" in got["next"][0], got
+    row = lambda name, **kw: {"name": name, "open": 0, "errors": 0, "tracks_mm": 1.0, "vias": 0, **kw}  # noqa: E731
+    assert min([row("a", facing_in=1), row("b", open=1)], key=F._rank)["name"] == "b" and not F._clean(row("a", facing_in=1))
+    b = app.load(pcb)
+    b.FindFootprintByReference("J1").SetLocked(True)
+    app.save(b, pcb)
+    assert T.facing_in(pcb) == [] and any(s.startswith("J1 faces bottom") for s in T.look_at(pcb)["look_at"])     # its owner's word: said, no fault
