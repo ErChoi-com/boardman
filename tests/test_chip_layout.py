@@ -224,7 +224,7 @@ def test_what_no_clock_times_is_not_checked(work, monkeypatch):
 
     def by_hand(case):
         left = bool(case[0] or case[1])
-        return None if left else True, set() if left else {L.SETUP, L.HOLD}, True, len(L.CHECKS) + 1 - 2 * left
+        return None if left else True, set() if left else {L.SETUP, L.HOLD}, True, len(L.CHECKS) + 2 - 2 * left
     P.matches_reference(told, by_hand, lambda rng: (sorted(rng.sample(pins[:2], rng.randint(0, 2))), rng.sample(pins[2:], rng.randint(0, 3))), seeds=range(24))
     r = _told(monkeypatch, work, {**CLEAN, "timing__setup_vio__count": 2}, checks=CHECKED + _untimed(["u1/CK"]))
     assert [f["check"] for f in r["checks_failed"]] == [L.SETUP] and L.HOLD not in r["checks_passed"], r
