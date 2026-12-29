@@ -676,23 +676,27 @@ def _number_power(paths) -> None:
 
 def draw_sheet(spec: dict) -> dict:
     """One sheet of a design whose parts stand on it anyhow: its labels to other sheets, the layout, the nets' names."""
-    from ..sch import sch_autoplace, sch_nets
+    from ..sch import sch_autoplace
     from ..sch import schematic as SC
-    path, every, ports = spec["path"], spec["nets"], set(spec["ports"])
+    path, every = spec["path"], spec["nets"]
+    ports = spec["ports"] if isinstance(spec["ports"], dict) else {n: ["global", "bidirectional"] for n in spec["ports"]}
+    named = spec.get("named", list(every))      # a net the design gives no name keeps none
     for n in every:
         if n in ports:
-            SC.label_pin(path, every[n][0], n, kind="global")
+            SC.label_pin(path, every[n][0], n, kind=ports[n][0])
+    if any(shape != "bidirectional" for _, shape in ports.values()):
+        s = SC.Sch(path)
+        s.text = re.sub(r'(\((?:global|hierarchical)_label "([^"]*)"\s*\(shape )bidirectional\)',
+                        lambda m: f"{m[1]}{ports.get(m[2], ['', 'bidirectional'])[1]})", s.text)
+        s.save()
     nets = {n: ps for n, ps in every.items() if len(ps) > 1}
-    r = sch_autoplace.auto_layout_schematic(path, nets, spec["power"], spec["nc"])
-    _name_nets(path, every)
-    # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
-    sch_nets.name_nets(path, {ps[0]: n for n, ps in nets.items() if n not in ports})
-    sch_autoplace.tidy_fields(path)     # a name label may have landed on a Reference or Value
+    lone = {n: ps[0] for n, ps in every.items() if len(ps) == 1 and n not in ports and n in named}
+    r = sch_autoplace.lay_out(path, nets, spec["power"], spec["nc"], names=named, lone=lone, flags=spec.get("flags", ()))
     return {"paper": r.get("paper")}
 
 
 def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool) -> dict:
-    from ..sch import hierarchy, sch_autoplace
+    from ..sch import hierarchy
     from . import project
     from ..sch import schematic as SC
     from ..checks.cli_tools import run_erc
@@ -731,10 +735,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     for s, v in per.items():
         for n in v["nets"]:
             spans[n].add(s)
-    lay = _draw({s: {"path": str(files[s]), "nets": dict(per[s]["nets"]), "power": dict(per[s]["power"]), "nc": per[s]["nc"],
-                                "ports": sorted(n for n in per[s]["nets"] if len(spans[n]) > 1),
-                                "parts": sum(1 for v in sheet_of.values() if v == s)} for s in sheets})
-    flags, flagged = [], set()
+    flags, fed_at = [], defaultdict(list)
     type_of = lambda q: res["types"][q.split(".")[0]].get(q.split(".", 1)[1])  # noqa: E731
 
     def fed(ps) -> bool:
@@ -760,11 +761,11 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
                 kind = lambda q: (0 if res["parts"][q.split(".")[0]][0] in FLAG_PREFER else
                                   1 if len(res["types"][q.split(".")[0]]) == 2 else 2, q)
                 q = min(ps, key=kind)
-                SC.add_power_flag(str(files[sheet_of[q.split(".")[0]]]), q)
+                fed_at[sheet_of[q.split(".")[0]]].append(q)
                 flags.append(n)
-                flagged.add(sheet_of[q.split(".")[0]])
-        for s in sorted(flagged):       # a flag's text may stand where a part's does
-            sch_autoplace.tidy_fields(str(files[s]))
+    lay = _draw({s: {"path": str(files[s]), "nets": dict(per[s]["nets"]), "power": dict(per[s]["power"]), "nc": per[s]["nc"], "flags": fed_at[s],
+                                "ports": sorted(n for n in per[s]["nets"] if len(spans[n]) > 1),
+                                "parts": sum(1 for v in sheet_of.values() if v == s)} for s in sheets})
     if d["intent"]:
         write_text(out / "intent.json", json.dumps(d["intent"], indent=1))
     erc = run_erc(str(root))

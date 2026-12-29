@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..app import cli
 from ..kicad import sexpr as S
-from .sheets import project_root, tree
+from .sheets import MADE_FROM, project_root, tree
 
 _STD_FIELDS = {"Reference", "Value", "Footprint", "Datasheet", "Description"}
 FLAGS = {"exclude_from_bom", "exclude_from_pos_files", "dnp"}      # what read() tells of a part under "flags", where set
@@ -72,13 +72,22 @@ def read(schematic_path: str) -> tuple[list[dict], list[dict]]:
     return comps, nets
 
 
+def _drawn_longer(nl) -> dict[str, str]:
+    """{library id: the one it was made from} of the netlist's symbols that are longer copies (symbol_stretch): the checks
+    judge a part by its library, and such a chip is still the chip it was."""
+    return {f"{_text(p, 'lib')}:{_text(p, 'part')}": made for p in S.walk(S.first(nl, "libparts") or [], "libpart")
+            if (made := _fields(p).get(MADE_FROM))}
+
+
 def _parts_and_nets(schematic_path: str) -> tuple[dict, dict]:
     nl = _export(schematic_path)
+    longer = _drawn_longer(nl)
     parts, nets = {}, {}
     for c in S.walk(S.first(nl, "components"), "comp"):
         lib, part = _text(c, "libsource", "lib", missing=None), _text(c, "libsource", "part", missing=None)
+        full = f"{lib}:{part}" if lib is not None and part is not None else ""
         parts[_need(c, "ref")] = {
-            "lib": f"{lib}:{part}" if lib is not None and part is not None else "", "value": _text(c, "value"),
+            "lib": longer.get(full, full), "value": _text(c, "value"),
             "footprint": _text(c, "footprint"), "fields": _fields(c),
             "description": _text(c, "libsource", "description"), "dnp": "dnp" in _properties(c)}
     for n in S.walk(S.first(nl, "nets"), "net"):
@@ -124,6 +133,8 @@ def pin_alternates(schematic_path: str, lib_id: str) -> dict[str, set[str]]:
     for f in sorted(Path(project_root(schematic_path)).parent.glob("*.kicad_sch")):
         text = f.read_text(encoding="utf-8", errors="replace")
         i = text.find(f'(symbol "{lib_id}"')
+        if i < 0 and (note := text.find(f'(property "{MADE_FROM}" "{lib_id}"')) >= 0:
+            i = text.rfind("(symbol ", 0, note)     # drawn longer
         if i < 0:
             continue
         node = S.parse(text[i:S.block_end(text, i)])
