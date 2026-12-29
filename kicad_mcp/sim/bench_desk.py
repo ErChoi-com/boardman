@@ -19,6 +19,8 @@ from .bench_elements import FOLDER, Kinds
 from .bench_layout import FILE, Layout, addresses
 from .bench_signals import Signals
 from .bench_suggest import MOST_IN_READOUT, printed_size, suggest
+from .inside.source import Run
+from .inside.view import View
 
 LIVE, CIRCUIT = "live", "circuit"
 HELD = ("button:", "input:", "pin:", "part:")       # what stays as it was given
@@ -66,6 +68,7 @@ class Desk:
         self._wall: deque = deque(maxlen=60)
         self._new_print = False                 # printed since the page was last looked at for it
         self._early = not look and not self.layout.elements     # arranged before the firmware set anything up: again once it has
+        self.inside = View(self._going, self._between)
         bench.before_step.append(self._before)
         bench.after_step.append(self._after)
         if look and not self.layout.elements:
@@ -152,6 +155,8 @@ class Desk:
     def _after(self, bench):
         self._wall.append((time.monotonic(), bench.t))
         self.sample(LIVE)
+        if self.mode == LIVE:
+            self.inside.heard()
 
     def _heard(self, cosim):
         self.sample(CIRCUIT)
@@ -219,8 +224,11 @@ class Desk:
                 continue
             if mode == CIRCUIT:
                 self._give_circuit(a, v)
-            elif not isinstance(v, dict):
-                self.signals[LIVE].write(a, v)
+            else:
+                with self.bench.hold():     # no step between what is told of it and what it does
+                    self.inside.given(a, v)
+                    if not isinstance(v, dict):
+                        self.signals[LIVE].write(a, v)
             self._note(a, v, mode)
         if self.mode != mode:
             self._carry(self.mode)
@@ -316,7 +324,11 @@ class Desk:
         net = self._net(a)
         if net and v is not None:
             run.put_sources([net])          # waits until the circuit is up, when it is starting
-        run.do(lambda c: self._apply(self.signals[CIRCUIT], c, a, v))
+
+        def job(c):
+            self.inside.given(a, v)
+            self._apply(self.signals[CIRCUIT], c, a, v)
+        run.do(job)
 
     def _net(self, a: str) -> str | None:
         """The net an input is given on, for those that need a source in the circuit."""
@@ -375,6 +387,8 @@ class Desk:
 
     def _slice_done(self, c):
         self._heard(c)
+        if self.mode == CIRCUIT:
+            self.inside.heard()
         self._waves_in_circuit(c)
 
     def switch(self, mode: str):
@@ -425,6 +439,20 @@ class Desk:
             what()
         except Exception:               # noqa: BLE001  (its own state says what went wrong)
             pass
+
+    # -- the inside view (inside/view.py)
+    def _going(self) -> Run | None:
+        if self.mode == LIVE:
+            return Run(self.bench)
+        c = self.circuit.cosim if self.circuit and self.circuit.state in ("running", "paused") else None
+        return c and Run(c.bench, c)
+
+    def _between(self, job):
+        """Have job() done between two steps of the run there is now."""
+        if self.mode == CIRCUIT:
+            return self.circuit.do(lambda _: job())
+        with self.bench.hold():
+            return job()
 
     # -- the run
     def play(self, seconds: float | None = None):
@@ -490,5 +518,6 @@ class Desk:
         return out
 
     def close(self):
+        self.inside.close()
         if self.circuit:
             self.circuit.close()

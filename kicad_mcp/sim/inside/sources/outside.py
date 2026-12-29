@@ -1,0 +1,83 @@
+"""What goes into the board and what comes out of it, as the bench has it: a press, a voltage, a USB report, a lamp, a serial line."""
+from __future__ import annotations
+
+from ..events import GIVEN, SHOWN, Batch, Event
+from ..source import Source
+
+CLOCK_S = 1e-3                  # the simulators tell when a lamp or a report was in steps of their clock, this long at most
+LONGEST = 60                    # characters of a serial line told
+GIVES = {"button": "part", "part": "part", "turn": "part", "input": "net", "text": "in", "usb": "in"}
+
+
+class OutsideSource(Source):
+    order = 10
+
+    @classmethod
+    def fits(cls, run):
+        return True
+
+    def open(self):
+        b = self.run.bench
+        self.plan, self.new = b.plan, []
+        self.uart, self.line = b.uart_since({})[1], {}
+        self.usb, self.lamps = b.usb_total, b.led_events[-1:]
+        self.loads = self._loads()
+
+    def close(self):
+        pass
+
+    def given(self, address, value):
+        head, _, name = address.partition(":")
+        say = {"button": f"{name} is {'pressed' if value else 'let go'}", "text": f"The computer sends {str(value)[:LONGEST]!r}", "usb": f"The computer sends {str(value)[:LONGEST]}",
+               "turn": f"{name} is turned by {value}"}.get(head)
+        if say is None:
+            say = f"{name or head} is let go" if value is None else f"{name or head} is set to {'a wave' if isinstance(value, dict) else f'{value:g}' if isinstance(value, float) else value}"
+        what = name.partition("/")[0]
+        place = f"{GIVES[head]}:{what}" if head in GIVES else f"net:{self.plan['pins'][what]['net'].lstrip('/')}" if what in self.plan["pins"] else address
+        self.new.append(Event(GIVEN, place, self.run.bench.t, 0, say, value if not isinstance(value, dict) else None, gives=(place,)))
+
+    def _loads(self) -> dict:
+        return {ref: d["drive"] for ref, d in self.run.bench.last.get("loads", {}).items()}
+
+    def take(self):
+        b, out = self.run.bench, Batch(self.new)
+        self.new = []
+        for d in self._reports():
+            fields = d.get("fields")
+            now = {k: v for k, v in (fields or {}).items() if isinstance(v, (int, float))}
+            moved = {k: v for k, v in now.items() if self.line.get("usb", {}).get(k, 0) != v}
+            self.line["usb"] = now
+            out.events.append(Event(SHOWN, "out:usb", d["t"], CLOCK_S, "The computer gets a USB report: " + (", ".join(f"{k} = {v:g}" for k, v in moved.items()) or d["data"]),
+                                    d["data"], needs=("out:usb",)))
+        i = next((k + 1 for k in range(len(b.led_events) - 1, -1, -1) if self.lamps and b.led_events[k] is self.lamps[0]), 0)
+        for d in b.led_events[i:]:
+            pin = next((x["pin"] for x in self.plan["leds"] if x["id"] == d["led"]), None)
+            out.events.append(Event(SHOWN, f"part:{d['led']}", d["t"], CLOCK_S, f"{d['led']} goes {'on' if d['on'] else 'off'}", bool(d["on"]), needs=(f"pin:{pin}",), gives=(f"part:{d['led']}",)))
+        self.lamps = b.led_events[-1:]
+        loads = self._loads()
+        for ref, drive in loads.items():
+            if abs(drive - self.loads.get(ref, 0)) > 0.01:
+                pin = b.last["loads"][ref]["pin"]
+                out.events.append(Event(SHOWN, f"part:{ref}", None, 0, f"{ref} is driven at {drive:.0%}", drive, needs=(f"pin:{pin}", *self._drivers(pin)), gives=(f"part:{ref}",)))
+        self.loads = loads
+        text, self.uart = b.uart_since(self.uart)
+        for uart, new in text.items():
+            *whole, self.line[uart] = (self.line.get(uart, "") + new).split("\n")
+            for ln in filter(str.strip, whole):
+                out.events.append(Event(SHOWN, f"out:{uart}", None, 0, f"{uart} prints {ln.strip()[:LONGEST]}", ln.strip(), needs=(f"out:{uart}",)))
+        out.now = {**{f"part:{k}": float(d.get("duty", d.get("on") or 0)) for k, d in b.last.get("leds", {}).items()}, **{f"part:{k}": v for k, v in loads.items()},
+                   **{f"part:{k}": float(v) for k, v in b.pressed.items()}}
+        return out
+
+    def _drivers(self, pin: str) -> tuple:
+        timer = (self.plan["pins"][pin]["timer"] or str(self.run.bench.last["pins"].get(pin, {}).get("timer") or "").split(" "))[0]
+        return (f"out:{timer}",) if timer else ()
+
+    def _reports(self) -> list:
+        """The reports since the last time; those that repeat the one before aren't listed."""
+        b = self.run.bench
+        if not b.plan["usb"]:
+            return []
+        n, self.usb = b.usb_total - self.usb, b.usb_total
+        first = next((e["t"] for e in b.usb_events[-n:]), None) if n > 0 else None
+        return [] if first is None else [r for r in b.usb.out["reports"] if r["t"] >= first]

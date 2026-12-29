@@ -385,6 +385,7 @@ const Bench = (() => {
   };
   $("when").oninput = (e) => look(+e.target.value);
   $("now").onclick = latest;
+  $("inside").onclick = () => open("/inside", "boardman-inside", "width=1360,height=860");
   let wide = !narrow();
   addEventListener("resize", () => {
     changed = true; if (desk) paintStrip();
