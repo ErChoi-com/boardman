@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-from .events import READ, STORE, USE, WRITE, Code, Event
+from .events import READ, STORE, USE, WRITE, Code, Event, number
 from .recorder import Story
 
 WEIGHT = {WRITE: 4, READ: 3, STORE: 2, USE: 0}      # of what a function did, the headline is the heaviest
@@ -60,13 +60,14 @@ def steps(story: Story) -> list[Step]:
 
 def _say(g: list[Event], head: Event) -> str:
     """The headline's own words, or, where one place got several values in a row, all of them."""
-    same = [e for e in g if e.kind == head.kind and e.at == head.at]
-    if head.kind != STORE or len(same) < 2:
+    register = head.say.rpartition(" = ")[0]
+    same = [e for e in g if e.kind == head.kind and e.at == head.at and (head.kind == STORE or e.say.rpartition(" = ")[0] == register)]
+    if head.kind not in (STORE, WRITE) or len(same) < 2:
         return head.say
-    values = [str(v) for v in ([] if same[0].was is None else [same[0].was]) + [e.value for e in same]]
+    values = [number(v) for v in ([] if same[0].was is None or head.kind == WRITE else [same[0].was]) + [e.value for e in same]]
     if len(values) > MOST_VALUES:
         values = [*values[:2], "…", *values[-2:]]
-    return f"{head.name or 'a value'}: {' → '.join(values)}"
+    return f"{register} = {', '.join(values)}" if head.kind == WRITE else f"{head.name or 'a value'}: {' → '.join(values)}"
 
 
 def told(step: Step) -> dict:

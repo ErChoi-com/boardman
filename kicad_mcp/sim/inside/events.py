@@ -13,6 +13,11 @@ GIVEN, VOLTS, AMPS, LEVEL, READ, WRITE, USE, STORE, INTERRUPT, SHOWN = (
 BY, THEN = "by", "then"         # how a cause is known: the place it changed is the one looked at; or only that it was done just before
 
 
+def number(v: int | None) -> str:
+    """As a reader of source code writes it: small ones plain, bit patterns in hex."""
+    return "?" if v is None else str(v) if v < 1000 else f"{v:#x}"
+
+
 @dataclass(frozen=True, slots=True)
 class Code:
     """A place in the firmware. chain: [(function, file, line)], from the innermost inlined call to the function that holds it;

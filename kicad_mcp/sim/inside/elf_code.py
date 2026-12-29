@@ -1,16 +1,17 @@
 """The firmware's own debug information, for whoever has an instruction's address: its function and line, inlined calls included,
-how to get from it to its caller, and the text of a source file. Read with the toolchain's addr2line and objdump."""
+how to get from it to its caller, and the text of a source file. Read with the toolchain's addr2line and readelf."""
 from __future__ import annotations
 
 import re
 import subprocess
 from pathlib import Path
 
-from ..elf_info import OBJECT, read_elf
+from ..elf_info import AVR, OBJECT, read_elf
 from .events import Code
 
 NONE = 1 << 40                  # in a row of frames(): not kept on the stack, still in its register
 TOOL_S = 30
+AVR_RAM = 0x800000              # where avr-gcc puts the data memory in the ELF
 _WHERE = re.compile(r"(.*):(\d+|\?)(?: \(discriminator \d+\))?$")
 SOURCE_LEVELS = 3               # folders above the ELF in which its sources are looked for
 MOST_SOURCE = 2_000_000
@@ -65,7 +66,7 @@ class ElfCode:
 
     def variable(self, address: int) -> str | None:
         """'ms_ticks', 'last_report+2'; None where no variable of the program has its place."""
-        near = self.elf.near(address)
+        near = self.elf.near(address + (AVR_RAM if self.elf.machine == AVR else 0))
         return near[0].name.split("@")[0] + (f"+{near[1]}" if near[1] else "") if near and near[0].kind == OBJECT else None
 
     # -- how to get to the caller
@@ -73,37 +74,38 @@ class ElfCode:
         """[from, to, register the frame hangs on, its distance, where the return address is, where fp is], sorted; the last two from the
         frame's address, or NONE. Empty without the debug information's call frames."""
         rows, head, cur, bare, kept_by = [], None, None, False, 0
-        for ln in self._tool("objdump", "--dwarf=frames-interp", str(self.elf.path)).splitlines():
-            if m := re.match(r"[0-9a-f]+ [0-9a-f]+ [0-9a-f]+ (CIE|FDE)", ln):
-                cur = None
-                if m[1] == "FDE" and (span := re.search(r"pc=([0-9a-f]+)\.\.([0-9a-f]+)", ln)):
-                    cur, bare, kept_by = [int(x, 16) for x in span.groups()], True, 0
-                    rows.append([*cur, *self._entry(sp)])           # what holds on the way in, unless rows follow
+        common, entry = "", {}                          # what holds on the way into a function, by the common part it names
+        for ln in self._tool("readelf", "--debug-dump=frames-interp", str(self.elf.path)).splitlines():
+            if m := re.match(r"([0-9a-f]+) [0-9a-f]+ [0-9a-f]+ (CIE|FDE)", ln):
+                cur, common = None, m[1]
+                if m[2] == "FDE" and (span := re.search(r"cie=([0-9a-f]+) pc=([0-9a-f]+)\.\.([0-9a-f]+)", ln)):
+                    cur, bare, kept_by = [int(x, 16) for x in span.groups()[1:]], True, 0
+                    rows.append([*cur, *entry.get(span[1], (sp, 0, NONE, NONE))])          # unless rows of its own follow
                 continue
             w = ln.split()
             if w[:2] == ["LOC", "CFA"]:
                 head = w
-            elif cur and head and w and re.fullmatch(r"[0-9a-f]{8,16}", w[0]):
+            elif head and w and re.fullmatch(r"[0-9a-f]{8,16}", w[0]):
                 at, has = int(w[0], 16), dict(zip(head, w))
+                on = re.fullmatch(r"r(\d+)([+-]\d+)", has["CFA"])
+
+                def kept(name):
+                    return int(has[name][1:]) if has.get(name, "u").startswith("c") else NONE
+                row = (*((int(on[1]), int(on[2])) if on else (sp, 0)), kept("ra"), kept(f"r{fp}"))
+                if not cur:
+                    entry[common] = row
+                    continue
                 if bare:
                     rows.pop()
                     bare = False
                 else:
                     rows[-1][1] = at
-                on = re.fullmatch(r"r(\d+)([+-]\d+)", has["CFA"])
-
-                def kept(name):
-                    return int(has[name][1:]) if has.get(name, "u").startswith("c") else NONE
                 now = sum(v.startswith("c") for v in has.values())
                 if now > kept_by:
                     self.aside |= {at - 2, at - 4}       # the one before this row, of either length
                 kept_by = now
-                rows.append([at, cur[1], *((int(on[1]), int(on[2])) if on else (sp, 0)), kept("ra"), kept(f"r{fp}")])
+                rows.append([at, cur[1], *row])
         return sorted(r for r in rows if r[0] < r[1])
-
-    @staticmethod
-    def _entry(sp: int) -> list[int]:
-        return [sp, 0, NONE, NONE]
 
     # -- the source
     def _file(self, name: str) -> str:

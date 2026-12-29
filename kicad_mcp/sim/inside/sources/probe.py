@@ -2,8 +2,9 @@
 
 A probe answers in numbers, the same in every simulator (data/inside/Probe.cs, probe.mjs):
 
-    describe    {blocks: [{name, type, at, size, registers: {name: offset}}], irqs: {number: [the blocks whose line it is]},
-                 names: {number: an interrupt's own name}}
+    describe    {blocks: [{name, type, at, size (0: only its registers' addresses are its own), registers: {name: address},
+                           port: the name the board's plan has for it, where that is another}],
+                 irqs: {number: [the blocks whose line it is]}, names: {number: an interrupt's own name}}
     open        {sp, fp, ra, frames, aside, most, window, lines}: see Probe.cs
     drain       {lost: how many events there was no room for, events: [[t, kind, instruction, address, width, value, value before or null, path, interrupt]],
                  used: [[instruction, address of a block, times]], irqs: {number: times},
@@ -21,7 +22,7 @@ import abc
 import re
 
 from ..elf_code import ElfCode
-from ..events import INTERRUPT, LEVEL, READ, STORE, USE, WRITE, Batch, Event
+from ..events import INTERRUPT, LEVEL, READ, STORE, USE, WRITE, Batch, Event, number
 from ..source import Source
 
 MOST, WINDOW_S = 24, 0.25       # changes a place may tell of in this time
@@ -29,11 +30,6 @@ CROWDED = f"What changes more than {MOST} times in {WINDOW_S:g} s is told of tha
 LOST = "Too much happened at once for all of it to be told."
 KINDS = (READ, WRITE, USE, STORE, INTERRUPT, LEVEL)
 AT_ONCE_S = 2e-6                # a pin that moves within this of a write to its block was moved by it
-
-
-def number(v: int | None) -> str:
-    """As a reader of source code writes it: small ones plain, bit patterns in hex."""
-    return "?" if v is None else str(v) if v < 1000 else f"{v:#x}"
 
 
 class ProbeSource(Source):
@@ -62,8 +58,10 @@ class ProbeSource(Source):
         self.blocks = sorted(d["blocks"], key=lambda x: x["at"])
         self.irqs = {int(k): v for k, v in d["irqs"].items()}
         self.irq_names = {int(k): v for k, v in d.get("names", {}).items()}
-        self.names = {x["name"]: {o: n for n, o in sorted(x["registers"].items(), reverse=True)} for x in self.blocks}
-        self.lines = {(q["port"], q["line"]): pin for pin, q in self.plan["pins"].items()}      # (block, line) -> pin
+        self.registers_at = {at: (x, name) for x in self.blocks for name, at in sorted(x["registers"].items(), reverse=True)}
+        ports = {x.get("port", x["name"]): x["name"] for x in self.blocks}
+        self.lines = {(ports.get(q["port"], q["port"]), q["line"]): pin for pin, q in self.plan["pins"].items()}      # (block, line) -> pin
+        self.levels = {pin: d["level"] for pin, d in b.last.get("pins", {}).items() if d.get("level") is not None}
         self.paths: dict[int, list] = {}
         self.about = {"code": self.code, "interrupts": {n: {"name": self._interrupt(n), "blocks": b} for n, b in self.irqs.items()},
                       "blocks": [{"name": b["name"], "type": b["type"], "at": b["at"], "pins": self.pins_of(b["name"])} for b in self.blocks]}
@@ -74,30 +72,34 @@ class ProbeSource(Source):
             self.cannot.append("The firmware has no debug information: functions show, their source lines and callers don't. Build it with -g.")
         elif not frames:
             self.cannot.append("The firmware's debug information has no call frames: what called a function isn't known.")
-        self.start({"sp": sp, "fp": fp, "ra": ra, "frames": frames, "aside": sorted(self.code.aside), "most": MOST, "window": WINDOW_S, "lines": sorted({p for p, _ in self.lines} & set(self.names))})
+        if not any(b["registers"] for b in self.blocks):
+            self.cannot.append("This simulator names no registers: they are told by their distance from the block's start.")
+        self.start({"sp": sp, "fp": fp, "ra": ra, "frames": frames, "aside": sorted(self.code.aside), "most": MOST, "window": WINDOW_S, "lines": sorted({p for p, _ in self.lines} & set(ports.values()))})
 
     def close(self):
         self.stop()
 
     def block(self, address: int) -> dict | None:
-        return next((b for b in self.blocks if b["at"] <= address < b["at"] + b["size"]), None)
+        if own := self.registers_at.get(address):
+            return own[0]
+        return next((b for b in self.blocks if b["at"] <= address < b["at"] + b["size"]), None) or self.registers_at.get(address - 1, (None,))[0]
 
     def register(self, b: dict, address: int) -> str:
-        off = address - b["at"]
-        names = self.names[b["name"]]
-        if off in names:
-            return names[off]
-        near = max((o for o in names if o < off and off - o < 4), default=None)     # a byte of a wider one
-        return f"{names[near]}+{off - near}" if near is not None else f"+{off:#x}"
+        for off in range(4):                    # a byte of a wider one
+            if (own := self.registers_at.get(address - off)) and own[0] is b:
+                return own[1] + (f"+{off}" if off else "")
+        return f"+{address - b['at']:#x}"
 
     def pins_of(self, name: str) -> list[str]:
         """The board's pins that a block works on, as far as the board, its pin file and the pins' present functions say."""
-        now, out = self.run.bench.last.get("pins", {}), []
+        now, ports, out = self.run.bench.last.get("pins", {}), {x.get("port", x["name"]): x["name"] for x in self.blocks}, []
         for pin, q in self.plan["pins"].items():
-            uses = {q["port"], (q["timer"] or [None])[0], str(now.get(pin, {}).get("timer") or "").split(" ")[0]}
+            does = now.get(pin, {})
+            uses = {q["port"], (q["timer"] or [""])[0], *(str(does.get(k) or "").split(" ")[0] for k in ("timer", "af"))}
             if q["adc_channel"] is not None and any(a["pin"] == pin for a in self.plan["analog"]):
                 uses.add(self.plan["adc"])
             uses.add(re.split(r"[_ ]", str(q.get("function") or ""))[0].lower())
+            uses = {ports.get(u, u if u in ports else u.rstrip("0123456789")) for u in uses}       # pwm3: one of the block pwm
             if name in uses:
                 out.append(pin)
         return out
@@ -106,8 +108,17 @@ class ProbeSource(Source):
         return self.plan["pins"][pin]["net"].lstrip("/")
 
     def _moved(self, name: str, value: int, was: int | None) -> list[str]:
-        """The pins whose bit differs, where a register of a port has one bit for each line."""
-        return [] if was is None else [p for (b, line), p in self.lines.items() if b == name and (value ^ was) >> line & 1]
+        """The pins whose bit differs, where this is the register of a port that has the level of each line: that is, where it agrees with all
+        the levels there are."""
+        lines = {line: pin for (b, line), pin in self.lines.items() if b == name}
+        steady = self.run.bench.last.get("pins", {})
+        if was is None or any((value >> line & 1) != self.levels[pin] for line, pin in lines.items() if pin in self.levels and steady.get(pin, {}).get("duty") is None):
+            return []
+        return [pin for line, pin in lines.items() if (value ^ was) >> line & 1]
+
+    def _driven(self, pin: str) -> bool:
+        q = self.run.bench.last.get("pins", {}).get(pin, {})
+        return bool(q.get("oe", q.get("mode") == "out"))
 
     def take(self) -> Batch:
         d = self.drain()
@@ -146,6 +157,7 @@ class ProbeSource(Source):
                 return None
             net, q = self._net(pin), self.plan["pins"][pin]
             level = "high" if value else "low"
+            self.levels[pin] = value
             return Event(LEVEL, f"pin:{pin}", t, 0, f"{net} ({pin}) goes {level}", value, was, None,
                          (f"out:{port['name']}", f"net:{net}", *(f"part:{r}" for r in {q["button"], *q["parts"]} - {None})), (f"pin:{pin}", f"net:{net}"))
         if kind == INTERRUPT:
@@ -164,7 +176,9 @@ class ProbeSource(Source):
         if b is None:
             return None
         name, register = b["name"], self.register(b, at)
-        pins = self._moved(name, value, was) if any(p == name for p, _ in self.lines) else []
+        pins = self._moved(name, value, was)
+        if kind == READ and pins and all(self._driven(p) for p in pins):
+            return None                         # it only sees what it put out itself
         place = f"block:{name}"
         if kind == READ:
             say = f"reads {name}.{register}: " + (", ".join(f"{self._net(p)} is {'high' if value >> self.plan['pins'][p]['line'] & 1 else 'low'}" for p in pins) or number(value))

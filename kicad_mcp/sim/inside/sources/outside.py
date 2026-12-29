@@ -28,12 +28,14 @@ class OutsideSource(Source):
 
     def given(self, address, value):
         head, _, name = address.partition(":")
-        say = {"button": f"{name} is {'pressed' if value else 'let go'}", "text": f"The computer sends {str(value)[:LONGEST]!r}", "usb": f"The computer sends {str(value)[:LONGEST]}",
-               "turn": f"{name} is turned by {value}"}.get(head)
-        if say is None:
-            say = f"{name or head} is let go" if value is None else f"{name or head} is set to {'a wave' if isinstance(value, dict) else f'{value:g}' if isinstance(value, float) else value}"
         what = name.partition("/")[0]
-        place = f"{GIVES[head]}:{what}" if head in GIVES else f"net:{self.plan['pins'][what]['net'].lstrip('/')}" if what in self.plan["pins"] else address
+        pin = self.plan["pins"].get(what) if head == "pin" else None
+        name = pin["net"].lstrip("/") if pin else name or head
+        say = {"button": f"{name} is {'pressed' if value else 'let go'}", "text": f"The computer sends {str(value)[:LONGEST]!r}", "usb": f"The computer sends {str(value)[:LONGEST]}",
+               "turn": f"{name} is turned by {value}"}.get(head) or (
+            f"{name} is let go" if value is None else f"{name} gets a wave" if isinstance(value, dict) else f"{name} is held {'high' if value else 'low'}" if pin
+            else f"{name} is set to {value:g}{' V' if head in ('input', 'supply') else ''}")
+        place = f"net:{name}" if pin else f"{GIVES[head]}:{what}" if head in GIVES else address
         self.new.append(Event(GIVEN, place, self.run.bench.t, 0, say, value if not isinstance(value, dict) else None, gives=(place,)))
 
     def _loads(self) -> dict:

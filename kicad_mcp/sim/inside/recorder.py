@@ -16,6 +16,7 @@ from .source import Run, Source, classes
 
 JUST_BEFORE_S = 0.5e-3          # an act further back than this isn't what a doer went on from
 STANDS = ("net:", "part:")       # places whose state a story starts from
+GOES_ON_S = 20e-3               # unless it is the same instruction again: a loop that waits between two bytes
 USUAL = 3                       # times
 MOST_EVENTS = 600               # of a story
 MOST_STORIES = 40               # of the user's
@@ -99,7 +100,7 @@ class Recorder:
         e.id = self.count
         causes = [(c, BY, p) for p in e.needs if (c := self._gave.get(p))]
         before = self._doer.get(e.flow) if e.flow else None
-        if before and e.t is not None and e.t - before.t < JUST_BEFORE_S and not self._usual(e):
+        if before and e.t is not None and e.t - before.t < (GOES_ON_S if e.sort == before.sort else JUST_BEFORE_S) and not self._usual(e):
             causes.append((before, THEN, ""))
         cause, e.how, e.via = max(causes, key=lambda c: (self._of.get(c[0].id, 0), c[1] == BY, c[0].id), default=(None, "", ""))
         if e.t is None:

@@ -34,7 +34,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public void Reset() { }
 
         // ------------------------------------------------------------------ what the machine has
-        // {blocks: [{name, type, at, size, registers: {name: offset}}], irqs: {exception number: [blocks whose line it is]}}
+        // {blocks: [{name, type, at, size, registers: {name: address}}], irqs: {exception number: [blocks whose line it is]}}
         public string Describe(string path)
         {
             var bus = machine.SystemBus;
@@ -44,7 +44,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 if(!(r.RegistrationPoint is BusRangeRegistration at)) continue;
                 machine.TryGetLocalName(r.Peripheral, out var name);
-                blocks.Add(new { name, type = r.Peripheral.GetType().Name, at = at.Range.StartAddress, size = at.Range.Size, registers = Registers(r.Peripheral) });
+                blocks.Add(new { name, type = r.Peripheral.GetType().Name, at = at.Range.StartAddress, size = at.Range.Size, registers = Registers(r.Peripheral, (long)at.Range.StartAddress) });
             }
             foreach(var p in machine.GetRegisteredPeripherals().Select(x => x.Peripheral).Distinct())
             {
@@ -56,14 +56,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         }
 
         // the registers a peripheral's own C# names: its nested enums called ...Registers
-        private static Dictionary<string, long> Registers(object p)
+        private static Dictionary<string, long> Registers(object p, long at)
         {
             var found = new Dictionary<string, long>();
             for(var t = p.GetType(); t != null; t = t.BaseType)
             {
                 foreach(var n in t.GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public).Where(n => n.IsEnum && n.Name.Contains("Register")))
                 {
-                    foreach(var v in Enum.GetValues(n)) found[v.ToString()] = Convert.ToInt64(v);
+                    foreach(var v in Enum.GetValues(n)) found[v.ToString()] = at + Convert.ToInt64(v);
                 }
             }
             return found;
@@ -152,7 +152,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     if(place.Value == (on ? 1u : 0u)) return;
                     place.Value = on ? 1u : 0u;
-                    if(place.Rests(Clock(), window, most)) Tell(LINE, 0, at, (uint)c.Key, place.Value, 1 - place.Value);
+                    if(place.Rests(Clock(), window, most)) pinMoved = true;
+                    if(pinMoved) Tell(LINE, 0, at, (uint)c.Key, place.Value, 1 - place.Value);
                 };
                 line.AddStateChangedHook(hook);
                 listening.Add(Tuple.Create(line, hook));
@@ -185,17 +186,19 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private void Access(ulong pc, MemoryOperation what, ulong _, ulong at, uint width, ulong value)
         {
             if(entered >= 0) Ask();
+            var moved = pinMoved;
+            pinMoved = false;
             switch(what)
             {
             case MemoryOperation.MemoryIORead: Site(reads, READ, pc, at, width, value, true); break;
-            case MemoryOperation.MemoryIOWrite: Site(writes, WRITE, pc, at, width, value, true); break;
+            case MemoryOperation.MemoryIOWrite: Site(writes, WRITE, pc, at, width, value, true, moved); break;
             case MemoryOperation.MemoryWrite: if(aside.Contains(pc)) fresh.Remove(at); else Site(writes, STORE, pc, at, width, value, false); break;
             case MemoryOperation.MemoryRead: if(fresh.Count > 0 && fresh.TryGetValue(at, out var f) && f.Users.Add(pc)) Tell(USE, pc, at, width, value, f.Was); break;
             }
         }
 
         // one instruction on one address. Told is a value that isn't the one before, and of a place that never rests only the first few
-        private void Site(Dictionary<ulong, Seen> way, int kind, ulong pc, ulong at, uint width, ulong value, bool block)
+        private void Site(Dictionary<ulong, Seen> way, int kind, ulong pc, ulong at, uint width, ulong value, bool block, bool moved = false)
         {
             var key = pc << 32 | at;
             if(!way.TryGetValue(key, out var s))
@@ -209,7 +212,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var was = s.Value;
             s.Value = value;
             if(kind == STORE && fresh.TryGetValue(at, out var other)) was = other.Value;       // what another instruction put there since
-            if(was == value) return;
+            if(was == value && !moved) return;
             var t = Clock();
             if(!codes.TryGetValue(pc, out var code)) codes[pc] = code = new Seen();
             if(!s.Rests(t, window, most) | !code.Rests(t, window, 2 * most)) { fresh.Remove(at); return; }
@@ -365,5 +368,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private HashSet<ulong> aside;
         private double entered;             // when an interrupt began of which the number isn't known yet, else -1
         private bool numbered;
+        private bool pinMoved;              // since the last access: the write that is told of next did it, even one of the same value
     }
 }
