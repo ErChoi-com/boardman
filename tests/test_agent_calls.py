@@ -413,3 +413,17 @@ def test_a_piece_cut_off_from_its_pour_is_named_by_its_pads(tmp_path):
     app.forget(pcb)
     cut, = cut_off(app.load(pcb), {net})
     assert cut["net"] == net and cut["pads"] and cut["layers"] == ["F.Cu"] and cut["mm2"] > 1
+
+
+def test_a_change_that_makes_it_worse_is_taken_back_in_the_same_call(tmp_path):
+    """Catches: five calls for each thing tried on a routed board: save a copy, change it, refill, check, go back."""
+    pcb = _chip_board(tmp_path)
+    line = [[118.5375, 114.25], [118.5375, 111.0], [127.0, 111.0], [129.175, 113.2], [129.175, 115.0]]
+    good = pcb_apply(pcb, [{"op": "track", "net": "SIG", "layer": "F.Cu", "points_mm": line, "width_mm": 0.2}], undo_if_worse=True)
+    assert good["open"] == [2, 1] and good["errors"] == [0, 0] and "undone" not in good
+    before = Path(pcb).read_bytes()
+    bad = pcb_apply(pcb, [{"op": "track", "net": "GND", "layer": "F.Cu", "points_mm": [[125.0, 110.0], [125.0, 112.0]]}], undo_if_worse=True)
+    assert bad["undone"] and not bad["saved"] and bad["short"][0]["net"] == "GND" and bad["short"][0]["touches"] == "SIG"    # KiCad renames it: its check finds nothing
+    joined = pcb_apply(pcb, [{"op": "track", "net": "GND", "layer": "F.Cu", "points_mm": [[130.825, 115.0], [129.175, 115.0]]}], undo_if_worse=True)
+    assert joined["undone"] and joined["errors"][1] > 0 and joined["new"][0]["between"]
+    assert Path(pcb).read_bytes() == before and _query(pcb, ["GND", "SIG"])["count"] == 4

@@ -37,7 +37,7 @@ from .. import app
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
 from ..answer import first
 from ..checks.cli_tools import picked, violation_row
-from ..app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
+from ..app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, known_net, layer_id, load, mcp, mm, pt,
                   save)
 
 _KEEP: list = []  # pcbnew objects detached from the board: kept alive so Python never frees them
@@ -1046,24 +1046,23 @@ def _titem(t) -> dict:
 
 
 @mcp.tool()
-def query_tracks(board_path: str, net: str | None = None, layer: str | None = None,
+def query_tracks(board_path: str, net: str | list[str] | None = None, layer: str | None = None,
                  rect_mm: list[float] | None = None, kind: str = "all", max_items: int = 1000) -> dict:
     """Tracks, arcs and vias with their uuids (for edit_tracks / delete_items / set_items_locked),
-    filtered by net, copper layer (a via matches every layer it spans), rectangle [x0,y0,x1,y1] mm
+    filtered by net (or several), copper layer (a via matches every layer it spans), rectangle [x0,y0,x1,y1] mm
     (anything touching it) and kind ('all', 'track' = straight and arc, 'arc', 'via')."""
     b = load(board_path)
     if kind not in ("all", "track", "arc", "via"):
         raise ValueError("kind must be all, track, arc or via")
     lid = _layer(b, layer) if layer is not None else None
     box = _rect(rect_mm) if rect_mm is not None else None
-    if net is not None:
-        _str(net, "net")
+    nets = None if net is None else {known_net(b, _str(n, "net")) for n in ([net] if isinstance(net, str) else net)}
     items = []
     for t in b.GetTracks():
         k = _kind(t)
         if kind == "via" and k != "via" or kind == "track" and k == "via" or kind == "arc" and k != "arc":
             continue
-        if net is not None and t.GetNetname() != net:
+        if nets is not None and t.GetNetname() not in nets:
             continue
         if lid is not None and not t.IsOnLayer(lid):
             continue

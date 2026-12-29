@@ -775,7 +775,11 @@ def save(board, board_path: str):
     name = getattr(board, "spelled", "")        # where its project is: another spelling would get a project of its own
     if not name or _ckey(Path(name)) != k:
         name = _spelled(p)
+    was = [(t, t.GetNetname()) for t in board.GetTracks()]
     pcbnew.SaveBoard(name, board)
+    # KiCad gives loose copper that touches another net's that net, without a word: no check would call it a short then
+    board.touching = [{"at": [round(mm(t.GetPosition().x), 3), round(mm(t.GetPosition().y), 3)], "layer": t.GetLayerName(), "net": n, "touches": t.GetNetname()}
+                      for t, n in was if n and t.GetNetname() != n]
     _CACHE[k] = (_stamp(p), board)
     _remember(name, p, board)
 

@@ -77,6 +77,8 @@ def add_track(board_path: str, points_mm: list[list[float]], width_mm: float | N
         b.Add(t)
         out.append(_track_info(t))
     save(b, board_path)
+    if bad := getattr(b, "touching", None):
+        out[-1] = {**out[-1], "short": bad}
     return out
 
 
@@ -146,7 +148,8 @@ def add_via(board_path: str, x_mm: float, y_mm: float, net: str | None = None,
         v.SetIsFree(True)
     b.Add(v)
     save(b, board_path)
-    return _track_info(v)
+    short = getattr(b, "touching", None)
+    return {**_track_info(v), **({"short": short} if short else {})}
 
 
 @mcp.tool()

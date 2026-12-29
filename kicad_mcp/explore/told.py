@@ -89,6 +89,9 @@ def _loose(pcb: str, nets: set) -> list[dict]:
     return cut_off(b, nets & {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()})
 
 
+FEW = 6                 # open connections that are less work to lay by hand than to lay the whole board out again for
+
+
 def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
     """{verdict, next}: one sentence on where it stands, and what is worth changing, made from this board's own trouble."""
     bad = [f"{n} {w}" for n, w in ((now["unplaced"], "parts with no place"), (now["open"], "connections open"), (now["errors"], "rule errors"),
@@ -108,6 +111,9 @@ def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
     if loose := t.get("cut_off_from_the_pour"):
         say.append(f"{loose[0]['net']} at {', '.join(loose[0]['pads'])} has no way to the rest of its pour: a via beside it (add(via=...)) where the other side's pour runs, "
                    "or a short track to a pad that has one; where nothing fits, move the track or part next to it")
+    if 0 < now["open"] <= FEW and not now["unplaced"]:
+        say.append("so few can be laid by hand: list(tracks={'net': [...], 'rect_mm': [x0, y0, x1, y1]}) shows the copper there, and pcb_apply(ops=[...], "
+                   "undo_if_worse=True) tries a change, says what KiCad's check makes of it, and puts the board back if it's worse")
     if lim := t.get("limits_missed"):
         say.append(f"{lim[0]['what']} of {', '.join(lim[0]['parts'])}: placement_guide says under '{lim[0]['bound']}' what helps")
     if now["errors"] and not (now["open"] or now["unplaced"]):
