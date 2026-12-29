@@ -105,8 +105,8 @@ kicad_mcp/
     arrange_route.py     arrange_and_route: the loop round it and the router: make room where the router got stuck, then the next seed
     conditions.py        the list itself: quantities, bounds, reading and checking, ranges that only narrow
     board_conditions.py  a board as that list and as bodies: which capacitor serves which pin, what belongs where, by the formulas in bounds.py
-    arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), refit.py (lift some
-                         and set them down better), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
+    arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), redo.py (lift a few
+                         and set them down better, over and over), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
     pairs.py             which nets are the two lines of a pair, and the parts that stand in both alike
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
     placement_guide.py   the placement rules in words, for whoever steers auto_place

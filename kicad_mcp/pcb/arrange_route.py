@@ -17,10 +17,10 @@ from .place_route import judge
 
 @mcp.tool()
 def arrange_and_route(board_path: str, conditions: list | None = None, sides: str = "top", keep: list | None = None, seed: int = 0, seeds: int = 4, rounds: int = 3,
-                      keep_learned: bool = False, grid_mm: float = 0.5, route: dict | None = None) -> dict:
+                      keep_learned: bool = False, grid_mm: float = 0.5, effort: int = 50, route: dict | None = None) -> dict:
     """Place a board to its conditions (as arrange_board does), route it, and where the router gets stuck make room and try again; when that no
     longer helps, go on to the next seed, until nothing is open or `seeds` seeds are used up. rounds: tries for each seed at most.
-    keep_learned: the next seed starts with the room that the last one was found to need. route: arguments for route_board.
+    keep_learned: the next seed starts with the room that the last one was found to need. effort: as arrange_board's. route: arguments for route_board.
     Before it: outline, zones for planes and pours, net classes; tracks that are there go. The board is left as its best try made it.
     Answers {open, errors, missed, best: {seed, round}, tries: [...], open_on_every_seed: nets that no seed could join}."""
     from .arrange_board import arrange_board
@@ -39,7 +39,7 @@ def arrange_and_route(board_path: str, conditions: list | None = None, sides: st
             f.write_bytes(placed)
             forget(board_path)
             more = [{"quantity": "gap", "of": [ref, "*"], "lower": round(mm, 2), "hard": False, "why": "the router found no way out there", "from": "formula"} for ref, mm in sorted(room.items())]
-            got = arrange_board(board_path, [*(conditions or []), *more], sides, keep, s, grid_mm, mend=k > 0)
+            got = arrange_board(board_path, [*(conditions or []), *more], sides, keep, s, grid_mm, mend=k > 0, effort=effort)
             now = f.read_bytes()
             route_board(board_path, **(route or {}))
             seen, trouble = judge(board_path), placement_trouble(board_path)

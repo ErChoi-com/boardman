@@ -4,8 +4,9 @@
     rest.py     1. push and pull: from where the nets alone would put the bodies to where they stand clear, each missed rule pulling harder
                 the longer it is missed
     setdown.py  2. set down: the largest first, each at its best free place
-                nothing gets better by that
-    board.py    a circuit board, as those bodies, nets and rules
+    redo.py     3. redo: a few at a time are lifted and set down better
+    layout.py   what 2 and 3 share: one layout, what it costs, and the best free place for one body
 
-rest.py and refit.py know nothing of parts, copper or volts, draw no lots and have no settings. A new wish is a new rule in board.py or from the caller."""
+The three steps take and give the same thing, a place for each body, so each can be left out, repeated or exchanged for another. None knows of
+parts, copper or volts. A new wish is a new rule from the caller; the only choices are the seed and how many tries each body gets."""
 from .data import Body, Problem, Rule, arrange  # noqa: F401

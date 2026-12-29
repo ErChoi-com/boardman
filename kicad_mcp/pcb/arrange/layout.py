@@ -1,10 +1,9 @@
-"""One layout: what stands where, what that costs, and the best free place for one more body. The ruler that set_down and refit share.
+"""One layout: what stands where, what that costs, and the best free place for one more body. The ruler that set_down and redo share.
 
     cost    mm of wire (each net's shortest tree) + crossings and changes of side in mm + what is missing of the wished gaps, in mm
             + how far each rule is outside its bounds x its weight
 
-A place is a point of the grid in one of four turns on one of two sides. best() looks at one free point in each patch of the grid, then at
-all of them in the best patches, and counts crossings and wished gaps for the best of those."""
+A place is a point of the grid in one of four turns on one of two sides."""
 from __future__ import annotations
 
 import math
@@ -13,9 +12,6 @@ import numpy as np
 
 from .data import Places, Problem, box_at, gap, moved, turned
 
-PATCHES = 4000      # about so many patches the free places of a body are looked at in first,
-CLOSER = 40         # ... in the best of which every place is looked at,
-CLOSEST = 300       # ... of which so many with crossings and wished gaps
 EPS = 1e-6
 
 
@@ -53,6 +49,8 @@ class Layout:
         self.grids: dict = {}
         self.at: Places = [None] * n
         self.around = np.zeros((n, 4))      # each body's box where it stands
+        self.solid = np.full((2, n, 4), np.inf)     # [side] what it takes there; nothing: out of the way
+        self.on = np.full(n, -1)            # which side it stands on
         self.wires = [np.zeros((0, 4))] * len(self.nets)
         self.stand({i: b.at or (at[i] if at else None) for i, b in enumerate(bs)})
 
@@ -60,9 +58,11 @@ class Layout:
     def stand(self, places: dict) -> None:
         """Puts these bodies there, or takes them off (None), and draws their nets anew."""
         for i, a in places.items():
-            self.at[i] = a
+            self.at[i], self.solid[:, i], self.on[i] = a, np.inf, a[3] if a else -1
             if a:
                 self.around[i] = moved(self.box[i][2 * a[2] + a[3]], a[0], a[1])
+                for side, box in self.boxes(i, a).items():
+                    self.solid[side, i] = box
         for k in {k for i in places for k in self.nets_of[i]}:
             self.wires[k] = _tree(np.array([self.pin(j, p) for j, p in self.nets[k] if self.at[j]]))
 
@@ -143,31 +143,73 @@ class Layout:
 
     # ---- the best free place
     def best(self, i, others, goal=None) -> tuple | None:
-        """Where body i costs least among the places that keep clear of `others`; with a goal (as in Places) its distance from there counts too."""
+        """Where body i costs least among the places that keep clear of `others`; with a goal (as in Places) its distance from there counts too.
+
+        Branch and bound over ever smaller patches of the grid: one mm further, no net and no rule can cost more than its own weight less, so
+        a patch is dropped once even that could not beat the best place found. Crossings, wished gaps and covered points only ever add to the
+        cost, so they are counted from the cheapest place on, until the next one could not win without them, or until a batch of places,
+        each twice the last, brings nothing better."""
         grids = self._free(i, others)
-        patch = max(1, int(math.sqrt(sum(f.size for *_, f in grids) / PATCHES)))
-        rows = [np.stack([np.full(len(p), g), *p.T], 1) for g, (*_, free) in enumerate(grids) for p in (_first_free(free, patch),)]
-        rows = np.concatenate(rows) if rows else np.zeros((0, 3), int)
-        if not len(rows):
+        if not grids:
             return None
-        cost, spots, ends = self._costs(i, rows, grids, goal)
-        if patch > 1:
-            few = np.argsort(np.round(cost, 6), kind="stable")[:CLOSER]
-            rows = np.concatenate([[(g, y, x)] + np.argwhere(grids[g][-1][y0:y0 + patch, x0:x0 + patch]) @ [[0, 1, 0], [0, 0, 1]] + [0, y0 - y, x0 - x]
-                                   for g, y, x in rows[few] for y0, x0 in ((y // patch * patch, x // patch * patch),)])
+        slope = len(self.nets_of[i]) + sum(self.weight[k] for k in self.rules_of[i]) + (goal is not None)
+        rest = self._wires(set(range(len(self.nets))) - set(self.nets_of[i])) if self.pb.crossing else None
+        least, found = np.inf, None
+
+        def look(few):
+            nonlocal least, found
+            total = np.round(cost[few] + self._more(i, few, spots, ends, rest, others), 6)
+            k = int(total.argmin())
+            if total[k] < least:
+                least, found = total[k], tuple(v[few[k]] for v in spots)
+
+        patch = 4 ** math.ceil(math.log(max(max(g[-1].shape) for g in grids), 4))
+        live = [np.ones((1, 1), bool)] * len(grids)
+        while True:
+            rows = []
+            for g, (*_, free) in enumerate(grids):
+                p = _first_free(free, patch)
+                p = p[live[g][p[:, 0] // (4 * patch), p[:, 1] // (4 * patch)]]
+                rows.append(np.column_stack([np.full(len(p), g), p]))
+            rows = np.concatenate(rows)
             cost, spots, ends = self._costs(i, rows, grids, goal)
-        few = np.argsort(np.round(cost, 6), kind="stable")[:CLOSEST]
-        cost, spots = cost[few], [v[few] for v in spots]
-        if self.pb.crossing and ends:
-            rest = self._wires(set(range(len(self.nets))) - set(self.nets_of[i]))
+            if patch == 1:
+                break
+            look(np.array([np.round(cost, 6).argmin()]))
+            rows = rows[cost - slope * (patch - 1) * self.pb.step * math.sqrt(2) < least + EPS]
+            for g, (*_, free) in enumerate(grids):
+                live[g] = np.zeros([-(-n // patch) for n in free.shape], bool)
+                m = rows[:, 0] == g
+                live[g][rows[m, 1] // patch, rows[m, 2] // patch] = True
+            patch //= 4
+        falling, k, many, was = np.argsort(np.round(cost, 6), kind="stable"), 0, math.isqrt(len(cost)) + 1, np.inf
+        while k < len(falling) and cost[falling[k]] < least < was:
+            was = least
+            look(falling[k:k + many])
+            k, many = k + many, 2 * many
+        x, y, t, s = found
+        return float(x), float(y), int(t), int(s)
+
+    def _more(self, i, few, spots, ends, rest, others):
+        """What crossings, wished gaps and covered open points add at these places."""
+        x, y, t, s = (v[few] for v in spots)
+        box = np.array(moved(self.box[i][2 * t + s].T, x, y))
+        more = np.zeros(len(few))
+        if self.pb.crossing:
             for e in ends:
-                cost += self.pb.crossing * _cross(e[few], rest).sum(1)
-        x, y, t, s = spots
+                e = e[few]
+                x0, y0, x1, y1 = e[:, ::2].min(), e[:, 1::2].min(), e[:, ::2].max(), e[:, 1::2].max()      # wires that lie wholly beside them cross none
+                near = (rest[:, ::2].max(1) > x0) & (rest[:, ::2].min(1) < x1) & (rest[:, 1::2].max(1) > y0) & (rest[:, 1::2].min(1) < y1)
+                more += self.pb.crossing * _cross(e, rest[near]).sum(1)
         for side in self.pb.bodies[i].sides:
             m = s == side
-            cost[m] += self._tight(i, np.stack(moved(self.box[i][2 * t[m] + side].T, x[m], y[m])), side, others)
-        k = int(np.round(cost, 6).argmin())
-        return float(x[k]), float(y[k]), int(t[k]), int(s[k])
+            if m.any():
+                more[m] += self._tight(i, box[:, m], side, others)
+        for j in self.open:
+            if j != i and self.at[j]:
+                far, back = 1 - self.at[j][3], np.array(moved(self.back[i][2 * t + s].T, x, y)) if self.back[i] is not None else box
+                more += self._covers(i, j, {far: (np.where(s == far, box, back), (s == far) | (self.back[i] is not None))})
+        return more
 
     def _costs(self, i, rows, grids, goal):
         """(what wire, changes of side, rules and goal cost at each of these places, the places as x, y, turn, side, each net's wire there)."""
@@ -192,11 +234,6 @@ class Layout:
                 sides = {self.at[j][3] for j, _ in on}
                 if self.pb.through and len(sides) == 1 and self.back[i] is None and not any(self.back[j] is not None for j, _ in on):
                     cost += self.pb.through * (s != sides.pop())
-        for j in self.open:
-            if j != i and self.at[j]:
-                back = moved(self.back[i][2 * t + s].T, x, y) if self.back[i] is not None else box
-                far = 1 - self.at[j][3]
-                cost += self._covers(i, j, {far: ([np.where(s == far, u, v) for u, v in zip(box, back)], (s == far) | (self.back[i] is not None))})
         for k in self.rules_of[i]:
             a, pa, b, pb, rule = self.rules[k]
             j, mine, its = (b, pa, pb) if a == i else (a, pb, pa)
@@ -212,15 +249,15 @@ class Layout:
     def _free(self, i, others) -> list:
         """[(turn, side, xs, ys, free[y, x])]: where on the grid body i keeps every gap it must to `others`."""
         b, out = self.pb.bodies[i], []
-        stands = [(j, side, box) for j in others for side, box in self.boxes(j, self.at[j]).items()]
+        others = np.array(others, int)
         for side in b.sides:
             for turn in b.turns:
                 mine = self.boxes(i, (0, 0, turn, side))
                 for xs, ys, still in self._grid(i, turn, side):
-                    free = still.copy()
-                    for j, on, box in stands:
-                        if on in mine:
-                            _shut(free, xs, ys, mine[on], box, self.need[i, j] if on == side == self.at[j][3] else 0)
+                    free = still
+                    for on, box in mine.items():
+                        least = self.need[i, others] * (self.on[others] == side) if on == side else 0
+                        free = free & ~_covered(xs, ys, box, self.solid[on, others], least)
                     if free.any():
                         out.append((turn, side, xs, ys, free))
         return out
@@ -279,8 +316,9 @@ def _cross(a, b) -> np.ndarray:
     ax, ay, bx, by = (a[:, None, k] for k in range(4))
     cx, cy, dx, dy = (b[None, :, k] for k in range(4))
     ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
-    c, d = ux * (cy - ay) - uy * (cx - ax), ux * (dy - ay) - uy * (dx - ax)
-    e, f = vx * (ay - cy) - vy * (ax - cx), vx * (by - cy) - vy * (bx - cx)
+    ca, cb = ux * ay - uy * ax, vx * cy - vy * cx
+    c, d = ux * cy - uy * cx - ca, ux * dy - uy * dx - ca
+    e, f = vx * ay - vy * ax - cb, vx * by - vy * bx - cb
     return (c * d < -EPS) & (e * f < -EPS)
 
 
@@ -302,6 +340,19 @@ def _shut(free, xs, ys, mine, other, least):
     x0, x1 = xs.searchsorted((other[0] - least - mine[2] + EPS, other[2] + least - mine[0] - EPS))
     y0, y1 = ys.searchsorted((other[1] - least - mine[3] + EPS, other[3] + least - mine[1] - EPS))
     free[y0:y1, x0:x1] = False
+
+
+def _covered(xs, ys, mine, others, least) -> np.ndarray:
+    """[y, x] the grid points at which box `mine` would be nearer than `least` to one of `others`: each covers a rectangle of them, whose
+    corners are counted in and out."""
+    x0, x1 = xs.searchsorted(others[:, 0] - least - mine[2] + EPS), xs.searchsorted(others[:, 2] + least - mine[0] - EPS)
+    y0, y1 = ys.searchsorted(others[:, 1] - least - mine[3] + EPS), ys.searchsorted(others[:, 3] + least - mine[1] - EPS)
+    some = (x0 < x1) & (y0 < y1)
+    x0, x1, y0, y1 = x0[some], x1[some], y0[some], y1[some]
+    edge = np.zeros((len(ys) + 1, len(xs) + 1), np.int32)
+    for y, x, one in ((y0, x0, 1), (y1, x1, 1), (y0, x1, -1), (y1, x0, -1)):
+        np.add.at(edge, (y, x), one)
+    return edge.cumsum(0).cumsum(1)[:-1, :-1] > 0
 
 
 def _within(border, x, y) -> np.ndarray:
