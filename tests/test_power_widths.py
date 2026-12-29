@@ -369,6 +369,25 @@ def test_a_track_is_thin_only_where_it_leaves_a_pin_too_close_to_the_next(board)
     assert unconnected(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["type"] == "clearance"]
 
 
+def test_a_net_class_too_wide_for_the_pins_starts_as_thin_as_the_board_allows(board):
+    """Every net 0.4 mm wide, pins 0.5 mm apart, 0.2 mm allowed: "no way out for a 0.4 mm track", and a USB socket kept six
+    connections open. The track now leaves the pin thinner and is 0.4 mm past the pins; a plan that says no thinner is obeyed."""
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.pcb import guided_route as G, rules
+    _row_of_pins(board, 0.5, 9)
+    rules.set_net_class(board, "Default", track_width_mm=0.4, clearance_mm=0.2)
+    rules.set_design_rules(board, min_track_width_mm=0.2)
+    run = lambda f: session.route(G._pr(board), plan={"nets": {"P": f}, "global": {"time_budget_s": 10}}, ripup="nets", nets=["P"])  # noqa: E731
+    assert run({"neck": False})["failed"]
+    forget(board)
+    assert not run({})["failed"]
+    forget(board)
+    ts = [t for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetClass() != "PCB_VIA"]
+    thin = [t for t in ts if t.GetWidth() < 390000]
+    assert thin and min(t.GetWidth() for t in thin) >= 200000 and sum(t.GetLength() for t in thin) < 2.2e6
+    assert unconnected(board) == 0 and not [v for v in G._drc_json(board)["violations"] if v["type"] in ("clearance", "track_width")]
+
+
 def test_a_track_that_only_other_tracks_hem_in_is_no_reason_to_go_thin(board):
     """Those can go somewhere else: thin would hide that."""
     from kicad_mcp._copper.pcb.guided import session

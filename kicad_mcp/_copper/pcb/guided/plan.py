@@ -49,8 +49,9 @@ NET_FIELDS = {
     "corridor_strict": "true = leaving the corridor is forbidden (default false: it only costs 3x)",
     "neck": "true (default) = a wide track may fall back to the default width where it does not fit; false = never; "
             "a number = not below that many mm",
-    "neck_at_pins": "true = where neighbouring pads leave no room for the net's width, its track starts thinner and "
-                    "is at its width as soon as that fits (default false; neck then says what holds away from the pins)",
+    "neck_at_pins": "where neighbouring pads leave no room for the net's width, its track starts thinner and is at its "
+                    "width as soon as that fits: down to the board's own minimum by default, not at all with neck given, "
+                    "down to the default width with true (neck then says what holds away from the pins)",
     "skip": "true = do not route (e.g. leave GND for the pour)",
 }
 PAIR_FIELDS = {"p": "positive net", "n": "negative net", "gap": "mm between the two tracks", "width": "track width mm"}
@@ -360,8 +361,9 @@ def _narrowed(nc, lim: dict, pin: float, board) -> None:
     least, _most = lim.get("track width") or (None, None)
     nc.width, neck = width_between(nc.width, min([nc.width, *nc.neck_widths]), lim)
     nc.neck_widths = [neck] if neck < nc.width - 1e-9 else []
-    if least and pin < least:
-        nc.pin_neck = pin
+    if least:
+        nc.pin_neck = pin if pin < least else max(nc.pin_neck, least)
+        nc.pin_neck = nc.pin_neck if nc.pin_neck < nc.width - 1e-9 else 0.0
     nc.clearance = max(nc.clearance, lim.get("clearance") or 0.0)
     nc.via = max(nc.via, lim.get("via size") or 0.0)
     if lim.get("wire length"):
@@ -546,7 +548,9 @@ def resolve(board, plan: dict | None) -> Config:
             least = df_w if least is True else max(_num(least, f"{where}.neck", 0.01, 20.0), board.rules["track_width"])
             if least < nc.width - 1e-9:
                 nc.neck_widths = [least]
-        nc.pin_neck = df_w if d.get("neck_at_pins") and df_w < nc.width - 1e-9 else 0.0
+        # where neighbouring pads leave no room for its width, a net starts thinner, unless its plan says how thin it may go
+        thin = df_w if d.get("neck_at_pins") else board.rules["thinnest"] if d.get("neck", True) is True else nc.width
+        nc.pin_neck = thin if thin < nc.width - 1e-9 else 0.0
         nc.layers_ok = _layers(board, d["layers"], f"{where}.layers") if d.get("layers") else glayers
         nc.layer_cost = dict(gcost)
         if d.get("prefer"):

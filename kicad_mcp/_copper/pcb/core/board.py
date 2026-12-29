@@ -103,6 +103,10 @@ class Board:
         self.warnings = []
         names = sorted(ex["nets"])
         self.nets = {n: Net(i + 1, n, ex["nets"][n], self.rules) for i, n in enumerate(names)}
+        # how thin a track may start where the pads stand too close for its net's width: the board's own minimum, and where it
+        # names none, the thinnest any of its nets asks for
+        self.rules["thinnest"] = max(r.get("track_width", 0.0), dru.get("track_width", 0.0)) \
+            or min((n.width for n in self.nets.values()), default=self.rules["track_width"])
         self.net_by_id = {n.id: n for n in self.nets.values()}
         self.default_clr = max((self.rules["default"].get("clearance") or 0.2), self.rules["clearance"])
         self.shapes = []
