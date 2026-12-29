@@ -73,7 +73,8 @@ class CircuitSource(Source):
                             out.events.append(Event(AMPS, f"amps:{label}", t, f"{label}: {was * 1e3:.3g} → {amps * 1e3:.3g} mA", value=amps, was=was,
                                                     needs=tuple(f"net:{n}" for n, x in self.needs.items() if f"part:{label.split(' ')[0]}" in x)))
         if last:
-            out.now = {f"net:{n}": [round(q[k], 4) for k in ("last", "min", "max")] for n, v in self.nets.items() if (q := last.get(v))}
+            out.now = {"circuit:engine": {k: v for k, v in c.live_info().items() if k in ("engine", "error")} if isinstance(c, LiveCosim) else {"engine": "exact"},
+                       **{f"net:{n}": [round(q[k], 4) for k in ("last", "min", "max")] for n, v in self.nets.items() if (q := last.get(v))}}
         return out
 
     def _net(self, events: list, t: float, net: str, needs: tuple, q: dict, least: float):

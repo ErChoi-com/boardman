@@ -1,18 +1,19 @@
 /* The inside view's page. It asks what happened since, lets one story be gone through step by step, and tells every pane which
    moment is on show; what a pane makes of it is in panes/<name>.js, a class with show(moment). It knows no pane by name. */
 const $ = (id) => document.getElementById(id);
-const SVG = "http://www.w3.org/2000/svg", POLL_MS = 250, HERE = { net: "Circuit", part: "Circuit", amps: "Circuit", pin: "Chip", block: "Chip", interrupt: "Chip", out: "Out" };
+const SVG = "http://www.w3.org/2000/svg", POLL_MS = 250, HERE = { net: "Circuit", part: "Circuit", amps: "Circuit", pin: "Chip", block: "Chip", interrupt: "Chip", out: "Outside" };
 
 export function h(tag, attrs, ...children) {
   const e = tag.startsWith("svg:") ? document.createElementNS(SVG, tag.slice(4)) : document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
-    if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k === "text") e.textContent = v; else e.setAttribute(k, v === true ? "" : v);
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k === "text") e.textContent = plain(v); else e.setAttribute(k, v === true ? "" : v);
   }
   for (const c of children.flat()) if (c != null) e.append(c);
   return e;
 }
-export const span = (s) => s == null ? "" : Math.abs(s) >= 1 ? `${+s.toFixed(2)} s` : Math.abs(s) >= 1e-3 ? `${+(s * 1e3).toFixed(2)} ms` : `${+(s * 1e6).toFixed(1)} µs`;
+export const plain = (text) => String(text).replaceAll("{slash}", "/");       // KiCad writes a / inside a net's name so
+export const span = (s) => s == null ? "" : Math.abs(s) >= 1 ? `${+s.toFixed(2)} s` : Math.abs(s) >= 1e-4 ? `${+(s * 1e3).toFixed(2)} ms` : `${+(s * 1e6).toFixed(1)} µs`;
 export const often = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M/s` : n >= 1e3 ? `${+(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}k/s` : `${+n.toFixed(n < 10 ? 1 : 0)}/s`;
 const place = (st) => st.code ? "Firmware" : HERE[st.lit[0].split(":")[0]] || "Outside";
 
@@ -49,7 +50,7 @@ function show() {
   paintStories();
   if (!wide.matches && m.step) open_(panes.find((p) => p.title === place(m.step)) || panes.find((p) => p.draw.has && p.draw.has(m.step)));
 }
-const said = (st) => (st.code ? `${st.code.chain[0][0]}() ` : "") + st.say;
+const said = (st) => (st.code ? `${st.code.chain[0][0]}() ` : "") + plain(st.say);
 
 function paintSteps(m, other) {
   const box = $("steps");
@@ -60,7 +61,7 @@ function paintSteps(m, other) {
     const [when, where, what] = li.firstChild.children;
     when.textContent = i ? `+${span(st.t - m.steps[0].t)}` : "start";
     where.textContent = st.code ? st.code.chain[0][0] : place(st);
-    what.textContent = st.say;
+    what.textContent = plain(st.say);
     li.className = i === at ? "here" : i < at ? "done" : "";
     li.firstChild.setAttribute("aria-current", i === at ? "step" : "false");
   });
@@ -114,6 +115,8 @@ async function build(list) {
 }
 
 // ---- what comes in
+// how far the compiled circuit was from ngspice, as far as that is known
+const off = (e) => !e || e.engine !== "live" ? " in ngspice" : e.error && e.error.volts != null ? `, compiled: at most ${+(e.error.volts * 1e3).toPrecision(2)} mV off ngspice in a trial` : ", compiled";
 let trouble = "";
 function complain(e) { trouble = e ? e.message || String(e) : ""; $("trouble").textContent = trouble; }
 async function poll() {
@@ -127,8 +130,8 @@ async function poll() {
       const lacks = $("limits");
       lacks.hidden = !got.cannot.length; lacks.firstElementChild.textContent = `What this view can't show (${got.cannot.length})`;
       lacks.lastElementChild.replaceChildren(...got.cannot.map((c) => h("li", { text: c })));
-      $("how").textContent = got.ideal ? "Ideal levels: the live run has no circuit" : "Voltages from the simulated circuit";
     }
+    $("how").textContent = got.ideal ? "Ideal levels: the live run has no circuit" : `Voltages from the simulated circuit${off(got.now["circuit:engine"])}`;
     after = got.count; last = got;
     let fresh = null;
     for (const s of got.stories) {

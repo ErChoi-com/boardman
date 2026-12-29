@@ -30,6 +30,7 @@ MOST, WINDOW_S = 24, 0.25       # changes a place may tell of in this time
 CROWDED = f"What changes more than {MOST} times in {WINDOW_S:g} s is told of that often, then only counted."
 LOST = "Too much happened at once for all of it to be told."
 KINDS = (READ, WRITE, USE, STORE, INTERRUPT, LEVEL)
+TICK_S = 2e-6                   # a level put on a pin is told up to so much early: the simulator's clock goes in steps
 AT_ONCE_S = 2e-6                # a pin that moves within this of a write to its block was moved by it
 
 
@@ -160,7 +161,7 @@ class ProbeSource(Source):
             level = "high" if value else "low"
             self.levels[pin] = value
             parts = tuple(f"part:{r}" for r in {q["button"], *q["parts"]} - {None})
-            return Event(LEVEL, f"pin:{pin}", t, f"{net} ({pin}) goes {level}", value=value, was=was,
+            return Event(LEVEL, f"pin:{pin}", t, f"{net} ({pin}) goes {level}", value=value, was=was, late=TICK_S,
                          needs=(f"out:{port['name']}", f"net:{net}", *parts), gives=(f"pin:{pin}", f"net:{net}"))
         if kind == INTERRUPT:
             name, blocks = self._interrupt(at), self.irqs.get(at, [])

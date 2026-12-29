@@ -1,5 +1,5 @@
 /* The chip: its blocks on the side of the circuit, the processor on the side of the firmware, and what goes between them. */
-import { h, often } from "/inside.js";
+import { h, often, plain } from "/inside.js";
 
 export default class {
   constructor({ body, side }, ground) {
@@ -36,7 +36,7 @@ export default class {
       t.el.classList.toggle("here", mine);
       t.rate.textContent = m.often["block:" + b.name] ? often(m.often["block:" + b.name]) : "";
       for (const [p, e] of t.pins) e.classList.toggle("here", pins.has(p) || mine && step.set && step.set[`pin:${p}`] != null);
-      t.say.textContent = mine && step ? (step.events || []).filter((e) => e[0].includes(b.name)).map((e) => e[0].replace(b.name + ".", "")).slice(-3).join(", ") || (step.code ? "" : step.say) : "";
+      t.say.textContent = mine && step ? plain(step.say.replace(b.name + ".", "")) : "";
       if (mine && step.code) this.now = { t, way: step.kind };
     }
     this.doing.textContent = step && step.code ? step.code.chain[0][0] : "";

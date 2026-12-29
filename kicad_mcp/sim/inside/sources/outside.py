@@ -5,6 +5,7 @@ from ..events import GIVEN, SHOWN, Batch, Event
 from ..source import Source
 
 CLOCK_S = 1e-3                  # the simulators tell when a lamp or a report was in steps of their clock, this long at most
+MARK = 8                        # characters of a button's name
 LONGEST = 60                    # characters of a serial line told
 GIVES = {"button": "part", "part": "part", "turn": "part", "input": "net", "text": "in", "usb": "in"}
 
@@ -31,6 +32,9 @@ class OutsideSource(Source):
         what = name.partition("/")[0]
         pin = self.plan["pins"].get(what) if head == "pin" else None
         name = pin["net"].lstrip("/") if pin else name or head
+        if head == "button":                    # with what is written on it, where that is short
+            mark = next((str(b["label"]) for b in self.plan["buttons"] if b["id"] == what), "")
+            name += f" ({mark})" if 0 < len(mark) <= MARK and mark != name else ""
         say = {"button": f"{name} is {'pressed' if value else 'let go'}", "text": f"The computer sends {str(value)[:LONGEST]!r}", "usb": f"The computer sends {str(value)[:LONGEST]}",
                "turn": f"{name} is turned by {value}"}.get(head) or (
             f"{name} is let go" if value is None else f"{name} gets a wave" if isinstance(value, dict) else f"{name} is held {'high' if value else 'low'}" if pin

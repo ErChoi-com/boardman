@@ -99,7 +99,11 @@ class Recorder:
             batch = s.take()
             self.now.update(batch.now)
             self.used.update(batch.used)
-            rows += [(e.t + e.late if e.t is not None else float("inf"), s.order, n, e) for n, e in enumerate(batch.events)]
+            at = 0.0
+            for n, e in enumerate(batch.events):        # what one source tells stays in its order
+                due = e.t + e.late if e.t is not None else float("inf")
+                at = due if due >= at else at + 1e-12
+                rows.append((at, s.order, n, e))
         rows.sort(key=lambda r: r[:3])
         for _, moment in groupby(rows, key=lambda r: r[:2]):
             left = [e for *_, e in moment]
