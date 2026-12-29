@@ -25,6 +25,9 @@ kicad_mcp/
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
+    copper_heat.py       how warm a track or via gets with the heat its copper leads away (check_copper judges vias by it)
+    choices.py           what a tool decides by itself as a table of defaults, each changed by name
+                         (finish_board options, route_board pour_vias)
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
@@ -89,6 +92,8 @@ kicad_mcp/
     place_anneal.py      auto_place's optimiser: greedy start, then seeded simulated annealing (moves, swaps,
                          rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                          the board's footprint rule areas) and per-part regions are never violated
+    fabs.py              the board fabs as data (data/fabs.json): limits, preset, order formats; a project's own
+                         boardman_fabs.json beside the board adds one or changes one name by name
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again

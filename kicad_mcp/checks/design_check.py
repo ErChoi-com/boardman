@@ -226,13 +226,14 @@ def _only(d: dict, keys: tuple, what: str):
         raise ValueError(f"{what}: unknown key(s) {bad}; allowed: {list(keys)}")
 
 
-def load_intent(intent, schematic_path: str, missing: list | None = None) -> dict:
+def load_intent(intent, schematic_path: str, missing: list | None = None, known: tuple | None = None) -> dict:
     """Read and check an intent: a dict, a path to a JSON file, or None for <project>/intent.json
     (an empty intent when there is none). Refs and nets must exist in the schematic; with a
     `missing` list, one that no longer does (renamed or deleted by an edit) is left out and listed
-    there as (section, name, message) instead of raising KeyError."""
+    there as (section, name, message) instead of raising KeyError. known: the parts ({ref: {"pins": {number: {"name"}}}})
+    and nets to hold it against while there is no schematic yet."""
     from ..sch.hierarchy import project_root
-    if intent is None:
+    if intent is None and known is None:
         f = Path(project_root(schematic_path)).parent / "intent.json"
         intent = f if f.exists() else {}
     if isinstance(intent, (str, Path)):
@@ -245,7 +246,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
             raise ValueError(f"{f.name} is not valid JSON: {e}") from None
     it = _dict(intent, "intent")
     _only(it, _KEYS, "intent")
-    parts, knets = parts_and_nets(schematic_path)
+    parts, knets = known or parts_and_nets(schematic_path)
     nets = {n.lstrip("/") for n in knets}
 
     gone = []
@@ -1036,7 +1037,7 @@ def _project(path) -> tuple[Path, Path]:
         if len(pros) != 1:
             raise FileNotFoundError(f"{p}: expected one .kicad_pro, found {len(pros)}")
         p = pros[0]
-    if p.suffix == ".kicad_pro":
+    if p.suffix in (".kicad_pro", ".kicad_pcb"):
         p = p.with_suffix(".kicad_sch")
     if p.suffix != ".kicad_sch" or not p.exists():
         raise FileNotFoundError(f"No schematic at {p}")

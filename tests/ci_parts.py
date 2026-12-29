@@ -28,7 +28,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / "ci_times.json"
 SKIPS = HERE / "ci_skips.json"
-PYTEST = ["-p", "no:cacheprovider", "-q", "-rfE", "--timeout=900", "-W", "error::ResourceWarning",
+# a test stuck inside a library's own code holds Python still, --timeout's thread too: this one ends it and says where
+STUCK = ["-o", "faulthandler_timeout=930", "-o", "faulthandler_exit_on_timeout=true"]
+PYTEST = ["-p", "no:cacheprovider", "-q", "-rfE", "--timeout=900", *STUCK, "-W", "error::ResourceWarning",
           "--continue-on-collection-errors"]
 
 

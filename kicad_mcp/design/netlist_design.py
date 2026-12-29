@@ -15,7 +15,7 @@ Text form (one statement per line, '#' starts a comment, quotes for values with 
     NC: U1.PA0 U1.GPIO1* U3.*           no connects; * covers the pins left over (never a supply pin)
     Pin names are matched as KiCad spells them, without its overbars and subscripts (~{WP}/IO_{2} is WP/IO2), by
     one half of a slashed name (IO2), and in any case; a footprint of - (or none) takes the symbol's own.
-    intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON, saved as intent.json
+    intent {"rails": {"+5V": 5}, "loads": {"+5V": 0.5}}     one line of JSON, saved as intent.json
 Dict form: {"parts": {ref: [symbol, value, footprint, sheet?]}, "nets": {name: [pins]}, "nc": [pins],
             "intent": {...}, "fields": {ref: {name: value}}}
 """
@@ -460,6 +460,12 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
         left = pins.left(ref)
         if left:
             errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
+    from ..checks.design_check import load_intent
+    named = {r: {"pins": {n: {"name": x} for n, x in (pins.name_of.get(r) or {}).items()}} for r in d["parts"]}
+    try:                        # intent.json is what the checks read: refuse now what they would refuse later
+        load_intent(d.get("intent") or {}, "", known=(named, nets))
+    except (KeyError, TypeError, ValueError) as e:
+        errs.append(f"intent: {e.args[0] if e.args else e}".replace("intent: intent: ", "intent: "))
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
     return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked,
             "active_low": [f"{q} ({_plain(pins.name_of[q.split('.')[0]].get(q.split('.')[1], ''))})" for q in sorted(pins.low)]}, errs
@@ -476,7 +482,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
       +3V3~GND: C1 C2             two-pin parts: pin 1 to the first net, pin 2 to the second
       NC: U1.PC13 U1.PA* U2.*     no connects; * takes the pins left over, never a supply pin
       @power                      the parts below go on sheet "power" (none: one flat sheet)
-      intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON (check.board's help says what)
+      intent {"rails": {"+5V": 5}, "loads": {"+5V": 0.5}}     one line of JSON (check.board's help says what)
     or {"parts": {ref: [sym, value, fp?, sheet?]}, "nets": {...}, "nc": [...], "intent": {...},
         "fields": {ref: {name: value}}}. Fields (LCSC=C8734, MPN=...) go on the symbol and travel to the board.
     Aliases: symbols R C CP L FB D DS DZ TVS LED Y Y4 F SW TP NMOS PMOS NPN PNP MH; footprints 0402..2512

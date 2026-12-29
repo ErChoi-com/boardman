@@ -115,3 +115,43 @@ def test_a_reservoir_may_stand_back_and_a_decap_may_not():
     rules = {"reservoir_uf": 22.0, "reservoir_max_mm": 15.0, "decap_max_mm": 3.0}
     cap = lambda v: type("P", (), {"value": v})()  # noqa: E731
     assert [PL.decap_limit(cap(v), rules) for v in ("22u", "470uF", "10u", "100n", "?")] == [15.0, 15.0, 3.0, 3.0, 3.0]
+
+
+def _snap(parts, w, h, **more):
+    """A snapshot of bare parts: (ref, width, height, nets of its pads), all off the board."""
+    return {"outline": {"bbox": [0, 0, w, h], "polygon": None}, "footprints": [
+        {"ref": ref, "x": -50, "y": -50, "rot": 0, "side": "top", "lbbox": [-pw / 2, -ph / 2, pw / 2, ph / 2], "pad_list": [
+            {"num": str(k), "net": n, "lx": (k - 1.5) * pw / 5, "ly": 0, "w": 0.5, "h": 0.5, "type": "smd"}
+            for k, n in enumerate(nets)]} for ref, pw, ph, nets in parts], **more}
+
+
+def test_a_part_with_no_room_left_chooses_first_the_next_time():
+    """Three parts that fit, though not when the last one gets what the others leave it."""
+    s = _snap([("P1", 9, 7, ("N2", "N0", "N4", "N2")), ("U2", 10, 6, ("N0", "N0", "N3", "N1")),
+               ("R3", 9, 3, ("N2", "N4", "N4", "N3"))], 18, 18)
+    assert PL.auto_place(s, rules={"retry_unplaced": 0})["unplaced"] == ["R3"]
+    r = PL.auto_place(s)
+    assert r["unplaced"] == [] and len(r["moves"]) == 3
+
+
+def test_parts_keep_off_copper_texts_and_clear_of_each_others_marks():
+    """A text in the copper is in the way of a part, and the K printed beside a diode counts as part of it."""
+    from kicad_mcp.pcb.place_anneal import place
+    parts = [("R1", 4, 2, ("A", "B")), ("R2", 4, 2, ("B", "C"))]
+    text = {"bbox": [0, 0, 20, 7], "name": "REV A"}
+    s = _snap(parts, 20, 17, copper_texts=[text])
+    s["footprints"][0]["room"] = [-2, -3, 2, 1]         # its mark, 2 mm above the courtyard
+    r = place(s)
+    at = {m["ref"]: m for m in r["moves"]}
+    assert r["unplaced"] == [] and all(m["y"] - 1 >= 7 or m["rot"] % 180 for m in at.values()), at
+    box = {p.ref: p.rect(at[p.ref]["x"], at[p.ref]["y"], at[p.ref]["rot"]) for p in PL.build_parts(s) if p.ref in at}
+    a, b = box["R1"], box["R2"]
+    assert a[1] >= 7 and b[1] >= 7 and (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]), box
+    small = place(_snap(parts, 20, 8, copper_texts=[text]))         # room for the parts only where the text is
+    assert small["unplaced"] == [] and len(small["moves"]) == 2
+
+
+def test_a_plug_is_a_connector_whatever_its_footprint_is_called():
+    p = PL.build_parts(_snap([("P1", 9, 7, ("A", "B")), ("X1", 4, 2, ("A", "B"))], 30, 30))
+    PL.classify(p)
+    assert [q.role for q in p] == ["connector", "other"]
