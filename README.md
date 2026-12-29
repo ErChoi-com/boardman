@@ -124,7 +124,7 @@ itself), e.g. `python -m kicad_mcp.bench tests/testdata/gamepad/board tests/test
 The page has the controls and displays that suit the board and its program (buttons, sticks, sensors, gauges, displays, plots, serial
 text), which can be moved, changed and added to; Circuit runs the board's real circuit behind the same page. See
 [docs/bench.md](docs/bench.md). On an STM32F042 or F072 a simulated PC enumerates the board over USB, reads its HID reports and
-carries a CDC device's serial data. An RP2040's USB goes to [a real Linux PC](docs/usb-real-drivers.md); on the other chips USB isn't simulated.
+carries a CDC device's serial data. An RP2040's USB goes to [Linux's own drivers](docs/usb-real-drivers.md); on the other chips USB isn't simulated.
 
 **Install every dependency before running the tests** (`python3 install.py all`), and before reading a failure as a bug: most failures
 on a fresh machine are a missing tool.

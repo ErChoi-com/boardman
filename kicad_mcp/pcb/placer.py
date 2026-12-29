@@ -1452,12 +1452,3 @@ def overlaps(snapshot: dict, gap: float = 0.0) -> list[list[str]]:
             if ra[0] < rb[2] + gap and ra[2] + gap > rb[0] and ra[1] < rb[3] + gap and ra[3] + gap > rb[1]:
                 out.append([a.ref, b.ref])
     return out
-
-
-def antenna_polygon(p: Part) -> list[list[float]] | None:
-    """Absolute board polygon of a placed RF module's antenna keepout."""
-    if not p.antenna:
-        return None
-    x0, y0, x1, y1 = p.antenna["rect"]
-    return [[round(p.x + dx, 4), round(p.y + dy, 4)]
-            for dx, dy in (p.ltf(cx, cy, p.rot) for cx, cy in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))]
