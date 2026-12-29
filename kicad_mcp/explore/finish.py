@@ -149,9 +149,13 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, sid
         did["copper_layers"] = layers
     b = load(pcb)
     ds = b.GetDesignSettings()
-    if all(abs(mm(getattr(ds, rules._RULE_FIELDS[k])) - v) < 1e-6 for k, v in KICAD_RULES.items()):
+    now = {k: mm(getattr(ds, f)) for k, f in rules._RULE_FIELDS.items()}
+    if all(abs(now[k] - v) < 1e-6 for k, v in KICAD_RULES.items()):
         rules.set_design_rules(pcb, preset=fab)
         did["rules"] = fab
+    elif low := {k: v for k, v in (rules.fab_limits(pcb, fab)[0] or {}).items() if k in now and now[k] < v - 1e-6}:
+        rules.set_design_rules(pcb, **low)      # the owner's rules stand, but for what the fab can't make: the router would draw to it
+        did["rules_raised_to_what_the_fab_makes"] = {k: [now[k], v] for k, v in low.items()}
     now = rules._class_info(rules._classes(load(pcb))["Default"])
     pitch = _finest_pitch(b)
     if pitch <= FINE_PITCH_MM + 1e-6 and all(abs(now[k] - v) < 1e-6 for k, v in KICAD_CLASS.items()):
@@ -225,7 +229,7 @@ def layout_worker(spec: dict) -> dict:
     if _clean(out):
         out["done"] = _finishing(pcb, [])
     elif spec["place"]:
-        out["room"] = T.trouble_of(pcb).get("room") or {}
+        out["room"] = T.trouble_of(pcb, (spec.get("steer") or {}).get("constraints")).get("room") or {}
     return {**out, "seconds": round(time.time() - t0, 1)}
 
 
@@ -508,7 +512,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         out = (best.get("done") or _finishing(best["pcb"], best.get("unplaced") or [])) if until == "finish" else _only_placed(best)
         now = {**T.judged(best, out), **({"not_routed": True} if until == "place" else {})}
         worse = T.why_worse(old, now) if old and "board_mm" not in did else None
-        told = T.trouble(best["pcb"], now) if place else {}
+        told = T.trouble(best["pcb"], now, constraints) if place else {}
         look = T.look_at(best["pcb"]) if until == "place" else {}
         shown = {**({"before": old} if old else {}), "now": now, "written": not worse}
         check_not_open(pcb)             # it took a while: KiCad may have opened the board since

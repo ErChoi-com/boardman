@@ -90,7 +90,11 @@ def route_pads(board_path: str, from_pad: str, to_pad: str, width_mm: float | No
     route_board."""
     b = load(board_path)
     pa, pb = find_pad(b, from_pad), find_pad(b, to_pad)
-    name = pa.GetNetname() or pb.GetNetname() or f"Net-({from_pad.replace('.', '-Pad')})"
+    one, two = (p.GetNetname() if not p.GetNetname().startswith("unconnected-") else "" for p in (pa, pb))
+    if one and two and one != two:
+        raise ValueError(f"{from_pad} is on {one} and {to_pad} on {two}: a track between them would be a short. Nothing was drawn; "
+                         "set(net=...) puts a pad on another net")
+    name = one or two or pa.GetNetname() or pb.GetNetname() or f"Net-({from_pad.replace('.', '-Pad')})"
     n = get_or_create_net(b, name)
     pa.SetNet(n)
     pb.SetNet(n)

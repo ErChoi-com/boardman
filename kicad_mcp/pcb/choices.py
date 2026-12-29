@@ -12,6 +12,7 @@ from __future__ import annotations
 
 EDGES = ("left", "right", "top", "bottom")
 TOUCH = 1e-3
+AT_PIN_MM = 3.0         # as near as the placer asks a capacitor to its pin where no formula has a figure (place_rules: decap_max_mm)
 
 
 def edges(v, refs, ref_of) -> dict:
@@ -104,6 +105,10 @@ def as_conditions(constraints: dict, footprints: list[dict], outline: list) -> l
     out += [{"quantity": "gap", "of": [a, b], "lower": mm, "hard": False, "why": "kept apart"} for a, b, mm in cons["apart"]]
     hot = cons["hot"]
     out += [{"quantity": "gap", "of": [a, b], "lower": cons["hot_spacing"], "hard": False, "why": "both get warm"} for i, a in enumerate(hot) for b in hot[i + 1:]]
+    for ref, pin in pins((constraints or {}).get("at_pin") or {}, footprints).items():
+        net = next(p.get("net") for d in footprints if d["ref"] == pin.partition(".")[0] for p in d["pad_list"] if str(p["num"]) == pin.partition(".")[2])
+        own = next(p["num"] for d in footprints if d["ref"] == ref for p in d["pad_list"] if p.get("net") == net)
+        out.append({"quantity": "distance", "of": [f"{ref}.{own}", pin], "upper": AT_PIN_MM, "hard": False, "why": "it is there for that pin"})
     return [{k: v for k, v in {**e, "from": "agent"}.items() if v is not None} for e in out]
 
 

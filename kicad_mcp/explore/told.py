@@ -14,12 +14,12 @@ from ..app import forget, load
 SHOWN = 8               # rows of one kind of trouble: enough to see where it clusters, and by_part counts them all
 
 
-def trouble_of(pcb: str) -> dict:
+def trouble_of(pcb: str, constraints: dict | None = None) -> dict:
     """placement_trouble's report, or {} where the board can't be judged (it has no outline)."""
     from ..pcb.layout import placement_trouble
     forget(pcb)
     try:
-        return placement_trouble(pcb)
+        return placement_trouble(pcb, constraints)
     except ValueError:
         return {}
 
@@ -63,11 +63,11 @@ def try_out(pcb: str, steer: dict, sides: str) -> None:
     auto_place(pcb, apply=False, effort=0, sides=sides, **{**steer, "rules": {**(steer.get("rules") or {}), "start": "grown"}})
 
 
-def trouble(pcb: str, now: dict) -> dict:
+def trouble(pcb: str, now: dict, constraints: dict | None = None) -> dict:
     """{trouble: {...}} of a board that isn't done; {} of one that is."""
     if not (now["open"] or now["limits_missed"]):
         return {}
-    t = trouble_of(pcb)
+    t = trouble_of(pcb, constraints)
     opens, limits = t.get("open") or [], t.get("limits_missed") or []
     at = Counter(o.get("tightest_at", o["from"]).rpartition(".")[0] for o in opens)
     keys = ("net", "from", "to", "tightest_at", "missing_mm", "in_the_way", "under_it", "why")

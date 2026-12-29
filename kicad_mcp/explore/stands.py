@@ -14,12 +14,12 @@ from .finish import _measure
 
 
 @mcp.tool()
-def check_layout(board_path: str) -> dict:
+def check_layout(board_path: str, constraints: dict | None = None) -> dict:
     """How a board's layout stands, routed or not, and what to change: finish_board's own judgement of a board as it is, nothing written.
     now: parts that overlap or lie off the board, connections open and rule errors (KiCad's own check, every net), placement limits missed,
     track length and vias, or the length of the shortest wires where nothing is routed. trouble: each open connection (which pads,
     what stands round the tighter end, the mm missing for a via), each limit missed (mm wanted and reached), where more track is wanted than fits, and
-    `room`, which constraints.room takes. look_at: what no rule calls an error and an engineer would want to see. next: what would help."""
+    `room`, which constraints.room takes. constraints: those it was laid out with, since what they keep free changes the gaps asked. look_at: what no rule calls an error and an engineer would want to see. next: what would help."""
     from ..pcb.layout import layout_report
     rep = layout_report(board_path)
     work = Path(tempfile.mkdtemp(prefix="boardman-check-"))
@@ -27,11 +27,11 @@ def check_layout(board_path: str) -> dict:
         pcb = str(copy_design(board_path, work))        # KiCad's check fills the pours anew and saves them
         routed = any(t.Type() != pcbnew.PCB_VIA_T for t in load(pcb).GetTracks())
         m = _measure(pcb)
-        t = T.trouble_of(pcb) if rep["has_outline"] else {}
+        t = T.trouble_of(pcb, constraints) if rep["has_outline"] else {}
         now = {"unplaced": len(rep["outside_outline"]), "overlaps": rep["overlaps"], "off_the_board": rep["outside_outline"], "open": m["open"] if routed else 0,
                "errors": m["errors"], "limits_missed": len(t.get("limits_missed") or ()),
                **({"tracks_mm": m["tracks_mm"], "vias": m["vias"]} if routed else {"wires_mm": rep["ratsnest_mm"], "not_routed": rep["unrouted_connections"]})}
-        told = T.trouble(pcb, now)
+        told = T.trouble(pcb, now, constraints)
         look = T.look_at(pcb) if rep["has_outline"] else {}
     finally:
         forget()

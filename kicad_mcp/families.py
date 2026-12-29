@@ -80,11 +80,9 @@ _family("check", """Check a design and report problems without changing it (run_
     board: everything below that applies, in one verdict. layout: how a board's layout stands, what is open or missed, what stood
     in the way and what to change, as finish_board says it. The board: copper, stress, signals, courtyard_overlaps, diff_pairs,
     impedance, part_heat, edge_connectors, 3d_models, track_crossings, via_nets (against a good copy), gerbers (against
-    their board). The circuit: design, voltages, analog, worst_case; the drawing: schematic_layout, lint. property_tests:
-    generated tests of firmware and circuit. own_chip: a chip of your own in Verilog, compiled and tested, and with stage
-    'layout' laid out or 'fpga' fitted to an FPGA, and checked. firmware_pins: the firmware's pin setup against the schematic.
-    register_table, symbol_library, duplicate_symbols: library data. edit: re-run ERC or DRC and compare with a
-    checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
+    their board). The circuit: design, voltages, analog, worst_case; the drawing: schematic_layout, lint. own_chip: a chip of your own
+    in Verilog, tested, and with stage 'layout' laid out or 'fpga' fitted to an FPGA. firmware_pins: the firmware's pin setup against
+    the schematic. edit: re-run ERC or DRC and compare with a checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
         _kinds("check_", extra={
             "edit": "edit_check", "worst_case": "worst_case", "lint": "lint_schematic", "via_nets": "audit_via_nets",
             "symbol_library": "validate_symbol_library", "gerbers": "compare_gerbers_to_board",

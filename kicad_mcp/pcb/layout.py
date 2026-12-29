@@ -273,8 +273,9 @@ def layout_report(board_path: str, gap_mm: float = 0.0) -> dict:
             "footprints": len(snap["footprints"]), "has_outline": snap["outline"] is not None}
 
 
-def _standing(b, board_path: str, rules: dict) -> tuple[dict, dict]:
-    """(the board as the placer sees it, what principles_report says of it as it stands)."""
+def _standing(b, board_path: str, rules: dict, constraints: dict | None = None) -> tuple[dict, dict]:
+    """(the board as the placer sees it, what principles_report says of it as it stands). constraints: those it was laid out with; what
+    they keep free is no room to share out, so the gaps asked are smaller."""
     from . import place_anneal as PA
     snap = snapshot(b, board_path)
     if not snap["outline"]:
@@ -282,7 +283,11 @@ def _standing(b, board_path: str, rules: dict) -> tuple[dict, dict]:
     snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path) if rules["bounds"] == "formula" else {}
     two = any(d.get("side") == "bottom" for d in snap["footprints"])
     stay = {d["ref"] for d in snap["footprints"] if d.get("locked")}
-    return snap, PA.principles_report(snap, [], rules, two, stay=stay)
+    cons = PA.validate(constraints, {d["ref"] for d in snap["footprints"]}, snap["outline"]["bbox"])
+    if cons["room"]:
+        snap["facts"] = {**snap["facts"], "room": cons["room"]}
+    free = [{"bbox": k, "kind": "keepout"} for k in cons["keepouts"]]
+    return snap, PA.principles_report(snap, [], rules, two, cons["hot"], free, stay=stay, apart=cons["apart"])
 
 
 @mcp.tool()
@@ -302,17 +307,17 @@ def placement_guide(board_path: str | None = None) -> dict:
 
 
 @mcp.tool()
-def placement_trouble(board_path: str) -> dict:
+def placement_trouble(board_path: str, constraints: dict | None = None) -> dict:
     """What is wrong with the placement as it stands, routed or not, in a form to act on: every connection KiCad's own check finds
     open (which pads, where, what stands closest round the tighter end, how many mm are missing there for a via), every placement limit
     that is missed (what it is for, the mm wanted and reached, what stands between), the areas where more track is wanted than fits, and
     `room`: {part: mm} to pass to auto_place as constraints.room, with rules={"start": "here"} to mend the layout rather than make a
-    new one. On a board that isn't routed yet the open connections say nothing and are left out."""
+    new one. On a board that isn't routed yet the open connections say nothing and are left out. constraints: those the board was laid out with."""
     from . import trouble
     from .pcb_more import _drc_json
     b = load(board_path)
     rules = P.validate_rules(project_rules(board_path))
-    snap, rep = _standing(b, board_path, rules)
+    snap, rep = _standing(b, board_path, rules, constraints)
     routed = any(t.GetClass() != "PCB_VIA" for t in b.GetTracks())
     opens = _drc_json(board_path).get("unconnected_items", []) if routed else []
     parts = [P.Part(d) for d in snap["footprints"]]
