@@ -148,7 +148,7 @@ class Recorder:
         """Of several causes the greatest of these is the one."""
         cause, how, _ = found
         story = self.stories.get(self._of.get(cause.id, 0))
-        return bool(story and story.given), story.id if story else 0, how == BY, cause.id
+        return bool(story and story.given), story.id if story else 0, how == BY or cause.kind == INTERRUPT, cause.id
 
     def _usual(self, e: Event) -> bool:
         """Whether it goes on like this anyway: it came several times just now, or this very change did before, and not from what the user set off."""

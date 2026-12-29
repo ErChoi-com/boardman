@@ -7,6 +7,7 @@ from .events import READ, STORE, USE, WRITE, Code, Event, number
 from .recorder import Story
 
 WEIGHT = {WRITE: 4, READ: 3, STORE: 2, USE: 0}      # of what a function did, the headline is the heaviest
+NAMED = 1.5                                         # and a variable with a name says more than a register's number
 MOST_VALUES = 6                                     # of one place, written out
 
 
@@ -41,7 +42,7 @@ def steps(story: Story) -> list[Step]:
     ids = {e.id: e for e in story.events}
     for g in groups:
         first, cause = g[0], None
-        head = max(g, key=lambda e: (WEIGHT.get(e.kind, 1), e.kind == STORE and bool(e.what), e.id))
+        head = max(g, key=lambda e: (_weight(e), e.id))
         step = Step(first.t, g[-1].t, head.kind, _say(g, head), list(dict.fromkeys(p for e in (head, *g) for p in (e.at, *e.gives, e.via) if p and e.kind != USE)), {}, head.code, how=first.how,
                     events=[[e.say, e.t, list(e.code.chain[0][1:]) if e.code else None] for e in g])
         # the cause may be an event that no step tells (a value only looked at): what that goes back to, then
@@ -56,6 +57,11 @@ def steps(story: Story) -> list[Step]:
             step.set.update({p: e.value for p in (e.at, *e.gives) if e.value is not None})
         out.append(step)
     return out
+
+
+def _weight(e: Event) -> float:
+    plain = e.kind == READ and e.say.endswith(f": {number(e.value)}")       # not the level of a pin
+    return WEIGHT.get(e.kind, 1) + (NAMED if e.kind == STORE and e.what else 0) - (0.1 if plain or "+" in e.what else 0)      # + a part of a variable
 
 
 def _say(g: list[Event], head: Event) -> str:

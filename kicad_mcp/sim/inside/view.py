@@ -25,6 +25,7 @@ class View:
         self._asked = 0.0
         self._lock = threading.RLock()          # held while the recorder changes or is read
         self._recorder: Recorder | None = None
+        self._listens: tuple | None = None      # Run.key of what the recorder was opened on
         self._made: dict[str, Pane] = {}
         self._use: list = []                    # [(board time, {place: how often})], the last RATE_S
         self.starts = 0                         # another number: another recorder, whose stories count from 0
@@ -35,7 +36,7 @@ class View:
         if not self._recorder:
             return
         with self._lock:
-            if self._recorder and (time.monotonic() - self._asked > LOOKED_S or self._recorder.run.key != self._key()):
+            if self._recorder and (time.monotonic() - self._asked > LOOKED_S or self._listens != self._key()):
                 self.close()
             if self._recorder:
                 self._recorder.take()
@@ -54,7 +55,7 @@ class View:
     def _open(self):
         with self._lock:
             run = self._run()
-            if run is None or self._recorder and self._recorder.run.key == run.key:
+            if run is None or self._recorder and self._listens == run.key:
                 return
             self.close()
             r = Recorder(run, self._kinds)
@@ -65,7 +66,7 @@ class View:
                 raise
             about = r.about()
             self._made = {p.name: p(run.bench, about) for p in self._panes}
-            self._recorder, self._use = r, []
+            self._recorder, self._listens, self._use = r, run.key, []
             self.starts += 1
 
     def close(self):
@@ -86,7 +87,7 @@ class View:
         self._asked = time.monotonic()
         if self._key() is None:
             return {"wait": "The circuit is starting."}
-        if not self._recorder or self._recorder.run.key != self._key():
+        if not self._recorder or self._listens != self._key():
             self._between(self._open)
         with self._lock:
             r = self._recorder

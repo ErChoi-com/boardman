@@ -18,8 +18,8 @@ class Run:
 
     @property
     def key(self) -> tuple:
-        """Another one means another simulator: whoever listened to the old one has to begin anew."""
-        return id(self.bench), id(self.bench.backend.process), id(self.circuit)
+        """Of this moment: another one later means another simulator, and whoever listened to the old one has to begin anew."""
+        return self.bench, self.bench.backend.process, self.circuit
 
 
 class Source(abc.ABC):

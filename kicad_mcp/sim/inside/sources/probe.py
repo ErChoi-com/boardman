@@ -4,7 +4,8 @@ A probe answers in numbers, the same in every simulator (data/inside/Probe.cs, p
 
     describe    {blocks: [{name, type, at, size (0: only its registers' addresses are its own), registers: {name: address},
                            port: the name the board's plan has for it, where that is another}],
-                 irqs: {number: [the blocks whose line it is]}, names: {number: an interrupt's own name}}
+                 irqs: {number: [the blocks whose line it is]}, names: {number: an interrupt's own name},
+                 from: {block: [the blocks one of whose lines runs into it]}}
     open        {sp, fp, ra, frames, aside, most, window, lines}: see Probe.cs
     drain       {lost: how many events there was no room for, events: [[t, kind, instruction, address, width, value, value before or null, path, interrupt]],
                  used: [[instruction, address of a block, times]], irqs: {number: times},
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import abc
 import re
+from collections import Counter
 
 from ..elf_code import ElfCode
 from ..events import INTERRUPT, LEVEL, READ, STORE, USE, WRITE, Batch, Event, number
@@ -31,6 +33,8 @@ CROWDED = f"What changes more than {MOST} times in {WINDOW_S:g} s is told of tha
 LOST = "Too much happened at once for all of it to be told."
 KINDS = (READ, WRITE, USE, STORE, INTERRUPT, LEVEL)
 TICK_S = 2e-6                   # a level put on a pin is told up to so much early: the simulator's clock goes in steps
+SOON_S = 5e-6                   # from a pin's level to the interrupt it makes
+NEARLY = 0.7                    # of a port's pins
 AT_ONCE_S = 2e-6                # a pin that moves within this of a write to its block was moved by it
 
 
@@ -60,10 +64,12 @@ class ProbeSource(Source):
         self.blocks = sorted(d["blocks"], key=lambda x: x["at"])
         self.irqs = {int(k): v for k, v in d["irqs"].items()}
         self.irq_names = {int(k): v for k, v in d.get("names", {}).items()}
+        self.feeds = d.get("from", {})
         self.registers_at = {at: (x, name) for x in self.blocks for name, at in sorted(x["registers"].items(), reverse=True)}
         ports = {x.get("port", x["name"]): x["name"] for x in self.blocks}
         self.lines = {(ports.get(q["port"], q["port"]), q["line"]): pin for pin, q in self.plan["pins"].items()}      # (block, line) -> pin
         self.levels = {pin: d["level"] for pin, d in b.last.get("pins", {}).items() if d.get("level") is not None}
+        self.moves, self.moved_at = Counter(), {}       # how often and when last each pin's level changed, as far as told
         self.paths: dict[int, list] = {}
         self.about = {"code": self.code, "interrupts": {n: {"name": self._interrupt(n), "blocks": b} for n, b in self.irqs.items()},
                       "blocks": [{"name": b["name"], "type": b["type"], "at": b["at"], "pins": self.pins_of(b["name"])} for b in self.blocks]}
@@ -106,17 +112,21 @@ class ProbeSource(Source):
                 out.append(pin)
         return out
 
+    def _sets_off(self, name: str, t: float) -> list[str]:
+        """The pins that can have made a block interrupt: its own; or, of those whose levels run into it, as into an interrupt controller for
+        pins, the ones that moved just now."""
+        ports = {p for p, _ in self.lines if p in self.feeds.get(name, ())}
+        return self.pins_of(name) or [pin for (p, _), pin in self.lines.items() if p in ports and t - self.moved_at.get(pin, -1.0) < SOON_S]
+
     def _net(self, pin: str) -> str:
         return self.plan["pins"][pin]["net"].lstrip("/")
 
-    def _moved(self, name: str, value: int, was: int | None) -> list[str]:
-        """The pins whose bit differs, where this is the register of a port that has the level of each line: that is, where it agrees with all
-        the levels there are."""
-        lines = {line: pin for (b, line), pin in self.lines.items() if b == name}
-        steady = self.run.bench.last.get("pins", {})
-        if was is None or any((value >> line & 1) != self.levels[pin] for line, pin in lines.items() if pin in self.levels and steady.get(pin, {}).get("duty") is None):
-            return []
-        return [pin for line, pin in lines.items() if (value ^ was) >> line & 1]
+    def _levels(self, name: str, value: int, was: int | None) -> list[str] | None:
+        """The pins whose level a value read from a port shows to have changed. None where this isn't the register with the level of each line: that
+        one agrees with the changed pins' and with nearly all of the others' (a simulator may give a pin that a serial port drives no level there)."""
+        agree = {pin: (value >> line & 1) == self.levels[pin] for (b, line), pin in self.lines.items() if b == name and pin in self.levels and self.moves[pin] < MOST}
+        moved = [pin for pin in agree if was is not None and (value ^ was) >> self.plan["pins"][pin]["line"] & 1]
+        return moved if all(agree[p] for p in moved) and sum(agree.values()) >= NEARLY * len(agree) else None
 
     def _driven(self, pin: str) -> bool:
         q = self.run.bench.last.get("pins", {}).get(pin, {})
@@ -160,13 +170,15 @@ class ProbeSource(Source):
             net, q = self._net(pin), self.plan["pins"][pin]
             level = "high" if value else "low"
             self.levels[pin] = value
+            self.moves[pin] += 1
+            self.moved_at[pin] = t
             parts = tuple(f"part:{r}" for r in {q["button"], *q["parts"]} - {None})
             return Event(LEVEL, f"pin:{pin}", t, f"{net} ({pin}) goes {level}", value=value, was=was, late=TICK_S,
                          needs=(f"out:{port['name']}", f"net:{net}", *parts), gives=(f"pin:{pin}", f"net:{net}"))
         if kind == INTERRUPT:
             name, blocks = self._interrupt(at), self.irqs.get(at, [])
             return Event(INTERRUPT, f"interrupt:{at}", t, f"The chip breaks off for {name}", value=at, flow=doer,
-                         needs=tuple(f"line:{b}" for b in blocks) + tuple(f"pin:{p}" for b in blocks for p in self.pins_of(b)))
+                         needs=tuple(f"line:{b}" for b in blocks) + tuple(f"pin:{p}" for b in blocks for p in self._sets_off(b, t)))
         code = self.code.at(pc, self._callers(path), interrupt)
         if kind in (USE, STORE):
             name, place = self.code.variable(at) or "", f"memory:{at:#x}"
@@ -179,15 +191,19 @@ class ProbeSource(Source):
         if b is None:
             return None
         name, register = b["name"], self.register(b, at)
-        pins = self._moved(name, value, was)
+        port = any(p == name for p, _ in self.lines)
+        levels = self._levels(name, value, was) if port else None
+        pins = levels or []
         if kind == READ and pins and all(self._driven(p) for p in pins):
             return None                         # it only sees what it put out itself
         place, what = f"block:{name}", f"{'reads' if kind == READ else 'writes'} {name}.{register}"
         if kind == WRITE:
             return Event(WRITE, place, t, f"{what}: {number(value)}", what, value, was, code, gives=self._ways(b), flow=doer)
         seen = ", ".join(f"{self._net(p)} is {'high' if value >> self.plan['pins'][p]['line'] & 1 else 'low'}" for p in pins)
+        if not pins and (not port or levels is not None and was is None):      # of a port's registers only the one with the levels looks at its pins
+            pins = self.pins_of(name)
         return Event(READ, place, t, f"{what}: {seen or number(value)}", what, value, was, code, flow=doer,
-                     needs=(*(f"pin:{p}" for p in pins or self.pins_of(name)), place))
+                     needs=(*(f"pin:{p}" for p in pins), place))
 
     @staticmethod
     def _ways(b: dict) -> tuple:

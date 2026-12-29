@@ -34,12 +34,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public void Reset() { }
 
         // ------------------------------------------------------------------ what the machine has
-        // {blocks: [{name, type, at, size, registers: {name: address}}], irqs: {exception number: [blocks whose line it is]}}
+        // {blocks: [{name, type, at, size, registers: {name: address}}], irqs: {exception number: [blocks whose line it is]},
+        // from: {block: [blocks one of whose lines runs into it]}}
         public string Describe(string path)
         {
             var bus = machine.SystemBus;
             var blocks = new List<object>();
             var irqs = new Dictionary<int, List<string>>();
+            var from = new Dictionary<string, List<string>>();
             foreach(var r in bus.GetRegisteredPeripherals().Where(r => !(r.Peripheral is MappedMemory) && !(r.Peripheral is ICPU)))
             {
                 if(!(r.RegistrationPoint is BusRangeRegistration at)) continue;
@@ -49,9 +51,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             foreach(var p in machine.GetRegisteredPeripherals().Select(x => x.Peripheral).Distinct())
             {
                 if(!machine.TryGetLocalName(p, out var name)) continue;
-                foreach(var line in Lines(p)) Follow(line, name, irqs, 0);
+                foreach(var line in Lines(p)) Follow(line, name, irqs, from, 0);
             }
-            File.WriteAllText(path, JsonConvert.SerializeObject(new { blocks, irqs }));
+            File.WriteAllText(path, JsonConvert.SerializeObject(new { blocks, irqs, from }));
             return "done";
         }
 
@@ -77,22 +79,24 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             return own.Concat(numbered).Where(x => x != null).Distinct();
         }
 
-        // a line to the interrupt controller, straight or through what gathers several into one
-        private static void Follow(IGPIO line, string name, Dictionary<int, List<string>> irqs, int depth)
+        // where a line of a block ends, straight or through what gathers several into one: at the interrupt controller or in another block
+        private void Follow(IGPIO line, string name, Dictionary<int, List<string>> irqs, Dictionary<string, List<string>> from, int depth)
         {
             foreach(var end in line.Endpoints)
             {
-                if(end.Receiver is IRQControllers.NVIC)
+                if(end.Receiver is IRQControllers.NVIC) Note(irqs, end.Number + 16, name);
+                else if(end.Receiver.GetType().Name.Contains("Combined"))
                 {
-                    var n = end.Number + 16;
-                    if(!irqs.TryGetValue(n, out var names)) irqs[n] = names = new List<string>();
-                    if(!names.Contains(name)) names.Add(name);
+                    if(depth < 3) foreach(var next in Lines(end.Receiver)) Follow(next, name, irqs, from, depth + 1);
                 }
-                else if(depth < 3 && end.Receiver is ILocalGPIOReceiver == false && end.Receiver.GetType().Name.Contains("Combined"))
-                {
-                    foreach(var next in Lines(end.Receiver)) Follow(next, name, irqs, depth + 1);
-                }
+                else if(end.Receiver is IPeripheral p && machine.TryGetLocalName(p, out var to) && to != name) Note(from, to, name);
             }
+        }
+
+        private static void Note<T>(Dictionary<T, List<string>> under, T key, string name)
+        {
+            if(!under.TryGetValue(key, out var names)) under[key] = names = new List<string>();
+            if(!names.Contains(name)) names.Add(name);
         }
 
         // ------------------------------------------------------------------ on and off

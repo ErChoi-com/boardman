@@ -38,6 +38,7 @@ export class Inside {
     this.on = false;                            // while an instruction runs: what the bench asks of the memory isn't the firmware's
     const { chip } = this, { A } = chip, build = chip.build.bind(chip);
     this.A = A;
+    this.found = { build: chip.build };         // put back as found and never deleted: V8 runs an object that lost a property much slower
     chip.A = { ...A,
       avrInstruction: cpu => {
         this.pc = cpu.pc * 2;
@@ -53,6 +54,7 @@ export class Inside {
 
   listen() {
     const { probe, chip: { cpu, ports, spec } } = this, read = cpu.readData.bind(cpu), write = cpu.writeData.bind(cpu), ram = cpu.data.length - spec.ram;
+    Object.assign(this.found, { readData: cpu.readData, writeData: cpu.writeData, update: Object.values(ports)[0].updatePinRegister });
     const mine = at => this.on && at >= REGISTERS && (at < SP || at > SREG);
     cpu.readData = at => {
       const v = read(at);
@@ -72,12 +74,12 @@ export class Inside {
   }
 
   stop() {
-    const { chip } = this;
-    delete chip.build;
+    const { chip, found } = this;
+    chip.build = found.build;
     chip.A = this.A;
-    delete chip.cpu.readData;
-    delete chip.cpu.writeData;
-    for (const port of Object.values(chip.ports)) delete port.updatePinRegister;
+    chip.cpu.readData = found.readData;
+    chip.cpu.writeData = found.writeData;
+    for (const port of Object.values(chip.ports)) port.updatePinRegister = found.update;
   }
 
   now() { return this.chip.now(); }
