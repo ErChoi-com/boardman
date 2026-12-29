@@ -512,3 +512,13 @@ def test_a_plug_that_faces_into_the_board_comes_first(tmp_path):
     b.FindFootprintByReference("J1").SetLocked(True)
     app.save(b, pcb)
     assert T.facing_in(pcb) == [] and any(s.startswith("J1 faces bottom") for s in T.look_at(pcb)["look_at"])     # its owner's word: said, no fault
+
+
+def test_a_part_over_the_edge_has_its_place_as_long_as_its_pads_are_on_the_board(tmp_path):
+    """Catches: a plug whose body hangs over the edge, as it should, told as a part with no place."""
+    from kicad_mcp.explore.stands import check_layout
+    pcb = _chip_board(tmp_path)
+    place_footprint(pcb, "Connector_JST:JST_PH_S4B-PH-K_1x04_P2.00mm_Horizontal", x_mm=116, y_mm=124, ref="J1", value="x")
+    place_footprint(pcb, "Resistor_SMD:R_0603_1608Metric", x_mm=100, y_mm=110, ref="R7", value="1k")
+    got = check_layout(pcb)
+    assert got["now"]["off_the_board"] == ["R7"] and not got["now"]["facing_in"], got        # one of R7's pads is off it

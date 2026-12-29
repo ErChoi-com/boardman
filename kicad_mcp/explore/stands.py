@@ -10,7 +10,15 @@ import pcbnew
 from . import told as T
 from ..app import forget, load, mcp
 from .explore_core import copy_design
-from .finish import _measure
+from ..pcb.edge_silk import outline_of
+from .finish import _across_edge, _measure
+
+
+def _pads_off(b) -> set[str]:
+    """Parts with a pad off the board, or a hole across its edge; one with no pads, off it by its middle."""
+    edge = outline_of(b)
+    return set() if edge is None else _across_edge(b) | {f.GetReference() for f in b.GetFootprints()
+                                                         if not all(edge.Contains(p) for p in [q.GetPosition() for q in f.Pads()] or [f.GetPosition()])}
 
 
 @mcp.tool()
@@ -22,8 +30,9 @@ def check_layout(board_path: str, constraints: dict | None = None) -> dict:
     `room`, which constraints.room takes. constraints: those it was laid out with, since what they keep free changes the gaps asked. look_at: what no rule calls an error and an engineer would want to see. next: what would help."""
     from ..pcb.layout import layout_report
     rep = layout_report(board_path)
-    held = {f.GetReference() for f in load(board_path).GetFootprints() if f.IsLocked()}      # where a locked part stands is its owner's word: a plug over the edge
-    rep["outside_outline"] = [r for r in rep["outside_outline"] if (r["ref"] if isinstance(r, dict) else r) not in held]
+    b = load(board_path)
+    held = {f.GetReference() for f in b.GetFootprints() if f.IsLocked()}      # where a locked part stands is its owner's word
+    rep["outside_outline"] = sorted(_pads_off(b) - held)        # a plug or a button may hang its body over the edge
     steer = {"constraints": constraints}
     work = Path(tempfile.mkdtemp(prefix="boardman-check-"))
     try:
