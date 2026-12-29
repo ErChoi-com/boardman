@@ -80,7 +80,7 @@ ASYNC_NAMES = {"TX", "RX", "TXD", "RXD"}       # a transceiver's pins: on no I2C
 INT_PIN_PREFIXES = ("INT", "IRQ", "ALERT")
 INT_OUT_WORDS = ("IRQ", "INT", "ALERT", "READY")
 NOT_ICS = ("R", "C", "L", "FB", "D", "TP", "Y", "X", "JP", "H", "MH", "FID")
-I2C_LINES, SPI_LINES = ("SCL", "SDA"), ("SCK", "MOSI", "MISO")
+I2C_LINES = ("SCL", "SDA")
 MEM_PARAM = "underlyingMemory"
 MUX_CLASS = "SPI.SPIMultiplexer"
 # a Renode class that answers for one member of the family where another is on the board: (class, part number, what differs)

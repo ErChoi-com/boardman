@@ -934,22 +934,6 @@ class Cosim:
                 self.reports.append((self.t, [int(x, 16) for x in m.group(1).split()]))
 
     # -- reading the results
-    def report_after(self, t: float):
-        """The last report by circuit time `t` or, if none was, None."""
-        last = None
-        for ts, rep in self.reports:
-            if ts > t + 1e-12:
-                break
-            last = rep
-        return last
-
-    def first_report(self, since: float, test) -> float | None:
-        """Circuit time of the first report after `since` that passes test(report)."""
-        for ts, rep in self.reports:
-            if ts >= since - 1e-12 and test(rep):
-                return ts
-        return None
-
     def rail(self, net: str, since: float = 0.0, until: float | None = None) -> dict:
         """min / max / mean of a node's voltage (or a measured current) over the slices in [since, until]."""
         key = net if net.startswith(("v(", "i(")) else f"v({_node(net)})"

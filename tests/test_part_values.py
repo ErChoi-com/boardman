@@ -71,9 +71,7 @@ def test_every_check_reads_a_value_as_its_part_kind(work):
     """Mistake caught: a capacitor "104" or "0.1" taken as 104 or 0.1 farad by a check that reads values without the
     kind of part, so a good filter fails, or a circuit is solved with it."""
     import _validation as V
-    from kicad_mcp.generated_tests import circuit_props
     from kicad_mcp.sim import cosim
-    from kicad_mcp.checks import stress
     from kicad_mcp.checks.design_check import _Board, check_design, load_intent
     it = {"rails": {"+3V3": 3.3}, "filters": {"FILT": [1000, 2500]}}
     for i, (c, ok) in enumerate((("100n", True), ("0.1u", True), ("104", None), ("0.1", None), ("100 ohm", None))):

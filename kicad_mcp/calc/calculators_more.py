@@ -313,15 +313,6 @@ IPC2221B_SPACING_MM = {
 }
 IPC2221B_SPACING_MM_PER_V_ABOVE_500 = {"B1": 0.0025, "B2": 0.005, "B3": 0.025, "B4": 0.00305,
                                       "A5": 0.00305, "A6": 0.00305, "A7": 0.00305}
-SPACING_CONDITIONS = {
-    "B1": "internal conductors",
-    "B2": "external, uncoated, sea level to 3050 m",
-    "B3": "external, uncoated, above 3050 m",
-    "B4": "external, permanent polymer coating",
-    "A5": "external, conformal coating over assembly",
-    "A6": "external component lead/termination, uncoated, sea level to 3050 m",
-    "A7": "external component lead/termination, conformal coating",
-}
 SPACING_MAX_V = 1e6
 
 

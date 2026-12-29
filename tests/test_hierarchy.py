@@ -7,7 +7,6 @@ unconnected. Both are silent in the schematic picture and only show up on the bo
 """
 from __future__ import annotations
 
-import shutil
 import tempfile
 from pathlib import Path
 

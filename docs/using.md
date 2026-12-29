@@ -107,4 +107,4 @@ still answer, unlisted.
   are read, never written. `KICAD_MCP_FULL_LIBS=1` turns it off.
 - `benchmarks/flow_bench.py` takes four boards from netlist to routed and scores them the same way each time (open nets,
   DRC errors, track length against the shortest possible, ground paths, vias, seconds): run it before and after a
-  change to the placer or router.
+  change to the placer or router. `benchmarks/sch_bench.py` does the same for schematics.

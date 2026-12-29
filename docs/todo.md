@@ -1,15 +1,9 @@
 # To do: firmware simulation
 
 Rule: reuse what exists first. Only model what is really different on each chip.
-Faults already found are in [known-faults.md](known-faults.md); where everything stands is in [status.md](status.md).
+Faults already found are in [known-faults.md](known-faults.md), what a check leaves out in [limits.md](limits.md).
 
-## First
-
-- [x] Merge PR 18 (27 December).
-- [x] Finish the audit of the simulation code. The repairs are in a pull request of their own; what is left is in known-faults.md.
-- [x] Test PR 19 (chip models) on top of it, then merge that (27 December, as PR 27).
-
-## Then, in this order
+## In this order
 
 1. [ ] **I2C and SPI parts on Arduino chips and the Pico.** Today no sensor or screen answers there. Try the register
    tables already used for STM32 before writing anything new.

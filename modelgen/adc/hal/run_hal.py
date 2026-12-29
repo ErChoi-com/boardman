@@ -9,7 +9,6 @@ is the system clock after reset (RM0440 §7.2 p.272), which main.c does not chan
 Memory: flash 128 KB, SRAM 22 KB (SRAM1 16 KB + SRAM2 6 KB, contiguous) for the STM32G431KB.
 """
 import os
-import re
 import subprocess
 import sys
 

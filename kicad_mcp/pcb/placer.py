@@ -29,7 +29,6 @@ from __future__ import annotations
 import math
 import re
 
-from ..kicad.sexpr import NEAR
 from . import bounds as B
 from . import decaps as D
 from . import place_limits as L
@@ -1462,13 +1461,3 @@ def antenna_polygon(p: Part) -> list[list[float]] | None:
     x0, y0, x1, y1 = p.antenna["rect"]
     return [[round(p.x + dx, 4), round(p.y + dy, 4)]
             for dx, dy in (p.ltf(cx, cy, p.rot) for cx, cy in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))]
-
-
-def antenna_keepouts(snapshot: dict) -> list[dict]:
-    out = []
-    for d in snapshot.get("footprints", []):
-        p = Part(d)
-        poly = antenna_polygon(p)
-        if poly:
-            out.append({"name": f"copper-antenna-{p.ref}", "polygon": poly, "ref": p.ref, "edge_side": p.antenna["side"]})
-    return out

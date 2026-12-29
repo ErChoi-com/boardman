@@ -21,14 +21,11 @@ ERC exclusion keys follow KiCad's SCH_MARKER::SerializeToString and are checked 
 """
 from __future__ import annotations
 
-import csv
 import json
 import math
 import os
 import re
 import shutil
-import tempfile
-import time
 import uuid as _uuidlib
 from pathlib import Path
 
@@ -37,7 +34,7 @@ from . import schematic as SC
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
 from ..answer import first
-from ..app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, cli, mcp
+from ..app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
 
 GRID = 1.27
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")

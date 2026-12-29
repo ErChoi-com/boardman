@@ -8,7 +8,6 @@ from __future__ import annotations
 import math
 import re
 
-from ..kicad.sexpr import NEAR
 
 class _holes:  # from copper's pcb/holes.py
     _HOLE_RE = re.compile(r"(^|:)\s*mounting_?hole", re.I)

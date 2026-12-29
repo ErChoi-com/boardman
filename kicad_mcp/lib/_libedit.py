@@ -282,21 +282,3 @@ def arc_mid(cx: float, cy: float, r: float, a0: float, a1: float) -> tuple[float
     p = lambda a: (cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
     (sx, sy), (mx, my), (ex, ey) = p(a0), p(am), p(a1)
     return sx, sy, mx, my, ex, ey
-
-
-def arc_points(s, m, e, steps: int = 64) -> list[tuple[float, float]]:
-    """Points along the arc through s, m, e (for bounding boxes)."""
-    (x1, y1), (x2, y2), (x3, y3) = s, m, e
-    d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
-    if abs(d) < 1e-12:
-        return [s, m, e]
-    ux = ((x1 ** 2 + y1 ** 2) * (y2 - y3) + (x2 ** 2 + y2 ** 2) * (y3 - y1) + (x3 ** 2 + y3 ** 2) * (y1 - y2)) / d
-    uy = ((x1 ** 2 + y1 ** 2) * (x3 - x2) + (x2 ** 2 + y2 ** 2) * (x1 - x3) + (x3 ** 2 + y3 ** 2) * (x2 - x1)) / d
-    r = math.hypot(x1 - ux, y1 - uy)
-    a1, a2, a3 = (math.atan2(y - uy, x - ux) for x, y in (s, m, e))
-    tau = 2 * math.pi
-    sweep = (a3 - a1) % tau
-    if (a2 - a1) % tau > sweep:  # the mid point is on the other way round
-        sweep -= tau
-    return [(ux + r * math.cos(a1 + sweep * k / steps), uy + r * math.sin(a1 + sweep * k / steps))
-            for k in range(steps + 1)]

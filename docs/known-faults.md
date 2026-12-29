@@ -6,8 +6,8 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 2. VBAT on a connector [0, 3.6] feeding an MCU plus a 10k pull-up to a GPIO: "not checked", the hint says to list the pin's net under adc.
 3. VIN [0, 12] -> series Schottky -> 10k/10k -> ADC 3.3 V: "not checked", reaches about 5.8 V.
 4. Regulator behind a fuse or ferrite: stress fails "no voltage known for VF" although VBUS has a range (main too).
-5. i2c_order: messages about pull-ups whose Value it can't read (R0402_4K7_1%): 44 on jetson, 8 on vme-wren.
-6. VDD typed passive passes when marked no-connect; ADuM1400's second ground pins too.
+5. i2c_order: messages about resistors whose Value it can't read (R0402_4K7_1%, R_0R_0402): 44 on jetson, 8 on vme-wren.
+6. VDD typed passive passes when marked no-connect.
 8. Windows CI: circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
 11. XL4016's reference (1.25 V) has no limits in the table: its datasheet is not read, so ±1 % is taken and said. MP1584's, XL4015's and TPS562200's limits hold at 25 °C only.
 12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
@@ -29,12 +29,11 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a USB input report longer than its endpoint's packet is decoded as several reports; no note of it in LIMITS
 - `usbip` on a port in use leaves the simulated USB host paused, and a restarted bench without USB says nothing
 - MX25R, IS25WP, GD25LQ and P25Q part numbers match no model (a digit follows the family's name); mind GD25LQ255 and MX25R512F when that changes
-- `bench_open(usbip=...)` on a board without USB leaves its web server running, so the port stays taken
 - a Renode that can't be started leaves its temporary folder and log file open
 - L7805 on a net called VDD is simulated at 8.0 V, and the supply check compares with the same guess
 - a rail that collapses after the first slice isn't reported
 - PGND, GND1 and VSSA float in the co-simulation; firmware.py takes the first two as ground
-- a mistyped ref in `override` or name in `standins` is ignored: a planted fault is never planted
+- a mistyped ref in `override` or name in `standins`, given to `Cosim` from Python, is ignored: a planted fault is never planted (the `cosimulate` tool refuses it)
 - measure_slices gives 50 ms latency for firmware that never reports
 - an H-bridge's motor shows only the last transistor's drive (read, not run)
 - bench: two switches with the same Value, pressing by label takes the first; a button set to "high" or "closed" counts as released
@@ -57,7 +56,7 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - "exclude from placement" set on the board alone, a pad's mask opening removed or a pad shrunk by hand: fab says nothing
 
 ## Left out of the connection fixes (0e40d2b)
-- router, autoplace and moving a part with its wires pass over a part whose drawing is missing, without naming it
+- the router and moving a part with its wires pass over a part whose drawing is missing, without naming it; auto_layout_schematic stops and says only the drawing's name
 - all other schematic tools go by the Reference field: on a copied sheet (smps-com) "R9" is not found, "R2" gets the first of eight
 - sheets used more than once: pins are named by one of the copies
 - set_net_class patterns that match no net are not reported
@@ -68,12 +67,12 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a DNP fuse in front of an LED: check_design fails with "led_current -6.06 mA"; the LED is off
 - an overloaded LED with a test point or header on its anode net is "not checked"; a bare test point drives nothing
 - a package of another board in the same out_dir is replaced without a word
-- sch_nets.py (name_net, reconnect_pin; 67, 170, 179, 206, 253) builds connections without the project's own references
+- sch_nets.py (name_net, reconnect_pin: each `_Conn(sch, by_name=False)`) builds connections without the project's own references
 - schematic_connections_at on a sheet no project uses mixes its pins with another part's net (jetson usb.kicad_sch)
 
 ## From the check of 1f4c803 (GO)
 - fab.py _foreign: drop .gbr from the pattern (closes the last way to lose hand-made files: no manifest, <board>-JLCPCB.zip and gerbers/<board>-*.gbr); ignore entries of "files" that are not text
-- circuit_props.py:348 reads the intent's loads directly: unfitted parts still count there
+- circuit_props.py reads the intent's loads directly: unfitted parts still count there
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
 
 ## Drawings
@@ -93,26 +92,24 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
 - a narrow way through a pour is not held to a current: its volts are counted, its warmth isn't. check_copper names each supply net that has a pour (needs, "pour_current"); for ground it only says so in not_checked
 - a load that a transistor to ground switches is followed through one transistor and its sense resistor; a net a chip drives (a motor driver's output) is laid wide enough and named as not judged
-- a fresh sheet of twenty parts can have texts on top of each other, which check_board calls errors; tidy_schematic doesn't cure them all
+- a fresh sheet of twenty parts can have texts on top of each other: check_board lists them under `looks`, outside its verdict. tidy_schematic doesn't cure them all
 - a two-pin LED on a three-pad footprint is taken without a word
 - with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
 - place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
   other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out
   clean with their parts left in place
-- measured before the router's search was rewritten: KiCad's interf_u demo (174 nets, two layers, tracks 0.4 mm) keeps 12 connections open at its own track width, where
-  the original has none; the net class the answer's `try` suggests (0.2 mm tracks) routes all of it with less track than the original
+- KiCad's interf_u demo (174 nets, two layers) at its own track width of 0.4 mm: route_board had 5 of 164 connections open after 9 minutes, where the original has none. The narrower net class that finish_board's answer suggests (`try`, 0.2 mm tracks) routed all of it with less track than the original, before the router's search was rewritten
 - the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3 (options fill, smaller, grow and aspect change all of these). The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
 - finish_board uses the top side only unless given sides='both'. It adds copper layers only when asked: with 4, ground on In1 and the supply with the most pads on In2; from 6 on, ground on In1 and the last inner layer, the supply between them; the other supplies as tracks
-- auto_place(sides='both') keeps a part of 60 mm2 or more on top unless it finds no room there; a coil's height on the other side of a sensor is not looked at, only the distance in the plane
-- a crowded two-sided board (parts over 75 % of both sides, 158 parts on 36 x 36 mm) takes 2 to 4 minutes to place and 2 to 10 to route, as the router takes copper up and lays it again for as long as that gains; time_budget_s bounds each search, not the whole. Most of its silkscreen labels find no room: the assembly drawing (Fab layer) has them all
+- auto_place(sides='both') keeps the bigger parts (a size worked out for each board, never under small_part_mm2) on top unless it finds no room there; a coil's height on the other side of a sensor is not looked at, only the distance in the plane
+- a crowded two-sided board (parts over 75 % of both sides, 158 parts on 36 x 36 mm) takes 2 to 4 minutes to place and 2 to 10 to route, as the router takes copper up and lays it again for as long as that gains; time_budget_s bounds each search, not the whole; route_board's time_limit_s bounds all of it. Most of its silkscreen labels find no room: the assembly drawing (Fab layer) has them all
 - a differential pair laid first keeps its layers and lane, but the router's own figure for its coupling can be low where it leaves a connector with two rows of pins (USB-C); full speed doesn't mind, high speed does: look at diff_pairs in the answer
 - which of a crowded board's last few connections the router finds hangs on small things: up to three tries, and the best stands. A small
-  change of the plan or the board can leave one open that was closed, or the other way round. The same plan and board give the same copper, but for a short
-  ground track now and then: KiCad's DRC names another place of the same short from run to run, and the mending starts there
+  change of the plan or the board can leave one open that was closed, or the other way round
 - the room between tracks comes from the height over the plane alone (5 % of a signal seen by the neighbour): not from how long two run side by side, how fast their
   edges are, or what the plan says a net carries
 - on a board where nothing else is a way a few signals cross the supply's plane (crosses_planes): a signal on the layer next to it then loses its return for that stretch
-- finish_board pours ground only on the outsides of a crowded board. A pour for each supply with a stated current, above ground's, widens what tracks can't: examples/flight-controller/make does it by hand
+- finish_board pours ground on the outsides of a two-layer board, and ground and the busiest supply inside from four layers on. A pour for each supply with a stated current widens what tracks can't: examples/flight-controller/make does it by hand
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so
 
@@ -121,6 +118,6 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
   with its copper movable (ripup='move', also by itself after each run) may close them. What it can't say is that a layer more is the only way
 - differential pairs the board's rules name are not laid first by themselves: lay them alone on the empty board (nets=), then the rest
 - check(voltages) and check(signals) can't judge nets that an FPGA, a memory or a card drives: no such model
-- design_from_netlist still draws a big chip's sheet with labels over labels: 14 remarks on seven sheets of the FPGA computer
+- design_from_netlist still draws a big chip's sheet with labels over labels: 7 such places on the FPGA computer's seven sheets
 - under a ball grid with a 0.8 mm pitch a via's hole can cut the edge of a ball's mask opening (0.05 mm clear of the ball, 0.075 mm of opening): order filled and capped vias
 - check(copper) holds one via to the current it carries; that a whole supply hangs on that one via, it doesn't say: look at the vias from a converter's output to its plane
