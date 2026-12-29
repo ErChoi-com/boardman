@@ -1365,21 +1365,27 @@ class Packing:
         bs = [_moved(self.box[i], *at[i]) for i in at]
         l, t, r, b = (min(q[0] for q in bs), min(q[1] for q in bs), max(q[2] for q in bs), max(q[3] for q in bs))
         if self.flow:
-            along = {i: [(x + at[i][0]) * fx + (y + at[i][1]) * fy for x, y in self.mid[i]] for i in at}
-            lo, hi = min(v for vs in along.values() for v in vs), max(v for vs in along.values() for v in vs)
+            along, lo, hi = self.progress(at)
             # while blocks are still to come, against the sheet they will make; two plugs alone tell nothing of early and late
             span = max(hi - lo, 1 if len(at) == len(self.drawn) else self.side)
             late = [(along[i][0] - lo) / span for i in self.entries if i in at]
             total += BACKWARDS * sum(4 * v + 10 * (v > EARLY) for v in late)
         return total + 0.35 * ((r - l) + (b - t))
 
+    def progress(self, at) -> tuple:
+        """How far along the flow each block's parts are, the first and the last. A block can be a rail's flag alone, with
+        no part on it: that one tells nothing."""
+        fx, fy = self.flow
+        along = {i: [(x + at[i][0]) * fx + (y + at[i][1]) * fy for x, y in self.mid[i]] for i in at}
+        every = [v for vs in along.values() for v in vs]
+        return along, min(every, default=0.0), max(every, default=0.0)
+
     def against(self, at) -> int:
         """Plugs that bring power in late, and signals run against the flow beyond the share allowed."""
         if not self.flow:
             return 0
         fx, fy = self.flow
-        along = {i: [(x + at[i][0]) * fx + (y + at[i][1]) * fy for x, y in self.mid[i]] for i in at}
-        lo, hi = min(v for vs in along.values() for v in vs), max(v for vs in along.values() for v in vs)
+        along, lo, hi = self.progress(at)
         late = sum(along[i][0] > lo + EARLY * (hi - lo) + 0.01 for i in self.entries)
         back = sum((q[0] + at[b][0] - p[0] - at[a][0]) * fx + (q[1] + at[b][1] - p[1] - at[a][1]) * fy < 0
                    for a, p, b, q in self.hops)

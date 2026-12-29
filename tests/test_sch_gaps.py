@@ -307,6 +307,23 @@ def test_a_redraw_that_goes_wrong_puts_every_sheet_back(work, monkeypatch):
     assert {f: f.read_bytes() for f in root.parent.glob("*.kicad_sch")} == was
 
 
+def test_a_sheet_with_a_rails_flag_on_its_own_is_drawn(work):
+    """Mistake caught: a rail behind a fuse gets a flag, drawn as a block with no part on it. Put down first, it left the
+    way the signals run with nothing to measure, and the whole design ended in "min() iterable argument is empty"."""
+    plug = "Connector_Generic:Conn_01x02 X Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+    sch = design_from_netlist(str(work / "fused"), "t", f"""J1 {plug}
+J2 {plug}
+RV1 Device:R_Potentiometer 10k Potentiometer_THT:Potentiometer_Bourns_3386P_Vertical
+R1 R 10k 0603
+F1 F 1A Fuse:Fuse_1812_4532Metric
+VIN: J1.1 F1.1
++5V: F1.2 RV1.1 R1.1
+GND: J1.2 RV1.3 J2.2
+W: RV1.2 R1.2 J2.1
+""", pcb=False)["sch"]
+    assert not _kinds(sch)
+
+
 def test_what_a_sheet_joins_is_what_kicad_joins(work):
     """Catches: two labels on one wire read as two nets, and drawn apart."""
     sch = _two_resistors(work)
