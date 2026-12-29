@@ -18,10 +18,11 @@ STEP = 25000    # nm: how finely a pad's edge is looked for
 
 
 def _drc_json(board_path: str) -> dict:
-    rep = Path(tempfile.mkdtemp(prefix="kmcp-dangle-")) / "drc.json"
-    cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
-        board_path, timeout=600)
-    return json.loads(rep.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="kmcp-dangle-", ignore_cleanup_errors=True) as tmp:      # a routing asks this hundreds of times
+        rep = Path(tmp) / "drc.json"
+        cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
+            board_path, timeout=600)
+        return json.loads(rep.read_text(encoding="utf-8"))
 
 
 def _errors(board_path: str) -> tuple[int, set]:
