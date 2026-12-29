@@ -555,7 +555,8 @@ class _Meta:
             if self._name:
                 run, tools = functools.partial(call_family, self._name, **arguments), _members_of(self._name, arguments)
                 got = await (_aside(long[0], run) if (long := [t for t in tools if t in LONG]) else _here(run))
-                return _briefly(tools[0], got) if len(tools) == 1 else got
+                from .several import jobs_of
+                return _briefly(tools[0], got) if len(tools) == 1 and len(jobs_of(arguments)) == 1 else got       # of several, each is short already
             arguments = _known(self._tool, self._base.arg_model, arguments)
             if is_async or direct:
                 return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)

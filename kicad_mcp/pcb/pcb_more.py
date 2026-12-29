@@ -1258,6 +1258,7 @@ def set_items_locked(board_path: str, locked: bool, uuids: list[str] | None = No
             if not z.GetIsRuleArea() and z.GetNetCode() == ni.GetNetCode():
                 sel[_u(z)] = z
     for k in kinds or []:
+        k = f"{k}s" if f"{k}s" in _LOCK_KINDS else k
         if k not in _LOCK_KINDS:
             raise ValueError(f"kinds: one of {_LOCK_KINDS}")
         pool = {"tracks": [t for t in b.GetTracks() if not isinstance(t, pcbnew.PCB_VIA)],
@@ -1897,6 +1898,10 @@ _HJ_NAMES = {v: k for k, v in _HJ.items()}
 
 
 def _text_item(b, uid):
+    own = next((t for f in b.GetFootprints() for t in (f.Reference(), f.Value(), *f.GraphicalItems())
+                if _u(t).lower() == str(uid).lower() and t.GetClass() in ("PCB_FIELD", "PCB_TEXT")), None)       # a label that belongs to a part
+    if own:
+        return own
     it = _by_uuid(b, [uid], ("drawings",))[0]
     if it.GetClass() not in ("PCB_TEXT", "PCB_TEXTBOX"):
         raise ValueError(f"{uid} is a {it.GetClass()}, not a text or text box")
@@ -1906,7 +1911,7 @@ def _text_item(b, uid):
 def _text_state(board_path, uid) -> dict:
     b = load(board_path)
     t = _text_item(b, uid)
-    p = t.GetPosition() if t.GetClass() == "PCB_TEXT" else t.GetStart()
+    p = t.GetStart() if t.GetClass() == "PCB_TEXTBOX" else t.GetPosition()
     return {"uuid": uid, "class": t.GetClass(), "text": t.GetText(), "x_mm": mm(p.x), "y_mm": mm(p.y),
             "size_mm": mm(t.GetTextSize().x), "thickness_mm": mm(t.GetTextThickness()),
             "rotation_deg": round(t.GetTextAngleDegrees() % 360, 3), "bold": t.IsBold(), "italic": t.IsItalic(),
@@ -1940,7 +1945,7 @@ def edit_text(board_path: str, uuid: str, text: str | None = None, x_mm: float |
         raise ValueError("Give both x_mm and y_mm")
     if x_mm is not None:
         x, y = _xy([x_mm, y_mm], "position")
-        if t.GetClass() == "PCB_TEXT":
+        if t.GetClass() != "PCB_TEXTBOX":
             acts.append(lambda: t.SetPosition(pt(x, y)))
         else:
             acts.append(lambda: t.Move(pcbnew.VECTOR2I(iu(x) - t.GetStart().x, iu(y) - t.GetStart().y)))

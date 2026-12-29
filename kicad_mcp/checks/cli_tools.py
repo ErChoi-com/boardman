@@ -63,7 +63,7 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, se
     Zones are checked as last filled; refill_zones=True refills and saves them first in the same
     kicad-cli run (cheaper than fill_zones followed by run_drc). When the project has a schematic,
     the board is also compared with it (schematic_parity: footprints, fields and attributes that
-    'Update PCB from Schematic' would change; parity_details lists them). schematic_parity is None
+    'Update PCB from Schematic' would change; parity_details lists them, unless types names other kinds). schematic_parity is None
     when they could not be compared; schematic_parity_not_checked then says why (also when the project
     turns some of the comparison off). ignored_by_project lists the kinds of fault the project's severities
     hide: KiCad says nothing about them, found or not.
@@ -102,7 +102,7 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, se
             "details": first([violation_row(i, v) if chosen else brief(v) for i, v in rows], max_items),
             "unconnected_details": first([brief(v) for v in unc], max_items),
             **({"ignored_by_project": off} if off else {}),
-            **({} if blind else {"parity_details": first([brief(v) for v in parity], max_items)}),
+            **({} if blind or types is not None and not {v.get("type") for v in parity} & set(types) else {"parity_details": first([brief(v) for v in parity], max_items)}),
             "report": str(out)}
 
 

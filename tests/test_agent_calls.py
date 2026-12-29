@@ -450,3 +450,26 @@ def test_a_region_as_large_as_its_part_holds_it(tmp_path):
     w, h = next((d["lbbox"][2] - d["lbbox"][0], d["lbbox"][3] - d["lbbox"][1]) for d in b["footprints"] if d["ref"] == "U1")
     r = CH.placed(pcb, {"regions": {"U1": [118 - w / 2 - .1, 114 - h / 2 - .1, 118 + w / 2 + .1, 114 + h / 2 + .1]}}, apply=False)
     assert not r["unplaced"]
+
+
+def test_two_pictures_in_one_call(tmp_path, monkeypatch):
+    """Catches: an answer that is shortened for each picture and then once more for both: "'file'", though the pictures were drawn."""
+    pcb = _chip_board(tmp_path)
+    made = lambda board_path, output=None, side="top", **_: {"file": side, "width": 1, "height": 1, "missing_3d_models": []}  # noqa: E731
+    monkeypatch.setitem(app._ALL, "render_3d", (made, *app._ALL["render_3d"][1:]))
+    r = asyncio.run(app.mcp.call_tool("render", {"3d": [{"board_path": pcb}, {"board_path": pcb, "side": "bottom"}]}))
+    said = json.loads((r[0] if isinstance(r, tuple) else r)[0].text)
+    assert "top" in json.dumps(said) and "bottom" in json.dumps(said)
+
+
+def test_a_parts_own_label_is_edited_and_one_kind_is_a_kind(tmp_path):
+    """Catches: the check names a part's label by its uuid, and edit(text) knows no such item; "track" refused where "tracks" is asked."""
+    from kicad_mcp.checks.cli_tools import run_drc
+    pcb = _chip_board(tmp_path)
+    label = app.load(pcb).FindFootprintByReference("R1").Reference().m_Uuid.AsString()
+    assert app.call_family("edit", text={"board_path": pcb, "uuid": label, "mirrored": True})["mirrored"]
+    assert app.load(pcb).FindFootprintByReference("R1").Reference().IsMirrored()
+    add_track(pcb, [[110, 110], [112, 110]], net="GND")
+    app.call_family("set", items_locked={"board_path": pcb, "locked": True, "kinds": ["track"]})
+    assert all(t.IsLocked() for t in app.load(pcb).GetTracks())
+    assert "parity_details" not in run_drc(pcb, types=["clearance"])

@@ -476,7 +476,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
                  until: str = "finish") -> dict:
     """Lay a board out in one call: the step after design_from_netlist (or sync_pcb_from_schematic). Read placement_guide first if you want
     a say in it: `constraints` takes your big choices, and calling again with one of them changed never leaves the board worse.
-    until="place" stops once the parts are placed (seconds, not minutes); place=false routes the parts as they stand. Sets what is still
+    until="place" stops once the parts are placed, long before the routing would be done; place=false routes the parts as they stand. Sets what is still
     missing (the fab's limits, a net class fine enough for the closest pins, a board size, a ground pour), then places
     and routes the board in several ways side by side, pours ground on the top, tidies the labels, runs DRC
     and keeps the one with nothing open, no DRC error, room for every label, and the smallest board or least copper. What you have set or placed yourself stays;
