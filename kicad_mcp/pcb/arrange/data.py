@@ -49,7 +49,8 @@ class Problem:
     need: np.ndarray | None = None  # [body, body] the gap between their boxes that must be kept on the same side
     want: np.ndarray | None = None  # ... and the one that is wished for where there is room
     shut: list = field(default_factory=list)        # (side or None for both, box) nothing may stand on
-    border: list | None = None      # corners of the area to stay in, where that is no rectangle
+    border: list | None = None      # corners of the area to stay in, where that is no rectangle,
+    inset: float = 0.0              # ... and how far off it to stay
     step: float = 0.5               # origins lie on a grid this fine
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
     through: float = 0.0            # ... a net that is on both sides

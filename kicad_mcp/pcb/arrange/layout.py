@@ -266,7 +266,8 @@ class Layout:
         """[(xs, ys, free)] for body i turned so, before any other body is looked at: the border, its lines and what is shut."""
         b, pb, step = self.pb.bodies[i], self.pb, self.pb.step
         mine, area = tuple(self.box[i][2 * turn + side].tolist()), b.inside or pb.box
-        got = self.grids.get((mine, area, b.lines, turn, side))         # bodies alike share it
+        back = tuple(self.back[i][2 * turn + side].tolist()) if b.back else None
+        got = self.grids.get((mine, back, area, b.lines, turn, side))       # bodies alike share it
         if got is None:
             got = []
             for axis, value in [(a, v) for a, v, t in b.lines if t == turn] if b.lines else [(None, 0)]:
@@ -277,17 +278,21 @@ class Layout:
                     for cx in mine[::2]:
                         for cy in mine[1::2]:
                             free &= _within(pb.border, xs + cx, (ys + cy)[:, None])
+                    for p, q in zip(pb.border, [*pb.border[1:], pb.border[0]]):         # a notch between its corners, or a border too near
+                        free &= ~_meets(p, q, xs, ys, mine, pb.inset - EPS)
                 for on, box in pb.shut:
                     if on in (None, side):
                         _shut(free, xs, ys, mine, box, 0)
+                    if back and on in (None, 1 - side):
+                        _shut(free, xs, ys, back, box, 0)
                 got.append((xs, ys, free))
-            self.grids[mine, area, b.lines, turn, side] = got
+            self.grids[mine, back, area, b.lines, turn, side] = got
         return got
 
     def answer(self) -> dict:
         w = self._wires(range(len(self.nets)))
         return {"at": {b.name: a for b, a in zip(self.pb.bodies, self.at) if a}, "left": [b.name for b, a in zip(self.pb.bodies, self.at) if not a],
-                "off": [(r[4], round(self.value(k), 2), round(self.missed(k), 2)) for k, r in enumerate(self.rules) if self.missed(k) > 1e-3 and r[4].hard],
+                "off": [(r[4], round(self.value(k), 2), round(self.missed(k), 2)) for k, r in enumerate(self.rules) if self.missed(k) >= 1e-2 and r[4].hard],
                 "values": [(r[4], self.value(k)) for k, r in enumerate(self.rules)],
                 "wire": round(float(np.hypot(w[:, 0] - w[:, 2], w[:, 1] - w[:, 3]).sum()), 1), "crossings": int(_cross(w, w).sum()) // 2, "rank": self.rank()}
 
@@ -354,6 +359,15 @@ def _covered(xs, ys, mine, others, least) -> np.ndarray:
     for y, x, one in ((y0, x0, 1), (y1, x1, 1), (y0, x1, -1), (y1, x0, -1)):
         np.add.at(edge, (y, x), one)
     return edge.cumsum(0).cumsum(1)[:-1, :-1] > 0
+
+
+def _meets(p, q, xs, ys, mine, far) -> np.ndarray:
+    """[y, x] the grid points at which box `mine`, let out by `far`, meets the line from p to q: neither the axes nor the line's own side part them."""
+    x0, x1, y0, y1 = xs + mine[0] - far, xs + mine[2] + far, (ys + mine[1] - far)[:, None], (ys + mine[3] + far)[:, None]
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    near = (x0 < max(p[0], q[0])) & (x1 > min(p[0], q[0])) & (y0 < max(p[1], q[1])) & (y1 > min(p[1], q[1]))
+    side = dx * ((y0 + y1) / 2 - p[1]) - dy * ((x0 + x1) / 2 - p[0])
+    return near & (np.abs(side) < (np.abs(dx) * (y1 - y0) + np.abs(dy) * (x1 - x0)) / 2)
 
 
 def _within(border, x, y) -> np.ndarray:

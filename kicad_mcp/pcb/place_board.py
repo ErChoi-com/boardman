@@ -73,6 +73,8 @@ def place_board(board_path: str, constraints: dict | None = None, refs: list[str
                 "next": "route(board=...) or finish_board(place=false) routes it; render(board=...) shows it", **CH.loosened(board_path, constraints, rules)}
     else:
         out |= {"applied": False, "limits_missed": [{k: m[k] for k in ("quantity", "of", "upper", "lower", "value") if k in m} for m in r["missed"][:SHOWN]]}
+    if r["unplaced"]:
+        out |= {"no_place": CH.no_place(board_path, r["unplaced"], constraints, rules, keep, sides)}
     return {k: v for k, v in out.items() if k == "ok" or v not in (None, [], 0, {})}
 
 

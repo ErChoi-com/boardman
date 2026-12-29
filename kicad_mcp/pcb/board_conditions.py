@@ -80,6 +80,7 @@ class Board:
         self.by = {i.ref: i for i in self.items}
         self.fig = {**{k: v[0] for k, v in RULES.items()}, **(figures or {})}
         self.tech, self.facts = snapshot.get("tech") or B.TECH, snapshot.get("facts") or {}
+        self.outline = (snapshot.get("outline") or {}).get("bbox")
         self.nets: dict = {}
         for i in self.items:
             for k, p in enumerate(i.pads):
@@ -318,8 +319,21 @@ def warmth(bd):
                 yield C.Condition("gap", (a.ref, b.ref), lower=round(mm, 2), by="formula", why=f"{b.ref} is away from {a.ref}'s heat or field")
 
 
-SOURCES = [named, switchers, crystals, supplies, guards, related, feeds, warmth]        # in this order: what one has taken the next leaves alone
-LIMIT = {named: "related", switchers: "inductance", crystals: "stray", supplies: "inductance", guards: "related", related: "related", feeds: "drop", warmth: "heat"}   # placement_guide's names
+def bending(bd):
+    """A board bends most at its edges and screws, and a ceramic capacitor cracks: it stands where the strain has faded to what it is tested for."""
+    clear, out = B.bend_clear(bd.fig, bd.tech), bd.outline
+    for c in bd.items:
+        if G.CERAMIC.search(c.fpid) and not c.fixed and clear:
+            mm = clear - c.skin
+            if out and min(out[2] - out[0], out[3] - out[1]) > 2 * mm + c.wide:
+                yield C.Condition("area", (c.ref,), inside=(out[0] + mm, out[1] + mm, out[2] - mm, out[3] - mm), by="formula", why="near an edge the board bends and cracks it")
+            for h in bd.items:
+                if G.SCREW.search(h.fpid):
+                    yield C.Condition("gap", (c.ref, h.ref), lower=round(clear, 2), by="formula", why=f"the screw at {h.ref} bends the board there")
+
+
+SOURCES = [named, switchers, crystals, supplies, guards, related, feeds, warmth, bending]        # in this order: what one has taken the next leaves alone
+LIMIT = {named: "related", switchers: "inductance", crystals: "stray", supplies: "inductance", guards: "related", related: "related", feeds: "drop", warmth: "heat", bending: "bending"}   # placement_guide's names
 
 
 # ----------------------------------------------------------------------------- the bodies
@@ -419,7 +433,11 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     box = (out[0] + edge, out[1] + edge, out[2] - edge, out[3] - edge)
     conditions = [*(c for c in of_board(bd) if c.limit not in bd.fig["without"]), *conditions]
     areas = [c for c in conditions if c.quantity == "area"]
-    regions = {c.of[0]: c.inside for c in areas if c.inside}
+    regions: dict = {}
+    for c in areas:
+        if c.inside:
+            a = regions.get(c.of[0], c.inside)
+            regions[c.of[0]] = (max(a[0], c.inside[0]), max(a[1], c.inside[1]), min(a[2], c.inside[2]), min(a[3], c.inside[3]))
     row, _ = rules(bd, conditions)
     # ground is poured, so it needs no wires; the like parts in the two lines of a pair are joined by one more
     joined: dict = {i.ref: [] for i in bd.items}
@@ -475,7 +493,7 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
-    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
+    return Problem(box, bodies, row, need, want, shut, poly, edge, step, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
 
 
 def too_much(pb: Problem) -> list[str]:

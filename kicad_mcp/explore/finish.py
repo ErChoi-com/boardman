@@ -221,7 +221,7 @@ def layout_worker(spec: dict) -> dict:
             out["limits_missed"] = len(limits_missed(pcb, **how))
             out.update(loosened(pcb, **how))
     out["place_s"] = round(time.time() - t0, 1)
-    if spec.get("until") == "place":
+    if spec.get("until") == "place" or out.get("unplaced"):       # a board that lacks a part isn't worth minutes of routing
         out.update(_not_routed(pcb))
         return {**out, "seconds": round(time.time() - t0, 1)}
     route_board(pcb, plan={"global": {**spec["route"], "time_budget_s": spec["route_s"]}})
@@ -465,6 +465,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     figures; when it isn't done, `trouble`: which connections and limits failed, where, what stood in the way, how much room was
     missing, and what to change next. A checkpoint is taken before the board is written."""
     from ..design.checkpoints import checkpoint, keep_copy
+    from ..pcb.arrange_choices import no_place
     from ..pcb.rules import FAB_PRESETS
     if fab not in FAB_PRESETS:
         raise ValueError(f"unknown fab {fab!r}; choose from {sorted(FAB_PRESETS)}")
@@ -508,11 +509,15 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         if not good:
             raise RuntimeError("no try finished: " + "; ".join(dict.fromkeys(r["error"] for r in rows)))
         best = good[0]
-        progress("ground on top, labels, checks")
+        if best.get("unplaced"):
+            until = "place"         # nothing was routed, and why a part has no place is what to know now
+        progress("ground on top, labels, checks" if until == "finish" else "checks")
         out = (best.get("done") or _finishing(best["pcb"], best.get("unplaced") or [])) if until == "finish" else _only_placed(best)
         now = {**T.judged(best, out), **({"not_routed": True} if until == "place" else {})}
         worse = T.why_worse(old, now) if old and "board_mm" not in did else None
         told = T.trouble(best["pcb"], now, steer) if place else {}
+        if best.get("unplaced"):
+            told = {"trouble": {"no_place": no_place(best["pcb"], best["unplaced"], constraints, rules, keep, sides), **told.get("trouble", {})}}
         look = T.look_at(best["pcb"]) if until == "place" else {}
         shown = {**({"before": old} if old else {}), "now": now, "written": not worse}
         check_not_open(pcb)             # it took a while: KiCad may have opened the board since

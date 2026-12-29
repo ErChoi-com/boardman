@@ -312,3 +312,31 @@ def test_no_part_is_set_down_on_words_drawn_in_copper(tmp_path):
     b = app.load(pcb)
     words = next(d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT").GetBoundingBox()
     assert not [f.GetReference() for f in b.GetFootprints() if any(p.GetBoundingBox().Intersects(words) for p in f.Pads())]
+
+
+def test_a_part_with_no_place_is_told_apart_before_any_routing(tmp_path):
+    """Catches: minutes of routing for a board that lacks its main chip, a region in words that is smaller than the part, and an answer that
+    doesn't say which locked part is in the way."""
+    from kicad_mcp.explore.finish import finish_board
+    from kicad_mcp.pcb import arrange_choices as CH
+    from kicad_mcp.pcb.layout import snapshot
+    from kicad_mcp.pcb.place_board import place_board
+    pcb = _chip_board(tmp_path)
+    snap = snapshot(app.load(pcb), pcb)
+    x0, y0, x1, y1 = snap["outline"]["bbox"]
+    w = max(next(d["lbbox"] for d in snap["footprints"] if d["ref"] == "U1")[2:]) * 2
+    named = CH.as_conditions({"regions": {"U1": "center"}}, snap["footprints"], [x0, y0, x0 + w, y0 + w])
+    assert named[0]["inside"] == [x0, y0, x0 + w, y0 + w]           # a board no larger than the chip: its middle is all of it
+    small = {"regions": {"U1": [x0, y0, x0 + 2, y1]}}        # as long as the board and too narrow for any part
+    assert "region is smaller" in place_board(pcb, constraints=small, seeds=1)["no_place"][0]
+    r = finish_board(pcb, constraints=small, tries=1)
+    assert not r["ok"] and "1 parts with no place" in r["verdict"] and "smaller" in r["next"][0] and not r["tracks_mm"], r
+    others = [d for d in snap["footprints"] if d["ref"] != "U1"][0]
+    b = app.load(pcb)
+    f = next(f for f in b.GetFootprints() if f.GetReference() == others["ref"])
+    import pcbnew
+    f.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(x0 + 6), pcbnew.FromMM(y0 + 6)))
+    f.SetLocked(True)
+    app.save(b, pcb)
+    r = place_board(pcb, constraints={"regions": {"U1": [x0, y0, x0 + w + 2, y0 + w + 2]}}, seeds=1)
+    assert "U1" not in r.get("unplaced", []) or others["ref"] in r["no_place"][0], r

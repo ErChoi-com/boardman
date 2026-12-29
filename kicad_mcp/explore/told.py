@@ -88,7 +88,7 @@ def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
         verdict += f"; not written over the board that was there ({worse}): it is kept as a checkpoint, compared.kept_as_checkpoint"
     t, say = told.get("trouble") or {}, []
     if now["unplaced"]:
-        say.append("no room for every part: a larger size_mm" + (", sides='both'" if sides != "both" else "") + " or wider regions")
+        say += t.get("no_place") or ["no room for every part: a larger size_mm" + (", sides='both'" if sides != "both" else "") + " or wider regions"]
     if by := t.get("open_by_part"):
         ref = next(iter(by))
         who = Counter(x for o in t["open"] for x in (*o.get("in_the_way", ()), *o.get("under_it", ())) if o.get("tightest_at", "").startswith(ref + "."))

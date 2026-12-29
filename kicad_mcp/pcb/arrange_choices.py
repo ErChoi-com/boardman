@@ -7,6 +7,10 @@ as the judge of any layout.
     limits_missed   which conditions a board misses as it stands, whoever placed it, in the form that trouble.py and its readers use"""
 from __future__ import annotations
 
+import math
+
+import numpy as np
+
 from . import board_conditions, bounds, conditions as C, place_anneal as PA
 from .arrange.data import box_at, gap
 from .arrange.layout import Layout
@@ -14,6 +18,7 @@ from .choices import TOUCH, pins
 from .kept import LIMIT_RULES
 from .place_rules import RULES, validate_rules
 
+WORD_ROOM = 1.5         # a region in words is at least this many times as wide and high as the part is long
 HEAD_PINS = 4           # a part with so many pins is named in an answer: the chips and plugs, not what belongs to them
 ASKED = "asked"         # the name of a limit that somebody gave, not one of the board's own
 
@@ -24,14 +29,28 @@ def as_conditions(constraints: dict, footprints: list[dict], outline: list) -> l
     refs = {d["ref"] for d in footprints}
     cons = PA.validate(constraints, refs, outline)
     out = [{"quantity": "area", "of": ["*"], "outside": list(k), "why": "kept free"} for k in cons["keepouts"]]
-    for ref in sorted({*cons["regions"], *cons["side"]}):
-        out.append({"quantity": "area", "of": [ref], "inside": list(cons["regions"].get(ref, outline)), "side": cons["side"].get(ref),
-                    "why": "the part of the board it was given" if ref in cons["regions"] else "the side it was given"})
+    regions = _roomy(constraints, cons["regions"], footprints, outline)
+    for ref in sorted({*regions, *cons["side"]}):
+        out.append({"quantity": "area", "of": [ref], "inside": list(regions.get(ref, outline)), "side": cons["side"].get(ref),
+                    "why": "the part of the board it was given" if ref in regions else "the side it was given"})
     out += [{"quantity": "gap", "of": [a, b], "lower": mm, "hard": False, "why": "kept apart"} for a, b, mm in cons["apart"]]
     out += [{"quantity": "gap", "of": [ref, "*"], "lower": mm, "hard": False, "why": "room for its tracks"} for ref, mm in sorted(cons["room"].items())]
     hot = cons["hot"]
     out += [{"quantity": "gap", "of": [a, b], "lower": cons["hot_spacing"], "hard": False, "why": "both get warm"} for i, a in enumerate(hot) for b in hot[i + 1:]]
     return [{k: v for k, v in {**e, "from": "agent"}.items() if v is not None} for e in out]
+
+
+def _roomy(constraints, regions: dict, footprints, outline) -> dict:
+    """The regions, those given in words ("center") let out to WORD_ROOM times the part where they are smaller: the words say about where, and
+    the middle of a small board is narrower than its main chip. A region given in mm stands as it is."""
+    long = {d["ref"]: max(d["lbbox"][2] - d["lbbox"][0], d["lbbox"][3] - d["lbbox"][1]) for d in footprints if d.get("lbbox")}
+    out = {}
+    for ref, box in regions.items():
+        if isinstance(((constraints or {}).get("regions") or {}).get(ref), str) and ref in long:
+            more = [max(0.0, WORD_ROOM * long[ref] - (box[k + 2] - box[k])) / 2 for k in (0, 1)]
+            box = [max(outline[0], box[0] - more[0]), max(outline[1], box[1] - more[1]), min(outline[2], box[2] + more[0]), min(outline[3], box[3] + more[1])]
+        out[ref] = box
+    return out
 
 
 def narrow(problem, constraints: dict, whole: list, step: float = 90.0) -> None:
@@ -97,6 +116,38 @@ def placed(board_path: str, constraints: dict | None = None, rules: dict | None 
     return {**r, "placed": len(moved), "stands": {ref: [r["at"][ref][0], r["at"][ref][1], 90 * r["at"][ref][2], "bottom" if r["at"][ref][3] else "top"] for ref in heads}}
 
 
+def no_place(board_path: str, refs: list[str], constraints: dict | None = None, rules: dict | None = None, keep: list[str] | None = None, sides: str = "top") -> list[str]:
+    """Why these parts found no place, a sentence each: what of the board they may stand on, and which locked parts and kept-free areas shut it;
+    or that there is room beside those, and the other parts took it."""
+    from .arrange_board import asked
+    how = read(board_path, constraints, rules, keep, None, sides)[2]
+    pb = asked(board_path, **how)[2]
+    lay, out = Layout(pb), []
+    name = {b.name: k for k, b in enumerate(pb.bodies)}
+    stand = [k for k, a in enumerate(lay.at) if a]
+    for ref in refs:
+        i = name[ref]
+        b, w, h = pb.bodies[i], *(pb.bodies[i].box[k + 2] - pb.bodies[i].box[k] for k in (0, 1))
+        where = f"in its region {[round(v, 1) for v in b.inside]}" if b.inside else "on the board"
+        size = f"{ref} ({w:.1f} x {h:.1f} mm with its courtyard)"
+        if lay._free(i, stand):
+            out.append(f"{size} would find a place {where} beside the locked parts, but the others took it: a wider region, sides='both' or a larger board")
+            continue
+        area = b.inside or pb.box
+        shut = [pb.bodies[k].name for k in stand if any(s in b.sides or b.back for s in lay.boxes(k, lay.at[k])) and gap(lay.around[k], area) <= 0]
+        alone = [r for r in shut if lay._free(i, [k for k in stand if k != name[r]])]
+        why = f"any one of {', '.join(alone)} out of the way would make room" if alone else f"{', '.join(shut) or 'the board itself'} leave{'s' if len(shut) < 2 else ''} no space as large as that"
+        if b.inside and all(min(b.inside[2] - b.inside[0], b.inside[3] - b.inside[1]) < v for v in (w, h)):
+            why = "the region is smaller than the part"
+        if b.inside:            # the nearest place outside the region it was given
+            mid, b.inside = [(area[k] + area[k + 2]) / 2 for k in (0, 1)], None
+            free = [(math.dist((x, y), mid), x, y) for _, _, xs, ys, ok in lay._free(i, stand) for m, n in np.argwhere(ok) for x, y in ((float(xs[n]), float(ys[m])),)]
+            why += f"; the nearest place for it is round [{min(free)[1]:g}, {min(free)[2]:g}]" if free else "; nor anywhere else on that side"
+        side = {(0,): "the top", (1,): "the bottom"}.get(tuple(b.sides), "either side")
+        out.append(f"{size} has no place {where} on {side} even with all the others away: {why}")
+    return out
+
+
 def limits_missed(board_path: str, constraints: dict | None = None, rules: dict | None = None) -> list[dict]:
     """[{bound, what, parts, wanted_mm, reached_mm, means}] of every hard condition that the board misses as it stands, and of every gap that is
     smaller than the assembler or the volts between two parts ask for. bound: the limit's name in placement_guide. What only locked parts
@@ -123,7 +174,14 @@ def _missed(snap, tech, facts, project, constraints, figures) -> list[dict]:
         if rule.hard and v is not None and rule.off(v) > .01 and not {pb.bodies[a].name, pb.bodies[b].name} <= own:
             out.append({"bound": c.limit or ASKED, "what": " to ".join([f"{pb.bodies[a].name}.{c.of[0].partition('.')[2]}", c.of[1]] if i is not None and "." in c.of[0] else c.of), "parts": sorted({pb.bodies[a].name, pb.bodies[b].name}),
                         "wanted_mm": round(rule.lower if v < rule.lower else rule.upper, 2), "reached_mm": round(v, 2), "means": c.why})
+    whole = snap["outline"]["bbox"]
     for a, one in enumerate(pb.bodies):
+        if one.inside and one.name not in own:      # those asked for are left out above, so this is the board's own: off its edges, where it bends
+            free, want = [abs(lay.around[a][k] - whole[k]) for k in range(4)], [abs(one.inside[k] - whole[k]) for k in range(4)]
+            k = min(range(4), key=lambda k: free[k] - want[k])
+            if free[k] < want[k] - .01:
+                out.append({"bound": "bending", "what": "to the board's edge", "parts": [one.name], "wanted_mm": round(want[k], 2), "reached_mm": round(free[k], 2),
+                            "means": "near an edge the board bends and cracks it"})
         for b, two in enumerate(pb.bodies[:a]):
             if lay.on[a] != lay.on[b] or pb.need[a, b] <= 0 or {one.name, two.name} <= own:
                 continue

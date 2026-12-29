@@ -14,6 +14,7 @@ from kicad_mcp.pcb import board_conditions as BC
 from kicad_mcp.pcb import bounds as B
 from kicad_mcp.pcb import conditions as C
 from kicad_mcp.pcb.arrange import Body, Problem, Rule, arrange
+from kicad_mcp.pcb.arrange.data import box_at
 from test_place_stages import _board, _two
 
 CORE = Path(kicad_mcp.__file__).parent / "pcb" / "arrange"
@@ -77,6 +78,29 @@ def test_what_stands_behind_leaves_the_open_points_free():
     assert dy >= 1.5 or dx >= 2.5
 
 
+def test_nothing_stands_on_what_is_shut_on_either_side():
+    """A body that goes through takes room on the other side too."""
+    b = Body("through", (-1, -1, 1, 1), [("n", 0, 0)], back=(-1, -1, 1, 1))
+    end = Body("end", (-1, -1, 1, 1), [("n", 0, 0)], at=(2, 9, 0, 0))
+    for side in (0, 1, None):
+        x, *_ = arrange(Problem((0, 0, 24, 18), [b, end], shut=[(side, (0, 0, 12, 18))]))["at"]["through"]
+        assert x >= 13, side
+
+
+def test_copper_text_on_the_board_is_no_place_for_a_part(work):
+    import pcbnew
+    from kicad_mcp.pcb.layout import _footprint_keepouts
+    b = pcbnew.BOARD()
+    for layer, at in ((pcbnew.F_Cu, 10), (pcbnew.B_Cu, 30), (pcbnew.F_SilkS, 50)):
+        t = pcbnew.PCB_TEXT(b)
+        t.SetText("GND")
+        t.SetLayer(layer)
+        t.SetPosition(pcbnew.VECTOR2I(at * 10 ** 6, 10 ** 7))
+        b.Add(t)
+    top, bottom = sorted(_footprint_keepouts(b), key=lambda k: k["bbox"])
+    assert top["side"] == "top" and top["bbox"][0] < 10 < top["bbox"][2] and bottom["side"] == "bottom" and bottom["bbox"][0] < 30 < bottom["bbox"][2]
+
+
 def test_what_is_fixed_stays_and_what_has_a_line_stands_on_it():
     pb = _boxes()
     pb.bodies[0].at, pb.bodies[1].lines = (12, 9, 0, 0), ((0, 1.0, 0),)
@@ -127,7 +151,7 @@ def test_a_board_becomes_conditions_with_reasons():
     snap = _snap([*_board(4), _two("R1", 5, 5, "S2", "S14", "10k", "Resistor_SMD:R_0603_1608Metric")])
     own = BC.of_board(BC.Board(snap))
     assert sum("supply pin" in c.why for c in own) == 4 and any(c.of[0].startswith("R1.") and "belongs to U1" in c.why for c in own)
-    assert all(c.by == "formula" and c.upper for c in own)
+    assert all(c.by == "formula" and c.why and (c.upper or c.lower or c.inside) for c in own)
     got = arrange(BC.problem(snap))
     assert got["left"] == [] and got["off"] == []
 
@@ -152,6 +176,20 @@ def test_a_layout_can_be_worked_on_from_where_it_stands():
     pb = _boxes()
     got = arrange(pb)
     assert arrange(_boxes(), places=got["at"])["at"].keys() == got["at"].keys()
+
+
+def test_a_ceramic_capacitor_keeps_off_edges_and_screws_where_the_board_bends():
+    fps = [_two("C1", 20, 20, "A", "GND"), _two("R1", 10, 10, "A", "B", "10k", fp="Resistor_SMD:R_0603_1608Metric"),
+           {**_two("H1", 30, 30, None, None, "", fp="MountingHole:MountingHole_3.2mm_M3"), "pads": [], "locked": True}]
+    bd = BC.Board(_snap(fps))
+    got = list(BC.bending(bd))
+    clear = B.bend_clear(bd.fig, bd.tech)
+    area, = [c for c in got if c.quantity == "area"]
+    gap, = [c for c in got if c.quantity == "gap"]
+    assert area.of == ("C1",) and 0 < area.inside[0] <= clear and gap.of == ("C1", "H1") and gap.lower == round(clear, 2) > 1
+    pb = BC.problem(_snap(fps), C.read([{"quantity": "area", "of": ["C1"], "inside": [0, 5, 40, 40]}]))
+    inside = next(b.inside for b in pb.bodies if b.name == "C1")
+    assert inside == (area.inside[0], 5, area.inside[2], area.inside[3])       # both hold
 
 
 def test_an_area_too_small_for_its_parts_is_named_before_placing():
@@ -185,3 +223,15 @@ def test_a_capacitor_is_never_asked_nearer_than_courtyards_let_it():
     asked = next(c.upper for c in BC.of_board(bd) if c.of[0].startswith("C1"))
     touching = (4.5 - 3.1) + (1.8 - 0.9)            # pad to pad with the two courtyards edge to edge
     assert asked >= touching + B.PART_GRID / math.sqrt(2) - .01
+
+
+def test_bodies_keep_off_a_border_with_a_notch():
+    """Catches: a body whose corners are inside while a notch reaches into it, and one that stands right at a border that is no rectangle."""
+    border = [(0, 0), (20, 0), (20, 20), (11, 20), (11, 9), (9, 9), (9, 20), (0, 20)]
+    pb = Problem((1, 1, 19, 19), [Body("a", (-4, -3, 4, 3), [("n", 0, 0)]), Body("b", (-2, -2, 2, 2), [("n", 0, 0)])], border=border, inset=1.0)
+    at = arrange(pb)["at"]
+    assert len(at) == 2
+    for b in pb.bodies:
+        x, y, t, s = at[b.name]
+        x0, y0, x1, y1 = (v + d for v, d in zip(box_at(b.box, t, s), (x, y, x, y)))
+        assert x1 <= 8 + 1e-6 or x0 >= 12 - 1e-6 or y1 <= 8 + 1e-6, (b.name, x0, y0, x1, y1)

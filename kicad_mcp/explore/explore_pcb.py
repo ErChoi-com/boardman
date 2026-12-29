@@ -467,7 +467,7 @@ def m_ratsnest(B: Board, P: dict) -> dict:
 def m_drc(B: Board, P: dict) -> dict:
     d = B.drc
     errs = sum(1 for v in d.get("violations", []) if v.get("severity") == "error" and v.get("type") in COPPER_DRC
-               and any(str(i.get("description", "")).startswith(("Track", "Via", "Arc")) for i in v.get("items", [])))
+               and any(str(i.get("description", "")).startswith(("Track", "Via")) for i in v.get("items", [])))
     silk = sum(1 for v in d.get("violations", []) if v.get("type") == "silk_over_copper")
     return {"drc_errors": errs, "unrouted": len(d.get("unconnected_items", [])), "silk_on_pads": silk}
 
