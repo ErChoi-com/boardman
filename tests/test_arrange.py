@@ -77,6 +77,29 @@ def test_what_stands_behind_leaves_the_open_points_free():
     assert dy >= 1.5 or dx >= 2.5
 
 
+def test_nothing_stands_on_what_is_shut_on_either_side():
+    """A body that goes through takes room on the other side too."""
+    b = Body("through", (-1, -1, 1, 1), [("n", 0, 0)], back=(-1, -1, 1, 1))
+    end = Body("end", (-1, -1, 1, 1), [("n", 0, 0)], at=(2, 9, 0, 0))
+    for side in (0, 1, None):
+        x, *_ = arrange(Problem((0, 0, 24, 18), [b, end], shut=[(side, (0, 0, 12, 18))]))["at"]["through"]
+        assert x >= 13, side
+
+
+def test_copper_text_on_the_board_is_no_place_for_a_part(work):
+    import pcbnew
+    from kicad_mcp.pcb.layout import copper_drawings
+    b = pcbnew.BOARD()
+    for layer, at in ((pcbnew.F_Cu, 10), (pcbnew.B_Cu, 30), (pcbnew.F_SilkS, 50)):
+        t = pcbnew.PCB_TEXT(b)
+        t.SetText("GND")
+        t.SetLayer(layer)
+        t.SetPosition(pcbnew.VECTOR2I(at * 10 ** 6, 10 ** 7))
+        b.Add(t)
+    top, bottom = sorted(copper_drawings(b), key=lambda k: k["bbox"])
+    assert top["side"] == "top" and top["bbox"][0] < 10 < top["bbox"][2] and bottom["side"] == "bottom" and bottom["bbox"][0] < 30 < bottom["bbox"][2]
+
+
 def test_what_is_fixed_stays_and_what_has_a_line_stands_on_it():
     pb = _boxes()
     pb.bodies[0].at, pb.bodies[1].lines = (12, 9, 0, 0), ((0, 1.0, 0),)

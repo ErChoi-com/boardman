@@ -266,7 +266,8 @@ class Layout:
         """[(xs, ys, free)] for body i turned so, before any other body is looked at: the border, its lines and what is shut."""
         b, pb, step = self.pb.bodies[i], self.pb, self.pb.step
         mine, area = tuple(self.box[i][2 * turn + side].tolist()), b.inside or pb.box
-        got = self.grids.get((mine, area, b.lines, turn, side))         # bodies alike share it
+        back = tuple(self.back[i][2 * turn + side].tolist()) if b.back else None
+        got = self.grids.get((mine, back, area, b.lines, turn, side))       # bodies alike share it
         if got is None:
             got = []
             for axis, value in [(a, v) for a, v, t in b.lines if t == turn] if b.lines else [(None, 0)]:
@@ -280,8 +281,10 @@ class Layout:
                 for on, box in pb.shut:
                     if on in (None, side):
                         _shut(free, xs, ys, mine, box, 0)
+                    if back and on in (None, 1 - side):
+                        _shut(free, xs, ys, back, box, 0)
                 got.append((xs, ys, free))
-            self.grids[mine, area, b.lines, turn, side] = got
+            self.grids[mine, back, area, b.lines, turn, side] = got
         return got
 
     def answer(self) -> dict:

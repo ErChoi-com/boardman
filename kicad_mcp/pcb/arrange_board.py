@@ -23,11 +23,12 @@ def arrange_board(board_path: str, conditions: list | None = None, sides: str = 
     margin, wire_mm, crossings}. ok: every part has a place and every hard condition holds."""
     if sides not in ("top", "both"):
         raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
-    from .layout import _tech, flip, snapshot
+    from .layout import _tech, copper_drawings, flip, snapshot
     b = load(board_path)
     snap = snapshot(b, board_path)
     if not snap["outline"]:
         raise ValueError("No board outline. Call set_board_outline first.")
+    snap["keepouts"] += copper_drawings(b)
     snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path)
     pb = board_conditions.problem(snap, [*C.of_project(board_path), *C.read(conditions or [])], both=sides == "both", edge=edge_clearance_mm, step=grid_mm, keep=keep or ())
     if full := board_conditions.too_much(pb):

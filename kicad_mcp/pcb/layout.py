@@ -182,6 +182,27 @@ def _natural(ref: str) -> list:
     return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", ref)]
 
 
+def copper_drawings(b) -> list[dict]:
+    """[{"side", "bbox"}] of the texts, filled shapes and lines drawn in copper on an outer layer: a pad on one of them is a short. An open
+    shape counts by its sides."""
+    out, gap = [], b.GetDesignSettings().m_MinClearance
+    for d in b.GetDrawings():
+        if d.GetLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu):
+            continue
+        boxes = [d.GetBoundingBox()]
+        if d.GetClass() == "PCB_SHAPE" and not d.IsSolidFill() and d.GetShape() in (pcbnew.SHAPE_T_RECTANGLE, pcbnew.SHAPE_T_POLY):
+            line = pcbnew.SHAPE_LINE_CHAIN()
+            [line.Append(q) for q in d.GetCorners()] if d.GetShape() == pcbnew.SHAPE_T_RECTANGLE else None
+            line = d.GetPolyShape().Outline(0) if d.GetShape() == pcbnew.SHAPE_T_POLY else line
+            line.SetClosed(True)
+            boxes = [pcbnew.BOX2I(line.CSegment(k).A, line.CSegment(k).B - line.CSegment(k).A) for k in range(line.SegmentCount())]
+        for r in boxes:
+            r.Normalize()
+            r.Inflate(gap + (d.GetWidth() // 2 if d.GetClass() == "PCB_SHAPE" else 0))
+            out.append({"side": "bottom" if d.GetLayer() == pcbnew.B_Cu else "top", "bbox": [round(mm(v), 3) for v in (r.GetLeft(), r.GetTop(), r.GetRight(), r.GetBottom())]})
+    return sorted(out, key=lambda k: (k["side"], k["bbox"]))
+
+
 def _footprint_keepouts(b) -> list[dict]:
     """Rule areas that forbid footprints: [{name, bbox, side ('top', 'bottom', None: both), polygon?}] (mm). The
     placer treats them as hard keep-outs of their side."""
