@@ -25,7 +25,7 @@ const Bench = (() => {
   // what no element has something for
   function plain(c) {
     if (c.places.length === 1) {
-      const node = h("button", { text: c.name }), press = Stage.press(send, node, c.addresses[0]);
+      const node = h("button", { text: `${c.name} (hold)` }), press = Stage.press(send, node, c.addresses[0]);
       views.push({ show: () => press.show(c.place) });
       return node;
     }
@@ -60,7 +60,7 @@ const Bench = (() => {
     for (const cfg of told.desk.elements) build(cfg);
     const more = board.controls.filter((c, i) => !(told.controls[i].shown && (own.has(c.addresses[0]) || !c.addresses[0].startsWith("button:"))));
     $("more").append(...more.map(plain));
-    if (told.plan.buttons.some((b) => letter(`button:${b.id}`))) $("hint").textContent += " Keys with a letter's name press the button that has it.";
+    if (told.plan.buttons.some((b) => letter(`button:${b.id}`))) $("keys").textContent = "On a keyboard, a letter presses the button of that name.";
     $("about").append(...about());
     frame();
   }

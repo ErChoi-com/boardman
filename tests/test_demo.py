@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import random
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -203,7 +202,7 @@ def test_a_board_drawn_by_lot(work):
 def test_a_visitor_works_the_page(work, device):
     """In Chrome: press, look inside, move the stick, and the keyboard. The page of today's scripts with the recording in docs/demo."""
     pytest.importorskip("playwright.sync_api")
-    if not any(map(shutil.which, ("google-chrome", "chrome"))):
+    if not D.chrome():
         pytest.skip("no Chrome on this computer")
     told = D.recording(PAGE.read_text(encoding="utf-8"))
     f = Path(work) / "page.html"

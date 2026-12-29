@@ -256,8 +256,8 @@ def page(told: dict, note: str = "") -> str:
 
 def note(told: dict, day: datetime.date) -> str:
     """The page's own word on what it is."""
-    on = "its levels ideal ones" if told["rest"]["look"]["ideal"] else "in the simulated circuit"
-    return f"What follows is a recording: on {day.day} {day:%B %Y} the real firmware ran on a simulated {told['plan']['mcu_part']}, {on}, and this page plays back what happened then."
+    where = "with ideal levels at its pins" if told["rest"]["look"]["ideal"] else "in the simulated circuit"
+    return f"You see recordings, made on {day.day} {day:%B %Y}: the real firmware on a simulated {told['plan']['mcu_part']} {where}."
 
 
 def record(schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None, steps: int = STEPS, tell=lambda text: None) -> dict:

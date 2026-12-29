@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import os
 import re
 import shutil
 import sys
@@ -35,11 +36,17 @@ def recording(html: str) -> dict:
     return whole(packed["whole"])
 
 
+def chrome() -> str | None:
+    """The installed Chrome."""
+    there = [Path(os.environ.get(k, ".")) / "Google/Chrome/Application/chrome.exe" for k in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")]
+    return shutil.which("google-chrome") or next((str(f) for f in there if f.exists()), None)
+
+
 @contextmanager
 def _browser():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        b = p.chromium.launch(**({"channel": "chrome"} if any(map(shutil.which, ("google-chrome", "chrome"))) or sys.platform == "win32" else {}))
+        b = p.chromium.launch(executable_path=chrome())
         try:
             yield b
         finally:
