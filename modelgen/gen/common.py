@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -101,3 +102,36 @@ def missing_inputs(paths) -> str | None:
         name = p.relative_to(MODELGEN).as_posix() if p.is_relative_to(MODELGEN) else str(p)
         lines.append(f"  {name}: " + next((how for start, how in SOURCES.items() if name.startswith(start)), "not one of the listed sources"))
     return f"{len(gone)} input file(s) are missing in {MODELGEN}:\n" + "\n".join(lines)
+
+
+_LEARNED = {}
+
+
+def learned(learn, known) -> dict:
+    """learn() over the example chips behind svdrepl.learn's known blocks (each carries its repl and SVD path);
+    worked out once for each `known`."""
+    key = learn, id(known)
+    if key not in _LEARNED:
+        import svdrepl as G
+        chips = {}
+        for k in known:
+            if k.get("repl_path") and k.get("svd_path"):
+                chips.setdefault(k["chip"], (k["repl_path"], k["svd_path"]))
+        ex = [(c, G.read_svd(s)["name"] or "", G.read_repl(r)) for c, (r, s) in sorted(chips.items())]
+        _LEARNED[key] = (known, learn(ex))
+    return _LEARNED[key][1]
+
+
+def build_firmware(source: str, out: Path, cpu: str, code: tuple[int, int], ram: tuple[int, int], *flags: str, cc=None) -> Path:
+    """fw/<source> as an ELF in out, for a chip with its code and its RAM at these (address, size). cc: another
+    compiler with its CPU flags, for a chip that isn't an ARM."""
+    fw = MODELGEN / "fw"
+    out.mkdir(parents=True, exist_ok=True)
+    ld = (fw / "link.ld.in").read_text().replace("CODE_BASE", hex(code[0])).replace("CODE_SIZE", hex(code[1])) \
+        .replace("RAM_BASE", hex(ram[0])).replace("RAM_SIZE", hex(ram[1]))
+    (out / "link.ld").write_text(ld)
+    elf = out / f"{Path(source).stem}.elf"
+    subprocess.run([*(cc or ["arm-none-eabi-gcc", f"-mcpu={cpu}", "-mthumb"]), "-Os", "-ffreestanding", "-nostdlib",
+                    "-nostartfiles", f"-DRAM_BASE={hex(ram[0])}u", *flags, "-T", str(out / "link.ld"),
+                    "-o", str(elf), str(fw / source), "-lgcc"], check=True)
+    return elf

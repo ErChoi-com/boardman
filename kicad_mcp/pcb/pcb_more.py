@@ -35,6 +35,8 @@ import pcbnew
 
 from .. import app
 from ..kicad.files import write_bytes
+from ..kicad.given import number as _num
+from ..calc.plane import inside as _inside
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
 from ..answer import first
 from ..checks.cli_tools import picked, violation_row
@@ -58,15 +60,6 @@ def _union(boxes):
     if not boxes:
         return None
     return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
-
-
-def _num(v, what: str, lo: float, hi: float) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise TypeError(f"{what} must be a number, got {v!r}")
-    v = float(v)
-    if not math.isfinite(v) or not (lo <= v <= hi):
-        raise ValueError(f"{what} {v!r} is out of range [{lo:g}, {hi:g}]")
-    return v
 
 
 def _xy(v, what: str) -> tuple[float, float]:
@@ -173,18 +166,6 @@ def _seg_seg(a, b, c, d):
         if best is None or dist < best[0]:
             best = (dist, p, cp) if first else (dist, cp, p)
     return best
-
-
-def _inside(p, ring) -> bool:
-    x, y = p
-    hit = False
-    n = len(ring)
-    for i in range(n):
-        x0, y0 = ring[i]
-        x1, y1 = ring[(i + 1) % n]
-        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
-            hit = not hit
-    return hit
 
 
 def _edges(ring):

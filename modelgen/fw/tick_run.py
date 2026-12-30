@@ -15,6 +15,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
 import svdrepl as G  # noqa: E402
+from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
 
 CHIPS = {
@@ -57,15 +58,7 @@ def chip(name):
 
 def build(name, out):
     cpu, cb, cs, rb, rs, hz, defs = chip(name)
-    out.mkdir(parents=True, exist_ok=True)
-    ld = (HERE / "link.ld.in").read_text().replace("CODE_BASE", hex(cb)).replace("CODE_SIZE", hex(cs)) \
-        .replace("RAM_BASE", hex(rb)).replace("RAM_SIZE", hex(rs))
-    (out / "link.ld").write_text(ld)
-    elf = out / "tick.elf"
-    subprocess.run(["arm-none-eabi-gcc", f"-mcpu={cpu}", "-mthumb", "-Os", "-ffreestanding", "-nostdlib",
-                    "-nostartfiles", f"-DRAM_BASE={hex(rb)}u", f"-DCLK_HZ={hz}u", *defs.split(),
-                    "-T", str(out / "link.ld"), "-o", str(elf), str(HERE / "tick.c"), "-lgcc"], check=True)
-    return elf
+    return build_firmware("tick.c", out, cpu, (cb, cs), (rb, rs), f"-DCLK_HZ={hz}u", *defs.split())
 
 
 def near(got, want):

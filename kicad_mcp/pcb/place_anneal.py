@@ -45,6 +45,7 @@ from . import settle as S
 from . import spacing as SP
 from . import track_room as TR
 from . import via_room as V
+from ..kicad.given import finite as _num
 
 KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room")
 # every weight / share / count is a rule: place_rules.RULES (auto_place rules=..., kicad_mcp_layout.json)
@@ -52,12 +53,6 @@ TOL = 1e-6
 
 
 # ----------------------------------------------------------------------------- validation
-def _num(v, what) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-        raise ValueError(f"{what} must be a finite number, got {v!r}")
-    return float(v)
-
-
 def _rect(v, what) -> list[float]:
     if not isinstance(v, (list, tuple)) or len(v) != 4:
         raise ValueError(f"{what} must be [x0, y0, x1, y1] (mm), got {v!r}")

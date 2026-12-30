@@ -13,13 +13,14 @@ from pathlib import Path
 
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
+from ..kicad import given
+from ..kicad.given import number as num
 from ..app import KICAD_BIN, KICAD_SHARE, check_not_open
 
 Sym = S.Sym
 INDENT = "\t"
 PTS_PER_LINE = 6  # (xy ..) atoms KiCad puts on one line inside (pts ...)
 _TOKEN = re.compile(r'\s*(?:(\()|(\))|"((?:[^"\\]|\\.)*)"|([^\s()"]+))', re.S)
-_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 class QStr(str):
@@ -246,15 +247,6 @@ def read(path: Path) -> str:
 
 
 # ----------------------------------------------------------------------------- argument checks
-def num(v, what: str, lo: float = -1000.0, hi: float = 1000.0) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise TypeError(f"{what} must be a number, got {v!r}")
-    v = float(v)
-    if not math.isfinite(v) or not lo <= v <= hi:
-        raise ValueError(f"{what} {v!r} out of range [{lo:g}, {hi:g}]")
-    return v
-
-
 def pair(v, what: str, lo: float = -1000.0, hi: float = 1000.0) -> tuple[float, float]:
     if not isinstance(v, (list, tuple)) or len(v) != 2:
         raise ValueError(f"{what} must be [x, y], got {v!r}")
@@ -262,11 +254,7 @@ def pair(v, what: str, lo: float = -1000.0, hi: float = 1000.0) -> tuple[float, 
 
 
 def text(v, what: str, max_len: int = 200, empty: bool = False) -> str:
-    if not isinstance(v, str):
-        raise TypeError(f"{what} must be a string, got {type(v).__name__}")
-    if (not empty and not v.strip()) or len(v) > max_len or _CTRL.search(v):
-        raise ValueError(f"Bad {what} {v!r}: 1..{max_len} characters, no control characters")
-    return v
+    return given.text(v, what, max_len, empty, lines=True)
 
 
 def choice(v, what: str, allowed) -> str:

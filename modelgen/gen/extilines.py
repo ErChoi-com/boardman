@@ -24,7 +24,7 @@ import re
 from functools import lru_cache
 
 import stdata
-from common import MODELGEN
+from common import MODELGEN, learned
 
 MANUALS = MODELGEN / "dl" / "manuals"
 EXAMPLES = 2
@@ -186,19 +186,9 @@ def learn(chips) -> dict:
     return {"roles": roles, "agree": agree, "seen": seen, "counts": counts}
 
 
-_MODELS = {}
-
-
 def model_for(known) -> dict:
-    if id(known) not in _MODELS:
-        import svdrepl as G
-        chips = {}
-        for k in known:
-            if k.get("repl_path") and k.get("svd_path"):
-                chips.setdefault(k["chip"], (k["repl_path"], k["svd_path"]))
-        ex = [(c, G.read_svd(s)["name"] or "", G.read_repl(r)) for c, (r, s) in sorted(chips.items())]
-        _MODELS[id(known)] = (known, learn(ex))
-    return _MODELS[id(known)][1]
+    """learn() over the example chips behind the known blocks."""
+    return learned(learn, known)
 
 
 def links(gen: dict, device: str, model: dict) -> list:

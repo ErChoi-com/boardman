@@ -36,6 +36,7 @@ from pathlib import Path
 
 from . import properties as P
 from ..checks import simulate as SIM
+from ..checks.check_voltages import cap_rating
 from ..checks import stress as ST
 
 # What a part on the board brings to the test (sources in the comments; the intent can't loosen them).
@@ -143,7 +144,7 @@ class Board:
                 self.left_out[ref] = f"value {val!r} is zero"
                 return
             m = {"kind": k, "nets": two, "value": v, "tol": self.tol.get(ref, self.tol.get(k)),
-                 "rating": ST._cap_rating(info) if k == "C" else None}
+                 "rating": cap_rating(info) if k == "C" else None}
         elif ST._is_led(ref, info) and {"A", "K"} <= set(fn):
             m = {"kind": "led", "a": fn["A"], "k": fn["K"]}
         elif two and _is_clamp(info):

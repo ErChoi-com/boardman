@@ -5,6 +5,7 @@ import os, subprocess, sys, re, pathlib
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
 import svdrepl as G  # noqa: E402
+from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
 NC = None
 CHIPS = {
@@ -30,18 +31,8 @@ NAMES = ["done", "gpio_odr", "gpio_idr", "tim_a", "tim_b", "adc_eoc", "adc_dr", 
 
 def build(chip):
     arch, cpu, cb, cs, rb, rs, uart, defs = CHIPS[chip]
-    out = NC / "fw" / chip; out.mkdir(parents=True, exist_ok=True)
-    ld = (HERE / "link.ld.in").read_text().replace("CODE_BASE", hex(cb)).replace("CODE_SIZE", hex(cs)) \
-        .replace("RAM_BASE", hex(rb)).replace("RAM_SIZE", hex(rs))
-    (out / "link.ld").write_text(ld)
-    if arch == "arm":
-        cc = ["arm-none-eabi-gcc", f"-mcpu={cpu}", "-mthumb"]
-    else:
-        cc = ["riscv64-unknown-elf-gcc", f"-march={arch}", f"-mabi={cpu}", "-mcmodel=medany"]
-    cmd = cc + ["-Os", "-ffreestanding", "-nostdlib", "-nostartfiles", f"-DRAM_BASE={hex(rb)}u", f'-DCHIP="{chip}"',
-                *defs.split(), "-T", str(out / "link.ld"), "-o", str(out / "test.elf"), str(HERE / "test.c"), "-lgcc"]
-    subprocess.run(cmd, check=True)
-    return out / "test.elf"
+    cc = None if arch == "arm" else ["riscv64-unknown-elf-gcc", f"-march={arch}", f"-mabi={cpu}", "-mcmodel=medany"]
+    return build_firmware("test.c", NC / "fw" / chip, cpu, (cb, cs), (rb, rs), f'-DCHIP="{chip}"', *defs.split(), cc=cc)
 
 def run(chip):
     arch, cpu, cb, cs, rb, rs, uart, defs = CHIPS[chip]

@@ -27,13 +27,13 @@ plain rules judge them. SPICE only gives numbers; these rules say which numbers 
 from __future__ import annotations
 
 import itertools
-import math
 import re
 import tempfile
 from pathlib import Path
 
 from ..answer import near
 from ..kicad import sexpr as S
+from ..kicad.given import finite as _finite
 from . import simulate as SIM
 from ..app import mcp
 from ..sch.netlist import parts_and_nets
@@ -67,12 +67,6 @@ def _rail_volts(name: str) -> float | None:
             return None
         v = float(m.group(2))
     return -v if m.group(1) == "-" else v
-
-
-def _finite(v, what: str) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-        raise ValueError(f"{what} must be a finite number, got {v!r}")
-    return float(v)
 
 
 def _range(spec, net: str) -> tuple[float, float]:
@@ -144,10 +138,10 @@ def _ref(name: str, parts: dict) -> str:
     return name if name in parts else name[1:] if name[1:] in parts else name
 
 
-def _cap_rating(info: dict) -> float | None:
+def cap_rating(info: dict) -> float | None:
     """The volts a capacitor is rated for, from its Value ('100n 16V') or a Voltage field."""
-    src = " ".join([info["value"]] + [str(v) for k, v in info["fields"].items()
-                                      if k.lower() in ("voltage", "rating", "voltage rating", "v")])
+    src = " ".join([str(info.get("value", ""))] + [str(v) for k, v in info.get("fields", {}).items()
+                                                    if k.lower() in ("voltage", "rating", "voltage rating", "v")])
     m = _RATING.search(src)
     return float(m.group(1)) if m else None
 
@@ -860,7 +854,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         if r is not None and r > 0 and all(n in volts for n in ends):       # from pin 1 to pin 2 (Ohm's law)
             currents[ref] = SIM._sig((volts[ends[0]] - volts[ends[1]]) / r)
         pkg = re.search(r"(?:^|[_:])R_(\d{4})_", info["footprint"])
-        rating = _cap_rating(info) if ref[:1] == "C" else _R_PKG_W.get(pkg.group(1)) if ref[:1] == "R" and pkg else None
+        rating = cap_rating(info) if ref[:1] == "C" else _R_PKG_W.get(pkg.group(1)) if ref[:1] == "R" and pkg else None
         if not rating or r == 0:
             continue
         check = "cap_voltage" if ref[:1] == "C" else "resistor_power"

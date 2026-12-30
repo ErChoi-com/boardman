@@ -23,6 +23,7 @@ import numpy as np
 from ..kicad import sexpr as S
 from ..kicad.files import write_bytes, write_text
 from ..app import mcp
+from ..calc.plane import inside
 
 DEFAULT_THRESHOLD = 128        # 0..255 luminance: darker than this is ink
 ALPHA_CUTOFF = 128             # pixels less opaque than this are paper
@@ -201,14 +202,6 @@ def simplify(loop, tol: float):
     return out
 
 
-def _inside(loop, x, y) -> bool:
-    c = False
-    for (x0, y0), (x1, y1) in zip(loop, loop[1:] + loop[:1]):
-        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
-            c = not c
-    return c
-
-
 def _hole_point(hole):
     """Centre of a paper pixel just inside the hole (left of its first edge; edges are axis aligned)."""
     (ax, ay), (bx, by) = hole[0], hole[1]
@@ -227,7 +220,7 @@ def group(loops):
         x, y = _hole_point(hl)
         best, ba = None, math.inf
         for k, (o, bb) in enumerate(zip(outers, boxes)):
-            if bb[0] < x < bb[2] and bb[1] < y < bb[3] and area(o) < ba and _inside(o, x, y):
+            if bb[0] < x < bb[2] and bb[1] < y < bb[3] and area(o) < ba and inside((x, y), o):
                 best, ba = k, area(o)
         if best is not None:
             kids[best].append(hl)

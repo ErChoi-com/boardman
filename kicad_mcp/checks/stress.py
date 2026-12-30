@@ -402,13 +402,6 @@ def _dielectric(info) -> str:
     return "unknown"
 
 
-def _cap_rating(info):
-    src = " ".join([str(info.get("value", ""))] + [str(v) for k, v in info.get("fields", {}).items()
-                                                    if k.lower() in ("voltage", "rating", "voltage rating", "v")])
-    m = CV._RATING.search(src)
-    return float(m.group(1)) if m else None
-
-
 def _ohms(b, ref) -> float | None:
     return SIM.kicad_value(b.parts[ref].get("value", ""), "R")
 
@@ -737,15 +730,12 @@ class _Tree:
     def link_current(self, ref) -> float:
         return self.comp_demand(self.fed_through(ref))
 
-    def fed_through(self, ref) -> set:
-        """The nets on the side of a link that its current feeds."""
+    def sides(self, ref) -> tuple[set, set]:
+        """The nets that hang together with each end of a link (its first, its second) without crossing it."""
         a, c, _ = self.links[ref]
-        comp = self.comp_of[a]
-        sup = set(self.supply(comp))
-        # the side of the link away from the supply: nets reachable from c (or a) without crossing it
         adj: dict = {}
         for r2, (x, y, _) in self.links.items():
-            if r2 != ref and self.comp_of[x] == comp:
+            if r2 != ref and self.comp_of[x] == self.comp_of[a]:
                 adj.setdefault(x, set()).add(y)
                 adj.setdefault(y, set()).add(x)
 
@@ -757,7 +747,14 @@ class _Tree:
                         seen.add(m)
                         todo.append(m)
             return seen
-        side_a, side_c = reach(a), reach(c)
+        return reach(a), reach(c)
+
+    def fed_through(self, ref) -> set:
+        """The nets on the side of a link that its current feeds."""
+        a, c, _ = self.links[ref]
+        comp = self.comp_of[a]
+        sup = set(self.supply(comp))
+        side_a, side_c = self.sides(ref)
         if sup & side_a and sup & side_c and (two := self.unsure(comp)):
             raise ValueError(which_supply(two))
         down = side_c if sup & side_a else side_a if sup & side_c else None
@@ -1221,7 +1218,7 @@ def _passives(self, tree):
         (p1, n1), (p2, n2) = sorted(pins.items())
         vals = [(v_at(r, n1), v_at(r, n2)) for r in rows]
         vals = [(x, y) for x, y in vals if x is not None and y is not None]
-        rated = (b.it["parts"].get(ref, {}).get("v_max") or _cap_rating(info)) if ref[:1] == "C" else _r_rating(b, ref)[0]
+        rated = (b.it["parts"].get(ref, {}).get("v_max") or CV.cap_rating(info)) if ref[:1] == "C" else _r_rating(b, ref)[0]
         rated = rated is not None
         if len(vals) < len(rows):
             def known(n):
@@ -1250,7 +1247,7 @@ def _passives(self, tree):
         dark = f"{apart}: not checked, or waive it with parts.{ref}.waive and the reason"
         if ref[:1] == "C":
             dv = max(abs(x - y) for x, y in vals)
-            rating = _cap_rating(info)
+            rating = CV.cap_rating(info)
             od = b.it["parts"].get(ref, {})
             if "v_max" in od:
                 rating = od["v_max"]

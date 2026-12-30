@@ -11,6 +11,7 @@ from pathlib import Path
 import pcbnew
 
 from ..app import run_cli, forget, iu, layer_id, load, mcp, mm, pt, save
+from ..calc.plane import inside
 
 _W_EDGE = 0.1
 
@@ -405,15 +406,6 @@ def add_dimension(board_path: str, kind: str, points_mm: list[list[float]], laye
 
 
 # ----------------------------------------------------------------------------- logos, other formats
-def _inside(pt_, poly) -> bool:
-    x, y = pt_
-    c = False
-    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
-        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
-            c = not c
-    return c
-
-
 def _svg_polygons(svg_path: str) -> list:
     """Polygons (lists of (x, y) in SVG units, y down) from mixelpixx's SVG parser."""
     import xml.etree.ElementTree as ET
@@ -461,7 +453,7 @@ def import_svg_logo(board_path: str, svg_path: str, x_mm: float, y_mm: float, wi
     # nesting depth: how many other shapes contain this one; even depth fills, odd depth is a hole
     parent, depth = [], []
     for i, p in enumerate(polys):
-        cont = [j for j, q in enumerate(polys) if j != i and area[j] > area[i] and _inside(p[0], q)]
+        cont = [j for j, q in enumerate(polys) if j != i and area[j] > area[i] and inside(p[0], q)]
         depth.append(len(cont))
         parent.append(min(cont, key=lambda j: area[j]) if cont else None)
     ps = pcbnew.SHAPE_POLY_SET()
