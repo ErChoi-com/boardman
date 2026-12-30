@@ -1,0 +1,39 @@
+# The one-file demo pages (docs/demo/*.html) opened in Chrome as a visitor would, on a computer and on a phone. The pictures and the clip
+# are kept with the run, to be looked at. What the page has to do is checked in tests/test_demo.py, by the test suite.
+name: demo pages
+
+on:
+  pull_request:
+    paths: ["docs/demo/**", "kicad_mcp/sim/demo.py", "kicad_mcp/sim/bench_ui/**", "tests/_demo_page.py", ".github/workflows/demo.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: a look at each page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # with its version, where it comes from and what it needs, it is in dependencies.json, as for the other workflows
+      - name: Playwright, for the Chrome that is here
+        run: python3 install.py --yes browser
+
+      - name: Work every page
+        run: |
+          for f in docs/demo/*.html; do .venv/bin/python tests/_demo_page.py "$f" "shots/$(basename "$f" .html)"; done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+          retention-days: 14
+
+      - name: The pictures in the log
+        run: |
+          cd shots
+          find . -type f | sort | while read -r f; do echo "PICTURE $f"; base64 -w 0 "$f"; echo; done

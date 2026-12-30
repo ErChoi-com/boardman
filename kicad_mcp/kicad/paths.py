@@ -47,13 +47,6 @@ def kicad_vars(folder: Path | None = None) -> dict:
         return {}
 
 
-def gui_exe(path: str | Path) -> Path:
-    """The KiCad program that opens this file: the PCB editor, the schematic editor, else the project
-    manager. (Windows names, as before: the other platforms' programs have no .exe.)"""
-    exe = {".kicad_pcb": "pcbnew.exe", ".kicad_sch": "eeschema.exe"}.get(Path(path).suffix, "kicad.exe")
-    return KICAD_BIN / exe
-
-
 def open_in_gui(path: str | Path) -> bool:
     """KiCad writes ~<name>.<ext>.lck next to a file it has open."""
     p = Path(path)

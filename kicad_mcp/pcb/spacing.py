@@ -18,7 +18,6 @@ regulator's hot loop is left out: it belongs there."""
 from __future__ import annotations
 
 import math
-import re
 
 from . import bounds as B
 from . import place_limits as L

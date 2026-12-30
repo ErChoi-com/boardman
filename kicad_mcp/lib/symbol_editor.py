@@ -19,7 +19,6 @@ from pathlib import Path
 from . import _libedit as LE
 from ..sch import schematic as SC
 from ..sch import sch_project_more as SPM
-from ..kicad import sexpr as S
 from ..app import mcp
 from ._libedit import QStr, Sym
 

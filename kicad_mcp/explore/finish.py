@@ -453,7 +453,7 @@ def _as_it_stood(pcb: str, new: str) -> dict | None:
     """The board from before (a copy of it), by the rules the new one is held to: another fab's may refuse what the last one's took."""
     rules = Path(new).with_suffix(".kicad_pro")
     if rules.exists():
-        shutil.copyfile(rules, Path(pcb).with_suffix(".kicad_pro"))
+        write_bytes(Path(pcb).with_suffix(".kicad_pro"), rules.read_bytes())
         forget(pcb)
     return T.standing(pcb, _measure)
 

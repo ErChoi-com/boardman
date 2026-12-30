@@ -67,7 +67,6 @@ NOT_CHECKED = ["how warm a pour gets: its current is followed and its voltage dr
                "them, at the zone's minimum width (pitch and neck count per net in nets[])",
                "heating from neighbouring copper and parts (IPC-2221 is per conductor)",
                "current shared between a part's pins inside the part (pins are averaged)"]
-_EPS_NM = 1  # nm
 
 
 # ----------------------------------------------------------------------------- intent

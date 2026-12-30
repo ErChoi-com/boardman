@@ -88,8 +88,10 @@ class _Counts:
         if self.safe:
             with self.lock:
                 self.n[key] = self.n.get(key, 0) + amount
-        else:
-            self.n[key] = self.n.get(key, 0) + amount
+        else:       # with a wait between reading and writing, or the threads meet there on one seed in ten only
+            before = self.n.get(key, 0)
+            time.sleep(0.001)
+            self.n[key] = before + amount
 
     def get(self, key):
         return self.n.get(key, 0)

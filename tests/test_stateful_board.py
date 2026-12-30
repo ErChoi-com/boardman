@@ -17,8 +17,6 @@ The minimal tests at the end (test_bug_*) each hold one bug found this way.
 from __future__ import annotations
 
 import copy
-import math
-import os
 import subprocess
 import sys
 from pathlib import Path

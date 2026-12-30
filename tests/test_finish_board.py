@@ -9,7 +9,6 @@ is called ok with something left, or if a run that breaks leaves the project cha
 from __future__ import annotations
 
 import json
-import math
 from collections import Counter
 from pathlib import Path
 

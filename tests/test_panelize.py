@@ -10,7 +10,6 @@ Each case writes a board and runs kicad-cli DRC, so few seeds.
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 import pcbnew

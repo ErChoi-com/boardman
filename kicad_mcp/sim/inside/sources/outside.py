@@ -40,7 +40,7 @@ class OutsideSource(Source):
                "turn": f"{name} is turned by {value}"}.get(head) or (
             f"{name} is let go" if value is None else f"{name} gets a wave" if isinstance(value, dict) else f"{name} is held {'high' if value else 'low'}" if pin
             else f"{name} is set to {value:g}{' V' if head in ('input', 'supply') else ''}")
-        place = f"net:{name}" if pin else f"{GIVES[head]}:{what}" if head in GIVES else address
+        place = f"net:{name}" if pin else "in:usb" if head == "usb" else f"{GIVES[head]}:{what}" if head in GIVES else address
         self.new.append(Event(GIVEN, place, self.run.bench.t, say, value=None if isinstance(value, dict) else value, gives=(place, f"put:{place}")))
 
     def _loads(self) -> dict:

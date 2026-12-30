@@ -67,6 +67,26 @@ The names and positions come from readers that boardman has anyway: the netlist 
 ELF's debug information, and the simulator's own list of its blocks and registers. A chip that runs in one of the simulators needs nothing
 more. Another simulator needs a source, and a probe like those in `kicad_mcp/data/inside/`.
 
+## One file to give away
+
+A board as a single HTML file, for someone who has nothing installed: its buttons and sticks, what the computer or a display sees, and the
+inside view. It opens from a disk or any web server, on a computer or a phone, and loads nothing.
+
+```bash
+python -m kicad_mcp.sim.demo <board folder> <firmware.elf> -o board.html          # build the ELF with -g for the firmware's lines
+python -m kicad_mcp.sim.demo examples/gamepad-two-stick/board examples/gamepad-two-stick/firmware/out/gamepad.elf -o docs/demo/gamepad.html
+```
+
+[The gamepad's](demo/gamepad.html) was made by the second line, in about three minutes. GitHub shows its source: download it and open it.
+
+The file simulates nothing. The command runs the board in Circuit (in Live where the circuit can't be compiled), works each control once from
+rest to each of its places and back, and keeps what happened. The page plays the run of what one does, at the board's own speed, and says that
+these are recordings. A stick has 81 places, or as many as `--steps` gives, and goes to the nearest. Each control was worked alone, so holding one
+lets go of the one before. The drawings, the sources it shows and the board's names are all in the file: give it only to who may see them.
+
+`tests/test_demo.py` runs the gamepad anew and holds the file against it. After a change to the board or its firmware that test fails until
+the file is made again.
+
 ## Arranging the page
 
 Press Arrange. Drag an element to move it, its corner to resize it, press it to change its name, what it is joined to, its

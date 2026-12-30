@@ -25,7 +25,6 @@ kicad_mcp/
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
-    workers.py           work done side by side, each piece in a Python process of its own: the searches' candidates, a design's sheets
   bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
     equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
     bake.py              one block, then cuts and coarser times, each tried by running it and kept only if faster and close enough
@@ -36,12 +35,10 @@ kicad_mcp/
   calc/                engineering calculators
     copper_heat.py       how warm a net's tracks and vias get, each cooled by the copper it is joined to
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
-    copper_heat.py       how warm a net's tracks and vias get once the copper they join is counted
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
-    copper_heat.py       how warm a track or via gets with the heat its copper leads away (check_copper judges vias by it)
     choices.py           what a tool decides by itself as a table of defaults, each changed by name
                          (finish_board options, route_board pour_vias)
   sch/                 schematics
@@ -151,7 +148,6 @@ kicad_mcp/
     track_room.py        whether the tracks a placement asks for find room, tile by tile, before any is drawn
     kept.py              which limits a layout misses, what that means, and what would help
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
-    track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it, tails cut off
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
     live.py              the live tool: drive a running PCB editor over KiCad's IPC API
@@ -290,6 +286,7 @@ kicad_mcp/
     bench_signals.py     the addresses an element can be joined to, their units and ranges, and the numbers in printed text
     bench_circuit.py     the co-simulation behind the page, in a thread of its own, compiled (cosim_live.py) or exact (cosim.py)
     bench_web.py         serves the page (127.0.0.1 only): bench_ui/ and the board drawn from the PCB
+    demo.py              one HTML file of a board that anyone can open and work: each control's run recorded and played back. docs/bench.md
     inside/              the bench's inside view: what a press sets off in the circuit, the chip and the firmware. docs/bench.md
       events.py          one thing that happened, whoever tells it: when, where, what it changed, what it goes back to
       source.py          Source, what tells the events, and sources/: circuit.py (nets), outside.py (presses, lamps, reports, print),
@@ -303,7 +300,6 @@ kicad_mcp/
     cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
     renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
                          records and sums up, gdb_stub.py answers the toolchain's gdb (127.0.0.1 only), elf_info.py reads the ELF
-    cortex_fault.py      what a Cortex-M's fault registers say, for a run that ended in one
   generated_tests/     the tests the tools write for a design
     circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
     property_tests.py    property_tests: generated property tests in three layers, each row naming its template
@@ -468,6 +464,7 @@ tests/
                        page draws the board and only takes same-origin JSON
   test_bench_page.py   the bench's page: its elements and arrangement, a display compared with the firmware's memory, an encoder on
                        a chip of one's own, a character display, the circuit behind the same page
+  test_demo.py         the one HTML file of a board: against a fresh run, its playback in Node, another board, and a visitor in Chrome
   test_inside.py       the inside view: a source and a pane made up by the test; a press followed to the USB report in Renode; a
                        board whose pins and names are drawn by lot with its circuit; an interrupt from a pin on three kinds of chip
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
@@ -489,5 +486,6 @@ tests/
   pcb_extra_test.py    keep-out, stitching (no vias in keep-outs, no dangling), queries, array, replace, stackup
   tools_never_crash_test.py  calls every tool with schema-shaped and hostile arguments (seeded); each must
                        answer or raise a clean error, leave the server alive, and write no stray files
+  _demo_page.py        works such a file in Chrome and keeps pictures of it (.github/workflows/demo.yml)
   visual_check.py      Playwright before/after PNG of footprint moves (uses tests/_render.py)
 ```

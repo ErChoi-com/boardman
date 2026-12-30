@@ -11,6 +11,12 @@ simulated PC gets the USB report.
 *One press of A in the [test bench](docs/bench.md#looking-inside), followed through the schematic, the chip and the firmware. All of it is
 simulated, and recorded from one run. On the board it takes 5.5 milliseconds; here it is slowed down to about 20 seconds.*
 
+**Play with it yourself:** [the gamepad in one HTML file](docs/demo/gamepad.html). Download it (the arrow at the top right of that page) and open
+it in a browser, on a computer or a phone. Press its buttons, move its sticks, and follow each through the circuit, the chip and the firmware. It
+needs nothing installed. It plays back recorded runs of the simulation; [how to make one of your board](docs/bench.md#one-file-to-give-away).
+
+[![The gamepad's page: the left stick is held to the right, the computer receives X = 253, and beside the board the schematic, the chip and the firmware show the line that read it](docs/images/gamepad-demo.jpg)](docs/demo/gamepad.html)
+
 ![A simulated run of the gamepad: a stick push, a bouncing button press and a rumble request, with the pin voltages, the motor current and what the PC received](docs/images/gamepad-run.svg)
 
 *The [gamepad example](examples/gamepad-two-stick/README.md): its KiCad circuit and its compiled firmware, simulated together. You can
@@ -131,7 +137,7 @@ The page has the controls and displays that suit the board and its program (butt
 text), which can be moved, changed and added to; Circuit runs the board's real circuit behind the same page, and Look inside
 shows what a press sets off in the circuit, the chip and the firmware's source. See
 [docs/bench.md](docs/bench.md). On an STM32F042 or F072 a simulated PC enumerates the board over USB, reads its HID reports and
-carries a CDC device's serial data; on the other chips USB isn't simulated.
+carries a CDC device's serial data. An RP2040's USB goes to [Linux's own drivers](docs/usb-real-drivers.md); on the other chips USB isn't simulated.
 
 **Install every dependency before running the tests** (`python3 install.py all`), and before reading a failure as a bug: most failures
 on a fresh machine are a missing tool.
@@ -151,6 +157,8 @@ Renode run, one stage per test (about 15 minutes).
 | simulate a sensor that has no model yet | [docs/register-tables.md](docs/register-tables.md) |
 | make a model of a whole microcontroller | [modelgen/](modelgen/README.md) |
 | find the cheapest part that does the job | [partscore/](partscore/README.md) |
+| see how a board's parts find their places | [docs/arrange-board.md](docs/arrange-board.md), [docs/auto-place.md](docs/auto-place.md) |
+| see what is still to do | [docs/todo.md](docs/todo.md) |
 | find your way in the code: `server.py` starts it, `kicad_mcp/` is the server | [MAP.md](MAP.md), [docs/modules.md](docs/modules.md) |
 
 ## Built on other people's work

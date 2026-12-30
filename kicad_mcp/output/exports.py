@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import KICAD_CLI, check_not_open, layer_id, load, mcp, read_board
+from ..app import check_not_open, layer_id, load, mcp, read_board
 from ..app import cli as _app_cli
 from ..app import run_cli
 from ..kicad.files import write_bytes
@@ -148,9 +148,6 @@ def _vars(v) -> list[str]:
             raise ValueError(f"bad variable name {k!r}")
         out += ["-D", f"{k}={_text(str(val) if isinstance(val, (int, float)) else val, k, allow_dash=True, allow_empty=True)}"]
     return out
-
-
-_STD_LAYERS: dict[str, str] = {}
 
 
 def _layer_names(board, layers, what="layers") -> str:

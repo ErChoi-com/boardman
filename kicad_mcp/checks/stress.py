@@ -124,7 +124,6 @@ _CATCH = [(re.compile(p, re.I), need) for p, need in (
     (r"LM501[78]|TPS6213\d|TPS56[23]200|TPS54[23]02", False))]
 _SS = re.compile(r"^SS([1-9])([2-9]|10)\b", re.I)           # SS34: 3 A, 40 V Schottky
 _TVS = re.compile(r"^(?:SMA|SMB|SMC)J(\d+(?:\.\d+)?)C?A?\b", re.I)  # SMBJ16A: Vrwm 16 V
-_ZENER = re.compile(r"^(?:BZT52|BZX84|BZX79|MMSZ52)?([ABCD])?(\d+)V?(\d*)\b", re.I)
 _AMPS = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(m?)A\b")
 _THETA_JA = [("SOT-223", 90.0), ("TO-263", 50.0), ("TO-252", 80.0), ("TO-220", 65.0), ("SOT-23", 250.0),
              ("SOD-123", 340.0), ("D_SMA", 100.0), ("D_SMB", 75.0), ("D_SMC", 60.0), ("SOIC-8", 160.0)]

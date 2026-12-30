@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Made by boardman (python -m kicad_mcp.sim.demo) from the board's design files, its firmware and recorded runs of its simulation.
+     The scripts in this file are boardman's, under the MIT licence. It loads nothing from anywhere and sends nothing. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{title}}</title>
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; base-uri 'none'; form-action 'none'">
+<style>
+{{css}}
+</style>
+<script type="importmap">{{imports}}</script>
+</head>
+<body>
+<section id="board" aria-label="The board">
+  <h1>{{title}}</h1>
+  <p>Press a button or move a stick. {{note}} <span id="keys"></span></p>
+  <p id="note" role="status"></p>
+  <div id="elements"></div>
+  <div id="more"></div>
+  <details><summary>What was recorded, and what was not</summary><ul id="about"></ul></details>
+</section>
+{{inside}}
+<script type="text/plain" id="data">{{data}}</script>
+{{code}}
+<script type="module">
+try {
+  await Bench.start();
+  await import("inside.js");
+} catch (e) { Bench.complain(e.message || String(e)); }
+</script>
+</body>
+</html>

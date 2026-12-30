@@ -4,7 +4,6 @@ They read the chips' SVDs and the manuals' text. By default those are the stand-
 ADC blocks cut from the SVDs that may be shared, the others fetched by tests/fetch_modelgen_svds.py, and manual
 stand-ins holding only contents, figure numbers and the names on cited pages (modelgen/adc/make_test_manuals.py),
 since the manuals may not be copied. SVD_ROOT and MANUALS point them at the full downloads instead."""
-import copy
 import json
 import os
 import sys

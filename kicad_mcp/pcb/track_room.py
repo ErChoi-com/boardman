@@ -11,7 +11,6 @@ foretells what the router then can't join is in docs/auto-place.md. So it is no 
 which draws wires and parts apart there, and the answer names the fullest tiles."""
 from __future__ import annotations
 
-import math
 
 import numpy as np
 
