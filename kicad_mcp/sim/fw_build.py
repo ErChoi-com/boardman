@@ -308,6 +308,10 @@ def write_files(folder: Path, files: dict) -> None:
         if not isinstance(text, str):
             raise TypeError(f"files: {name!r}: the whole text of the file")
         todo.append((path, text))
+    # make on Windows compares whole seconds: a source written in the second of the last build looks no newer, and the old program runs
+    last = max((p.stat().st_mtime for p in _made(folder)), default=0.0) if todo else 0.0
+    if last <= time.time() < int(last) + 1:
+        time.sleep(int(last) + 1.02 - time.time())
     for path, text in todo:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
