@@ -1,5 +1,4 @@
 """Custom symbol + footprint, lint, annotate, title block. Run: .venv/Scripts/python.exe tests/sch_parts_test.py"""
-import re
 import shutil
 import sys
 import tempfile

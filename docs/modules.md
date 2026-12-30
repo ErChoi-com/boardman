@@ -24,7 +24,6 @@ kicad_mcp/
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
-    workers.py           work done side by side, each piece in a Python process of its own: the searches' candidates, a design's sheets
   bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
     equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
     bake.py              one block, then cuts and coarser times, each tried by running it and kept only if faster and close enough
@@ -35,12 +34,10 @@ kicad_mcp/
   calc/                engineering calculators
     copper_heat.py       how warm a net's tracks and vias get, each cooled by the copper it is joined to
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
-    copper_heat.py       how warm a net's tracks and vias get once the copper they join is counted
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
-    copper_heat.py       how warm a track or via gets with the heat its copper leads away (check_copper judges vias by it)
     choices.py           what a tool decides by itself as a table of defaults, each changed by name
                          (finish_board options, route_board pour_vias)
   sch/                 schematics
@@ -144,7 +141,6 @@ kicad_mcp/
     track_room.py        whether the tracks a placement asks for find room, tile by tile, before any is drawn
     kept.py              which limits a layout misses, what that means, and what would help
     pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
-    track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it, tails cut off
     edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
     board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
     live.py              the live tool: drive a running PCB editor over KiCad's IPC API
@@ -297,7 +293,6 @@ kicad_mcp/
     cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
     renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
                          records and sums up, gdb_stub.py answers the toolchain's gdb (127.0.0.1 only), elf_info.py reads the ELF
-    cortex_fault.py      what a Cortex-M's fault registers say, for a run that ended in one
   generated_tests/     the tests the tools write for a design
     circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
     property_tests.py    property_tests: generated property tests in three layers, each row naming its template

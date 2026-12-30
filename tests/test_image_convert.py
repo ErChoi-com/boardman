@@ -8,7 +8,6 @@ exports both to SVG). Hostile input raises ValueError, FileNotFoundError or File
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import pcbnew

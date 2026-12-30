@@ -3,7 +3,6 @@ stitching vias, point / region queries, via report, track edits, duplicate / arr
 footprints, groups, origins, stackup, library footprint info."""
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import pcbnew

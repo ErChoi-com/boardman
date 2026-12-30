@@ -496,18 +496,9 @@ class Stepper:
         self.close()
 
 
-def pwm_tmax(freq_hz: float, resolution: int = 200) -> float:
-    """The time step that places a PWM edge within 1/resolution of its period."""
-    return 1.0 / (freq_hz * resolution)
-
-
 def wiper(x: float) -> float:
     """A stick's position (-1..1, centre 0) as the pot's wiper fraction (0..1)."""
     return min(max((x + 1.0) / 2.0, 0.0), 1.0)
-
-
-def finite(v) -> bool:
-    return v is not None and isinstance(v, (int, float)) and math.isfinite(v)
 
 
 if __name__ == "__main__" and "--worker" in sys.argv:

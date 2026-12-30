@@ -1,4 +1,4 @@
-import json, sys, collections
+import sys, collections
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import svdrepl as G
