@@ -449,6 +449,15 @@ def _across_edge(b) -> set[str]:
         or min(s.Distance(p.GetPosition()) for s in lines) < max(p.GetDrillSize().x, p.GetDrillSize().y) // 2)}
 
 
+def _as_it_stood(pcb: str, new: str) -> dict | None:
+    """The board from before (a copy of it), by the rules the new one is held to: another fab's may refuse what the last one's took."""
+    rules = Path(new).with_suffix(".kicad_pro")
+    if rules.exists():
+        shutil.copyfile(rules, Path(pcb).with_suffix(".kicad_pro"))
+        forget(pcb)
+    return T.standing(pcb, _measure)
+
+
 def _not_routed(pcb: str) -> dict:
     """_measure of a layout that isn't to be routed yet: no connection counts as open; what the parts themselves do wrong is an error."""
     return {**_measure(pcb), "open": 0}
@@ -680,8 +689,9 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         loose = _to_place(base) if place is None and not steer else set() if place is False else None
         if until == "place" and loose == set():
             raise ValueError("every part is placed already: place=true places them again, constraints say what to change")
-        old = T.standing(base, _measure) if loose is None and keep_better and until == "finish" else None
+        stood = str(E.copy_design(base, work / "stood")) if loose is None and keep_better and until == "finish" else None
         did = _set_up(base, size_mm, fab, loose, layers, opt, sides)
+        old = _as_it_stood(stood, base) if stood else None
         if steer:
             T.try_out(base, steer, sides)
         # every part that may move is still to place: the same as placing them all anew, plugs that are locked or not
@@ -725,7 +735,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     from ..pcb.rules import fab_limits
     limits, _ = fab_limits(str(pcb), fab)
     below = _limit_spots(load(str(pcb)), limits, below_fab_limits(str(pcb), fab)) if limits else []
-    res = {"ok": not out["left"] and not below and not now["facing_in"] and not now["limits_missed"] and not worse and not thin, **said, **({"compared": shown} if old else {}), **out, **told, **look,
+    res = {"ok": not out["left"] and not below and not now["facing_in"] and not now["limits_missed"] and (not worse or not any(T.rank(old))) and not thin, **said, **({"compared": shown} if old else {}), **out, **told, **look,
            **({"loosened": best["loosened"]} if best.get("loosened") else {}),
            **({"below_fab": f"{len(below)} spot(s) {fab} can't make: {_spots_text(below)}. place=true lays the board out again "
                             "within its limits; fab_package's waive orders it as it is"} if below else {}), "board_mm": [round(x1 - x0, 1), round(y1 - y0, 1)],

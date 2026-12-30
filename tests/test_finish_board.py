@@ -337,6 +337,20 @@ def test_a_board_made_for_one_fab_is_held_to_the_next_ones_limits(work):
     assert "rules" not in F._set_up(pcb, None, "jlcpcb")
 
 
+def test_a_board_that_stands_is_judged_by_the_new_fabs_rules_and_stays_ok_where_it_is_the_better_one(work, monkeypatch):
+    """With no longer layout let through (LONGER = 0), the next fab's was refused in favour of the board that fab can't make. And
+    where nothing fails on either, the board that stays is as good as asked: that was called not ok."""
+    from kicad_mcp.output.fab import below_fab_limits
+    monkeypatch.setattr(F.T, "LONGER", 0)
+    pcb = str(_new(work))
+    assert F.finish_board(pcb, tries=1)["ok"] and below_fab_limits(pcb, "oshpark")
+    r = F.finish_board(pcb, tries=1, fab="oshpark", place=True)
+    assert r["ok"] and r["compared"]["written"] and r["compared"]["before"]["errors"] and not below_fab_limits(pcb, "oshpark"), r
+    was = Path(pcb).read_bytes()
+    r = F.finish_board(pcb, tries=1, fab="oshpark", place=True)
+    assert r["ok"] and not r["compared"]["written"] and "not written over" in r["verdict"] and Path(pcb).read_bytes() == was, r
+
+
 def test_layers_already_there_are_not_taken_away_unasked(work):
     pcb = str(_new(work))
     F._set_up(pcb, None, "jlcpcb", None, 4)
