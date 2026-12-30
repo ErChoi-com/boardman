@@ -68,6 +68,17 @@ def test_a_deadlock_fails_and_does_not_hang():
         lambda rng: list(range(8)), holds=lambda *a: None, timeout=0.5)
 
 
+def test_threads_left_in_a_deadlock_slow_nothing_down():
+    def work():
+        t = time.perf_counter()
+        sum(i * i % 7 for i in range(300_000))
+        return time.perf_counter() - t
+    before = min(work() for _ in range(5))
+    test_a_deadlock_fails_and_does_not_hang()
+    after = min(work() for _ in range(5))
+    assert after < 3 * before, f"{after / before:.1f} times as slow with the stuck threads there"
+
+
 # ------------------------------------------------------------------ linearizable
 class _Counts:
     def __init__(self, safe: bool):
