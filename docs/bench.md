@@ -77,7 +77,8 @@ python -m kicad_mcp.sim.demo <board folder> <firmware.elf> -o board.html        
 python -m kicad_mcp.sim.demo examples/gamepad-two-stick/board examples/gamepad-two-stick/firmware/out/gamepad.elf -o docs/demo/gamepad.html
 ```
 
-[The gamepad's](demo/gamepad.html) was made by the second line, in about three minutes. GitHub shows its source: download it and open it.
+[The gamepad's](https://erchoi-com.github.io/boardman/gamepad.html) was made by the second line, in about three minutes. What is in `docs/demo` on main is on the web
+(`.github/workflows/pages.yml`), and nothing else of the repository.
 
 The file simulates nothing. The command runs the board in Circuit (in Live where the circuit can't be compiled), works each control once from
 rest to each of its places and back, and keeps what happened. The page plays the run of what one does, at the board's own speed, and says that

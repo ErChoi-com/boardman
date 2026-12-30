@@ -1,0 +1,33 @@
+# The web page: https://erchoi-com.github.io/boardman/gamepad.html. docs/demo is all of it; nothing else of the repository is published.
+# The repository's Pages setting has "GitHub Actions" as its source.
+name: web page
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/demo/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  publish:
+    name: publish docs/demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.up.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs/demo
+      - id: up
+        uses: actions/deploy-pages@v4
