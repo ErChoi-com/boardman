@@ -1,11 +1,39 @@
 # Setup
 
-`python3 install.py` installs everything boardman uses from elsewhere. README says how to call it; this page says what it does, and how
-to change its list.
+`python3 install.py` (Windows: `py install.py`) installs what boardman needs to draw, check, route and order a board, and to run compiled
+STM32 firmware on it. Any Python from 3.9 on can start it. On Windows without Python: `winget install Python.Python.3.12` first.
+
+- `python3 install.py firmware avr`: these groups too. Single items of the list below work as well. `all`: everything.
+- `python3 install.py --check`: changes nothing, says what is there, too old or missing, and what that blocks.
+- `python3 install.py --dry-run`: changes nothing, says what would be installed, what it downloads and where it goes.
+
+What isn't installed blocks nothing else: a tool that lacks something says so, with the command that gets it.
+
+## The groups
+
+What each one adds to the usual install, on Ubuntu 24.04:
+
+<!-- the groups, from dependencies.json, by scripts/write_setup.py -->
+| Group | Download | On the disk | For |
+|---|---|---|---|
+| the usual: `boards`, `simulation` | 360 MB | 1.8 GB | drawing, placing, routing, checking and ordering boards; voltages and stress, compiled STM32 firmware running on the board, the test bench |
+| `firmware` | 188 MB | 1.2 GB | compiling firmware for STM32 |
+| `avr` | 40 MB | 186 MB | compiling and running firmware for ATmega and ATtiny |
+| `pico` | 233 MB | 1.4 GB | compiling and running firmware for the RP2040 |
+| `projects` | 98 MB | 546 MB | firmware folders of PlatformIO, Arduino, CMake and make |
+| `models3d` | 280 MB | 3.4 GB | parts with a body in 3D renders and STEP files |
+| `extras` | 19 MB | 55 MB | register tables from a datasheet's PDF, and editing the board that is open in KiCad |
+| `chips` | 84 MB | 305 MB | chips of your own in Verilog, simulated on a board |
+| `fpga` | 149 MB | 770 MB | such a chip on an FPGA |
+| `layout` | 1.0 GB | 5.5 GB | the layout of such a chip, as a chip maker takes it |
+| `tests` | 633 MB | 2.5 GB | boardman's own tests |
+<!-- end of the groups -->
+
+On Windows KiCad's installer has the 3D models in it, so `models3d` is there already. `pico` brings `firmware` along.
 
 ## What it does
 
-- **It looks first.** A program is looked for by its variable (`RENODE`, `VERILATOR`...), on PATH, and where its installer puts it, and
+- **It looks first.** What is there and good enough stays as it is, so it can be run again at any time. A program is looked for by its variable (`RENODE`, `VERILATOR`...), on PATH, and where its installer puts it, and
   asked for its version. `--check` says "not told" for one that is there but that boardman itself wouldn't find: run the script once.
 - **It asks once,** with the whole plan in view. What needs administrator rights is marked: those can be left out with one answer, or with
   `--no-admin`.
@@ -22,7 +50,7 @@ to change its list.
 
 | System | State |
 |---|---|
-| Ubuntu 24.04 and 26.04 | starting empty: every group but `layout` and `tests`, then the server and a small job for each (`setup.yml`). All groups on GitHub's Ubuntu 24.04, with the full tests (`tests.yml`) |
+| Ubuntu 24.04 and 26.04 | starting empty: the usual install alone, then every group but `layout` and `tests`, with the server and a small job for each (`setup.yml`). All groups on GitHub's Ubuntu 24.04, with the full tests (`tests.yml`) |
 | Windows | without KiCad and the compilers: the same groups and jobs, through winget on GitHub's Windows Server 2025. All groups but `layout` through Chocolatey on Windows Server 2022, with the full tests |
 | Other Linux | Not tried. Debian gets all but KiCad from its own packages. What the list has no way to install is said to be "not here", and is used if it is there |
 | macOS | Not possible yet: KiCad for the Mac brings Python 3.9 (seen with 10.0.8), and the `mcp` package needs 3.10 or newer |
@@ -33,7 +61,7 @@ KiCad's `pcbnew` was compiled for, because no other can import it.
 ## Changing the list
 
 A new dependency, another version or another source is an edit of [dependencies.json](../dependencies.json); the script names none of
-them. Then run `python scripts/write_setup.py`, which writes README's table, the table below, `requirements.txt` and
+them. Then run `python scripts/write_setup.py`, which writes the sizes in README, the two tables on this page, `requirements.txt` and
 `requirements-test.txt`. `tests/test_install.py` fails when that was forgotten, and the test runs on GitHub install from the same list.
 
 An item says what it is, how to find it, and how to get it:
@@ -52,14 +80,14 @@ An item says what it is, how to find it, and how to get it:
 | `code`, `code_fails` | Python that this program must be able to run, and what it means if it can't (`broken`, or `missing`) |
 | `env`, `set`, `path`, `by_path` | the variable that names the item; others to set; `false` for a program that must not go on PATH; `false` for one that boardman doesn't look for there |
 | `get` | ways to install it; the first one that this computer has the installer for is taken |
-| `mb` | what it takes on the disk |
+| `down`, `mb` | what it downloads, and what it takes on the disk, in MB, after the items before it |
 
 | Way in `get` | Means |
 |---|---|
 | `apt`, `winget`, `choco`, `brew` | packages of that installer; `version` pins one, `repository` adds a source with its key |
 | `download` with `hash`, `to`, `strip` | an archive, unpacked into its own folder, without the `strip` folders around it (1) |
 | `deb` with `hash` | a package file for apt |
-| `git` with `at`, `to`, `submodules` | one commit or tag, without the history; its submodules too |
+| `git` with `at`, `to`, `submodules` | one commit or tag, without the history, and those of its submodules that are named |
 | `venv` with `from`, `must`, `pip` | a Python environment, made with the first of these Pythons that can run `must`, and packages in it |
 | `copy` with `to`; `run` | files that are missing there; commands |
 | `then` | commands after any of these |
@@ -67,49 +95,53 @@ An item says what it is, how to find it, and how to get it:
 `{names}` in curly brackets are the `folders` at the top of the file, or where another item was found: `{renode}`, and `{kicad:dir}` for the
 folder that KiCad's program is in. A folder with several places means any of them; with `first`, only the first one that applies.
 
+## Running the tests
+
+`python3 install.py all` first, and before reading a failure as a bug: most failures on a fresh machine are a missing tool. Then
+`.venv/bin/python tests/run_tests.py`, or `pytest`. `test_run_firmware` downloads three of Renode's own test programs (about 1.7 MB) into
+`~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on its first run. `test_board_e2e` takes a board from its netlist to an order package and a
+Renode run, one stage per test (about 15 minutes).
+
 ## Everything on the list
 
 <!-- from dependencies.json, by scripts/write_setup.py -->
-| Name | What | Needed for | Tested with | Ubuntu, Debian | Windows |
-|---|---|---|---|---|---|
-| `kicad` | KiCad 10 (`kicad-cli` and the `pcbnew` Python module) | everything | 10.0.9 | apt: kicad kicad-symbols kicad-footprints kicad-templates (Ubuntu only) | winget: KiCad.KiCad, or choco: kicad |
-| `venv-module` | Python's venv module | everything |  | apt: python3-venv | - |
-| `python` | Python environment in `.venv`, on the Python that KiCad's `pcbnew` is built for | everything | 3.12 | pip | pip |
-| `packages` | Python packages | everything |  | pip | pip |
-| `library-tables` | KiCad's library tables, which it copies itself when it is first opened | everything |  | a copy of KiCad's | a copy of KiCad's |
-| `ngspice` | ngspice as a shared library (`libngspice`) | voltage, stress and design checks, `cosimulate` | 42 | apt: libngspice0 ngspice | comes with kicad |
-| `renode` | Renode | `run_firmware`, `renode`, `cosimulate` and the test bench on STM32 | 1.17.1 | the maker's download | the maker's download |
-| `node` | Node.js | ATmega328P, ATtiny85 and RP2040 firmware | 22 | apt: nodejs | winget: OpenJS.NodeJS.LTS, or choco: nodejs-lts |
-| `avr8js` | avr8js | ATmega328P and ATtiny85 firmware | 0.21.1 | its own command | its own command |
-| `rp2040js` | rp2040js | RP2040 / Raspberry Pi Pico firmware | 1.4.4 | its own command | its own command |
-| `arm-gcc` | ARM GCC (`arm-none-eabi-gcc`) and newlib | firmware for STM32 and other Arm chips; the end-to-end, co-simulation and firmware tests | 13.2 | apt: gcc-arm-none-eabi libnewlib-arm-none-eabi | the maker's download |
-| `avr-gcc` | AVR GCC and avr-libc | firmware for ATmega and ATtiny; the AVR tests (skipped without) | 7.3.0 | apt: gcc-avr avr-libc | the maker's download |
-| `gdb` | the chip's gdb, or `gdb-multiarch` | a call stack with arguments and values in `renode` (guessed frames without) | 15.0 | apt: gdb-multiarch | comes with arm-gcc |
-| `st-files` | ST's start-up code and register names | new STM32 projects (fetched at the first one otherwise) |  | its own command | its own command |
-| `models3d` | KiCad's 3D model library | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | 10.0.9 | apt: kicad-packages3d (Ubuntu only) | comes with kicad |
-| `make` | make | folders with a Makefile |  | apt: make | winget: ezwinports.make, or choco: make |
-| `cmake` | CMake | folders with a CMakeLists.txt, RP2040 projects |  | apt: cmake | winget: Kitware.CMake, or choco: cmake |
-| `ninja` | Ninja | does CMake's work |  | apt: ninja-build | winget: Ninja-build.Ninja, or choco: ninja |
-| `git` | git | fetching the Pico SDK and the chip makers' files |  | apt: git | winget: Git.Git, or choco: git |
-| `arduino-cli` | arduino-cli with its AVR core (`arduino:avr`) | Arduino sketches | 1.3.1 | the maker's download | the maker's download |
-| `platformio` | PlatformIO, in a Python environment of its own | PlatformIO folders | 6.2.0 | pip | pip |
-| `pico-sdk` | the Pico SDK | RP2040 projects | 2.1.1 | git | git |
-| `arm-libstdc++` | the C++ library for ARM GCC | RP2040 projects and C++ firmware |  | apt: libstdc++-arm-none-eabi-newlib | comes with arm-gcc |
-| `msys2` | MSYS2, which has the next ones for Windows | chips of your own on Windows |  | - | winget: MSYS2.MSYS2, or choco: msys2 |
-| `verilator` | Verilator and the GNU C++ compiler | `create(own_chip=...)`, `check(own_chip=...)`, `chips=`: docs/own-chips.md | 5.020 | apt: verilator g++ | its own command |
-| `fpga-ice40` | FPGA tools for the iCE40: Yosys, nextpnr and IceStorm | `stage='fpga'` for an iCE40: docs/own-chips.md | 0.33 | apt: yosys nextpnr-ice40 fpga-icestorm | its own command |
-| `fpga-ecp5` | FPGA tools for the ECP5: Yosys, nextpnr and Project Trellis | `stage='fpga'` for an ECP5: docs/own-chips.md | 0.33 | apt: yosys nextpnr-ecp5 fpga-trellis | its own command |
-| `librelane` | LibreLane | `stage='layout'` and `'chip'`: docs/own-chips.md; on Windows only inside WSL 2, not tried yet | 3.1.1 | pip | - |
-| `chip-kit` | the GF180MCU chip kit, the version LibreLane is made for | `stage='layout'` and `'chip'` |  | its own command | - |
-| `klayout` | KLayout 0.30 or newer | the chip kit's own rule check | 0.30.14 | the maker's package | - |
-| `test-packages` | pytest and what the tests read with | `tests/run_tests.py`, `pytest` |  | pip | pip |
-| `browser` | Playwright's Chromium | the visual check |  | its own command | its own command |
-| `kicad-demos` | KiCad's demo boards | one test and `benchmarks/route_bench.py` |  | apt: kicad-demos (Ubuntu only) | - |
-| `arduino-core` | Arduino's AVR core as source | the AVR tests (skipped without) | 1.8.6 | apt: arduino-core-avr | git |
-| `display` | `xvfb`, a screen that isn't there | the tests of `live` (skipped without; Linux only) | 21.1 | apt: xvfb | - |
-| `pico-examples` | the Pico SDK's examples | one of the RP2040 tests (skipped without) | 2.1.1 | git | git |
-| `tinyusb` | TinyUSB | the RP2040's USB tests | 7b6a802 | git | - |
-| `libopencm3` | libopencm3, built | two USB tests with a driver boardman didn't write | a3977e1 | git | - |
-| `usb-host` | QEMU, busybox, zstd and cpio | a stock Linux as the simulated board's USB host |  | apt: qemu-system-x86 busybox-static zstd cpio | - |
-| `java` | Java 21 or newer | the Freerouting column of `benchmarks/route_bench.py` (archived runner), with its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | 21 | apt: openjdk-21-jre-headless | winget: EclipseAdoptium.Temurin.21.JRE, or choco: temurin21jre |
+| Name | Group | What | Needed for | Tested with | Ubuntu, Debian | Windows |
+|---|---|---|---|---|---|---|
+| `kicad` | `boards` | KiCad 10 (`kicad-cli` and the `pcbnew` Python module) | everything | 10.0.9 | apt: kicad kicad-symbols kicad-footprints kicad-templates (Ubuntu only) | winget: KiCad.KiCad, or choco: kicad |
+| `venv-module` | `boards` | Python's venv module | everything |  | apt: python3-venv | - |
+| `python` | `boards` | Python environment in `.venv`, on the Python that KiCad's `pcbnew` is built for | everything | 3.12 | pip | pip |
+| `packages` | `boards` | Python packages | everything |  | pip | pip |
+| `library-tables` | `boards` | KiCad's library tables, which it copies itself when it is first opened | everything |  | a copy of KiCad's | a copy of KiCad's |
+| `pdf` | `extras` | pdfplumber | register tables from a datasheet's PDF |  | pip | pip |
+| `live` | `extras` | kicad-python | editing the board that is open in KiCad |  | pip | pip |
+| `ngspice` | `simulation` | ngspice as a shared library (`libngspice`) | voltage, stress and design checks, `cosimulate` | 42 | apt: libngspice0 | comes with kicad |
+| `renode` | `simulation` | Renode | `run_firmware`, `renode`, `cosimulate` and the test bench on STM32 | 1.17.1 | the maker's download | the maker's download |
+| `node` | `avr` | Node.js | ATmega328P, ATtiny85 and RP2040 firmware | 22 | apt: nodejs | winget: OpenJS.NodeJS.LTS, or choco: nodejs-lts |
+| `avr8js` | `avr` | avr8js | ATmega328P and ATtiny85 firmware | 0.21.1 | its own command | its own command |
+| `rp2040js` | `pico` | rp2040js | RP2040 / Raspberry Pi Pico firmware | 1.4.4 | its own command | its own command |
+| `arm-gcc` | `firmware` | ARM GCC (`arm-none-eabi-gcc`) and newlib | firmware for STM32 and other Arm chips | 13.2 | the maker's download | the maker's download |
+| `avr-gcc` | `avr` | AVR GCC and avr-libc | firmware for ATmega and ATtiny | 7.3.0 | apt: gcc-avr avr-libc | the maker's download |
+| `gdb` | `firmware` | the chip's gdb, or `gdb-multiarch` | a call stack with arguments and values in `renode` (guessed frames without) | 15.0 | apt: gdb-multiarch | comes with arm-gcc |
+| `st-files` | `tests` | ST's start-up code and register names | the tests of new STM32 projects (a project fetches its own chip's by itself) |  | its own command | its own command |
+| `models3d` | `models3d` | KiCad's 3D model library | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | 10.0.9 | apt: kicad-packages3d (Ubuntu only) | comes with kicad |
+| `make` | `projects` | make | folders with a Makefile |  | apt: make | winget: ezwinports.make, or choco: make |
+| `cmake` | `projects` | CMake | folders with a CMakeLists.txt, RP2040 projects |  | apt: cmake | winget: Kitware.CMake, or choco: cmake |
+| `ninja` | `projects` | Ninja | does CMake's work |  | apt: ninja-build | winget: Ninja-build.Ninja, or choco: ninja |
+| `git` | `pico` | git | fetching the Pico SDK and the chip makers' files |  | apt: git | winget: Git.Git, or choco: git |
+| `arduino-cli` | `projects` | arduino-cli with its AVR core (`arduino:avr`) | Arduino sketches | 1.3.1 | the maker's download | the maker's download |
+| `platformio` | `projects` | PlatformIO, in a Python environment of its own | PlatformIO folders | 6.2.0 | pip | pip |
+| `pico-sdk` | `pico` | the Pico SDK, with the part for USB; `git submodule update --init` in its folder fetches those for Wi-Fi and Bluetooth | RP2040 projects | 2.1.1 | git | git |
+| `arm-libstdc++` | `pico` | the C++ library for ARM GCC | RP2040 projects and C++ firmware |  | comes with arm-gcc | comes with arm-gcc |
+| `msys2` | `chips` | MSYS2, which has the next ones for Windows | chips of your own on Windows |  | - | winget: MSYS2.MSYS2, or choco: msys2 |
+| `verilator` | `chips` | Verilator and the GNU C++ compiler | `create(own_chip=...)`, `check(own_chip=...)`, `chips=`: docs/own-chips.md | 5.020 | apt: verilator g++ | its own command |
+| `fpga-ice40` | `fpga` | FPGA tools for the iCE40: Yosys, nextpnr and IceStorm | `stage='fpga'` for an iCE40: docs/own-chips.md | 0.33 | apt: yosys nextpnr-ice40 fpga-icestorm | its own command |
+| `fpga-ecp5` | `fpga` | FPGA tools for the ECP5: Yosys, nextpnr and Project Trellis | `stage='fpga'` for an ECP5: docs/own-chips.md | 0.33 | apt: yosys nextpnr-ecp5 fpga-trellis | its own command |
+| `librelane` | `layout` | LibreLane | `stage='layout'` and `'chip'`: docs/own-chips.md; on Windows only inside WSL 2, not tried yet | 3.1.1 | pip | - |
+| `chip-kit` | `layout` | the GF180MCU chip kit, the version LibreLane is made for | `stage='layout'` and `'chip'` |  | its own command | - |
+| `klayout` | `layout` | KLayout 0.30 or newer | the chip kit's own rule check | 0.30.14 | the maker's package | - |
+| `test-packages` | `tests` | pytest and what the tests read with | `tests/run_tests.py`, `pytest` |  | pip | pip |
+| `browser` | `tests` | Playwright's Chromium, the one without a window | the visual check |  | its own command | its own command |
+| `display` | `tests` | `xvfb`, a screen that isn't there | the tests of `live` (skipped without; Linux only) | 21.1 | apt: xvfb | - |
+| `libopencm3` | `tests` | libopencm3, built | two USB tests with a driver boardman didn't write | a3977e1 | git | - |
+| `usb-host` | `tests` | QEMU, busybox, zstd and cpio | a stock Linux as the simulated board's USB host |  | apt: qemu-system-x86 busybox-static zstd cpio | - |
 <!-- end of what is written from dependencies.json -->

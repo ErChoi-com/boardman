@@ -1,7 +1,8 @@
 """After install.py: starts the server as a client does, with an environment that knows nothing of what was installed, lists its tools and
 does one small real job for each group named. By hand, and in .github/workflows/setup.yml on computers that start empty.
 
-    .venv/bin/python tests/setup_check.py boards simulation firmware projects chips fpga
+    .venv/bin/python tests/setup_check.py boards simulation example lacking        after the usual install
+    .venv/bin/python tests/setup_check.py boards firmware avr pico projects extras chips fpga
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -32,6 +34,8 @@ LED: U1.PA4 R1.1
 LA: R1.2 D1.2
 NC: U1.*"""
 BLINK = "void setup() { pinMode(13, OUTPUT); }\nvoid loop() { digitalWrite(13, HIGH); delay(100); digitalWrite(13, LOW); delay(100); }\n"
+CHIP = {"avr": ("MCU_Microchip_ATmega:ATmega328P-P Package_DIP:DIP-28_W7.62mm", "VCC AVCC", "GND", "PB5"),
+        "pico": ("MCU_RaspberryPi:RP2040 RP2040", "IOVDD USB_VDD ADC_AVDD VREG_IN", "GND", "GPIO25")}
 DIVIDER = "V1 Simulation_SPICE:VDC 3 Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\nR1 R 1k 0603\nR2 R 2k 0603\nIN: V1.1 R1.1\nOUT: R1.2 R2.1\nGND: V1.2 R2.2"
 
 
@@ -57,6 +61,50 @@ async def firmware(call, work: Path):
     return f"a new STM32 project compiled and run: its LED changed {len(ran['leds'])} times in {ran['ran_seconds']} s"
 
 
+async def example(call, work: Path):
+    r = subprocess.run([sys.executable, str(ROOT / "examples" / "gamepad-two-stick" / "play.py")], capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0 and "the PC receives A pressed" in r.stdout, r.stdout + r.stderr
+    return "README's example says what the PC receives"
+
+
+async def lacking(call, work: Path):
+    """After the usual install: what needs more names the group that brings it, and nothing else is harmed."""
+    made = await call("create", firmware={"schematic": str(work / "led" / "led.kicad_sch")})
+    said = {"firmware": " ".join(made["to_install"])}
+    for group, tool, args in (("firmware", "run_firmware", {"elf": made["dir"], "build": {"only": True}}), ("pdf", "read_datasheet_tables", {"pdf": "none.pdf"}),
+                              ("chips", "check", {"own_chip": {"path": str(ROOT / "examples" / "chips" / "btn8")}})):
+        try:
+            said[group] = f"no error: {await call(tool, **args)}"
+        except AssertionError as e:
+            said[group] = str(e)
+    assert all("install.py" in s and f" {g}. " in s for g, s in said.items()), said
+    return f"named: {', '.join(said)}"
+
+
+async def avr(call, work: Path, chip: str = "avr"):
+    """A lamp on the chip: a new project for it compiled and run."""
+    part, supply, ground, led = CHIP[chip]
+    at = work / chip
+    await call("design_from_netlist", directory=str(at), name=chip, pcb=False, netlist=f"U1 {part}\nR1 R 330 0603\nD1 LED red 0603\nLED: U1.{led} R1.1\nLA: R1.2 D1.2\n"
+               f"+3V3: {' '.join(f'U1.{p}' for p in supply.split())}\nGND: U1.{ground} D1.1\nNC: U1.*")
+    made = await call("create", firmware={"schematic": str(at / f"{chip}.kicad_sch")})
+    ran = await call("run_firmware", schematic=str(at / f"{chip}.kicad_sch"), elf=made["dir"], seconds=1.1)
+    assert ran["build"]["ok"] and len(ran["leds"]) > 2 and not ran["errors"], ran
+    return f"a new project for it compiled and run: its LED changed {len(ran['leds'])} times"
+
+
+async def pico(call, work: Path):
+    return await avr(call, work, "pico")
+
+
+async def extras(call, work: Path):
+    import pdfgen
+    pdfgen.write(work / "sheet.pdf", [pdfgen.table(60, 100, [80, 200], [["Address", "Name"], ["0x00", "CONFIG"]])])
+    out = await call("read_datasheet_tables", pdf=str(work / "sheet.pdf"))
+    subprocess.run([sys.executable, "-c", "import kipy"], check=True)
+    return f"a PDF of {out['page_count']} page read, kicad-python there"
+
+
 async def projects(call, work: Path):
     (work / "blink").mkdir()
     (work / "blink" / "blink.ino").write_text(BLINK, encoding="utf-8")
@@ -78,7 +126,7 @@ async def fpga(call, work: Path):
 
 
 async def main(groups: list[str]) -> int:
-    known = {f.__name__: f for f in (boards, simulation, firmware, projects, chips, fpga)}
+    known = {f.__name__: f for f in (boards, simulation, example, lacking, firmware, avr, pico, projects, extras, chips, fpga)}
     env = {k: os.environ[k] for k in KEPT if k in os.environ}
     bad = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

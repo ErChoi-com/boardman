@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Installs what boardman needs, from the list in dependencies.json. Any Python from 3.9 on can run it; it needs nothing else.
 
-    python3 install.py                    the groups most people want: boards, simulation, firmware
-    python3 install.py all                everything; or name groups and single items: python3 install.py boards chips renode
+    python3 install.py                    what most people want: boards and simulation
+    python3 install.py all                everything; or name groups and single items: python3 install.py firmware chips
     python3 install.py --check            changes nothing: says what is there, too old or missing, and what that blocks
     python3 install.py --dry-run          changes nothing: says what would be installed, how large it is and where it goes
 
@@ -438,8 +438,8 @@ class Installer:
             self.run([*git, "init", "-q", str(at)])
             self.tried(lambda: self.run([*git, "-C", str(at), "fetch", "-q", "--depth", "1", url, way["at"]]))
             self.run([*git, "-C", str(at), "checkout", "-q", "FETCH_HEAD"])
-            if way.get("submodules"):
-                self.tried(lambda: self.run([*git, "-C", str(at), "submodule", "update", "-q", "--init", "--depth", "1"]))
+            if parts := way.get("submodules"):
+                self.tried(lambda: self.run([*git, "-C", str(at), "submodule", "update", "-q", "--init", "--depth", "1", "--", *parts]))
             self.put(at, to)
 
     def get_apt(self, packages: list[str], way: dict, item: dict):
@@ -647,6 +647,11 @@ def size(mb: float) -> str:
     return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
 
 
+def sizes(items: list[dict]) -> tuple[float, float]:
+    """(MB to download, MB on the disk) of these together."""
+    return sum(i.get("down", 0) for i in items), sum(i.get("mb", 0) for i in items)
+
+
 def plain(text: str) -> str:
     return text.replace("`", "")
 
@@ -725,9 +730,11 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
             ways[i["name"]] = way
     plan(deps, [i for i in todo if i["name"] in ways], ways, installer)
     if others := [g for g in deps.groups if g not in {i["group"] for i in items}]:
-        print(f"\nNot asked for. Add them by name, or everything with {command('all')}")
+        print(f"\nNot asked for. To add one: {command(others[0])}")
+        print(f"  {'':<13}{'download':>8}{'on disk':>9}")
         for g in others:
-            print(f"  {g:<13}{size(sum(i.get('mb', 0) for i in deps.items.values() if i['group'] == g)):>7}  {plain(deps.groups[g]['for'])}")
+            down, mb = sizes([i for i in deps.chosen([g]) if i["name"] not in states])
+            print(f"  {g:<13}{size(down):>8}{size(mb):>9}  {plain(deps.groups[g]['for'])}")
     if a.dry_run:
         return 0
     if ways and not a.yes and not agreed(ways, installer, left):
@@ -758,15 +765,15 @@ def plan(deps: Dependencies, items: list[dict], ways: dict, installer: Installer
     if not items:
         print("\nNothing to install.")
         return
-    print("\nTo install:")
+    print(f"\nTo install:\n  {'':<44}{'download':>8}{'on disk':>9}")
     for i in items:
         way = ways[i["name"]]
         where = installer.where(way)
-        print(f"  {short(i):<44}{size(i.get('mb', 0)):>7}  {installer.by(way)}{f' to {where}' if where else ''}"
+        print(f"  {short(i):<44}{size(i.get('down', 0)):>8}{size(i.get('mb', 0)):>9}  {installer.by(way)}{f' to {where}' if where else ''}"
               + (", as administrator" if installer.needs_admin(way) else ""))
-    total = sum(i.get("mb", 0) for i in items)
+    down, total = sizes(items)
     free = shutil.disk_usage(next(p for p in [deps.tools, *deps.tools.parents] if p.exists())).free / 1e6
-    print(f"  About {size(total)} on the disk, which has {size(free)} free." + (" THAT IS NOT ENOUGH." if free < total * 1.2 else ""))
+    print(f"  About {size(down)} to download, {size(total)} on the disk, which has {size(free)} free." + (" THAT IS NOT ENOUGH." if free < total * 1.2 else ""))
 
 
 def agreed(ways: dict, installer: Installer, left: dict) -> bool:

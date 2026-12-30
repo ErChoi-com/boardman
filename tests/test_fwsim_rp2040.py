@@ -3,7 +3,7 @@
 example programs runs as it is. Expected values are worked out here from the clock, the volts and the registers.
 
 Needs arm-none-eabi-gcc, CMake, Ninja, Node.js, PICO_SDK_PATH, and the packages of `python -m kicad_mcp.fwsim`;
-skipped, saying so, without them. The example needs PICO_EXAMPLES_PATH, the co-simulation ngspice.
+skipped, saying so, without them. The co-simulation needs ngspice.
 """
 from __future__ import annotations
 
@@ -256,9 +256,7 @@ def test_the_boot_rom_stand_in_gives_the_right_numbers():
 def test_an_sdk_example_sends_serial_from_pio():
     """pio_uart_tx from pico-examples, unchanged: its characters decoded from the pin's edges at 115200 baud.
     Catches: PIO time not following the state machine's divider and delays, bits lost between steps."""
-    ex = Path(os.environ.get("PICO_EXAMPLES_PATH") or "/nowhere") / "pio" / "uart_tx"
-    if not ex.is_dir():
-        lacks("PICO_EXAMPLES_PATH doesn't name pico-examples")
+    ex = FW / "pico-examples"
     # pioasm would have to be built for the host: this is uart_tx.pio assembled (pull side 1 [7]; set x, 7 side 0
     # [7]; out pins, 1; jmp x-- [6]) with the init function's c-sdk part taken from the file
     pio = (ex / "uart_tx.pio").read_text(encoding="utf-8")

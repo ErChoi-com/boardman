@@ -14,7 +14,7 @@ RKJXV122400R (C918854, about $0.63), the in-production version of the stick.
   (3.2 mm, non-plated, 3.5 mm keep-out) sit in the rounded corners. J2, the
   pads for a debug and serial header, is marked do-not-populate.
 - `firmware/`: bare-metal USB HID gamepad (10 buttons, hat, X/Y, Rx/Ry, rumble output).
-  `sh build.sh` with arm-none-eabi-gcc.
+  `gamepad.elf` is it compiled; `sh build.sh` builds it anew, with arm-none-eabi-gcc (`python3 install.py firmware`).
 - Property tests (`property_tests` on `board/`), generated from the schematic, pins.json, the
   HID descriptor, the intent and `tw-rule:` lines in `firmware/logic.h`:
   - logic: the firmware's C on a PC against mocked registers (`hal.c`, `logic.c`, `tw_host.c`);
@@ -27,7 +27,15 @@ RKJXV122400R (C918854, about $0.63), the in-production version of the stick.
   clamp U2, is there for static discharges and does nothing for this peak.) With rumble at full, R8 drops about 0.08 V and +5V stays above 4.47 V
   on a 4.75 V host. The motor's winding figures are missing, so its start and flyback checks
   don't run.
-- `board-3d-top.png`, `board-3d-angle.png`: renders.
+- `play.py` plays it: a stick push, a bouncing button press and a rumble request, circuit and firmware together. Add a file name, such
+  as `run.svg`, for the picture:
+
+  ![A simulated run of the gamepad: a stick push, a bouncing button press and a rumble request, with the pin voltages, the motor current and what the PC received](../../docs/images/gamepad-run.svg)
+
+  The stick reads 77 of 255, the 30 % it was pushed to. The button bounces, yet the PC gets one press: the firmware waits until the contact
+  has been still for 5 ms. The motor pulls the supply down by about a quarter of a volt, and three other stick readings move by one step.
+- `board-3d-top.png`, `board-3d-angle.png`: renders. The thumbsticks, the USB socket, the buttons and the motor's wires are simple
+  stand-in shapes.
 - [build-and-measure.md](build-and-measure.md): what each part was checked against, what to look at before ordering,
   and what to measure on the finished board, with the simulated figure beside each; `predict.py` prints those figures.
 

@@ -105,7 +105,7 @@ def test_every_module_is_in_a_folder_of_the_map(work):
            "bench", "fw_chips", "fwsim", "design_check"}      # the last four forward addresses that people use: they must stay
     now = {p.stem for p in PKG.glob("*.py")}
     assert now == top, f"put into a folder (MAP.md): {sorted(now - top)}; gone: {sorted(top - now)}"
-    folders = {p.parent.name for p in PKG.glob("*/__init__.py") if not p.parent.name.startswith("_")} - {"legacy"}
+    folders = {p.parent.name for p in PKG.glob("*/__init__.py") if not p.parent.name.startswith("_")}
     assert folders == set(ORDER)
     named = set(re.findall(r"^- `(\w+)/`", (ROOT / "MAP.md").read_text(encoding="utf-8"), re.M))
     assert set(ORDER) <= named, f"not in MAP.md: {sorted(set(ORDER) - named)}"

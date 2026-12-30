@@ -44,7 +44,7 @@ def _imported_by_init() -> set[str]:
 def _tool_modules() -> dict[str, list[str]]:
     """{"pcb.board": its tools, ...} for every module but the vendored and archived ones."""
     return {".".join(p.relative_to(PKG).with_suffix("").parts): t for p in sorted(PKG.rglob("*.py"))
-            if not p.relative_to(PKG).parts[0].startswith(("_", "legacy")) and (t := _tool_defs(p))}
+            if not p.relative_to(PKG).parts[0].startswith("_") and (t := _tool_defs(p))}
 
 
 def test_every_tool_module_is_imported_by_init(work):

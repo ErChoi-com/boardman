@@ -1,6 +1,4 @@
 # Written from dependencies.json by scripts/write_setup.py: change it there
 mcp>=1.2,<2
-kicad-python>=0.9
 pillow>=10
 numpy>=1.26
-pdfplumber>=0.11

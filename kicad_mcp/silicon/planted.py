@@ -23,6 +23,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from ..installed import how_to_get
 from .build import FAULT_PORT, FAULT_WIDTH, VERILATOR_ENV, VERILATOR_NAMES, _find, _kept, _run, build, builds_dir, shortened
 from . import blocks
 from .description import Description, load
@@ -36,7 +37,7 @@ PROOFS_S = 30.0             # for all of them: one that isn't proven by then cou
 HOLDS = re.compile(r"\$(?:\w*ff\w*|\w*latch\w*|sr|mem\w*)")          # Yosys's cells that hold something
 SHOWN = 8
 PATIENCE = 4                # times the work a test needs on the chip without a fault, before it counts as waiting for ever
-YOSYS_HOW = "Linux: apt install yosys. Windows: in MSYS2, pacman -S mingw-w64-ucrt-x86_64-yosys"
+YOSYS_HOW = how_to_get("fpga-ice40")
 ROUND = 6                   # cells from a register back to itself, at most, for it to count
 SAYS = {"const0": "always 0", "const1": "always 1", "inv": "upside down", "cnot0": "upside down while another bit is 0", "cnot1": "upside down while another bit is 1"}
 CHILD = """import sys

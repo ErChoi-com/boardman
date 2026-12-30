@@ -5,19 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  arm:
-    runs-on: ubuntu-24.04
-    steps:
-      - run: |
-          cd "$RUNNER_TEMP"
-          for v in 13.2.rel1 14.2.rel1; do
-          B=https://developer.arm.com/-/media/Files/downloads/gnu/$v/binrel
-          for f in arm-gnu-toolchain-$v-x86_64-arm-none-eabi.tar.xz arm-gnu-toolchain-$v-aarch64-arm-none-eabi.tar.xz arm-gnu-toolchain-$v-mingw-w64-i686-arm-none-eabi.zip arm-gnu-toolchain-$v-mingw-w64-x86_64-arm-none-eabi.zip; do
-            curl -sSL -o "$f" "$B/$f" || true; ls -l "$f"; sha256sum "$f"; curl -sSL "$B/$f.sha256asc" | head -c 300; echo
-          done; done
-          mkdir x && tar -xf arm-gnu-toolchain-13.2.rel1-x86_64-arm-none-eabi.tar.xz -C x && du -sm x && cd x/*/ && du -m --max-depth=3 . | sort -rn | head -40; ldd bin/arm-none-eabi-gdb || true; bin/arm-none-eabi-gdb --version | head -1 || true
-          ls arm-none-eabi/lib/thumb arm-none-eabi/lib/arm || true; du -sm arm-none-eabi/lib/thumb/* lib/gcc/arm-none-eabi/*/thumb/*
-          for u in https://downloads.arduino.cc/tools/avr-gcc-7.3.0-atmel3.6.1-arduino7-i686-w64-mingw32.zip https://www.klayout.org/downloads/Ubuntu-24/klayout_0.30.14-1_amd64.deb; do curl -sSIL "$u" | grep -i content-length; done
   linux:
     runs-on: ubuntu-24.04
     container: ubuntu:24.04

@@ -29,7 +29,7 @@ JP1 joins J6.1 to the battery (then all the board draws goes through that contac
   arm-none-eabi-gcc; `cc logic_test.c logic.c -lm` for its decisions on a PC; `python simulate.py` flies it on the
   simulated board. It is a demonstration, not a tuned flight controller: use it with propellers off
 - `make/make_board.py`: the calls that place, route and finish the board, in order; `labels.py` writes the words on it
-- `board-3d-top.png`, `board-3d-bottom.png`, `board-3d-angle.png`, `layers/`: pictures
+- `board-3d-top.png`, `board-3d-bottom.png`, `board-3d-angle.png`: pictures
 
 Order files are not kept here: `fab_package` on `board/` makes them.
 

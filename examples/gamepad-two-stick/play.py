@@ -4,9 +4,8 @@
 
 Pushes a stick, presses a button whose contacts bounce, and has the PC ask for rumble. Prints what the firmware told
 the PC, and what that did to the circuit; with a file name, draws it too. Nothing here is measured on a real board.
+firmware/gamepad.elf is the firmware as it is, compiled; after a change to it, `sh firmware/build.sh` makes the one that is played.
 """
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -23,10 +22,7 @@ AXES = {"X": 3, "Y": 4, "RX": 5, "RY": 6}                   # and where each is 
 def play():
     """The run: rows of (seconds, stick volts, button volts, motor mA), each the
     (lowest, average, highest) of half a millisecond, and the reports the PC got."""
-    if not (sh := shutil.which("sh")):
-        sys.exit("no sh to build the firmware with: on Windows, run this from Git Bash")
-    subprocess.run([sh, str(HERE / "firmware" / "build.sh")], check=True, stdout=subprocess.DEVNULL)
-    elf = HERE / "firmware" / "out" / "gamepad.elf"
+    elf = next(f for f in (HERE / "firmware" / "out" / "gamepad.elf", HERE / "firmware" / "gamepad.elf") if f.is_file())
     with Cosim(str(HERE / "board" / "gamepad.kicad_sch"), str(elf), str(HERE / "firmware")) as c:
         c.run(STICK)
         c.stick("STICK_X", 0.30)                    # 30 % of the way along its track

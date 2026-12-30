@@ -8,7 +8,6 @@ install.py             installs what dependencies.json lists; any Python, nothin
 kicad_mcp/
   installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
   app.py               shared MCP instance, pcbnew helpers; hands on kicad/'s paths and kicad-cli runner
-  legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
   _copper/             the router, grown out of copper-kicad-mcp's guided/v2: pcb/core/ is the algorithm on plain data (no KiCad, no
                        part kinds), pcb/v2/ its stages, pcb/guided/ the plan, pcb/boardfile.py reads and writes the board
   _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)

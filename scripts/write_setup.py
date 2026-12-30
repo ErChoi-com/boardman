@@ -1,5 +1,5 @@
-"""Writes what is said elsewhere about boardman's dependencies from dependencies.json: README's Setup table, the whole table in
-docs/setup.md, requirements.txt and requirements-test.txt. Run it after a change to that file; tests/test_install.py checks that it was.
+"""Writes what is said elsewhere about boardman's dependencies from dependencies.json: how much the usual install takes in README, the
+groups and the whole table in docs/setup.md, requirements.txt and requirements-test.txt. Run it after a change to that file; tests/test_install.py checks that it was.
 
     python scripts/write_setup.py
 """
@@ -11,9 +11,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from install import short, size  # noqa: E402
+from install import Dependencies, short, size, sizes, system_names  # noqa: E402
 
 START, END = "<!-- from dependencies.json, by scripts/write_setup.py -->", "<!-- end of what is written from dependencies.json -->"
+GROUPS_START, GROUPS_END = "<!-- the groups, from dependencies.json, by scripts/write_setup.py -->", "<!-- end of the groups -->"
+UBUNTU, WINDOWS = ("Linux", "x86_64", {"ID": "ubuntu", "VERSION_ID": "24.04", "ID_LIKE": "debian"}), ("Windows", "AMD64")
 SYSTEMS = {"Ubuntu, Debian": ("ubuntu", "debian", "linux-x86_64", "ubuntu-24.04-x86_64", "linux"), "Windows": ("windows",)}
 WORDS = {"download": "the maker's download", "deb": "the maker's package", "git": "git", "pip": "pip", "venv": "pip", "run": "its own command", "copy": "a copy of KiCad's"}
 
@@ -47,37 +49,55 @@ def way(item: dict, names: tuple) -> str:
     return ", or ".join(said) + (" (Ubuntu only)" if only_ubuntu else "")
 
 
+def usual(d: dict, *system) -> tuple[Dependencies, list[dict]]:
+    deps = Dependencies(d, system_names(*system), {})
+    return deps, deps.chosen([])
+
+
+def in_readme(d: dict) -> str:
+    """What the usual install takes, in a sentence."""
+    (down, mb), (windows, _), kicad = sizes(usual(d, *UBUNTU)[1]), sizes(usual(d, *WINDOWS)[1]), [sizes([i for i in usual(d, *s)[1] if i["name"] == "kicad"])[0] for s in (UBUNTU, WINDOWS)]
+    return (f"It downloads about {size(round(down, -1))} on Ubuntu ({size(mb)} on the disk) and {size(windows)} on Windows. "
+            f"KiCad 10 is {size(round(kicad[0], -1))} and {size(round(kicad[1], -1))} of that.")
+
+
 def groups_table(d: dict) -> str:
-    rows = ["| Group | Size on Ubuntu | For | Has (tested with) |", "|---|---|---|---|"]
+    """What each group is for, and what it adds to the usual ones."""
+    deps, there = usual(d, *UBUNTU)
+    rows = ["| Group | Download | On the disk | For |", "|---|---|---|---|"]
+
+    def row(names: str, items: list[dict], what: str):
+        down, mb = sizes(items)
+        rows.append(f"| {names} | {size(down)} | {size(mb)} | {what} |")
+    default = [n for n, g in d["groups"].items() if g.get("default")]
+    row(f"the usual: {', '.join(f'`{n}`' for n in default)}", there, "; ".join(d["groups"][n]["for"] for n in default))
     for name, g in d["groups"].items():
-        items = [i for i in d["items"].values() if i["group"] == name]
-        mb = sum((on(i, SYSTEMS["Ubuntu, Debian"]) or {}).get("mb", 0) for i in items)
-        has = ", ".join(short(i) + (f" ({i['tested']})" if "tested" in i else "") for i in items)
-        rows.append(f"| `{name}`{' (usual)' if g.get('default') else ''} | {size(mb)} | {g['for']} | {has} |")
+        if name not in default:
+            row(f"`{name}`", [i for i in deps.chosen([name]) if i not in there], g["for"])
     return "\n".join(rows)
 
 
 def whole_table(d: dict) -> str:
-    rows = [f"| Name | What | Needed for | Tested with | {' | '.join(SYSTEMS)} |", "|---|---|---|---|" + "---|" * len(SYSTEMS)]
+    rows = [f"| Name | Group | What | Needed for | Tested with | {' | '.join(SYSTEMS)} |", "|---|---|---|---|---|" + "---|" * len(SYSTEMS)]
     for name, i in d["items"].items():
         tested = " / ".join(dict.fromkeys(h["tested"] for n in SYSTEMS.values() if (h := on(i, n)) and "tested" in h))
-        rows.append(f"| `{name}` | {i['title']} | {i['for']} | {tested} | {' | '.join(way(i, n) for n in SYSTEMS.values())} |")
+        rows.append(f"| `{name}` | `{i['group']}` | {i['title']} | {i['for']} | {tested} | {' | '.join(way(i, n) for n in SYSTEMS.values())} |")
     return "\n".join(rows)
 
 
-def between(text: str, new: str) -> str:
-    head, _, rest = text.partition(START)
-    _, _, tail = rest.partition(END)
-    if not rest or END not in rest:
-        raise SystemExit(f"no place for the table: {START} ... {END}")
-    return f"{head}{START}\n{new}\n{END}{tail}"
+def between(text: str, new: str, start: str = START, end: str = END) -> str:
+    head, _, rest = text.partition(start)
+    _, _, tail = rest.partition(end)
+    if not rest or end not in rest:
+        raise SystemExit(f"no place for it: {start} ... {end}")
+    return f"{head}{start}\n{new}\n{end}{tail}"
 
 
 def texts(root: Path = ROOT) -> dict[Path, str]:
     """{file: what it should hold}"""
     d = json.loads((root / "dependencies.json").read_text(encoding="utf-8"))
-    out = {root / name: between((root / name).read_text(encoding="utf-8"), table(d))
-           for name, table in (("README.md", groups_table), ("docs/setup.md", whole_table))}
+    setup = between((root / "docs/setup.md").read_text(encoding="utf-8"), groups_table(d), GROUPS_START, GROUPS_END)
+    out = {root / "README.md": between((root / "README.md").read_text(encoding="utf-8"), in_readme(d)), root / "docs/setup.md": between(setup, whole_table(d))}
     written = "# Written from dependencies.json by scripts/write_setup.py: change it there\n"
     before = ""
     for i in d["items"].values():

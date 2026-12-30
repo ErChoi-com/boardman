@@ -11,32 +11,26 @@ import re
 import shutil
 from pathlib import Path
 
+from ..installed import how_to_get
+
 APT = "sudo apt install "
-# name on PATH: (what it is for, install on Windows, install on Debian / Ubuntu, folders to look in beside PATH). Another program is another
+# name on PATH: (what it is for, what brings it in dependencies.json, folders to look in beside PATH). Another program is another
 # entry. {home}, {local}, {files}, {pio} and {arduino} stand for the folders of _roots
 PROGRAMS = {
-    "arm-none-eabi-gcc": ("compiles for STM32, RP2040 and other Arm chips", "winget install Arm.GnuArmEmbeddedToolchain",
-                          APT + "gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib",
+    "arm-none-eabi-gcc": ("compiles for STM32, RP2040 and other Arm chips", "firmware",
                           ["{files}/Arm GNU Toolchain arm-none-eabi/*/bin", "{files}/GNU Arm Embedded Toolchain/*/bin", "{home}/.pico-sdk/toolchain/*/bin",
                            "C:/ST/STM32CubeCLT*/GNU-tools-for-STM32/bin", "{pio}/packages/toolchain-gccarmnoneeabi*/bin",
                            "{arduino}/packages/*/tools/arm-none-eabi-gcc/*/bin"]),
-    "avr-gcc": ("compiles for ATmega and ATtiny", "winget install ZakKemble.avr-gcc (or the Arduino IDE with its AVR boards)",
-                APT + "gcc-avr avr-libc", ["{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{pio}/packages/toolchain-atmelavr*/bin"]),
-    "make": ("builds a folder with a Makefile", "winget install ezwinports.make", APT + "make", []),
-    "cmake": ("builds a folder with a CMakeLists.txt, as Pico SDK projects are", "winget install Kitware.CMake", APT + "cmake",
-              ["{files}/CMake/bin", "{home}/.pico-sdk/cmake/*/bin"]),
-    "ninja": ("does CMake's work", "winget install Ninja-build.Ninja", APT + "ninja-build", ["{home}/.pico-sdk/ninja/*"]),
-    "pio": ("builds a PlatformIO project", "python -m pip install platformio (or its extension for VS Code)", "pipx install platformio",
-            ["{pio}/penv/Scripts", "{pio}/penv/bin", "{home}/.local/bin"]),
-    "arduino-cli": ("builds an Arduino sketch; then once `arduino-cli core install arduino:avr`, or your board's core",
-                    "winget install ArduinoSA.CLI", "https://arduino.github.io/arduino-cli/latest/installation/",
+    "avr-gcc": ("compiles for ATmega and ATtiny", "avr", ["{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{pio}/packages/toolchain-atmelavr*/bin"]),
+    "make": ("builds a folder with a Makefile", "make", []),
+    "cmake": ("builds a folder with a CMakeLists.txt, as Pico SDK projects are", "cmake", ["{files}/CMake/bin", "{home}/.pico-sdk/cmake/*/bin"]),
+    "ninja": ("does CMake's work", "ninja", ["{home}/.pico-sdk/ninja/*"]),
+    "pio": ("builds a PlatformIO project", "platformio", ["{pio}/penv/Scripts", "{pio}/penv/bin", "{home}/.local/bin"]),
+    "arduino-cli": ("builds an Arduino sketch; a board that isn't an AVR one needs its own core too, `arduino-cli core install`", "arduino-cli",
                     [f"{{{root}}}/{d}" for root in ("files", "local") for d in ("Arduino CLI", "Programs/Arduino CLI", "Arduino IDE/resources/app/lib/backend/resources",
                                                                                "Programs/Arduino IDE/resources/app/lib/backend/resources")]),
 }
 OTHER_NAMES = {"make": ("gmake", "mingw32-make"), "pio": ("platformio",)}
-PICO_SDK = ("PICO_SDK_PATH", "the Pico SDK, for RP2040 projects",
-            "git clone --branch 2.1.1 https://github.com/raspberrypi/pico-sdk, in it `git submodule update --init`, and set "
-            "PICO_SDK_PATH to that folder (or install the Raspberry Pi Pico extension of VS Code)")
 
 
 def _roots() -> dict[str, list[Path]]:
@@ -53,7 +47,7 @@ def _places(name: str) -> list[Path]:
 
     def version(p: Path):
         return [int(n) for n in re.findall(r"\d+", str(p))]
-    for place in PROGRAMS[name][3]:
+    for place in PROGRAMS[name][2]:
         m = re.match(r"\{(\w+)\}/(.*)", place)
         for root, pattern in [(r, m[2]) for r in roots[m[1]]] if m else [(Path(place[:3]), place[3:])]:
             try:
@@ -71,8 +65,8 @@ def find(name: str) -> str | None:
 
 
 def how_to_install(name: str) -> str:
-    what, windows, linux, _ = PROGRAMS[name]
-    return f"{name} ({what}) isn't on this computer. Windows: {windows}. Debian or Ubuntu: {linux}. Then start boardman again"
+    what, item, _ = PROGRAMS[name]
+    return f"{name} ({what}) isn't on this computer. {how_to_get(item)}"
 
 
 def need(name: str) -> str:
@@ -99,8 +93,8 @@ def need_pico_sdk() -> Path:
     sdk = pico_sdk()
     if sdk is None:
         said = os.environ.get("PICO_SDK_PATH")
-        raise FileNotFoundError((f"PICO_SDK_PATH={said} has no pico_sdk_init.cmake" if said else f"{PICO_SDK[1]}, isn't on this computer")
-                                + f": {PICO_SDK[2]}. Then start boardman again")
+        raise FileNotFoundError(f"PICO_SDK_PATH={said} has no pico_sdk_init.cmake: set it to the SDK's folder, or take it away" if said else
+                                f"the Pico SDK, for RP2040 projects, isn't on this computer. {how_to_get('pico')}. One that is here already: set PICO_SDK_PATH to it")
     return sdk
 
 
@@ -122,15 +116,10 @@ def missing_library(output: str) -> str | None:
 
 
 def missing_for(family: str) -> list[str]:
-    """What a new project for this family of chips can't be compiled without and isn't here, each with how to install it."""
-    names = {"stm32": ("arm-none-eabi-gcc",), "avr": ("avr-gcc",), "rp2040": ("arm-none-eabi-gcc", "cmake")}[family]
-    out = [how_to_install(n) for n in names if not find(n)]
-    if family == "rp2040" and pico_sdk() is None:
-        try:
-            need_pico_sdk()
-        except FileNotFoundError as e:
-            out.append(str(e))
-    return out
+    """What a new project for this family of chips can't be compiled without and isn't here, with how to install it."""
+    names, group = {"stm32": (("arm-none-eabi-gcc",), "firmware"), "avr": (("avr-gcc",), "avr"), "rp2040": (("arm-none-eabi-gcc", "cmake"), "pico")}[family]
+    lack = [n for n in names if not find(n)] + (["the Pico SDK"] if family == "rp2040" and pico_sdk() is None else [])
+    return [f"Not on this computer: {', '.join(lack)}. {how_to_get(group)}"] if lack else []
 
 
 def environment() -> dict:

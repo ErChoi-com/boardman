@@ -60,8 +60,8 @@ def _worker(job_path: str) -> int:
     try:
         ng = C.CDLL(str(lib))
     except OSError as e:
-        emit({"error": f"cannot load ngspice ({lib}): {e}. Install it: libngspice0 on Debian/Ubuntu, "
-                       "it comes with KiCad on Windows (README, Setup)"})
+        emit({"error": f"cannot load ngspice ({lib}): {e}. `install.py ngspice` installs it on Linux; "
+                       "KiCad for Windows has its own"})
         return 2
 
     SendChar = C.CFUNCTYPE(C.c_int, C.c_char_p, C.c_int, C.c_void_p)
