@@ -3,6 +3,7 @@
 `python3 install.py` (Windows: `py install.py`) installs what boardman needs to draw, check, route and order a board, and to run compiled
 STM32 firmware on it. Any Python from 3.9 on can start it. On Windows without Python: `winget install Python.Python.3.12` first.
 
+- `python3 install.py dev`: for working on boardman itself, all that its tests need too.
 - `python3 install.py firmware avr`: these groups too. Single items of the list below work as well. `all`: everything.
 - `python3 install.py --check`: changes nothing, says what is there, too old or missing, and what that blocks.
 - `python3 install.py --dry-run`: changes nothing, says what would be installed, what it downloads and where it goes.
@@ -26,7 +27,8 @@ What each one adds to the usual install, on Ubuntu 24.04:
 | `chips` | 84 MB | 305 MB | chips of your own in Verilog, simulated on a board |
 | `fpga` | 149 MB | 770 MB | such a chip on an FPGA |
 | `layout` | 1.0 GB | 5.5 GB | the layout of such a chip, as a chip maker takes it |
-| `tests` | 633 MB | 2.5 GB | boardman's own tests |
+| `dev` | 631 MB | 3.3 GB | working on boardman itself: all but `models3d` and `layout`, and what only its tests need |
+| `browser` | 308 MB | 755 MB | the tests of the demo page, on a computer without Chrome |
 <!-- end of the groups -->
 
 On Windows KiCad's installer has the 3D models in it, so `models3d` is there already. `pico` brings `firmware` along.
@@ -50,7 +52,7 @@ On Windows KiCad's installer has the 3D models in it, so `models3d` is there alr
 
 | System | State |
 |---|---|
-| Ubuntu 24.04 and 26.04 | starting empty: the usual install alone, then every group but `layout` and `tests`, with the server and a small job for each (`setup.yml`). All groups on GitHub's Ubuntu 24.04, with the full tests (`tests.yml`) |
+| Ubuntu 24.04 and 26.04 | starting empty: the usual install alone, then every group but `layout`, `dev` and `browser`, with the server and a small job for each (`setup.yml`). All groups on GitHub's Ubuntu 24.04, with the full tests (`tests.yml`) |
 | Windows | without KiCad and the compilers: the same groups and jobs, through winget on GitHub's Windows Server 2025. All groups but `layout` through Chocolatey on Windows Server 2022, with the full tests |
 | Other Linux | Not tried. Debian gets all but KiCad from its own packages. What the list has no way to install is said to be "not here", and is used if it is there |
 | macOS | Not possible yet: KiCad for the Mac brings Python 3.9 (seen with 10.0.8), and the `mcp` package needs 3.10 or newer |
@@ -97,7 +99,8 @@ folder that KiCad's program is in. A folder with several places means any of the
 
 ## Running the tests
 
-`python3 install.py all` first, and before reading a failure as a bug: most failures on a fresh machine are a missing tool. Then
+`python3 install.py dev` first, and before reading a failure as a bug: most failures on a fresh machine are a missing tool. It leaves out
+KiCad's 3D models and the chip layout tools, which few tests use: those say they are skipped, and name the command. Then
 `.venv/bin/python tests/run_tests.py`, or `pytest`. `test_run_firmware` downloads three of Renode's own test programs (about 1.7 MB) into
 `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on its first run. `test_board_e2e` takes a board from its netlist to an order package and a
 Renode run, one stage per test (about 15 minutes).
@@ -122,7 +125,7 @@ Renode run, one stage per test (about 15 minutes).
 | `arm-gcc` | `firmware` | ARM GCC (`arm-none-eabi-gcc`) and newlib | firmware for STM32 and other Arm chips | 13.2 | the maker's download | the maker's download |
 | `avr-gcc` | `avr` | AVR GCC and avr-libc | firmware for ATmega and ATtiny | 7.3.0 | apt: gcc-avr avr-libc | the maker's download |
 | `gdb` | `firmware` | the chip's gdb, or `gdb-multiarch` | a call stack with arguments and values in `renode` (guessed frames without) | 15.0 | apt: gdb-multiarch | comes with arm-gcc |
-| `st-files` | `tests` | ST's start-up code and register names | the tests of new STM32 projects (a project fetches its own chip's by itself) |  | its own command | its own command |
+| `st-files` | `dev` | ST's start-up code and register names | the tests of new STM32 projects (a project fetches its own chip's by itself) |  | its own command | its own command |
 | `models3d` | `models3d` | KiCad's 3D model library | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | 10.0.9 | apt: kicad-packages3d (Ubuntu only) | comes with kicad |
 | `make` | `projects` | make | folders with a Makefile |  | apt: make | winget: ezwinports.make, or choco: make |
 | `cmake` | `projects` | CMake | folders with a CMakeLists.txt, RP2040 projects |  | apt: cmake | winget: Kitware.CMake, or choco: cmake |
@@ -139,9 +142,10 @@ Renode run, one stage per test (about 15 minutes).
 | `librelane` | `layout` | LibreLane | `stage='layout'` and `'chip'`: docs/own-chips.md; on Windows only inside WSL 2, not tried yet | 3.1.1 | pip | - |
 | `chip-kit` | `layout` | the GF180MCU chip kit, the version LibreLane is made for | `stage='layout'` and `'chip'` |  | its own command | - |
 | `klayout` | `layout` | KLayout 0.30 or newer | the chip kit's own rule check | 0.30.14 | the maker's package | - |
-| `test-packages` | `tests` | pytest and what the tests read with | `tests/run_tests.py`, `pytest` |  | pip | pip |
-| `browser` | `tests` | Playwright's Chromium, the one without a window | the visual check |  | its own command | its own command |
-| `display` | `tests` | `xvfb`, a screen that isn't there | the tests of `live` (skipped without; Linux only) | 21.1 | apt: xvfb | - |
-| `libopencm3` | `tests` | libopencm3, built | two USB tests with a driver boardman didn't write | a3977e1 | git | - |
-| `usb-host` | `tests` | QEMU, busybox, zstd and cpio | a stock Linux as the simulated board's USB host |  | apt: qemu-system-x86 busybox-static zstd cpio | - |
+| `test-packages` | `dev` | pytest and what the tests read with | `tests/run_tests.py`, `pytest` |  | pip | pip |
+| `browser` | `browser` | Playwright's Chromium, the one without a window | the visual check |  | its own command | its own command |
+| `display` | `dev` | `xvfb`, a screen that isn't there | the tests of `live` (skipped without; Linux only) | 21.1 | apt: xvfb | - |
+| `tinyusb` | `dev` | TinyUSB, newer than the Pico SDK's | the RP2040's USB tests | 7b6a802 | git | - |
+| `libopencm3` | `dev` | libopencm3, built | two USB tests with a driver boardman didn't write | a3977e1 | git | - |
+| `usb-host` | `dev` | QEMU, busybox, zstd and cpio | a stock Linux as the simulated board's USB host |  | apt: qemu-system-x86 busybox-static zstd cpio | - |
 <!-- end of what is written from dependencies.json -->

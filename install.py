@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Installs what boardman needs, from the list in dependencies.json. Any Python from 3.9 on can run it; it needs nothing else.
 
-    python3 install.py                    what most people want: boards and simulation
+    python3 install.py                    for using boardman: boards and simulation
+    python3 install.py dev                for working on boardman: all that its tests need too
     python3 install.py all                everything; or name groups and single items: python3 install.py firmware chips
     python3 install.py --check            changes nothing: says what is there, too old or missing, and what that blocks
     python3 install.py --dry-run          changes nothing: says what would be installed, how large it is and where it goes
@@ -169,6 +170,7 @@ class Dependencies:
         if bad := [n for n in [*names, *without] if n not in [*known, "all"]]:
             raise SystemExit(f"no group or item {', '.join(bad)}. Groups: {', '.join(self.groups)}. Items: {', '.join(self.items)}")
         names = names or [g for g, d in self.groups.items() if d.get("default")]
+        names = [n for name in names for n in (name, *self.groups.get(name, {}).get("with", []))]
         out: dict[str, dict] = {}
 
         def add(item: dict):
@@ -364,7 +366,8 @@ class Installer:
             if not shutil.which("sudo"):
                 raise Failed(f"needs administrator rights, and there is no sudo. As root: {' '.join(cmd)}")
             cmd = ["sudo", "env", "DEBIAN_FRONTEND=noninteractive", *cmd]
-        env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "PATH": os.pathsep.join([os.environ.get("PATH", ""), *self.deps.added["path"]])}
+        env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "PATH": os.pathsep.join(
+            [os.environ.get("PATH", ""), *settings(self.deps, list(self.deps.items.values()))["path"], *self.deps.added["path"]])}
         self.log.parent.mkdir(parents=True, exist_ok=True)
         with open(self.log, "ab") as log:
             log.write(f"\n$ {' '.join(cmd)}\n".encode())

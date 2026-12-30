@@ -16,7 +16,7 @@ from kicad_mcp.output.exports import render_3d
 from kicad_mcp.pcb.pcb_models_stackup import set_3d_model
 
 
-def test_render_3d_lists_bare_footprints(board, work):
+def test_render_3d_lists_bare_footprints(board, work, kicads_models):
     """catches: a missing model file or a footprint with no model going unreported, a model that
     resolves (via ${KICAD10_3DMODEL_DIR}) reported as missing, or a bare mounting hole reported."""
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "10k", 110, 110)   # model ships with KiCad
@@ -36,7 +36,7 @@ def test_render_3d_lists_bare_footprints(board, work):
     assert "2 footprint" in out["warning"], out
 
 
-def test_render_3d_quiet_when_every_model_resolves(board, work):
+def test_render_3d_quiet_when_every_model_resolves(board, work, kicads_models):
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "10k", 110, 110)
     out = render_3d(board, output=str(work / "r.png"), width=256, height=256)
     assert "warning" not in out and "missing_3d_models" not in out, out

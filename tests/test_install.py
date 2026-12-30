@@ -151,7 +151,7 @@ class Desk:
         monkeypatch.setenv("PATH", os.environ["PATH"])
         monkeypatch.setattr(I, "LIST", work / "list.json")
         monkeypatch.setattr(I, "WAIT_S", 0)
-        self.items = {}
+        self.items, self.groups = {}, {"g": {"default": True, "for": "all"}, "other": {"for": "more"}}
 
     def archive(self, name: str, files: dict, kind: str = "tar.gz") -> dict:
         """An archive of these files in the folder <name>/, and how a list names it."""
@@ -172,7 +172,7 @@ class Desk:
         self.items[name] = {"title": f"The {name}", "group": "g", "for": f"{name}'s work", **more}
 
     def run(self, *args) -> tuple[int, str]:
-        d = {"folders": {"tools": {"any": ["$BOARDMAN_TOOLS"]}}, "next": [], "groups": {"g": {"default": True, "for": "all"}, "other": {"for": "more"}}, "items": self.items}
+        d = {"folders": {"tools": {"any": ["$BOARDMAN_TOOLS"]}}, "next": [], "groups": self.groups, "items": self.items}
         I.LIST.write_text(json.dumps(d), encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -407,6 +407,24 @@ def test_what_a_group_leaves_out_is_not_installed(desk):
     assert desk.run("--yes")[0] == 0 and [(desk.tools / n).exists() for n in "ab"] == [True, False]
     assert desk.run("--yes", "all", "--without", "other")[0] == 0 and not (desk.tools / "b").exists()
     assert desk.run("--yes", "b")[0] == 0 and (desk.tools / "b").exists()
+
+
+def test_a_group_brings_the_groups_it_names(desk):
+    desk.item("a", get=[desk.archive("a", {"x": "x"})], folder=["{tools}/a"], group="other")
+    desk.groups["dev"] = {"for": "work on it", "with": ["other"]}
+    assert desk.run("--yes")[0] == 0 and not (desk.tools / "a").exists()
+    assert desk.run("--yes", "dev", "--without", "a")[0] == 0 and not (desk.tools / "a").exists()
+    assert desk.run("--yes", "dev")[0] == 0 and (desk.tools / "a").exists()
+
+
+def test_a_build_finds_the_program_that_the_same_run_installed(desk):
+    """Catches a library that is built with a compiler which this run has only just put into the tools folder."""
+    file, says, shell = (("qqcc.bat", '@copy nul "%~f1"\n', ["cmd", "/c"]) if os.name == "nt" else ("qqcc", '#!/bin/sh\ntouch "$1"\n', ["sh", "-c"]))
+    build = [*shell, "qqcc", "{to}/lib.a"] if os.name == "nt" else [*shell, 'qqcc "$0"', "{to}/lib.a"]
+    desk.item("compiler", program="qqcc", get=[desk.archive("compiler", {file: says})], **{"in": ["{tools}/compiler"]})
+    desk.item("library", needs=["compiler"], folder=["{tools}/library"], has="lib.a", get=[{**desk.archive("library", {"lib.c": "x"}), "then": [build]}])
+    code, said = desk.run("--yes")
+    assert code == 0 and (desk.tools / "library" / "lib.a").exists(), said
 
 
 def test_boardman_takes_the_settings_but_not_over_the_users(work):

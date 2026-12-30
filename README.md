@@ -39,7 +39,8 @@ It downloads about 360 MB on Ubuntu (1.8 GB on the disk) and 1.1 GB on Windows. 
 
 It asks before it installs anything, leaves what you have as it is, and ends with the command that adds boardman to Claude Code.
 What only some work needs is left out, and boardman names the command when you need it:
-`python3 install.py firmware` adds the compiler for STM32, for example. [All groups and their sizes](docs/setup.md).
+`python3 install.py firmware` adds the compiler for STM32, for example. To work on boardman itself, `python3 install.py dev` gets everything
+its tests need. [All groups and their sizes](docs/setup.md).
 
 ## Try it
 

@@ -1,4 +1,4 @@
-# Full test suite on Linux and Windows, each with everything that dependencies.json lists, installed by install.py. The
+# Full test suite on Linux and Windows, each with what a developer installs, `install.py dev`, and KiCad's 3D models. The
 # suite is cut into parts that run side by side, by file and measured time (tests/ci_parts.py); the job "all tests" is
 # the one to require: it is green only when every part passed, together they ran each test of a plain run once, and none was skipped that
 # tests/ci_skips.json does not allow.
@@ -57,13 +57,13 @@ jobs:
       - name: Install what the tests need
         run: |
           [ "$RUNNER_OS" = Windows ] && python=python bin=Scripts/python.exe || python=python3 bin=bin/python
-          $python install.py --yes --github all --without layout browser
+          $python install.py --yes --github dev models3d
           echo "PY=$PWD/.venv/$bin" >> "$GITHUB_ENV"
           df -h /
 
       - name: What was installed, as the tests will find it
         run: |
-          "$PY" install.py --check all --without layout browser
+          "$PY" install.py --check dev models3d
           "$PY" -c "import shutil, sys; gone = [t for t in ('arm-none-eabi-gcc', 'avr-gcc', 'node', 'make', 'cmake', 'ninja', 'arduino-cli') if not shutil.which(t)]; sys.exit(f'not on PATH for Python: {gone}' if gone else 0)"
 
       # a stock Linux to be a simulated device's USB host. On Windows the tests that need it say they are skipped

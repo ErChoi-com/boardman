@@ -58,7 +58,8 @@ TinyUSB's own examples, unmodified, on a simulated RP2040:
 - Ubuntu's `linux-image`, `linux-modules` and `linux-modules-extra` packages: 168 MB for 6.8.0-155. CI takes whichever
   version Ubuntu's signed package list names that day; it isn't pinned.
 - QEMU (`qemu-system-x86`), busybox, zstd and cpio from the distribution.
-- The Pico SDK 2.1.1 (BSD 3-Clause) and the TinyUSB (MIT) that it brings, version 0.18, for the RP2040's test firmware. TinyUSB's `tools/get_deps.py` isn't run: the RP2040 needs nothing it fetches.
+- TinyUSB (MIT), from https://github.com/hathach/tinyusb at commit 7b6a802 of December 2026, and the Pico SDK 2.1.1
+  (BSD 3-Clause), for the RP2040's test firmware. TinyUSB's `tools/get_deps.py` isn't run: the RP2040 needs nothing it fetches.
 - The kernel, QEMU and busybox are under the GPL. They run as separate programs. Nothing of them is copied into this repository
   or linked with it.
 

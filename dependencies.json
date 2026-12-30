@@ -25,7 +25,8 @@
   "chips": {"for": "chips of your own in Verilog, simulated on a board"},
   "fpga": {"for": "such a chip on an FPGA"},
   "layout": {"for": "the layout of such a chip, as a chip maker takes it"},
-  "tests": {"for": "boardman's own tests"}
+  "dev": {"with": ["boards", "simulation", "firmware", "avr", "pico", "projects", "extras", "chips", "fpga"], "for": "working on boardman itself: all but `models3d` and `layout`, and what only its tests need"},
+  "browser": {"for": "the tests of the demo page, on a computer without Chrome"}
  },
  "items": {
   "kicad": {
@@ -131,7 +132,7 @@
     "windows": {"needs": ["arm-gcc"], "in": ["{arm-gcc:dir}"], "comes_with": "arm-gcc"}
    }},
   "st-files": {
-   "title": "ST's start-up code and register names", "group": "tests", "for": "the tests of new STM32 projects (a project fetches its own chip's by itself)", "needs": ["packages"], "down": 25, "mb": 25,
+   "title": "ST's start-up code and register names", "group": "dev", "for": "the tests of new STM32 projects (a project fetches its own chip's by itself)", "needs": ["packages"], "down": 25, "mb": 25,
    "program": "{python}", "path": false, "code_fails": "missing",
    "code": "import json, os, sys; d = json.load(open(r'{here}/kicad_mcp/data/firmware/stm32.json', encoding='utf-8')); sys.exit(not all(os.path.isfile(os.path.join(r'{tools}', 'st', r + '-' + d['tags'][r], f)) for r in d['files'] for f in d['files'][r]))", "get": [{"run": [["{python}", "-m", "kicad_mcp.fw_chips"]]}]},
   "models3d": {
@@ -235,25 +236,29 @@
    "version": ["-b", "-v"],
    "on": {"ubuntu-24.04-x86_64": {"down": 87, "mb": 310, "get": [{"deb": "https://www.klayout.org/downloads/Ubuntu-24/klayout_0.30.14-1_amd64.deb", "hash": "md5:d9010fdb4000ed32766710160d0886be"}]}}},
   "test-packages": {
-   "title": "pytest and what the tests read with", "group": "tests", "for": "`tests/run_tests.py`, `pytest`", "needs": ["packages"], "requirements": "requirements-test.txt", "down": 58, "mb": 255,
+   "title": "pytest and what the tests read with", "group": "dev", "for": "`tests/run_tests.py`, `pytest`", "needs": ["packages"], "requirements": "requirements-test.txt", "down": 58, "mb": 255,
    "packages": ["pytest>=8", "pytest-timeout>=2", "playwright>=1.40"]},
   "browser": {
-   "title": "Playwright's Chromium, the one without a window", "group": "tests", "for": "the visual check", "needs": ["test-packages"], "down": 250, "mb": 500, "program": "{python}", "path": false,
+   "title": "Playwright's Chromium, the one without a window", "group": "browser", "for": "the visual check", "needs": ["test-packages"], "down": 250, "mb": 500, "program": "{python}", "path": false,
    "code": "from playwright.sync_api import sync_playwright as s; p = s().start(); p.chromium.launch().close(); p.stop()",
    "on": {
     "debian": {"get": [{"run": [["{python}", "-m", "playwright", "install", "--with-deps", "--only-shell", "chromium"]], "admin": true}]},
     "windows": {"get": [{"run": [["{python}", "-m", "playwright", "install", "--only-shell", "chromium"]]}]}
    }},
   "display": {
-   "only": ["linux"], "title": "`xvfb`, a screen that isn't there", "group": "tests", "for": "the tests of `live` (skipped without; Linux only)", "tested": "21.1",
+   "only": ["linux"], "title": "`xvfb`, a screen that isn't there", "group": "dev", "for": "the tests of `live` (skipped without; Linux only)", "tested": "21.1",
    "on": {"debian": {"down": 1, "mb": 4, "program": "Xvfb", "get": [{"apt": ["xvfb"]}]}}},
+  "tinyusb": {
+   "only": ["linux"], "title": "TinyUSB, newer than the Pico SDK's", "group": "dev", "for": "the RP2040's USB tests", "tested": "7b6a802", "needs": ["git", "pico-sdk"], "env": "TINYUSB_PATH",
+   "folder": ["{tools}/tinyusb-7b6a802"], "has": "src/tusb.h",
+   "on": {"linux": {"down": 5, "mb": 40, "get": [{"git": "https://github.com/hathach/tinyusb", "at": "7b6a8027232c8d606d21a8d839a563cd3f0a3a57", "to": "{tools}/tinyusb-7b6a802"}]}}},
   "libopencm3": {
-   "only": ["linux"], "title": "libopencm3, built", "group": "tests", "for": "two USB tests with a driver boardman didn't write", "tested": "a3977e1", "needs": ["git", "make", "arm-gcc"], "env": "LIBOPENCM3",
+   "only": ["linux"], "title": "libopencm3, built", "group": "dev", "for": "two USB tests with a driver boardman didn't write", "tested": "a3977e1", "needs": ["git", "make", "arm-gcc"], "env": "LIBOPENCM3",
    "folder": ["{tools}/libopencm3-a3977e1"], "has": "lib/libopencm3_stm32f0.a",
    "on": {"linux": {"down": 2, "mb": 17, "get": [{"git": "https://github.com/libopencm3/libopencm3", "at": "a3977e14519e4cff8d1feb96445655465797908b", "to": "{tools}/libopencm3-a3977e1",
     "then": [["make", "-s", "-C", "{to}", "-j4", "TARGETS=stm32/f0", "lib"]]}]}}},
   "usb-host": {
-   "only": ["linux"], "title": "QEMU, busybox, zstd and cpio", "group": "tests", "for": "a stock Linux as the simulated board's USB host", "needs": ["verilator"],
+   "only": ["linux"], "title": "QEMU, busybox, zstd and cpio", "group": "dev", "for": "a stock Linux as the simulated board's USB host", "needs": ["verilator"],
    "on": {"debian": {"down": 19, "mb": 92, "program": ["qemu-system-x86_64", "busybox", "zstd", "cpio"], "get": [{"apt": ["qemu-system-x86", "busybox-static", "zstd", "cpio"]}]}}}
  }
 }

@@ -2,7 +2,7 @@
 
 Two clients: one written here, which sends the protocol's bytes one by one, and a stock Linux kernel in QEMU, whose own
 hid-generic, evdev and cdc-acm drivers take the device. Two devices: the STM32F072 in Renode, and
-the RP2040 in rp2040js with TinyUSB's own examples, unmodified (the Pico SDK brings them). The kernel needs qemu-system-x86_64, busybox (static), zstd, cpio
+the RP2040 in rp2040js with TinyUSB's own examples, unmodified (TINYUSB_PATH: a checkout). The kernel needs qemu-system-x86_64, busybox (static), zstd, cpio
 and BOARDMAN_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
 """
 import base64
@@ -358,11 +358,11 @@ class Pico:
     """TinyUSB's example on an RP2040 alone, with the few things Client and _until_done use of a machine."""
 
     def __init__(self, example: str):
+        root = Path(os.environ.get("TINYUSB_PATH") or "/nonexistent")
         sdk = Path(os.environ.get("PICO_SDK_PATH") or "/nonexistent")
-        root = sdk / "lib" / "tinyusb"
         missing = [x for x in ("arm-none-eabi-gcc", "cmake", "ninja") if not shutil.which(x)]
-        if missing or not (root / "examples").is_dir():
-            _skip(f"TinyUSB's examples need PICO_SDK_PATH and {missing or 'nothing else'}")
+        if missing or not (root / "examples").is_dir() or not (sdk / "pico_sdk_init.cmake").is_file():
+            _skip(f"TinyUSB's examples need TINYUSB_PATH, PICO_SDK_PATH and {missing or 'nothing else'}")
 
         def build():
             d = T._folder(example)
