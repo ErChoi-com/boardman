@@ -41,7 +41,7 @@ jobs:
       - name: Jobs that need more, each installed when it is needed
         run: .venv/bin/python tests/setup_check.py boards firmware avr pico projects extras chips fpga
       - name: Then all of it is there
-        run: python3 install.py --yes boards simulation arm-gcc avr pico arduino-cli extras chips fpga | grep "Nothing to install"
+        run: python3 install.py --yes boards simulation arm-gcc avr pico arduino-cli extras chips fpga-ice40 | grep "Nothing to install"
 
   windows:
     name: Windows, with winget
@@ -62,4 +62,4 @@ jobs:
         if: always()
         run: Select-String " took " "$HOME\.boardman\tools\install.log" | ForEach-Object Line
       - name: Then all of it is there
-        run: python install.py --yes boards simulation arm-gcc avr pico arduino-cli extras chips fpga | Select-String -CaseSensitive "Nothing to install" | ForEach-Object { $found = $true }; if (-not $found) { exit 1 }
+        run: python install.py --yes boards simulation arm-gcc avr pico arduino-cli extras chips fpga-ice40 | Select-String -CaseSensitive "Nothing to install" | ForEach-Object { $found = $true }; if (-not $found) { exit 1 }

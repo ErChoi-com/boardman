@@ -102,7 +102,7 @@ An item says what it is, how to find it, and how to get it:
 | Way in `get` | Means |
 |---|---|
 | `apt`, `winget`, `choco`, `brew` | packages of that installer; `version` pins one, `repository` adds a source with its key |
-| `download` with `hash`, `to`, `strip` | an archive, unpacked into its own folder, without the `strip` folders around it (1) |
+| `download` with `hash`, `to`, `strip`, `leave` | an archive, unpacked into its own folder, without the `strip` folders around it (1) and what matches the pattern `leave` |
 | `deb` with `hash` | a package file for apt |
 | `git` with `at`, `to`, `submodules` | one commit or tag, without the history, and those of its submodules that are named |
 | `venv` with `from`, `must`, `pip` | a Python environment, made with the first of these Pythons that can run `must`, and packages in it |

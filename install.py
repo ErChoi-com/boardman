@@ -413,13 +413,13 @@ class Installer:
         return file
 
     def get_download(self, url: str, way: dict, item: dict):
-        """An archive, unpacked into its own folder. strip: how many folders around its content to leave out (1)."""
+        """An archive, unpacked into its own folder. strip: how many folders around its content to leave out (1). leave: what of it not to unpack."""
         to = Path(self.deps.one(way["to"]))
         to.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=to.parent, prefix=".part-") as tmp:
             file = self.fetch(url, way["hash"], Path(tmp))
             out = Path(tmp) / "out"
-            unpack(file, out)
+            unpack(file, out, *([way["leave"]] if "leave" in way else []))
             for _ in range(way.get("strip", 1)):
                 inside = list(out.iterdir())
                 if len(inside) == 1 and inside[0].is_dir():
@@ -575,22 +575,25 @@ def apt_sources() -> list[str]:
     return out
 
 
-def unpack(file: Path, to: Path):
+def unpack(file: Path, to: Path, leave: str = r"\Z."):
+    """leave: a pattern of the names in the archive that nobody here needs."""
+    out = re.compile(leave).search
     if os.name == "nt":
         to = Path("\\\\?\\" + os.path.abspath(to))        # else Windows stops at paths of 260 characters
     to.mkdir()
     if file.suffix == ".zip":
         with zipfile.ZipFile(file) as z:
-            z.extractall(to)            # leaves out .. and drive names by itself
+            z.extractall(to, [n for n in z.namelist() if not out(n)])       # leaves out .. and drive names by itself
         return
     with tarfile.open(file) as t:
+        members = [m for m in t.getmembers() if not out(m.name)]
         if hasattr(tarfile, "data_filter"):
-            t.extractall(to, filter="data")
+            t.extractall(to, members, filter="data")
         else:
             root = to.resolve()
-            if bad := [m.name for m in t.getmembers() if root not in [(root / m.name).resolve(), *(root / m.name).resolve().parents]]:
+            if bad := [m.name for m in members if root not in [(root / m.name).resolve(), *(root / m.name).resolve().parents]]:
                 raise Failed(f"{file.name} would write outside its folder: {bad[0]}")
-            t.extractall(to)
+            t.extractall(to, members)
 
 
 # ----------------------------------------------------------------------------- what boardman is told

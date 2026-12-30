@@ -30,7 +30,7 @@ UBUNTU = I.system_names("Linux", "x86_64", {"ID": "ubuntu", "VERSION_ID": "24.04
 SYSTEMS = {"ubuntu": UBUNTU, "windows": I.system_names("Windows", "AMD64")}
 ITEM = {"title", "group", "for", "needs", "comes_with", "only", "on", "tested", "min", "below", "site", "program", "known", "in", "by_path", "folder", "has", "file", "all", "packages",
         "requirements", "version", "version_is", "code", "code_fails", "env", "set", "path", "get", "down", "mb", "then"}
-WAY = {"apt", "winget", "choco", "brew", "download", "deb", "git", "venv", "copy", "run", "hash", "to", "strip", "at", "submodules", "from", "must", "pip", "system_packages", "version", "admin",
+WAY = {"apt", "winget", "choco", "brew", "download", "deb", "git", "venv", "copy", "run", "hash", "to", "strip", "leave", "at", "submodules", "from", "must", "pip", "system_packages", "version", "admin",
        "repository", "then"}
 
 
@@ -407,6 +407,15 @@ def test_what_a_group_leaves_out_is_not_installed(desk):
     assert desk.run("--yes")[0] == 0 and [(desk.tools / n).exists() for n in "ab"] == [True, False]
     assert desk.run("--yes", "all", "--without", "other")[0] == 0 and not (desk.tools / "b").exists()
     assert desk.run("--yes", "b")[0] == 0 and (desk.tools / "b").exists()
+
+
+@pytest.mark.parametrize("kind", ["tar.gz", "zip"])
+def test_a_part_of_an_archive_can_be_left_out(desk, kind):
+    """As the ARM compiler's libraries for processors that no microcontroller here has."""
+    files = {f"lib/thumb/{core}/libc.a": "x" for core in ("v6-m", "v7e-m+fp/hard", "v7-a", "v8-a")}
+    desk.item("a", get=[{**desk.archive("a", files, kind), "leave": "/thumb/(?!v6-m|v7e-m)"}], folder=["{tools}/a"])
+    assert desk.run("--yes")[0] == 0
+    assert sorted(p.relative_to(desk.tools / "a" / "lib" / "thumb").as_posix() for p in (desk.tools / "a").rglob("*.a")) == ["v6-m/libc.a", "v7e-m+fp/hard/libc.a"]
 
 
 def test_a_group_brings_the_groups_it_names(desk):
