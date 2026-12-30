@@ -34,8 +34,8 @@ LED: U1.PA4 R1.1
 LA: R1.2 D1.2
 NC: U1.*"""
 BLINK = "void setup() { pinMode(13, OUTPUT); }\nvoid loop() { digitalWrite(13, HIGH); delay(100); digitalWrite(13, LOW); delay(100); }\n"
-CHIP = {"avr": ("MCU_Microchip_ATmega:ATmega328P-P Package_DIP:DIP-28_W7.62mm", "VCC AVCC", "GND", "PB5"),
-        "pico": ("MCU_RaspberryPi:RP2040 RP2040", "IOVDD USB_VDD ADC_AVDD VREG_IN", "GND", "GPIO25")}
+CHIP = {"avr": ("MCU_Microchip_ATmega:ATmega328P-P ATmega328P Package_DIP:DIP-28_W7.62mm", "VCC AVCC", "PB5", ""),
+        "pico": ("MCU_RaspberryPi:RP2040 RP2040", "IOVDD USB_VDD ADC_AVDD VREG_VIN", "GPIO25", "\n+1V1: U1.VREG_VOUT U1.DVDD")}
 DIVIDER = "V1 Simulation_SPICE:VDC 3 Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\nR1 R 1k 0603\nR2 R 2k 0603\nIN: V1.1 R1.1\nOUT: R1.2 R2.1\nGND: V1.2 R2.2"
 
 
@@ -83,10 +83,10 @@ async def lacking(call, work: Path):
 
 async def avr(call, work: Path, chip: str = "avr"):
     """A lamp on the chip: a new project for it compiled and run."""
-    part, supply, ground, led = CHIP[chip]
+    part, supply, led, more = CHIP[chip]
     at = work / chip
     await call("design_from_netlist", directory=str(at), name=chip, pcb=False, netlist=f"U1 {part}\nR1 R 330 0603\nD1 LED red 0603\nLED: U1.{led} R1.1\nLA: R1.2 D1.2\n"
-               f"+3V3: {' '.join(f'U1.{p}' for p in supply.split())}\nGND: U1.{ground} D1.1\nNC: U1.*")
+               f"+3V3: {' '.join(f'U1.{p}' for p in supply.split())}\nGND: U1.GND D1.1{more}\nNC: U1.*")
     made = await call("create", firmware={"schematic": str(at / f"{chip}.kicad_sch")})
     ran = await call("run_firmware", schematic=str(at / f"{chip}.kicad_sch"), elf=made["dir"], seconds=1.1)
     assert ran["build"]["ok"] and len(ran["leds"]) > 2 and not ran["errors"], ran
