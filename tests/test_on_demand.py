@@ -190,7 +190,7 @@ print(installed.in_terminal(do))
 
 
 def test_in_a_terminal_install_py_asks_by_itself(computer):
-    """In a program of its own, since a child of this one writes past pytest on Windows. Nobody is at that terminal, so it is not installed.
+    """Catches its question lost on Windows, where the terminal is a pipe, as in Git Bash. Nobody is at that terminal, so it is not installed.
     With someone there who says yes, install.py ends with 0, and do() is run again."""
     computer.has()
 

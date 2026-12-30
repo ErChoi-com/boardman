@@ -79,7 +79,8 @@ def in_terminal(do):
                 raise
             print(e, flush=True)
             done.update(what)
-            if subprocess.run([sys.executable, str(INSTALL_PY), *what], env=AT_START).returncode:
+            # 0, 1, 2: else what it asks is lost on Windows where the terminal is no console of its own, as in Git Bash
+            if subprocess.run([sys.executable, str(INSTALL_PY), *what], env=AT_START, stdin=0, stdout=1, stderr=2).returncode:
                 raise SystemExit(1) from None
             look_again()
 
