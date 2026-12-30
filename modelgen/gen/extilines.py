@@ -20,7 +20,6 @@ on that line, and give way where it does not, or where the table gives the line 
 (G0's rtc -> exti@19, copied onto an L552, whose RM0438 gives line 19 to TAMP)."""
 from __future__ import annotations
 
-import json
 import re
 from functools import lru_cache
 

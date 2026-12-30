@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import check_not_open, run_cli, forget, iu, layer_id, load, mcp, mm, pt, save
+from ..app import run_cli, forget, iu, layer_id, load, mcp, mm, pt, save
 
 _W_EDGE = 0.1
 

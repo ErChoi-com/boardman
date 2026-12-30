@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import flip, fp_info, get_or_create_net, load, load_footprint, mcp, mm, pt, save
+from ..app import flip, get_or_create_net, load, load_footprint, mcp, mm, pt, save
 from ..sch import netlist as NL
 
 _FLAGS = {"exclude_from_bom": pcbnew.FP_EXCLUDE_FROM_BOM, "exclude_from_pos_files": pcbnew.FP_EXCLUDE_FROM_POS_FILES,

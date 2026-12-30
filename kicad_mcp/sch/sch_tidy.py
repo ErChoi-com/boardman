@@ -1240,7 +1240,7 @@ def _inline_pairs(pl: Planner, lays: dict, pos: dict, chains: dict) -> list:
         if (a["ox"], a["oy"]) != d or (b["ox"], b["oy"]) != (-d[0], -d[1]):
             continue
         seg = (min(P1[0], P2[0]), min(P1[1], P2[1]), max(P1[0], P2[0]), max(P1[1], P2[1]))
-        segb = _grow(seg, 0.3) if True else seg
+        segb = _grow(seg, 0.3)
         segb = (segb[0] + (0.31 if d[0] else 0), segb[1] + (0.31 if d[1] else 0),
                 segb[2] - (0.31 if d[0] else 0), segb[3] - (0.31 if d[1] else 0))
         if any(_overlap(segb, ob) for key, j, ob in obstacles

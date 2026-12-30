@@ -9,7 +9,7 @@ import time
 
 from .pane import Pane
 from .recorder import Recorder
-from .source import Run, classes
+from .source import classes
 from .steps import steps, told
 
 LOOKED_S = 4.0                  # a page that hasn't asked for so long is gone

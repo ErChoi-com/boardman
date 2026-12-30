@@ -203,12 +203,12 @@ class ProbeSource(Source):
         if not pins and (not port or levels is not None and was is None):      # of a port's registers only the one with the levels looks at its pins
             pins = self.pins_of(name)
         return Event(READ, place, t, f"{what}: {seen or number(value)}", what, value, was, code, flow=doer,
-                     needs=(*(f"pin:{p}" for p in pins), place))
+                     needs=(*(f"pin:{p}" for p in pins), place, *self._ways(b, "in")))
 
     @staticmethod
-    def _ways(b: dict) -> tuple:
-        """What a write to a block may bring about outside of it."""
-        return (f"out:{b['name']}", *(("out:usb",) if "usb" in f"{b['name']} {b['type']}".lower() and b["name"] != "usb" else ()))
+    def _ways(b: dict, way: str = "out") -> tuple:
+        """What a write to a block may bring about outside of it; way "in": what from outside a read of it may show."""
+        return (f"{way}:{b['name']}", *((f"{way}:usb",) if "usb" in f"{b['name']} {b['type']}".lower() and b["name"] != "usb" else ()))
 
     def _callers(self, path: int) -> tuple:
         """The calls that led there, up to the interrupt it came through."""

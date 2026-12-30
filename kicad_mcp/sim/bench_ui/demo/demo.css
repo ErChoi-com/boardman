@@ -1,0 +1,29 @@
+/* One page for the board and its inside: the board on the left, or on top where there is little room, and inside.css for the rest.
+   The names of the bench's colours (bench.css) that its elements use are given here. */
+:root { --mat-text:var(--text); --mat-dim:var(--dim); --field:var(--paper); --ring:var(--face-edge); --shadow:0 1px 3px #0003; }
+body { display:grid; grid-template:auto auto minmax(0,1fr) auto auto / minmax(0,44fr) minmax(0,56fr); }
+body>header { grid-column:2; padding-left:4px; } body>header h1 { font-size:14px; }
+#trouble,#tabs { grid-column:2; grid-row:2; } #chain,#limits { grid-column:1/-1; }
+#panes { grid-column:2; grid-row:3; grid-template:minmax(0,1fr) minmax(0,1fr) / minmax(0,1fr) minmax(0,1fr); padding:0 16px 10px 4px; } .pane:first-child { grid-column:1/-1; }
+#board { grid-column:1; grid-row:1/4; min-height:0; overflow:auto; padding:10px 12px 10px 16px; display:flex; flex-direction:column; gap:10px; }
+#board p { margin:0; max-width:70ch; } #note:empty { display:none; } #note { color:var(--bad); }
+#elements { display:flex; flex-direction:column; gap:10px; }
+.el { background:var(--face); color:var(--ink); border-radius:8px; box-shadow:var(--shadow); min-width:0; } .el>header { padding:7px 12px 0; } .el h2 { font-size:13px; margin:0; font-weight:650; } .el .body { padding:4px 12px 10px; display:flex; }
+.el.bare { background:none; box-shadow:none; color:var(--text); } .el.bare .body { padding:0; } .el .body>svg { width:100%; height:auto; display:block; max-height:52vh; }
+#elements form { display:none !important; }          /* a value of one's own has no recorded run: #more has those that do */
+.screen { background:var(--screen); color:var(--screen-text); border-radius:4px; } .num { font-variant-numeric:tabular-nums; } .fill { flex:1; min-width:0; min-height:0; }
+.press { touch-action:none; user-select:none; -webkit-user-select:none; cursor:pointer; } .press.down { --cap:var(--hot); } .by-hand:focus { outline:none; } .drag { touch-action:none; cursor:grab; } .drag:active { cursor:grabbing; }
+input[type=range] { accent-color:var(--hot); }
+#more { display:flex; flex-wrap:wrap; gap:8px; } #more:empty { display:none; } #more button { min-height:38px; padding:0 14px; background:var(--tool); border:1px solid var(--edge); border-radius:6px; } #more .down { background:var(--hot); border-color:var(--hot); color:var(--hot-ink); }
+#more label { display:flex; gap:8px; align-items:center; }
+#board details { color:var(--dim); font-size:13px; } #board summary { cursor:pointer; } #about { margin:6px 0 0; padding-left:18px; max-width:75ch; } #about li { margin:3px 0; }
+
+@media (hover:none) { #keys { display:none; } }
+
+/* little room: the board and what goes on in it stay together, what the computer sees comes after */
+@media (max-width:899px) {
+  body { display:flex; height:auto; min-height:100dvh; } #board,#elements { display:contents; }
+  body>header { order:1; padding:2px 12px 6px; } body>header .name { flex-basis:120px; } body>header h1 { display:none; } #trouble,#tabs { order:1; } #panes { order:1; flex:none; padding:0; height:40vh; height:40dvh; } #chain { order:1; }
+  #board>h1 { margin:10px 12px 0; } #board>p { margin:4px 12px 8px; } .el { margin:0 12px 10px; } .el:not(.bare),#more,#board>details { order:2; margin-top:10px; } #more,#board>details { margin:0 12px 10px; } #limits { order:3; }
+  #more button { min-height:44px; }
+}

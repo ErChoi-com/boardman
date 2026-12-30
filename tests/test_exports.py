@@ -17,10 +17,8 @@ from __future__ import annotations
 import atexit
 import csv
 import gzip
-import io
 import itertools
 import json
-import math
 import re
 import shutil
 import struct

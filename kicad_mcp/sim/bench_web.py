@@ -1,7 +1,7 @@
 """The test bench's page: a small local web server (127.0.0.1 only) that draws the board from its PCB
 and the elements arranged round it (bench_desk). Standard library only; the page loads nothing from elsewhere.
 
-GET  /                      the page (bench_ui/index.html, bench.css, bench.js, arrange.js)
+GET  /                      the page (bench_ui/index.html, bench.css, stage.js, bench.js, arrange.js)
 GET  /elements/<kind>.js    the file that draws a kind of element
 GET  /board.svg             the board's top side: solder mask, copper, pads, silkscreen (from kicad-cli)
 GET  /api/plan              the board's inputs and outputs, and where each part sits on the picture
@@ -33,7 +33,7 @@ from .bench_suggest import suggest
 
 UI = Path(__file__).with_name("bench_ui")
 FILES = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"), "/bench.css": ("bench.css", "text/css"),
-         "/bench.js": ("bench.js", "text/javascript"), "/arrange.js": ("arrange.js", "text/javascript"),
+         "/stage.js": ("stage.js", "text/javascript"), "/bench.js": ("bench.js", "text/javascript"), "/arrange.js": ("arrange.js", "text/javascript"),
          "/inside": ("inside.html", "text/html"), "/inside.css": ("inside.css", "text/css"), "/inside.js": ("inside.js", "text/javascript")}
 # the page's scripts, an element's own file included, can reach this server and nothing else
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "

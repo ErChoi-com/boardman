@@ -10,7 +10,6 @@ import re
 import uuid
 from pathlib import Path
 
-import pcbnew
 
 from ..kicad import sexpr as S
 from ..kicad.files import write_text

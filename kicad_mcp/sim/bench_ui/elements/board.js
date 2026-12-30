@@ -9,7 +9,7 @@ Bench.element("board", {
     const part = (ref) => pic.parts[ref], size = (p) => clamp(Math.max(p.w, p.h) * .55, 2.4, 6), svg = s("svg", { viewBox: `0 0 ${pic.width} ${pic.height}` }), painters = [];
     const LIGHTS = { red: "#ff3b30", green: "#34c759", blue: "#2f7bff", yellow: "#ffd60a", orange: "#ff9f0a", white: "#ffffff", amber: "#ffb000", pink: "#ff6fb5", purple: "#b36bff", cyan: "#30d5e8" };
     const label = (x, y, text, k = 2.2) => s("text", { x, y, "text-anchor": "middle", "font-size": k, "font-weight": 700, fill: "#fff", stroke: "#000c", "stroke-width": .5, "paint-order": "stroke", "pointer-events": "none", text });
-    svg.append(s("image", { href: "/board.svg", width: pic.width, height: pic.height }));
+    svg.append(s("image", { href: me.url("/board.svg"), width: pic.width, height: pic.height }));
     const key = (id, name, x, y, r) => {
       const ring = s("circle", { cx: x, cy: y, r, fill: "transparent", stroke: "#8fc7f5", "stroke-width": .4 }), node = s("g", { "aria-label": name }, s("circle", { cx: x, cy: y, r: r + 1.2, fill: "transparent" }), ring, me.props.names ? label(x, y + .75, name) : null);
       const press = me.press(node, `button:${id}`);
@@ -35,7 +35,7 @@ Bench.element("board", {
       const R = Math.min(p.w, p.h) * .32, cap = s("circle", { r: R * .55, fill: "#2c3335", stroke: "#e9e4d8", "stroke-width": .5, "pointer-events": "none" }), pad = s("g", { "aria-label": `Stick ${st.part}` }, s("circle", { cx: p.cx, cy: p.cy, r: R + 1.8, fill: "#0d1112b3", stroke: "#8fc7f5", "stroke-width": .4 }));
       const top = plan.vref, give = (a, b) => { me.send(`input:${st.x}`, +((a + 1) / 2 * top).toFixed(4)); me.send(`input:${st.y}`, +((1 - b) / 2 * top).toFixed(4)); };
       const place = (a, b) => { cap.setAttribute("cx", p.cx + a * R); cap.setAttribute("cy", p.cy + b * R); };
-      me.drag(pad, (x, y, w, hh) => { let a = (x - w / 2) / (w / 2) * 1.3, b = (y - hh / 2) / (hh / 2) * 1.3; const d = Math.hypot(a, b); if (d > 1) { a /= d; b /= d; } place(a, b); give(a, b); }, () => { place(0, 0); give(0, 0); });
+      me.drag(pad, (x, y, w, hh) => { let a = (x - w / 2) / (w / 2) * 1.3, b = (y - hh / 2) / (hh / 2) * 1.3; const d = Math.hypot(a, b); if (d > 1) { a /= d; b /= d; } place(a, b); give(a, b); }, () => { place(0, 0); give(0, 0); }, { arrows: true });
       svg.append(pad, cap);
       painters.push(() => { if (pad.dataset.dragged) return; const a = me.last(`input:${st.x}`), b = me.last(`input:${st.y}`); if (a != null && b != null) place(clamp(a / top * 2 - 1, -1, 1), clamp(1 - b / top * 2, -1, 1)); });
       const push = plan.buttons.find((b) => b.ref === st.part);
