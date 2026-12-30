@@ -167,10 +167,11 @@ def _presets(folder: Path) -> list[str]:
 
 
 def _cmake(run: Run, target: str | None, args: list) -> list[Path]:
-    cmake, folder, presets = fw_tools.need("cmake"), run.folder, _presets(run.folder)
+    folder, presets = run.folder, _presets(run.folder)
     if (re.search(r"pico_sdk_i(?:nit|mport)", (folder / "CMakeLists.txt").read_text(encoding="utf-8", errors="replace")) and not presets
             and not any("PICO_SDK" in str(a) for a in args) and "PICO_SDK_FETCH_FROM_GIT" not in run.env):
-        fw_tools.need_pico_sdk()
+        fw_tools.need_pico_sdk()                # first: it brings CMake along
+    cmake = fw_tools.need("cmake")
     preset = target if target in presets else presets[0] if presets else None
     out = folder / "build" / preset if preset else folder / "build"
     ask = out / ".cmake" / "api" / "v1"

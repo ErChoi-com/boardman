@@ -6,7 +6,7 @@ import re
 import struct
 
 from ..answer import first, near
-from ..installed import how_to_get
+from ..installed import how_to_get, offers
 from .backend_renode import RenodeError
 from .elf_info import ARM
 from .firmware import nothing_at
@@ -256,7 +256,7 @@ def _step_line(s: Session, m: Machine, cpu: str) -> dict:
     key = f"{m.name}.{cpu}"
     start = m.elf.lines([s.now["pc"][key][0]]).get(s.now["pc"][key][0])
     if start is None:
-        raise RenodeError(f"no source line here: it needs a build with -g and the compiler's addr2line, or step by instruction. {how_to_get('firmware')}")
+        raise RenodeError(f"no source line here: it needs a build with -g and the compiler's addr2line, or step by instruction. {how_to_get('arm-gcc')}")
     printed: dict = {}
     for _ in range(200):
         state = _step_over(s, m, cpu)
@@ -419,8 +419,8 @@ def stack(s: Session, locals: bool = False, show: list | None = None, machine: s
     exe = m.elf.tool("gdb")
     if exe and m.elf.machine == ARM and "PC" in regs:
         return backtrace(exe, s, m, cpu, regs, locals, show)
-    if show or locals:
-        raise RenodeError(f"values need a gdb for this chip. {how_to_get('gdb')}")
+    if show or locals or offers(how_to_get("gdb")):
+        raise RenodeError(f"the calls with their values need a gdb for this chip. {how_to_get('gdb')}")
     frames = [{"at": _place(m, regs["PC"]), "pc": f"{regs['PC']:#010x}"}]
     found = [regs["LR"]] if "LR" in regs else []
     if "SP" in regs:

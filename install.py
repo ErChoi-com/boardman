@@ -19,6 +19,7 @@ import contextlib
 import glob
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -647,7 +648,7 @@ def for_github(new: dict):
 
 # ----------------------------------------------------------------------------- what the person sees
 def size(mb: float) -> str:
-    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
+    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{math.ceil(mb) if mb < 1 else round(mb)} MB"
 
 
 def sizes(items: list[dict]) -> tuple[float, float]:
@@ -706,13 +707,8 @@ def main(argv: list[str] | None = None) -> int:
     return finish(deps, items, states, a)
 
 
-def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -> int:
-    todo = [i for i in items if not states[i["name"]].ok and states[i["name"]].how != "unsupported"]
-    if a.check:
-        gone = [i for i in items if not states[i["name"]].ok]
-        print(f"\n{len(items) - len(gone)} of {len(items)} are there." + (f" To add the rest: {command('all' if not a.what else ' '.join(a.what))}" if todo else ""))
-        return 1 if gone else 0
-    installer = Installer(deps, a.verbose)
+def ways_for(deps: Dependencies, todo: list[dict], states: dict[str, State], installer: Installer, no_admin: bool = False) -> tuple[dict, dict]:
+    """How each of these can be installed here, {name: way}, and why the others can't, {name: why}."""
     ways, left = {}, {}
     for i in todo:
         way = {"pip": i["packages"]} if "packages" in i else installer.way(i)
@@ -727,10 +723,39 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
         elif not way:
             left[i["name"]] = f"it comes with {short(deps.items[i['comes_with']])}, but isn't in the one on this computer" if "comes_with" in i else \
                 f"none of {', '.join(sorted({installer.by(g) for g in i['get']}))} is on this computer"
-        elif a.no_admin and installer.needs_admin(way):
+        elif no_admin and installer.needs_admin(way):
             left[i["name"]] = "needs administrator rights"
         else:
             ways[i["name"]] = way
+    return ways, left
+
+
+def names() -> list[str]:
+    d = json.loads(LIST.read_text(encoding="utf-8"))
+    return [*d["items"], *d["groups"]]
+
+
+def missing(what: list[str], env: dict) -> tuple[list[dict], list[str]]:
+    """For boardman itself: what of this isn't here, [{name, title, down, mb, by, admin}], and why any of it can't be installed here."""
+    deps = Dependencies(json.loads(LIST.read_text(encoding="utf-8")), system_names(), env)
+    items = deps.chosen(what)
+    states = {i["name"]: check(deps, i) for i in items}
+    todo, installer = [i for i in items if not states[i["name"]].ok], Installer(deps)
+    ways, left = ways_for(deps, [i for i in todo if states[i["name"]].how != "unsupported"], states, installer)
+    never = [f"no way to install {short(i)} on this system is known" + (f": {i['site']}" if "site" in i else "") for i in todo if states[i["name"]].how == "unsupported"]
+    return ([{"name": i["name"], "title": short(i), "down": i.get("down", 0), "mb": i.get("mb", 0), "by": installer.by(w), "admin": installer.needs_admin(w)}
+             for i in todo if (w := ways.get(i["name"]))],
+            never + [f"{short(i)}: {left[i['name']]}" for i in todo if i["name"] in left and deps.items[i["name"]].get("comes_with") not in ways])
+
+
+def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -> int:
+    todo = [i for i in items if not states[i["name"]].ok and states[i["name"]].how != "unsupported"]
+    if a.check:
+        gone = [i for i in items if not states[i["name"]].ok]
+        print(f"\n{len(items) - len(gone)} of {len(items)} are there." + (f" To add the rest: {command('all' if not a.what else ' '.join(a.what))}" if todo else ""))
+        return 1 if gone else 0
+    installer = Installer(deps, a.verbose)
+    ways, left = ways_for(deps, todo, states, installer, a.no_admin)
     plan(deps, [i for i in todo if i["name"] in ways], ways, installer)
     more = {g: [i for i in deps.chosen([g]) if i["name"] not in states and (i.get("get") or "requirements" in i)]      # what this system can add
             for g in deps.groups if g not in {i["group"] for i in items}}

@@ -110,7 +110,7 @@ def fetch_package(name: str, url: str | None = None) -> Path:
 def node_exe() -> str:
     exe = os.environ.get(NODE_ENV) or shutil.which("node")
     if not exe or not (Path(exe).is_file() or shutil.which(exe)):
-        raise FileNotFoundError(f"no Node.js (version {NODE_MIN} or newer), which the simulators of ATmega, ATtiny and RP2040 run on. {how_to_get('avr8js rp2040js')}. "
+        raise FileNotFoundError(f"no Node.js (version {NODE_MIN} or newer), which the simulators of ATmega, ATtiny and RP2040 run on. {how_to_get('node')}. "
                                 f"One that is here already: put it on PATH or set {NODE_ENV}")
     return exe
 

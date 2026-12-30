@@ -17,11 +17,11 @@ APT = "sudo apt install "
 # name on PATH: (what it is for, what brings it in dependencies.json, folders to look in beside PATH). Another program is another
 # entry. {home}, {local}, {files}, {pio} and {arduino} stand for the folders of _roots
 PROGRAMS = {
-    "arm-none-eabi-gcc": ("compiles for STM32, RP2040 and other Arm chips", "firmware",
+    "arm-none-eabi-gcc": ("compiles for STM32, RP2040 and other Arm chips", "arm-gcc",
                           ["{files}/Arm GNU Toolchain arm-none-eabi/*/bin", "{files}/GNU Arm Embedded Toolchain/*/bin", "{home}/.pico-sdk/toolchain/*/bin",
                            "C:/ST/STM32CubeCLT*/GNU-tools-for-STM32/bin", "{pio}/packages/toolchain-gccarmnoneeabi*/bin",
                            "{arduino}/packages/*/tools/arm-none-eabi-gcc/*/bin"]),
-    "avr-gcc": ("compiles for ATmega and ATtiny", "avr", ["{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{pio}/packages/toolchain-atmelavr*/bin"]),
+    "avr-gcc": ("compiles for ATmega and ATtiny", "avr-gcc", ["{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{pio}/packages/toolchain-atmelavr*/bin"]),
     "make": ("builds a folder with a Makefile", "make", []),
     "cmake": ("builds a folder with a CMakeLists.txt, as Pico SDK projects are", "cmake", ["{files}/CMake/bin", "{home}/.pico-sdk/cmake/*/bin"]),
     "ninja": ("does CMake's work", "ninja", ["{home}/.pico-sdk/ninja/*"]),
@@ -94,7 +94,7 @@ def need_pico_sdk() -> Path:
     if sdk is None:
         said = os.environ.get("PICO_SDK_PATH")
         raise FileNotFoundError(f"PICO_SDK_PATH={said} has no pico_sdk_init.cmake: set it to the SDK's folder, or take it away" if said else
-                                f"the Pico SDK, for RP2040 projects, isn't on this computer. {how_to_get('pico')}. One that is here already: set PICO_SDK_PATH to it")
+                                f"the Pico SDK, for RP2040 projects, isn't on this computer. {how_to_get('pico-sdk')}. One that is here already: set PICO_SDK_PATH to it")
     return sdk
 
 
@@ -117,9 +117,9 @@ def missing_library(output: str) -> str | None:
 
 def missing_for(family: str) -> list[str]:
     """What a new project for this family of chips can't be compiled without and isn't here, with how to install it."""
-    names, group = {"stm32": (("arm-none-eabi-gcc",), "firmware"), "avr": (("avr-gcc",), "avr"), "rp2040": (("arm-none-eabi-gcc", "cmake"), "pico")}[family]
+    names, item = {"stm32": (("arm-none-eabi-gcc",), "arm-gcc"), "avr": (("avr-gcc",), "avr-gcc"), "rp2040": (("arm-none-eabi-gcc", "cmake"), "pico-sdk")}[family]
     lack = [n for n in names if not find(n)] + (["the Pico SDK"] if family == "rp2040" and pico_sdk() is None else [])
-    return [f"Not on this computer: {', '.join(lack)}. {how_to_get(group)}"] if lack else []
+    return [f"Not on this computer: {', '.join(lack)}. {how_to_get(item)}"] if lack else []
 
 
 def environment() -> dict:

@@ -32,7 +32,7 @@ HARNESS = Path(__file__).parents[1] / "data" / "silicon" / "harness.cpp"
 CELLS = HARNESS.with_name("ice40")  # an FPGA's own cells, a file each, for a chip that names one and has no module of that name
 VERILATOR_ENV, CXX_ENV = "VERILATOR", "CXX"
 VERILATOR_NAMES, CXX_NAMES = ("verilator_bin", "verilator"), ("g++", "c++")
-HOW_TO_GET = how_to_get("chips")
+HOW_TO_GET = how_to_get("verilator")
 LIBRARY = "chip.dll" if sys.platform == "win32" else "chip.so"
 # --x-initial unique: a register starts random until something sets it (the harness gives the seed). A wire that is read and that nothing
 # drives would get such a value too, the same in every run, and a test can pass by it: so that is an error.

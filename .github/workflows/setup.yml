@@ -1,10 +1,11 @@
-# install.py on computers that start empty, as a new user has them, then the server started and a small job done with each group.
+# install.py on computers that start empty, as a new user has them. Then the server started, and small jobs that need more than the usual
+# install brings: the server asks for each, installs it and goes on.
 # The full tests (tests.yml) install with it too, on runners that already have a good part of it.
 name: setup
 
 on:
   pull_request:
-    paths: [install.py, dependencies.json, kicad_mcp/installed.py, tests/setup_check.py, .github/workflows/setup.yml]
+    paths: [install.py, dependencies.json, kicad_mcp/installed.py, kicad_mcp/on_demand.py, tests/setup_check.py, .github/workflows/setup.yml]
   workflow_dispatch:
 
 permissions:
@@ -30,14 +31,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: The usual install, as README has it
         run: python3 install.py --yes
-      - name: The server, a board, a simulation, README's example, and what the rest says when it isn't there
-        run: .venv/bin/python tests/setup_check.py boards simulation example lacking
-      - name: The other groups
-        run: python3 install.py --yes boards simulation firmware avr pico projects extras chips fpga
-      - name: A second time changes nothing
-        run: python3 install.py --yes boards simulation firmware avr pico projects extras chips fpga | grep "Nothing to install"
-      - name: The server and a job for each group
-        run: .venv/bin/python tests/setup_check.py boards simulation firmware avr pico projects extras chips fpga
+      - name: The server, a board, voltages, and what it says when something isn't there
+        run: .venv/bin/python tests/setup_check.py --cannot-ask boards voltages lacking
+      - name: README's example in a terminal, where install.py asks for Renode
+        run: |
+          echo y | script -qec ".venv/bin/python examples/gamepad-two-stick/play.py" /dev/null | tee /tmp/said
+          grep "Install these?" /tmp/said
+          grep "the PC receives A pressed" /tmp/said
+      - name: Jobs that need more, each installed when it is needed
+        run: .venv/bin/python tests/setup_check.py boards firmware avr pico projects extras chips fpga
+      - name: Then all of it is there
+        run: python3 install.py --yes boards simulation arm-gcc avr pico arduino-cli extras chips fpga | grep "Nothing to install"
 
   windows:
     name: Windows, with winget
@@ -50,14 +54,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: The usual install, as README has it
         run: python install.py --yes
-      - name: The server, a board, a simulation and README's example
-        run: .venv\Scripts\python.exe tests/setup_check.py boards simulation example
-      - name: The other groups
-        run: python install.py --yes boards simulation firmware avr pico projects extras chips fpga
+      - name: The server, a board, voltages, and what it says when something isn't there
+        run: .venv\Scripts\python.exe tests/setup_check.py --cannot-ask boards voltages lacking
+      - name: Jobs that need more, each installed when it is needed
+        run: .venv\Scripts\python.exe tests/setup_check.py boards firmware example avr pico projects extras chips fpga
       - name: How large each is
         if: always()
         run: Select-String " took " "$HOME\.boardman\tools\install.log" | ForEach-Object Line
-      - name: A second time changes nothing
-        run: python install.py --yes boards simulation firmware avr pico projects extras chips fpga | Select-String -CaseSensitive "Nothing to install" | ForEach-Object { $found = $true }; if (-not $found) { exit 1 }
-      - name: The server and a job for each group
-        run: .venv\Scripts\python.exe tests/setup_check.py boards simulation firmware avr pico projects extras chips fpga
+      - name: Then all of it is there
+        run: python install.py --yes boards simulation arm-gcc avr pico arduino-cli extras chips fpga | Select-String -CaseSensitive "Nothing to install" | ForEach-Object { $found = $true }; if (-not $found) { exit 1 }

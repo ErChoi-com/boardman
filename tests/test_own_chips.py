@@ -613,7 +613,7 @@ def test_without_verilator_the_server_runs_and_says_what_to_install(work):
     (work / "empty").mkdir()
     tools, groups, r = _served(work, {"VERILATOR": str(work / "empty")}, [("tool_groups", {}), ("check", {"own_chip": {"path": str(BTN8)}})])
     assert "check" in tools and not groups[0], groups
-    assert r[0] and "verilator" in r[1].lower() and "install.py" in r[1] and "chips. " in r[1], r
+    assert r[0] and "verilator" in r[1].lower() and "install.py" in r[1] and "verilator. " in r[1], r
     chip = str(shutil.copytree(BTN8, work / "btn8", ignore=shutil.ignore_patterns("waves", "layout")))
     r = _served(work, {"LIBRELANE": str(work / "empty")}, [("check", {"own_chip": {"path": chip, "stage": "layout"}})])[1]
     assert r[0] and "install.py" in r[1] and "WSL 2" in r[1], r

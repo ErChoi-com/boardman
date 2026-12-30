@@ -1,8 +1,9 @@
 """After install.py: starts the server as a client does, with an environment that knows nothing of what was installed, lists its tools and
-does one small real job for each group named. By hand, and in .github/workflows/setup.yml on computers that start empty.
+does the jobs named. What a job lacks is installed on the way: this client says yes when the server asks, and prints what it was asked. With
+--cannot-ask it is a client that can't put a question to its user. By hand, and in .github/workflows/setup.yml on computers that start empty.
 
-    .venv/bin/python tests/setup_check.py boards simulation example lacking        after the usual install
-    .venv/bin/python tests/setup_check.py boards firmware avr pico projects extras chips fpga
+    .venv/bin/python tests/setup_check.py --cannot-ask boards voltages lacking
+    .venv/bin/python tests/setup_check.py boards firmware example avr pico projects extras chips fpga
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import ElicitResult
 
 ROOT = Path(__file__).resolve().parents[1]
 # what a desktop gives a program, and no more: none of the variables that install.py found values for
@@ -46,7 +48,7 @@ async def boards(call, work: Path):
     return f"a board of {made['parts']} parts drawn, placed and routed"
 
 
-async def simulation(call, work: Path):
+async def voltages(call, work: Path):
     await call("design_from_netlist", directory=str(work / "divider"), name="divider", netlist=DIVIDER, pcb=False)
     out = json.dumps(await call("simulate", schematic_path=str(work / "divider" / "divider.kicad_sch"), probes=["OUT"]))
     assert "2.0" in out, out
@@ -68,16 +70,16 @@ async def example(call, work: Path):
 
 
 async def lacking(call, work: Path):
-    """After the usual install: what needs more names the group that brings it, and nothing else is harmed."""
+    """What a call needs and isn't here is named with its size and the way to get it, and nothing is installed."""
     made = await call("create", firmware={"schematic": str(work / "led" / "led.kicad_sch")})
-    said = {"firmware": " ".join(made["to_install"])}
-    for group, tool, args in (("firmware", "run_firmware", {"elf": made["dir"], "build": {"only": True}}), ("pdf", "read_datasheet_tables", {"pdf": "none.pdf"}),
-                              ("chips", "check", {"own_chip": {"path": str(ROOT / "examples" / "chips" / "btn8")}})):
+    said = {}
+    for item, tool, args in (("arm-gcc", "run_firmware", {"elf": made["dir"], "build": {"only": True}}), ("pdf", "read_datasheet_tables", {"pdf": "none.pdf"}),
+                             ("verilator", "check", {"own_chip": {"path": str(ROOT / "examples" / "chips" / "btn8")}})):
         try:
-            said[group] = f"no error: {await call(tool, **args)}"
+            said[item] = f"no error: {await call(tool, **args)}"
         except AssertionError as e:
-            said[group] = str(e)
-    assert all("install.py" in s and f" {g}. " in s for g, s in said.items()), said
+            said[item] = str(e)
+    assert all(f"install(what=['{i}'])" in s and " MB to download" in s for i, s in said.items()), said
     return f"named: {', '.join(said)}"
 
 
@@ -101,8 +103,11 @@ async def extras(call, work: Path):
     import pdfgen
     pdfgen.write(work / "sheet.pdf", [pdfgen.table(60, 100, [80, 200], [["Address", "Name"], ["0x00", "CONFIG"]])])
     out = await call("read_datasheet_tables", pdf=str(work / "sheet.pdf"))
-    subprocess.run([sys.executable, "-c", "import kipy"], check=True)
-    return f"a PDF of {out['page_count']} page read, kicad-python there"
+    try:
+        await call("live", status={})
+    except AssertionError as e:             # no editor is open here, and that is all it lacks
+        assert "Could not reach a running KiCad" in str(e), e
+    return f"a PDF of {out['page_count']} page read, and KiCad's editor looked for"
 
 
 async def projects(call, work: Path):
@@ -125,12 +130,19 @@ async def fpga(call, work: Path):
     return await chips(call, work, "fpga")
 
 
+async def yes(context, params) -> ElicitResult:
+    print("   asked: " + params.message.replace("\n", "\n          "), flush=True)
+    return ElicitResult(action="accept", content={})
+
+
 async def main(groups: list[str]) -> int:
-    known = {f.__name__: f for f in (boards, simulation, example, lacking, firmware, avr, pico, projects, extras, chips, fpga)}
+    can_ask = {} if "--cannot-ask" in groups else {"elicitation_callback": yes}
+    groups = [g for g in groups if g != "--cannot-ask"]
+    known = {f.__name__: f for f in (boards, voltages, example, lacking, firmware, avr, pico, projects, extras, chips, fpga)}
     env = {k: os.environ[k] for k in KEPT if k in os.environ}
     bad = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        async with stdio_client(StdioServerParameters(command=sys.executable, args=[str(ROOT / "server.py")], cwd=tmp, env=env)) as (r, w), ClientSession(r, w) as s:
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=[str(ROOT / "server.py")], cwd=tmp, env=env)) as (r, w), ClientSession(r, w, **can_ask) as s:
             await s.initialize()
             print(f"the server lists {len((await s.list_tools()).tools)} tools", flush=True)
 

@@ -14,8 +14,8 @@
  },
  "next": [{"for": "To use boardman in Claude Code", "run": "claude mcp add kicad --scope user -- \"{packages}\" \"{here}/server.py\""}],
  "groups": {
-  "boards": {"default": true, "for": "drawing, placing, routing, checking and ordering boards"},
-  "simulation": {"default": true, "for": "voltages and stress, compiled STM32 firmware running on the board, the test bench"},
+  "boards": {"default": true, "for": "drawing, placing, routing, checking and ordering boards; voltages and stress"},
+  "simulation": {"for": "compiled STM32 firmware running on the board, the test bench"},
   "firmware": {"for": "compiling firmware for STM32"},
   "avr": {"for": "compiling and running firmware for ATmega and ATtiny"},
   "pico": {"for": "compiling and running firmware for the RP2040"},
@@ -67,7 +67,7 @@
   "live": {
    "title": "kicad-python", "group": "extras", "for": "editing the board that is open in KiCad", "needs": ["packages"], "down": 8, "mb": 35, "packages": ["kicad-python>=0.9"]},
   "ngspice": {
-   "title": "ngspice as a shared library (`libngspice`)", "group": "simulation", "for": "voltage, stress and design checks, `cosimulate`", "tested": "42", "file": ["/usr/lib/*/libngspice.so*", "/usr/lib64/libngspice.so*", "/usr/lib/libngspice.so*"],
+   "title": "ngspice as a shared library (`libngspice`)", "group": "boards", "for": "voltage, stress and design checks, `cosimulate`", "tested": "42", "file": ["/usr/lib/*/libngspice.so*", "/usr/lib64/libngspice.so*", "/usr/lib/libngspice.so*"],
    "on": {
     "debian": {"get": [{"apt": ["libngspice0"]}]},
     "windows": {"needs": ["kicad"], "file": ["{kicad:dir}/ngspice.dll"], "comes_with": "kicad"}

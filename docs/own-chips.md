@@ -304,6 +304,7 @@ look under a real load, and whether the bonding holds. The simulation has two le
 ## Setup
 
 Verilator and the GNU C++ compiler, and Yosys, which plants the faults and does the proofs. All are free. Without Yosys a chip's tests run, and it is "partly checked".
+Boardman offers each [when it is needed](setup.md#installed-when-it-is-needed); before that:
 
 - `python3 install.py chips fpga-ice40`: Verilator, the compiler and Yosys. On Windows they come through [MSYS2](https://www.msys2.org), which it installs too.
 - `python3 install.py fpga`: for the FPGA stage, of both families; `fpga-ice40` or `fpga-ecp5` for one.

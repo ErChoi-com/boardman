@@ -288,7 +288,7 @@ def test_a_missing_compiler_says_how_to_install_it(monkeypatch):
         with pytest.raises(FileNotFoundError, match=f"{name} .*isn't on this computer. To install it: .*install.py\" {fw_tools.PROGRAMS[name][1]}\\."):
             fw_tools.need(name)
     d = folder({"boardman.json": '{"compiler": "arm-none-eabi-gcc"}', "src/main.c": "int main(void) { return 0; }\n"})
-    with pytest.raises(FileNotFoundError, match="install.py\" firmware"):
+    with pytest.raises(FileNotFoundError, match="install.py\" arm-gcc"):
         run_firmware(elf=str(d), build={"only": True})
 
 
@@ -299,7 +299,7 @@ def test_what_a_pico_project_lacks_is_told(monkeypatch, tmp_path):
     monkeypatch.setattr(fw_tools, "need", lambda name: sys.executable)
     monkeypatch.delenv("PICO_SDK_PATH", raising=False)
     (tmp_path / "CMakeLists.txt").write_text("include(pico_sdk_import.cmake)\n", encoding="utf-8")
-    with pytest.raises(FileNotFoundError, match="install.py\" pico.*PICO_SDK_PATH"):
+    with pytest.raises(FileNotFoundError, match="install.py\" pico-sdk.*PICO_SDK_PATH"):
         fw_build.build(str(tmp_path))
     assert not fw_build.build(str(tmp_path), {"args": ["-DPICO_SDK_PATH=elsewhere"]})["ok"]     # it is tried, and here fails
     made = create_firmware(B.board("MCU_RaspberryPi:RP2040", "RP2040", {"LED_R": "GPIO25"}), str(tmp_path / "p"))

@@ -20,7 +20,7 @@ def _kinds(*prefixes: str, extra: dict | None = None, but: tuple = ()) -> dict:
 
 
 def _family(name: str, doc: str, kinds: dict, retired: dict | None = None) -> None:
-    family(name, " ".join(doc.split()) + f" Several at once: more kinds, or a list for one. Details: tool_help('{name}.<kind>').", kinds, retired)
+    family(name, " ".join(doc.split()) + f" Several at once: kinds, or a list for one. See tool_help('{name}.<kind>').", kinds, retired)
 
 
 _family("calc", """Engineering calculators; nothing is read or written. trace_width / trace_resistance / via:
@@ -76,13 +76,13 @@ _family("edit", """Change existing items in place, keeping their identity: pad, 
         {**{k: v for k, v in _kinds("edit_").items() if k != "check"},
          **{n: n for n in ("round_track_corners", "replace_footprint", "group_footprints")}},
         retired={"modify_tracks": "modify_tracks"})
-_family("check", """Check a design and report problems without changing it (run_drc and run_erc are KiCad's own checks).
+_family("check", """Check a design and report problems without changing it (KiCad's own checks: run_drc, run_erc).
     board: everything below that applies, in one verdict. layout: how a board's layout stands, what is open or missed, what stood
-    in the way and what to change, as finish_board says it. The board: copper, stress, signals, courtyard_overlaps, diff_pairs,
+    in the way and what to change. The board: copper, stress, signals, courtyard_overlaps, diff_pairs,
     impedance, part_heat, edge_connectors, 3d_models, track_crossings, via_nets (against a good copy), gerbers (against
     their board). The circuit: design, voltages, analog, worst_case; the drawing: schematic_layout, lint. own_chip: a chip of your own
     in Verilog, tested, and with stage 'layout' laid out or 'fpga' fitted to an FPGA. firmware_pins: the firmware's pin setup against
-    the schematic. edit: re-run ERC or DRC and compare with a checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
+    the schematic. edit: ERC or DRC against a checkpoint: what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
         _kinds("check_", extra={
             "edit": "edit_check", "worst_case": "worst_case", "lint": "lint_schematic", "via_nets": "audit_via_nets",
             "symbol_library": "validate_symbol_library", "gerbers": "compare_gerbers_to_board",
@@ -165,12 +165,12 @@ _family("live", """Act on the board open in a running KiCad PCB editor (no file 
         _kinds("live_", but=("move_footprint",), extra={"open_in_kicad": "open_in_kicad"}),
         retired={"move_footprint": "live_move_footprint"})
 _family("renode", """Debug firmware in Renode as with a probe. open: an ELF on a chip (a name from list(renode_platforms={}),
-    or a .kicad_sch), or several chips joined by links. Time stands still between calls: run and step move it and say
+    or a .kicad_sch), or several chips joined by links. Time moves with run and step alone, which say
     where the processor stopped and why. breakpoints: on code, on a variable or register being written, on an interrupt.
-    To look: registers, memory, peripheral (registers by name), stack (the backtrace), symbols, state; these take a
+    To look: registers, memory, peripheral (registers by name), stack, symbols, state; these take a
     bench's id too. trace: where the time goes, or every access to a peripheral. input: serial text, pins, a sensor's
-    values. snapshot, log, close. To press buttons on a board while its firmware runs, use bench_open; for one run from
-    start to end, run_firmware. Example: renode(open={'elf': 'fw.elf', 'platform': 'stm32f072'}).""", _kinds("renode_"))
+    values. snapshot, log, close. To press buttons while firmware runs: bench_open; for one
+    run from start to end: run_firmware. Example: renode(open={'elf': 'fw.elf', 'platform': 'stm32f072'}).""", _kinds("renode_"))
 _family("sym", """Edit a symbol in a symbol library; every kind takes library and (but for derive) symbol.
     Pins: add_pin, edit_pin, delete_pin, renumber_pins. Body: add_graphic, edit_graphic, delete_graphic.
     Whole symbol: set_options, set_units, derive (a new symbol based on an existing one). Example:

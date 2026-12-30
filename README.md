@@ -34,18 +34,17 @@ python3 install.py            # on Windows: py install.py
 ```
 
 <!-- from dependencies.json, by scripts/write_setup.py -->
-It downloads about 360 MB on Ubuntu (1.8 GB on the disk) and 1.1 GB on Windows. KiCad 10 is 250 MB and 970 MB of that.
+It downloads about 290 MB on Ubuntu (1.5 GB on the disk) and 1.0 GB on Windows. KiCad 10 is 250 MB and 970 MB of that.
 <!-- end of what is written from dependencies.json -->
 
 It asks before it installs anything, leaves what you have as it is, and ends with the command that adds boardman to Claude Code.
-What only some work needs is left out, and boardman names the command when you need it:
-`python3 install.py firmware` adds the compiler for STM32, for example. To work on boardman itself, `python3 install.py dev` gets everything
-its tests need. [All groups and their sizes](docs/setup.md).
+Compilers, simulators and the rest come when your work first needs one: boardman says which and how large it is, and installs it after your yes.
+To work on boardman itself, `python3 install.py dev` gets everything its tests need. [All of it, with sizes](docs/setup.md).
 
 ## Try it
 
-This needs no Claude. It runs the gamepad's firmware on its circuit for 80 simulated milliseconds, in about half a minute
-(on Windows with `.venv\Scripts\python.exe`):
+This needs no Claude. It runs the gamepad's firmware on its circuit for 80 simulated milliseconds, in about half a minute. The first time it
+offers to install [Renode](https://renode.io), which simulates the chip (73 MB). On Windows, start it with `.venv\Scripts\python.exe`:
 
 ```bash
 .venv/bin/python examples/gamepad-two-stick/play.py

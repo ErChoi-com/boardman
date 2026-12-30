@@ -1,14 +1,28 @@
 # Setup
 
-`python3 install.py` (Windows: `py install.py`) installs what boardman needs to draw, check, route and order a board, and to run compiled
-STM32 firmware on it. Any Python from 3.9 on can start it. On Windows without Python: `winget install Python.Python.3.12` first.
+`python3 install.py` (Windows: `py install.py`) installs what boardman needs to draw, check, route and order a board. The rest comes
+[when it is needed](#installed-when-it-is-needed). Any Python from 3.9 on can start it. On Windows without Python: `winget install Python.Python.3.12` first.
 
 - `python3 install.py dev`: for working on boardman itself, all that its tests need too.
 - `python3 install.py firmware avr`: these groups too. Single items of the list below work as well. `all`: everything.
 - `python3 install.py --check`: changes nothing, says what is there, too old or missing, and what that blocks.
 - `python3 install.py --dry-run`: changes nothing, says what would be installed, what it downloads and where it goes.
 
-What isn't installed blocks nothing else: a tool that lacks something says so, with the command that gets it.
+## Installed when it is needed
+
+A compiler, a simulator or the Pico SDK is installed when a call first needs it, one item with what it needs itself, not a whole group.
+What isn't there blocks nothing else.
+
+- **In Claude Code,** and other clients that can ask you something, boardman asks: what, how much to download, how much on the disk. Yes installs it
+  with `install.py`, and the call goes on. No leaves everything as it is, and it isn't asked again until the server is started again or you ask
+  for it.
+- **In other clients** the answer has the same facts, and Claude asks you. After your yes it calls the tool `install`.
+- **In a terminal,** as with README's example and the test bench, `install.py` shows its plan and asks.
+- **Administrator rights:** what comes from apt needs them (the AVR compiler, gdb, Verilator and the FPGA tools). Where `sudo` wants a password, boardman
+  can't type it, so the answer has the line for your terminal. Then make the same call again; nothing has to be started anew.
+- **One that fails** is named with the reason, and is offered again at the next call.
+
+To have it all before you need it, on a plane for example, name the groups below.
 
 ## The groups
 
@@ -17,7 +31,8 @@ What each one adds to the usual install, on Ubuntu 24.04:
 <!-- the groups, from dependencies.json, by scripts/write_setup.py -->
 | Group | Download | On the disk | For |
 |---|---|---|---|
-| the usual: `boards`, `simulation` | 360 MB | 1.8 GB | drawing, placing, routing, checking and ordering boards; voltages and stress, compiled STM32 firmware running on the board, the test bench |
+| the usual: `boards` | 287 MB | 1.5 GB | drawing, placing, routing, checking and ordering boards; voltages and stress |
+| `simulation` | 73 MB | 215 MB | compiled STM32 firmware running on the board, the test bench |
 | `firmware` | 188 MB | 1.2 GB | compiling firmware for STM32 |
 | `avr` | 40 MB | 186 MB | compiling and running firmware for ATmega and ATtiny |
 | `pico` | 233 MB | 1.4 GB | compiling and running firmware for the RP2040 |
@@ -27,7 +42,7 @@ What each one adds to the usual install, on Ubuntu 24.04:
 | `chips` | 84 MB | 305 MB | chips of your own in Verilog, simulated on a board |
 | `fpga` | 149 MB | 770 MB | such a chip on an FPGA |
 | `layout` | 1.0 GB | 5.5 GB | the layout of such a chip, as a chip maker takes it |
-| `dev` | 631 MB | 3.3 GB | working on boardman itself: all but `models3d` and `layout`, and what only its tests need |
+| `dev` | 704 MB | 3.6 GB | working on boardman itself: all but `models3d` and `layout`, and what only its tests need |
 | `browser` | 308 MB | 755 MB | the tests of the demo page, on a computer without Chrome |
 <!-- end of the groups -->
 
@@ -117,7 +132,7 @@ Renode run, one stage per test (about 15 minutes).
 | `library-tables` | `boards` | KiCad's library tables, which it copies itself when it is first opened | everything |  | a copy of KiCad's | a copy of KiCad's |
 | `pdf` | `extras` | pdfplumber | register tables from a datasheet's PDF |  | pip | pip |
 | `live` | `extras` | kicad-python | editing the board that is open in KiCad |  | pip | pip |
-| `ngspice` | `simulation` | ngspice as a shared library (`libngspice`) | voltage, stress and design checks, `cosimulate` | 42 | apt: libngspice0 | comes with kicad |
+| `ngspice` | `boards` | ngspice as a shared library (`libngspice`) | voltage, stress and design checks, `cosimulate` | 42 | apt: libngspice0 | comes with kicad |
 | `renode` | `simulation` | Renode | `run_firmware`, `renode`, `cosimulate` and the test bench on STM32 | 1.17.1 | the maker's download | the maker's download |
 | `node` | `avr` | Node.js | ATmega328P, ATtiny85 and RP2040 firmware | 22 | apt: nodejs | winget: OpenJS.NodeJS.LTS, or choco: nodejs-lts |
 | `avr8js` | `avr` | avr8js | ATmega328P and ATtiny85 firmware | 0.21.1 | its own command | its own command |

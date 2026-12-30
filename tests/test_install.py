@@ -126,11 +126,11 @@ def test_what_a_message_says_to_install_is_on_the_list():
 
 
 def test_the_usual_install_stays_small():
-    """Without a name it brings boards and simulation, and nothing that only some work needs. Catches a download that grows unseen."""
+    """Without a name it brings what boards need; the rest is installed when a call needs it. Catches a download that grows unseen."""
     for system, names in SYSTEMS.items():
         d = I.Dependencies(LIST, names, {})
         usual, whole = d.chosen([]), d.chosen(["all"])
-        assert {i["group"] for i in usual} == {"boards", "simulation"} and I.sizes(usual)[0] < {"ubuntu": 400, "windows": 1200}[system], system
+        assert {i["group"] for i in usual} == {"boards"} and I.sizes(usual)[0] < {"ubuntu": 330, "windows": 1100}[system], system
         assert all("down" in i or i["name"] in ("python", "library-tables") for i in whole if i.get("mb") and "comes_with" not in i), \
             [i["name"] for i in whole if i.get("mb") and "down" not in i]
 

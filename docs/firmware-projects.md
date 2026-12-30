@@ -88,11 +88,11 @@ Look at a folder from someone else before you have it built.
 
 ## The compilers
 
-None is needed for boards, or to run firmware that is compiled already. When one is missing, the answer names the command that installs it,
-and `create` lists it in `to_install`. PATH is searched first, then where Arm's installer, STM32CubeCLT, the Arduino IDE, PlatformIO and
+None is needed for boards, or to run firmware that is compiled already. When one is missing, boardman offers to
+[install it](setup.md#installed-when-it-is-needed), and `create` lists it in `to_install`. PATH is searched first, then where Arm's installer, STM32CubeCLT, the Arduino IDE, PlatformIO and
 the Pico extension of VS Code put theirs, so what you have is used.
 
-| For | Command |
+| For | Before it is needed |
 |---|---|
 | STM32, C and C++ | `python3 install.py firmware` |
 | ATmega, ATtiny | `python3 install.py avr` |
