@@ -228,7 +228,7 @@ def test_a_region_that_is_none_is_refused(name):
 def test_every_limit_has_its_words():
     assert set(G.LIMITS) == set(B.NAMES) and all(len(t) > 20 for row in G.LIMITS.values() for t in row)
     rules = P.validate_rules({"without": ["heat"]})
-    assert [r["limit"] for r in G.for_board(rules, [], 0) if "LEFT_OUT" in r] == ["heat"]
+    assert [r["limit"] for r in G.for_board(rules, []) if "LEFT_OUT" in r] == ["heat"]
 
 
 def test_a_limit_that_was_loosened_shows_in_the_answer():

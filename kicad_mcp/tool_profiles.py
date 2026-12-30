@@ -34,7 +34,8 @@ def tool_help(name: str | None = None) -> dict:
     if kind:
         kinds = app.FAMILIES.get(fam, {}) | app.RETIRED.get(fam, {})
         if kind not in kinds:
-            raise ValueError(f"no kind {kind!r} in {fam!r}; kinds: {sorted(app.FAMILIES.get(fam, {}))}")
+            here = sorted(app.FAMILIES.get(fam, {}))
+            raise ValueError(f"no kind {kind!r} in {fam!r}; {app.elsewhere([kind], [k for k in here if kind.rstrip('s') in k or k.rstrip('s') in kind])}. Kinds: {here}")
         return {**tool_help(kinds[kind]), "call": f"{fam}({kind}={{...}})"}
     if name not in app._ALL:
         raise ValueError(f"no tool {name!r}")

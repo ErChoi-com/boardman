@@ -1,5 +1,7 @@
 # How auto_place lays out a board
 
+A client calls it `place(board=...)`; `placement_trouble` is `check(layout=...)` there, and `finish_board` does what `place_and_route` does. The old names still answer.
+
 **The idea in one line: spread the parts out, keep the wires short, and never break a limit.**
 
 Each part has a least distance to its neighbours and a farthest distance to what it serves. Both are limits. Between them the

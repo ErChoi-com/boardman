@@ -450,7 +450,8 @@ def test_the_whole_is_passed_only_when_all_that_applies_passed():
                          ((ok, bad), "failed"), ((bad, gap), "failed"), ((), "not checked")):
         out = overall({f"c{i}": c for i, c in enumerate(checks)})
         assert out["status"] == want and out["passed"] is {"passed": True, "failed": False}.get(want), (checks, out)
-        assert ("why" in out) is (want in ("partly checked", "not checked") or gap in checks or half in checks), out
+        assert ("why" in out) is (want != "passed"), out
+        assert want != "failed" or out["why"].startswith("Failed: c"), out      # what failed comes first
 
 
 def test_a_filter_of_plain_parts_is_an_analog_circuit(work):

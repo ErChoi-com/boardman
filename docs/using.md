@@ -29,7 +29,7 @@ What the tools do, the usual order, and what to know while working. What they ca
 A whole design can come in as one compact netlist (`design_from_netlist`), and `finish_board` lays it out.
 
 There are about 50 tools (some 360 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`,
-`list(nets={...})`, `set(board_shape={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load
+`list(nets={...})`, `set(board_shape={...})`, or several at once, `move(footprint=[{...}, {...}])`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load
 single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
 ## Typical flow
@@ -47,6 +47,9 @@ A new board in three calls:
    `layers=4` gives ground and the busiest supply a layer each, `sides="both"` puts parts on the bottom too. `left` lists what still needs you, `try` what to change
    when connections stay open (a net class of thinner tracks, closer together, or four layers). What you have set or placed
    stays. `fab` takes another board fab, and every value it goes by can be changed in `options` (`decided` lists them).
+   An agent that wants a say reads `placement_guide` first and gives its big choices in `constraints` (which chip to which part of the
+   board, which plug to which edge, what needs room); `trouble` says what failed, where and what stood in the way, and a worse layout
+   is not written over a better one. `until="place"` stops before the routing.
 3. `fab_package` (or `order_files=True` on `finish_board`). `check_board` before it: it judges the design against the
    currents and voltages you put in `intent`.
 
@@ -59,7 +62,7 @@ By hand, or to change what came out:
    worst case, stress, signals, analog and drawing rules against it; once the board is routed it adds DRC and
    the copper check: track / via current and IR drop through the copper as drawn)
 4. `set(board_shape={...})`, `sync_pcb_from_schematic`, `set_design_rules` (e.g. `preset="jlcpcb"`), `set_net_class`
-5. `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
+5. `place(board=...)`, or `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
 6. `add_zone` for GND (and inner planes on 4 layers) first, then `route_board`; `tidy_silkscreen`.
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
    Or `explore_layouts` (`place=True` to try new placements too): many candidates scored against the layout
@@ -70,10 +73,13 @@ By hand, or to change what came out:
 
 ## What a client sees
 
-About 50 tools, some 86,000 characters of names, texts and arguments, standing for some 360 functions. Most are families: one
+About 50 tools, some 90,000 characters of names, texts and arguments, standing for some 360 functions. Most are families: one
 keyword per kind, whose value is that kind's arguments, as in `add(track={'board_path': ..., 'points_mm': [[10, 10], [20, 10]],
 'net': 'GND'})`. `tool_help('add.track')` gives a kind's whole text. Names from before the families (`add_track`, `list_nets`)
-still answer, unlisted.
+still answer, unlisted. [one-tool-per-job.md](one-tool-per-job.md) says which tools were merged and which stay apart, and why.
+
+- **Several things in one call.** A family takes several kinds, and a list for one kind: `move(footprint=[{...}, {...}])`. They run in
+  turn and answer one by one; where files change it is all of them or none.
 
 - **Answers are kept short and lose nothing.** Like rows are sent as a table and like texts as one pattern with its values, which
   takes about 40 percent off a long answer. One is at most 12,000 characters (`KICAD_MCP_ANSWER_CHARS`). What can't fit is shown

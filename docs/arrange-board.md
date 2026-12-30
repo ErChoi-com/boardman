@@ -1,6 +1,6 @@
 # How arrange_board lays out a board
 
-`place(arrange_board=...)` gives a board to a small search that knows nothing of circuits. What it has to know goes in as a list of
+`place(board=...)` and `finish_board` give a board to a small search that knows nothing of circuits. What it has to know goes in as a list of
 conditions, each a number with a lower bound, an upper bound or both.
 
     the board  ->  conditions  ->  the search  ->  places
@@ -54,7 +54,7 @@ The same board, conditions, seed and effort give the same layout, whatever the p
 
 ## With the router
 
-`place(arrange_and_route=...)` places, routes and looks where the router got stuck. The parts there get a condition that keeps more room round
+`arrange_and_route` places, routes and looks where the router got stuck. The parts there get a condition that keeps more room round
 them, and the same layout is worked on. When that no longer helps, the next seed is tried. The answer says which seed won and which nets
 stayed open on every seed: those are a matter of the design, not of the layout.
 

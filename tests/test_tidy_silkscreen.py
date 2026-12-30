@@ -245,6 +245,32 @@ def test_a_label_hidden_for_want_of_room_comes_back_once_there_is_room(work):
     forget()
 
 
+def test_a_label_keeps_off_its_own_parts_lines_outside_the_courtyard(tmp_path):
+    """Catches: a label laid on its own part's outline where that is drawn past the courtyard, an error to boards that call silk_overlap one."""
+    import pcbnew
+    from kicad_mcp import app
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.pcb.board import place_footprint, set_board_outline
+    from kicad_mcp.pcb.layout import tidy_silkscreen
+    create_project(str(tmp_path), "s")
+    pcb = str(next(tmp_path.rglob("s.kicad_pcb")))
+    set_board_outline(pcb, 100, 100, 40, 40)
+    place_footprint(pcb, "Resistor_SMD:R_0805_2012Metric", x_mm=120, y_mm=120, ref="R1", value="1k")
+    b = app.load(pcb)
+    f, mm = b.FindFootprintByReference("R1"), pcbnew.FromMM
+    for y in (118.0, 118.8, 121.2, 122.0):
+        g = pcbnew.PCB_SHAPE(f, pcbnew.SHAPE_T_SEGMENT)
+        g.SetLayer(pcbnew.F_SilkS), g.SetStart(pcbnew.VECTOR2I(mm(115), mm(y))), g.SetEnd(pcbnew.VECTOR2I(mm(125), mm(y))), g.SetWidth(mm(.12))
+        f.Add(g)
+    app.save(b, pcb)
+    tidy_silkscreen(pcb)
+    f = app.load(pcb).FindFootprintByReference("R1")
+    box = f.Reference().GetBoundingBox()
+    lines = [g.GetEffectiveShape() for g in f.GraphicalItems() if g.GetClass() == "PCB_SHAPE" and g.GetLayer() == pcbnew.F_SilkS]
+    assert f.Reference().IsVisible() and len(lines) >= 4
+    assert not any(s.Collide(pcbnew.SHAPE_RECT(box.GetPosition(), box.GetWidth(), box.GetHeight()), 0) for s in lines)
+
+
 def test_a_label_stays_off_the_lines_of_the_silkscreen(board):
     """Lines printed all round the usual spots: the label goes where its letters cross none of them."""
     from kicad_mcp.app import save

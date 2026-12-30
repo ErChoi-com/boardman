@@ -14,7 +14,7 @@ from .arrange import arrange
 
 
 def side_by_side(pb, seeds, here, effort) -> tuple[dict, list]:
-    """(the best answer, [{"seed", "rank"}]) of these seeds. Which one is done first changes nothing."""
+    """(the best answer, what each came to: {seed, rank, wire, crossings, left, off: how many limits it misses, at}) of these seeds. Which one is done first changes nothing."""
     if len(seeds) == 1:
         return {**arrange(pb, seeds[0], here, effort), "seed": seeds[0]}, []
     with tempfile.TemporaryDirectory() as tmp:
@@ -27,7 +27,7 @@ def side_by_side(pb, seeds, here, effort) -> tuple[dict, list]:
             return {**pickle.loads((Path(tmp) / str(seed)).read_bytes()), "seed": seed}
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             got = list(pool.map(one, seeds))
-    return min(got, key=lambda r: (r["rank"], r["seed"])), [{"seed": r["seed"], "rank": r["rank"]} for r in got]
+    return min(got, key=lambda r: (r["rank"], r["seed"])), [{**{k: r[k] for k in ("seed", "rank", "wire", "crossings", "left", "at")}, "off": len(r["off"])} for r in got]
 
 
 if __name__ == "__main__":

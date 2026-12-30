@@ -37,7 +37,7 @@ RECIPES = {
          "See what is there now: `items_in_region` (board_path and the rect).",
          "`auto_place` with refs=[the parts] (the others stay put) and constraints={'regions': {ref: "
          "[x0, y0, x1, y1]} for each}; or `move.footprint` for one part to an exact spot. A part that "
-         "must not move: `set.footprint_locked`.",
+         "must not move: `set.items_locked`.",
          "`repair_routing`, then `tidy_silkscreen`.",
          _CHECKS,
          "Look at it: `render_3d`."]),

@@ -88,6 +88,16 @@ def _finishes(job: Callable[[], Any], seconds: float) -> bool:
     return not thread.is_alive()
 
 
+def _untraced() -> None:
+    """Take the pauses off threads that never end. From Python 3.12 on, one traced thread makes every thread of the process slow,
+    and a deadlocked one would for as long as the tests run. Whoever traces the calling thread (coverage) goes on."""
+    if hasattr(threading, "settrace_all_threads"):
+        here, new = sys.gettrace(), threading.gettrace()
+        threading.settrace_all_threads(None)
+        threading.settrace(new)
+        sys.settrace(here)
+
+
 def _run_together(jobs: Sequence[Callable[[], Any]], seed: int, timeout: float) -> None:
     """Run every job on its own thread, started together; raise the first error,
     or AssertionError when one is not finished after `timeout` seconds."""
@@ -115,6 +125,7 @@ def _run_together(jobs: Sequence[Callable[[], Any]], seed: int, timeout: float) 
         _raise(errors[0])
     stuck = sum(thread.is_alive() for thread in threads)
     if stuck:
+        _untraced()
         raise AssertionError(f"{stuck} of {len(threads)} threads not finished after {timeout}s: "
                              "a deadlock, or work that is too slow")
 

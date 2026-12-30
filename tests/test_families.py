@@ -136,10 +136,10 @@ def test_what_is_listed_of_a_kind_is_the_members_own_arguments():
 
 
 def test_bad_family_calls_refused():
-    """Catches: no kind, two kinds or an unknown kind answered instead of refused with the choices."""
+    """Catches: no kind, an empty list, or an unknown kind (alone or beside a known one) answered instead of refused with the choices."""
     fam, kinds = next(iter(app.FAMILIES.items()))
     a, b = sorted(kinds)[:2]
-    for kw in ({}, {a: {}, b: {}}, {"no_such_kind": {}}):
+    for kw in ({}, {a: []}, {b: {}, "no_such_kind": {}}, {"no_such_kind": {}}):
         try:
             app.call_family(fam, **kw)
         except ValueError as e:

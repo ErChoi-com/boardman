@@ -170,7 +170,6 @@ Renode run, one stage per test (about 15 minutes).
   [avr8js](https://github.com/wokwi/avr8js) and [rp2040js](https://github.com/wokwi/rp2040js). Drawing, rule checks and 3D pictures are
   [KiCad](https://www.kicad.org)'s.
 
-Exactly what was taken, and under which license, is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 

@@ -42,6 +42,7 @@ class Layout:
         self.off = [np.array([turned([p[1:] for p in b.pins] or [(0, 0)], *w) for w in ways]) for b in bs]     # [way, pin, 2], way = 2 turn + side
         self.box = [np.array([box_at(b.box, *w) for w in ways]) for b in bs]
         self.back = [np.array([box_at(b.back, *w) for w in ways]) if b.back else None for b in bs]
+        self.thru = [bool(b.back) or b.both for b in bs]
         self.area = [(b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) for b in bs]
         self.open = {i: np.array([turned(b.open, *w) for w in ways]) for i, b in enumerate(bs) if b.open}
         self.fixed = [b.at is not None for b in bs]
@@ -98,7 +99,7 @@ class Layout:
             mine, rest = self._wires(nets), self._wires(set(range(len(self.nets))) - set(nets))
             total += self.pb.crossing * (int(_cross(mine, rest).sum()) + int(_cross(mine, mine).sum()) / 2)
         for k in nets if self.pb.through else ():
-            total += self.pb.through * (len({self.at[j][3] for j, _ in self.nets[k] if self.at[j] and self.back[j] is None}) > 1)
+            total += self.pb.through * (len({self.at[j][3] for j, _ in self.nets[k] if self.at[j] and not self.thru[j]}) > 1)
         total += sum(self.weight[k] * self.missed(k) for k in sorted({k for i in some for k in self.rules_of[i]}))
         for j in self.open:         # open points are few bodies': all that cover some of them are counted when that body moves, else those that move
             if self.at[j]:
@@ -183,7 +184,7 @@ class Layout:
                 live[g][rows[m, 1] // patch, rows[m, 2] // patch] = True
             patch //= 4
         falling, k, many, was = np.argsort(np.round(cost, 6), kind="stable"), 0, math.isqrt(len(cost)) + 1, np.inf
-        while k < len(falling) and cost[falling[k]] < least < was:
+        while k < len(falling) and (found is None or cost[falling[k]] < least < was):       # where there is but one place, none was looked at yet
             was = least
             look(falling[k:k + many])
             k, many = k + many, 2 * many
@@ -232,7 +233,7 @@ class Layout:
                 cost += np.sqrt(d[every, a])
                 ends.append(np.column_stack([px[every, a // len(to)], py[every, a // len(to)], to[a % len(to)]]))
                 sides = {self.at[j][3] for j, _ in on}
-                if self.pb.through and len(sides) == 1 and self.back[i] is None and not any(self.back[j] is not None for j, _ in on):
+                if self.pb.through and len(sides) == 1 and not self.thru[i] and not any(self.thru[j] for j, _ in on):
                     cost += self.pb.through * (s != sides.pop())
         for k in self.rules_of[i]:
             a, pa, b, pb, rule = self.rules[k]
@@ -267,7 +268,9 @@ class Layout:
         b, pb, step = self.pb.bodies[i], self.pb, self.pb.step
         mine, area = tuple(self.box[i][2 * turn + side].tolist()), b.inside or pb.box
         back = tuple(self.back[i][2 * turn + side].tolist()) if b.back else None
-        got = self.grids.get((mine, back, area, b.lines, turn, side))       # bodies alike share it
+        feet = tuple(box_at(f, turn, side) for f in b.feet) if any(on == side for on, _ in pb.bare) else ()
+        key = mine, back, feet, area, b.lines, turn, side
+        got = self.grids.get(key)       # bodies alike share it
         if got is None:
             got = []
             for axis, value in [(a, v) for a, v, t in b.lines if t == turn] if b.lines else [(None, 0)]:
@@ -278,13 +281,18 @@ class Layout:
                     for cx in mine[::2]:
                         for cy in mine[1::2]:
                             free &= _within(pb.border, xs + cx, (ys + cy)[:, None])
+                    for p, q in zip(pb.border, [*pb.border[1:], pb.border[0]]):         # a notch between its corners, or a border too near
+                        free &= ~_meets(p, q, xs, ys, mine, pb.inset - EPS)
                 for on, box in pb.shut:
                     if on in (None, side):
                         _shut(free, xs, ys, mine, box, 0)
                     if back and on in (None, 1 - side):
                         _shut(free, xs, ys, back, box, 0)
+                for on, box in pb.bare if feet else ():
+                    for foot in feet if on == side else ():
+                        _shut(free, xs, ys, foot, box, 0)
                 got.append((xs, ys, free))
-            self.grids[mine, back, area, b.lines, turn, side] = got
+            self.grids[key] = got
         return got
 
     def answer(self) -> dict:
@@ -357,6 +365,15 @@ def _covered(xs, ys, mine, others, least) -> np.ndarray:
     for y, x, one in ((y0, x0, 1), (y1, x1, 1), (y0, x1, -1), (y1, x0, -1)):
         np.add.at(edge, (y, x), one)
     return edge.cumsum(0).cumsum(1)[:-1, :-1] > 0
+
+
+def _meets(p, q, xs, ys, mine, far) -> np.ndarray:
+    """[y, x] the grid points at which box `mine`, let out by `far`, meets the line from p to q: neither the axes nor the line's own side part them."""
+    x0, x1, y0, y1 = xs + mine[0] - far, xs + mine[2] + far, (ys + mine[1] - far)[:, None], (ys + mine[3] + far)[:, None]
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    near = (x0 < max(p[0], q[0])) & (x1 > min(p[0], q[0])) & (y0 < max(p[1], q[1])) & (y1 > min(p[1], q[1]))
+    side = dx * ((y0 + y1) / 2 - p[1]) - dy * ((x0 + x1) / 2 - p[0])
+    return near & (np.abs(side) < (np.abs(dx) * (y1 - y0) + np.abs(dy) * (x1 - x0)) / 2)
 
 
 def _within(border, x, y) -> np.ndarray:

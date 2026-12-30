@@ -5,6 +5,8 @@ The batch-of-ops design, checked after every op, follows claynicholson/copper-ki
 """
 from __future__ import annotations
 
+import difflib
+import inspect
 import re
 import shutil
 import tempfile
@@ -162,6 +164,8 @@ from ..pcb import routing as _rt  # noqa: E402
 from ..pcb import rules as _rl  # noqa: E402
 from ..pcb import layout as _ly  # noqa: E402
 from ..pcb import pcb_extra as _px  # noqa: E402
+from ..pcb import pcb_more as _pm  # noqa: E402
+from ..pcb import pcb_vias_arcs as _pv  # noqa: E402
 
 _PCB_OPS = {f.__name__: f for f in (
     _bd.board_info, _bd.list_footprints, _bd.get_pads, _bd.move_footprint, _bd.move_footprints,
@@ -175,7 +179,9 @@ _PCB_OPS = {f.__name__: f for f in (
     _ly.tidy_silkscreen,
     _px.add_keepout, _px.list_zones, _px.delete_zones, _px.get_net_at_point, _px.items_in_region,
     _px.via_report, _px.modify_tracks, _px.duplicate_footprint, _px.place_footprint_array,
-    _px.replace_footprint, _px.group_footprints, _px.set_board_origin, _px.set_board_thickness)}
+    _px.replace_footprint, _px.group_footprints, _px.set_board_origin, _px.set_board_thickness,
+    _pm.edit_pad, _pm.edit_tracks, _pm.edit_zone, _pm.edit_text, _pm.delete_items, _pm.delete_track_at, _pm.delete_graphics,
+    _pm.move_footprint_text, _pv.add_via_advanced, _pv.add_arc_track)}
 _PCB_ALIASES = {"move": "move_footprint", "rotate": "rotate_footprint", "place": "place_footprint",
                 "delete": "delete_footprint", "route": "route_pads", "track": "add_track", "via": "add_via",
                 "zone": "add_zone", "text": "add_text", "outline": "set_board_outline", "net_class": "set_net_class",
@@ -183,20 +189,81 @@ _PCB_ALIASES = {"move": "move_footprint", "rotate": "rotate_footprint", "place":
                 "auto": "auto_place", "near": "place_near", "fit": "fit_board_outline",
                 "keepout": "add_keepout", "array": "place_footprint_array", "duplicate": "duplicate_footprint",
                 "replace": "replace_footprint", "group": "group_footprints"}
+_PCB_ARGS = {"add_via": {"diameter_mm": "size_mm"}, "rotate_footprint": {"rotation_deg": "degrees"}}     # as add.via and move.footprint say it
+
+
+def _pcb_op(name, op: dict):
+    """(the function, its arguments) of a board op. It may be called by its alias, by the tool's own name or by the name it is listed
+    under ('edit.pad', 'delete.items'), with the arguments that the tool takes. `delete` with uuids deletes items, not a footprint."""
+    name = re.sub(r"^(\w+)\((\w+)=.*\)$", r"\1.\2", str(name))       # delete(items=...), as the answers write it
+    fam, _, kind = name.partition(".")
+    own = _app.FAMILIES.get(fam, {}) | _app.RETIRED.get(fam, {})
+    name = own[kind] if kind in own else "delete_items" if name == "delete" and "uuids" in op else _PCB_ALIASES.get(name, name)
+    fn = _PCB_OPS.get(name)
+    if fn is None and name in _app._ALL:
+        raise ValueError(f"{_app.now_names(name)} doesn't work on a board that isn't saved yet: call it by itself, before or after this batch")
+    if fn is None:
+        every = {*_PCB_OPS, *_PCB_ALIASES}
+        close = difflib.get_close_matches(str(name), every, 4, 0.5)
+        raise ValueError(f"unknown op {name!r}" + (f", near: {', '.join(close)}" if close else f". Ops: {', '.join(sorted(every))}"))
+    if name == "rotate_footprint" and "rotation_deg" in op:        # everywhere else that is the angle it stands at, not a turn
+        op = {"absolute": True, **op}
+    op = {_PCB_ARGS.get(name, {}).get(k, k): v for k, v in op.items()}
+    has = [k for k in inspect.signature(fn).parameters if k != "board_path"]
+    if wrong := [k for k in op if k not in has]:
+        raise ValueError(f"{name} takes no {', '.join(map(repr, wrong))}; it takes {', '.join(has)}")
+    return name, fn, op
+
+
+def _stands(path: str) -> dict:
+    """The board file and what KiCad's check says of it: the open connections and the errors, each as (its kind, the uuids it names)."""
+    from ..pcb.track_ends import _drc_json
+    d = _drc_json(path)
+    key = lambda v: (v["type"], *sorted(i.get("uuid", "") for i in v.get("items", ())))        # noqa: E731
+    return {"file": Path(path).read_bytes(), "open": d.get("unconnected_items", []),
+            "errors": {key(v): v for v in d.get("violations", []) if v.get("severity") == "error"}}
+
+
+def _judged(path: str, was: dict, short=None) -> dict:
+    from ..pcb.cut_off import cut_off
+    _app.forget(path)
+    now = _stands(path)
+    said = lambda v: {"type": v["type"], "at": [round(v["items"][0]["pos"][k], 2) for k in "xy"] if v.get("items") else None,        # noqa: E731
+                      "between": [i["description"] for i in v.get("items", ())]}
+    out: dict = {"open": [len(was["open"]), len(now["open"])], "errors": [len(was["errors"]), len(now["errors"])]}
+    if new := [said(v) for k, v in now["errors"].items() if k not in was["errors"]]:
+        out["new"] = new[:NAMED]
+    if now["open"]:
+        b = _app.load(path)
+        loose = cut_off(b, {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()})
+        out["still_open"] = [said(v) for v in now["open"]][:NAMED]
+        out |= {"cut_off_from_the_pour": loose[:NAMED]} if loose else {}
+    if short or len(now["open"]) > len(was["open"]) or len(now["errors"]) > len(was["errors"]):
+        Path(path).write_bytes(was["file"])
+        _app.forget(path)
+        out |= {"undone": True, "saved": False}
+    return out
+
+
+NAMED = 6               # errors and open connections named in an answer; the rest are counted
 
 
 @mcp.tool()
-def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = False) -> dict:
-    """Apply many board edits with one load and one save. All-or-nothing: if any op fails nothing
-    is written. Each op is {"op": <tool name or alias>, ...that tool's arguments without board_path},
+def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = False, undo_if_worse: bool = False) -> dict:
+    """Apply many board edits with one load and one save. All or nothing. Each op is
+    {"op": <tool name or alias>, ...that tool's arguments without board_path},
     e.g. {"op":"move","ref":"R1","x_mm":10,"y_mm":5}, {"op":"route","from_pad":"R1.2","to_pad":"D1.1"},
     {"op":"via","x_mm":20,"y_mm":8,"net":"GND"}, {"op":"zone","net":"GND","layer":"B.Cu"}.
     Aliases: move rotate place delete route track via zone text outline net_class rules align grid
     auto (auto_place) near (place_near) fit (fit_board_outline) keepout array duplicate replace group.
+    The names of the list work too: "edit.pad", "edit.tracks", "delete.items" (by uuids), "delete.track_at", "add.via".
     Read tools (get_pads, list_nets, ...) work mid-batch and see earlier edits.
-    fill refills zones after saving (add_zone ops imply it); drc runs run_drc at the end."""
+    fill refills zones after saving (add_zone ops imply it); drc runs run_drc at the end.
+    undo_if_worse: for trying something out: pours are refilled, KiCad's check is run before and after, and the board is put back when more
+    connections are open or there are more errors. Answers {open: [before, after], errors: [...], new: what wasn't there before, still_open, undone}."""
     path = str(board_path)
     _app.check_not_open(path)
+    was = _stands(path) if undo_if_worse else None
     k = _app._ckey(Path(path))
     board = _app.load(path)
     _app._BATCH.update(key=k, board=board, dirty=False)
@@ -204,12 +271,10 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
     try:
         for i, op in enumerate(ops):
             op = dict(op)
-            name = op.pop("op", None)
-            name = _PCB_ALIASES.get(name, name)
-            fn = _PCB_OPS.get(name)
-            if fn is None:
-                raise ValueError(f"op #{i}: unknown op {name!r}. Ops: {sorted(_PCB_OPS)} "
-                                 f"or aliases {sorted(_PCB_ALIASES)}")
+            try:
+                name, fn, op = _pcb_op(op.pop("op", None), op)
+            except ValueError as e:
+                raise ValueError(f"op #{i}: {e}. Nothing was saved.") from None
             if name == "add_zone":
                 need_fill = need_fill or op.get("fill", True)
                 op["fill"] = False  # the worker fills the saved file afterwards
@@ -226,8 +291,13 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
     if dirty:
         _app.save(board, path)
     out = {"applied": len(ops), "saved": dirty, "results": results}
-    if need_fill:
+    touching = dirty and getattr(board, "touching", None)
+    if touching:
+        out["short"] = touching
+    if need_fill or was and dirty and _app.load(path).Zones():
         out["fill"] = _rt._fill(path)
+    if was:
+        out |= _judged(path, was, touching)
     if drc:
         from ..checks.cli_tools import run_drc
         out["drc"] = run_drc(path, max_items=10)

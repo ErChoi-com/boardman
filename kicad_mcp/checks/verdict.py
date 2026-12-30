@@ -36,7 +36,7 @@ def overall(checks: dict[str, dict]) -> dict:
     of = {s: [n for n, c in checks.items() if c["status"] == s] for s in (PASSED, FAILED, NOT_CHECKED, PARTLY)}
     gaps = [f"{t}: {', '.join(of[s])}." for s, t in ((PARTLY, "Only partly checked"), (NOT_CHECKED, "Not checked")) if of[s]]
     if of[FAILED]:
-        return verdict(True, " ".join(gaps) or None)
+        return verdict(True, " ".join([f"Failed: {', '.join(of[FAILED])}.", *gaps]))
     seen = of[PASSED] + of[PARTLY]
     if not seen:
         return verdict([], " ".join(gaps) or "Nothing to check.")

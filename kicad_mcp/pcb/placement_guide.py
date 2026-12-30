@@ -36,7 +36,7 @@ LIMITS = {
              "a long thin supply track wastes volts and warms up",
              "the regulator nearer to its heaviest load, or together with it"),
     "sense": ("what sets or filters a sensitive input (a feedback divider, a filter) stands at that pin",
-              "a long high-impedance track picks up its neighbours, and the converter or the reading goes wrong",
+              "a long high-impedance track picks up its neighbors, and the converter or the reading goes wrong",
               "its divider in the chip's region; noisy parts elsewhere"),
     "related": ("what belongs to one pin or plug (a pull or series resistor, an LED's resistor, a plug's protection) stands near it",
                 "a series resistor or a protection part far from its pin no longer does its job",
@@ -46,50 +46,60 @@ LIMITS = {
                "no parts straight behind the chip but the capacitors that need it: a region elsewhere, or the top side, for the others"),
 }
 
-STEER = """What the placer does by itself
- 1 Works out every limit from the board's layers, its clearances, the parts' sizes and the volts, amps and watts in the design's intent.
- 2 Lets all parts push and pull at once from many random starts, sets the best on the grid, and improves them by small moves.
- 3 Never calls a layout done that misses a limit: `ok` is false, and `limits_missed` names what and by how much.
-So give it no coordinates for single parts. It finds exact places better than you do, and a part held by hand is in its way.
+STEER = """What happens without you
+ finish_board places every part, routes, pours ground, tidies the labels, runs KiCad's check, does that several ways side by side and keeps the
+ best. Each placement works out its limits from the board's layers and clearances, the parts' sizes and the volts, amps and watts in the design's
+ intent, and one that misses a limit is never called done. So give no coordinates for single parts: a part held by hand is in the way.
 
-What is worth deciding for it: the few big things a list of connections doesn't say
+What is worth deciding: the few big things that a list of connections doesn't say (finish_board's `constraints`)
  A What each block is for, and so where it belongs. Power comes in at one end and flows through its converters to what it feeds; signals
-   run from plug to protection to chip. Neighbours in that chain should be neighbours on the board.
- B Which part of the board each big chip gets: constraints.regions, by the names left, right, top, bottom, center or a corner (top left ...).
-   Give regions to a few chips only; their small parts follow by themselves. Put the chip with the most connections near the middle of
-   what it talks to, and two chips that share many lines side by side, facing each other.
- C Which side: with sides="both", chips and tall parts on top; small capacitors and resistors may go below. A side is worth forcing
-   (constraints.side) for a chip or a plug, not for each small part.
- D What must be apart: warm parts, converters and radios from clocks, sensors and wet capacitors (apart, hot, different regions).
- E Where a chip needs room to get its lines out: constraints.room {chip: mm}. A fine-pitch or ball-grid chip in the thick of things.
-Fewer choices are better than many. Each has to have a reason that you could tell the board's owner.
+   run from plug to protection to chip. Neighbors in that chain should be neighbors on the board.
+ B regions {ref: "left" | "right" | "top" | "bottom" | "center" | "top left" ...}: which part of the board a big chip gets. A few chips only;
+   their small parts follow by themselves. The chip with the most lines goes in the middle of what it talks to; two chips that share many
+   lines stand side by side.
+ C edge {ref: "left" ...}: the board edge a plug, a header or a button goes to, where its cable or a hand comes from.
+ D rotation {ref: 0 | 90 | 180 | 270}: the angle, as KiCad shows it. Two uses: the chip in the middle turned so that the pins of its busiest
+   lines face where those go (the search seldom finds that turn by itself, and it can halve the vias), and a plug or terminal block
+   that finish_board says it can't tell the open side of.
+ E at_pin {ref: "U2.5"}: which pin a capacitor is there for, when a rail has several chips and the values differ: a regulator's datasheet asks
+   for its large one at its output.
+ F apart [{refs, min_mm}], hot [refs]: warm parts, converters and radios away from clocks, sensors and wet capacitors.
+ G room {ref: mm}: free space round a fine-pitch or ball-grid chip whose lines find no way out.
+ H sides="both" with side {ref: "bottom"}: for a board that one side can't hold; sides="small" sends only small parts below, which is cheaper to solder. Tall parts stay on top.
+ Fewer choices are better than many, and each has a reason that you could tell the board's owner.
 
-The rounds
- 1 Place with no choices, or only those you are sure of. Read ok, limits_missed, principles_report.track_room.
- 2 Look at it: placement_trouble says what is wrong, where, what stands in the way and what room is missing; render it if you can see pictures.
- 3 Change one or two choices that answer the biggest trouble. Place again. Keep the change only if the trouble got less.
- 4 When the limits are kept, route. What the router can't join comes back in placement_trouble with `room`: pass that on as
-   constraints.room with rules={"start": "here"} to mend the layout, or, when the same place fails again, change a big choice (A to E).
- 5 Stop when all is joined and kept, or when two rounds in a row brought nothing.
+The placer goes first, you judge its proposal
+ It finds the exact spots better than any list of coordinates, and says itself what is weak in what it found. So start from its own layout:
+ place(board={board_path, apply: false}) makes several and changes nothing. In its answer
+   judgement.wants_room   parts that got less room than their lines ask for, and what stands there: another region for one of them (B), or G
+   judgement.lines_cross  the lines between which chips cross most: turn one of these chips (D), or let two of them change places (B)
+   judgement.far_apart    chips that share many lines and stand apart: regions side by side (B)
+   limits_missed          which limit, by how much, and what it is for: the list of limits below says what helps
+   other_layouts          where its other seeds put the big parts and what that cost: ideas to pick from, by `seed` or as regions
+ Your part is what it can't know: what each block is for, where cables and hands come from, what gets warm, which of two layouts an engineer would
+ rather build. Give it the one to three choices that follow, look at the judgement again, keep what got better, and only then route.
+
+The rounds: two or three calls
+ 1 finish_board with the choices that held up in the placing. It takes minutes; it reports what it is at. check(layout=...) says how any board
+   stands, render shows it.
+ 2 ok: done. Else read `trouble` (what is open or missed, where, what stood in the way, how much room was missing) and `next`.
+ 3 Change one or two choices that answer the biggest trouble, keep the others, call again. A worse board is never written over a better one.
+   Where the same place fails twice, change a big choice (B, C, D, H) and not only the room.
+ 4 Stop when all is joined and kept, or when two rounds in a row brought nothing: then say what is left and what would settle it.
+ `look_at` in the answer names what no rule calls an error. A single thing is mended by pcb_apply, not by another round.
 
 Limits are not yours to bend. A rule can be changed (rules, layout_rules) when the owner or a datasheet says so, never to get ok: true.
 Every rule that is not at its default is listed in the answer under `loosened`, with the limits that the layout would miss without it."""
 
 
-def for_board(rules: dict, bounds: list[dict], checked: int) -> list[dict]:
-    """The limits as they stand on one board: [{limit, asks, why, if_missed, on: how many, mm: [least, most]}] and which are left out."""
-    from .place_limits import BOUND_OF
-    seen: dict = {}
-    for b in bounds:
-        name = BOUND_OF.get(b.get("what") or b.get("rule", ""), b.get("bound"))
-        if name:
-            seen.setdefault(name, []).append(b)
+def for_board(rules: dict, held: list[dict]) -> list[dict]:
+    """The limits as they stand on one board: [{limit, asks, why, if_missed, on: how many, at_most_mm / at_least_mm: [least, most]}] and which are left out."""
     out = []
     for name, (asks, why, fix) in LIMITS.items():
-        row = {"limit": name, "asks": asks, "why": why, "if_missed": fix}
-        mm = sorted(b["at_most_mm"] for b in seen.get(name, ()) if b.get("at_most_mm") is not None)
-        if mm:
-            row["on"], row["at_most_mm"] = len(mm), [mm[0], mm[-1]]
+        row, mine = {"limit": name, "asks": asks, "why": why, "if_missed": fix}, [h for h in held if h["bound"] == name]
+        for k in ("at_most_mm", "at_least_mm"):
+            if mm := sorted(h[k] for h in mine if h.get(k) is not None):
+                row["on"], row[k] = len(mine), [round(mm[0], 2), round(mm[-1], 2)]
         if name in rules["without"]:
             row["LEFT_OUT"] = "rule without: this limit is not kept now"
         out.append(row)
