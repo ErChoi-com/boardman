@@ -732,11 +732,13 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
         else:
             ways[i["name"]] = way
     plan(deps, [i for i in todo if i["name"] in ways], ways, installer)
-    if others := [g for g in deps.groups if g not in {i["group"] for i in items}]:
+    more = {g: [i for i in deps.chosen([g]) if i["name"] not in states and (i.get("get") or "requirements" in i)]      # what this system can add
+            for g in deps.groups if g not in {i["group"] for i in items}}
+    if others := [g for g in more if more[g]]:
         print(f"\nNot asked for. To add one: {command(others[0])}")
         print(f"  {'':<13}{'download':>8}{'on disk':>9}")
         for g in others:
-            down, mb = sizes([i for i in deps.chosen([g]) if i["name"] not in states])
+            down, mb = sizes(more[g])
             print(f"  {g:<13}{size(down):>8}{size(mb):>9}  {plain(deps.groups[g]['for'])}")
     if a.dry_run:
         return 0
