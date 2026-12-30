@@ -1,4 +1,4 @@
-name: measure
+name: measure  # 2
 on:
   pull_request:
     paths: [.github/workflows/measure.yml]
