@@ -332,6 +332,7 @@ def test_a_shortcut_finds_the_same_model_sooner(node):
     rng = random.Random(3)
     p = K.Probe({f"vi{i}": 0.0 for i in range(12)}, [[s, f"vi{rng.randrange(12)}", rng.choice([0.0, 1.0])] for s in range(1, 50, 2)], 5e-4, 50)
     watch = ["v(n_3v3)", *(f"v(b{i})" for i in range(12))]
-    slow, quick = K.bake(lines, watch, p, node), K.bake(lines, watch, p, node, hints=rails)
+    all_of_it = K.Limits(fast=0.0)          # where it stops as soon as it is fast enough, this computer's speed at that moment sets the number of tries
+    slow, quick = K.bake(lines, watch, p, node, all_of_it), K.bake(lines, watch, p, node, all_of_it, hints=rails)
     a, b = (K.tried(x.model, x.save, K.read(lines), p, node)["rows"] for x in (slow, quick))
-    assert K.distance(a, b, watch)["v"][0] < 5e-3 and len(quick.path) <= len(slow.path), (len(quick.path), len(slow.path))
+    assert K.distance(a, b, watch)["v"][0] < 5e-3 and len(quick.path) < len(slow.path), (len(quick.path), len(slow.path))
