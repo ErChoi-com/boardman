@@ -811,10 +811,13 @@ def plan(deps: Dependencies, items: list[dict], ways: dict, installer: Installer
 
 def agreed(ways: dict, installer: Installer, left: dict) -> bool:
     admin = [n for n, w in ways.items() if installer.needs_admin(w)]
-    if not sys.stdin.isatty():
+    try:
+        said_ = "" if not sys.stdin.isatty() else input("\nInstall these? [y]es, " + ("[w]ithout those that need administrator rights, " if admin else "") + "[n]o: ").strip().lower() or "n"
+    except EOFError:            # Windows takes an input that is nothing at all for a terminal
+        said_ = ""
+    if not said_:
         print("\nNobody is here to say yes: run it with --yes.")
         return False
-    said_ = input("\nInstall these? [y]es, " + ("[w]ithout those that need administrator rights, " if admin else "") + "[n]o: ").strip().lower()
     if said_.startswith("w") and admin:
         for n in admin:
             del ways[n]
