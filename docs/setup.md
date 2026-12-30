@@ -33,16 +33,16 @@ What each one adds to the usual install, on Ubuntu 24.04:
 |---|---|---|---|
 | the usual: `boards` | 287 MB | 1.5 GB | drawing, placing, routing, checking and ordering boards; voltages and stress |
 | `simulation` | 73 MB | 215 MB | compiled STM32 firmware running on the board, the test bench |
-| `firmware` | 188 MB | 1.2 GB | compiling firmware for STM32 |
+| `firmware` | 156 MB | 398 MB | compiling firmware for STM32 |
 | `avr` | 40 MB | 186 MB | compiling and running firmware for ATmega and ATtiny |
-| `pico` | 233 MB | 1.4 GB | compiling and running firmware for the RP2040 |
+| `pico` | 201 MB | 625 MB | compiling and running firmware for the RP2040 |
 | `projects` | 98 MB | 546 MB | firmware folders of PlatformIO, Arduino, CMake and make |
 | `models3d` | 280 MB | 3.4 GB | parts with a body in 3D renders and STEP files |
 | `extras` | 19 MB | 55 MB | register tables from a datasheet's PDF, and editing the board that is open in KiCad |
 | `chips` | 84 MB | 305 MB | chips of your own in Verilog, simulated on a board |
 | `fpga` | 149 MB | 770 MB | such a chip on an FPGA |
 | `layout` | 1.0 GB | 5.5 GB | the layout of such a chip, as a chip maker takes it |
-| `dev` | 704 MB | 3.6 GB | working on boardman itself: all but `models3d` and `layout`, and what only its tests need |
+| `dev` | 672 MB | 2.7 GB | working on boardman itself: all but `models3d` and `layout`, and what only its tests need |
 | `browser` | 308 MB | 755 MB | the tests of the demo page, on a computer without Chrome |
 <!-- end of the groups -->
 
@@ -137,7 +137,7 @@ Renode run, one stage per test (about 15 minutes).
 | `node` | `avr` | Node.js | ATmega328P, ATtiny85 and RP2040 firmware | 22 | apt: nodejs | winget: OpenJS.NodeJS.LTS, or choco: nodejs-lts |
 | `avr8js` | `avr` | avr8js | ATmega328P and ATtiny85 firmware | 0.21.1 | its own command | its own command |
 | `rp2040js` | `pico` | rp2040js | RP2040 / Raspberry Pi Pico firmware | 1.4.4 | its own command | its own command |
-| `arm-gcc` | `firmware` | ARM GCC (`arm-none-eabi-gcc`) and newlib | firmware for STM32 and other Arm chips | 13.2 | the maker's download | the maker's download |
+| `arm-gcc` | `firmware` | ARM GCC (`arm-none-eabi-gcc`) with the C and C++ libraries of Cortex-M0 to M7, M23 and M33 | firmware for STM32 and other Arm chips | 13.3 | the maker's download | the maker's download |
 | `avr-gcc` | `avr` | AVR GCC and avr-libc | firmware for ATmega and ATtiny | 7.3.0 | apt: gcc-avr avr-libc | the maker's download |
 | `gdb` | `firmware` | the chip's gdb, or `gdb-multiarch` | a call stack with arguments and values in `renode` (guessed frames without) | 15.0 | apt: gdb-multiarch | comes with arm-gcc |
 | `st-files` | `dev` | ST's start-up code and register names | the tests of new STM32 projects (a project fetches its own chip's by itself) |  | its own command | its own command |

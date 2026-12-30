@@ -104,7 +104,7 @@ LIBRARIES = [
     (r"fatal error: (?:c(?:std\w+|assert|math|errno|limits|ctype|time|float)|algorithm|array|atomic|functional|memory|new|string|type_traits|utility|vector): No such file",
      "the C++ library for arm-none-eabi-gcc", APT + "libstdc++-arm-none-eabi-newlib"),
     (r"cannot read spec file '?(?:nano|nosys)\.specs|fatal error: (?:std\w+|string|math)\.h: No such file|cannot find -l(?:c|m|c_nano|nosys)\b",
-     "the C library for arm-none-eabi-gcc", APT + "libnewlib-arm-none-eabi"),
+     "the C library for arm-none-eabi-gcc", APT + "libnewlib-arm-none-eabi. The compiler that install.py brings has it for Cortex-M0 to M7, M23 and M33"),
 ]
 
 

@@ -100,21 +100,24 @@
    "title": "rp2040js", "group": "pico", "for": "RP2040 / Raspberry Pi Pico firmware", "tested": "1.4.4", "needs": ["packages", "node"], "down": 1, "mb": 2,
    "folder": ["{tools}/rp2040js-1.4.4"], "has": "package.json", "get": [{"run": [["{python}", "-m", "kicad_mcp.fwsim"]]}]},
   "arm-gcc": {
-   "title": "ARM GCC (`arm-none-eabi-gcc`) and newlib", "group": "firmware", "for": "firmware for STM32 and other Arm chips",
-   "tested": "13.2", "min": "10", "site": "https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads", "program": "arm-none-eabi-gcc", "version": ["--version"],
+   "title": "ARM GCC (`arm-none-eabi-gcc`) with the C and C++ libraries of Cortex-M0 to M7, M23 and M33", "group": "firmware", "for": "firmware for STM32 and other Arm chips",
+   "tested": "13.3", "min": "10", "site": "https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads", "program": "arm-none-eabi-gcc", "version": ["--version"],
    "known": ["{files}/Arm GNU Toolchain arm-none-eabi/*/bin", "{files}/GNU Arm Embedded Toolchain/*/bin", "{home}/.pico-sdk/toolchain/*/bin",
              "C:/ST/STM32CubeCLT*/GNU-tools-for-STM32/bin", "{pio}/packages/toolchain-gccarmnoneeabi*/bin", "{arduino}/packages/*/tools/arm-none-eabi-gcc/*/bin"],
-   "in": ["{tools}/arm-gcc-13.2.rel1/bin"],
+   "in": ["{tools}/arm-gcc-13.3.rel1/bin"],
    "on": {
-    "linux-x86_64": {"down": 179, "mb": 1190, "get": [{
-     "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/arm-gnu-toolchain-13.2.rel1-x86_64-arm-none-eabi.tar.xz",
-     "hash": "sha256:6cd1bbc1d9ae57312bcd169ae283153a9572bd6a8e4eeae2fedfbc33b115fdbb", "to": "{tools}/arm-gcc-13.2.rel1"}]},
-    "linux-aarch64": {"down": 176, "mb": 1190, "get": [{
-     "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/arm-gnu-toolchain-13.2.rel1-aarch64-arm-none-eabi.tar.xz",
-     "hash": "sha256:8fd8b4a0a8d44ab2e195ccfbeef42223dfb3ede29d80f14dcf2183c34b8d199a", "to": "{tools}/arm-gcc-13.2.rel1"}]},
-    "windows": {"down": 364, "mb": 1480, "get": [{
-     "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/arm-gnu-toolchain-13.2.rel1-mingw-w64-i686-arm-none-eabi.zip",
-     "hash": "sha256:51d933f00578aa28016c5e3c84f94403274ea7915539f8e56c13e2196437d18f", "to": "{tools}/arm-gcc-13.2.rel1"}]}
+    "linux-x86_64": {"down": 147, "mb": 370, "get": [{
+     "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.3.rel1/binrel/arm-gnu-toolchain-13.3.rel1-x86_64-arm-none-eabi.tar.xz",
+     "hash": "sha256:95c011cee430e64dd6087c75c800f04b9c49832cc1000127a92a97f9c8d83af4", "to": "{tools}/arm-gcc-13.3.rel1",
+     "leave": "/share/|/plugin/|gfortran|f951|lto-dump|/arm-none-eabi/lib/[^/]*\\.[ao]$|/(arm|thumb)/(?!v6-m|v7-m|v7e-m|v8-m)|/bin/arm-none-eabi-gdb"}]},
+    "linux-aarch64": {"down": 146, "mb": 370, "get": [{
+     "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.3.rel1/binrel/arm-gnu-toolchain-13.3.rel1-aarch64-arm-none-eabi.tar.xz",
+     "hash": "sha256:c8824bffd057afce2259f7618254e840715f33523a3d4e4294f471208f976764", "to": "{tools}/arm-gcc-13.3.rel1",
+     "leave": "/share/|/plugin/|gfortran|f951|lto-dump|/arm-none-eabi/lib/[^/]*\\.[ao]$|/(arm|thumb)/(?!v6-m|v7-m|v7e-m|v8-m)|/bin/arm-none-eabi-gdb"}]},
+    "windows": {"down": 298, "mb": 480, "get": [{
+     "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.3.rel1/binrel/arm-gnu-toolchain-13.3.rel1-mingw-w64-i686-arm-none-eabi.zip",
+     "hash": "sha256:e46fda043c0ce83582bc8db4b3ef85f77f4beb7333344c2f4193c17e1167a095", "to": "{tools}/arm-gcc-13.3.rel1",
+     "leave": "/share/|/plugin/|gfortran|f951|lto-dump|/arm-none-eabi/lib/[^/]*\\.[ao]$|/(arm|thumb)/(?!v6-m|v7-m|v7e-m|v8-m)"}]}
    }},
   "avr-gcc": {
    "title": "AVR GCC and avr-libc", "group": "avr", "for": "firmware for ATmega and ATtiny", "tested": "7.3.0", "min": "5",
