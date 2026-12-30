@@ -104,6 +104,14 @@ def test_a_makefile_folder_runs_on_the_board():
         run_firmware(uno(), str(d), build={"target": "second", "args": ["-B"]})
 
 
+def test_a_source_edited_right_after_a_build_is_newer_in_whole_seconds():
+    """make on Windows compares no finer. Catches: the program of before the edit run again, with its build called ok."""
+    for _ in range(3):
+        d = folder({"main.c": "", "build/fw.elf": ""})
+        fw_build.write_files(d, {"note.h": ""})
+        assert int((d / "note.h").stat().st_mtime) > int((d / "build" / "fw.elf").stat().st_mtime)
+
+
 def test_errors_and_warnings_have_their_file_and_line():
     """A compile error, a warning, an undefined function, a full flash and a broken Makefile. Catches: an error with no place, the
     linker's error lost behind 'collect2', a failure told as success."""
