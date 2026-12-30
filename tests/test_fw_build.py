@@ -106,10 +106,12 @@ def test_a_makefile_folder_runs_on_the_board():
 
 def test_a_source_edited_right_after_a_build_is_newer_in_whole_seconds():
     """make on Windows compares no finer. Catches: the program of before the edit run again, with its build called ok."""
-    for _ in range(3):
+    for ahead in (0, 0, 0.02):          # Python's clock on Windows steps by 16 ms, a file's time doesn't: it can be later than now
         d = folder({"main.c": "", "build/fw.elf": ""})
+        elf = d / "build" / "fw.elf"
+        os.utime(elf, (time.time() + ahead,) * 2)
         fw_build.write_files(d, {"note.h": ""})
-        assert int((d / "note.h").stat().st_mtime) > int((d / "build" / "fw.elf").stat().st_mtime)
+        assert int((d / "note.h").stat().st_mtime) > int(elf.stat().st_mtime)
 
 
 def test_errors_and_warnings_have_their_file_and_line():
