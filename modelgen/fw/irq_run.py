@@ -19,6 +19,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
 import svdrepl as G  # noqa: E402
+from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
 RCC_G4 = ("-DRCC_GPIOA=0x4002104Cu -DRCC_GPIOA_BIT=3u -DRCC_TIM=0x40021058u -DRCC_TIM_BIT=1u "
           "-DRCC_USART=0x40021060u -DRCC_USART_BIT=0x4000u -DRCC_SYSCFG=0x40021060u -DRCC_SYSCFG_BIT=1u")
@@ -58,15 +59,7 @@ CHIPS = {
 
 def build(name, out):
     cpu, cb, cs, rb, rs, _, _, defs = CHIPS[name]
-    out.mkdir(parents=True, exist_ok=True)
-    ld = (HERE / "link.ld.in").read_text().replace("CODE_BASE", hex(cb)).replace("CODE_SIZE", hex(cs)) \
-        .replace("RAM_BASE", hex(rb)).replace("RAM_SIZE", hex(rs))
-    (out / "link.ld").write_text(ld)
-    elf = out / "irq.elf"
-    subprocess.run(["arm-none-eabi-gcc", f"-mcpu={cpu}", "-mthumb", "-Os", "-ffreestanding", "-nostdlib",
-                    "-nostartfiles", f"-DRAM_BASE={hex(rb)}u", *defs.split(), "-T", str(out / "link.ld"),
-                    "-o", str(elf), str(HERE / "irq.c"), "-lgcc"], check=True)
-    return elf
+    return build_firmware("irq.c", out, cpu, (cb, cs), (rb, rs), *defs.split())
 
 
 def verdicts(got: dict, g0: bool) -> dict:

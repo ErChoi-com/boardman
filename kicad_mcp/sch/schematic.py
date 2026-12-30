@@ -14,8 +14,9 @@ from pathlib import Path
 from ..kicad import sexpr as S
 from . import text_size
 from ..kicad.files import read_text, write_text
+from ..kicad.paths import lib_tables
 from ..answer import first
-from ..app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
+from ..app import SYMBOL_DIR, check_not_open, mcp
 
 GRID = 1.27
 
@@ -29,20 +30,8 @@ def _uuid() -> str:
 
 
 # ----------------------------------------------------------------------------- symbol libraries
-def _sym_lib_tables(project_dir: Path | None) -> dict[str, Path]:
-    env = {"KICAD10_SYMBOL_DIR": str(SYMBOL_DIR), "KICAD9_SYMBOL_DIR": str(SYMBOL_DIR),
-           "KICAD8_SYMBOL_DIR": str(SYMBOL_DIR), "KIPRJMOD": str(project_dir or "")}
-    out: dict[str, Path] = {}
-    for table in [KICAD_CONFIG / "sym-lib-table"] + ([project_dir / "sym-lib-table"] if project_dir else []):
-        if table.exists():
-            for name, uri in re.findall(r'\(lib\s+\(name\s+"([^"]+)"\).*?\(uri\s+"([^"]+)"\)',
-                                        table.read_text(encoding="utf-8")):
-                out[name] = Path(re.sub(r"\$\{(\w+)\}", lambda m: env.get(m.group(1), m.group(0)), uri))
-    return out
-
-
 def _lib_file(lib: str, project_dir: Path | None) -> Path:
-    tables = _sym_lib_tables(project_dir)
+    tables = lib_tables("sym", project_dir, environ=False)
     if lib in tables and tables[lib].exists():
         return tables[lib]
     p = SYMBOL_DIR / f"{lib}.kicad_sym"

@@ -7,7 +7,7 @@ server.py              entry point (stdio); keeps pcbnew's C++ prints off the MC
 install.py             installs what dependencies.json lists; any Python, nothing else (docs/setup.md)
 kicad_mcp/
   installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
-  app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
+  app.py               shared MCP instance, pcbnew helpers; hands on kicad/'s paths and kicad-cli runner
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
   _copper/             the router, grown out of copper-kicad-mcp's guided/v2: pcb/core/ is the algorithm on plain data (no KiCad, no
                        part kinds), pcb/v2/ its stages, pcb/guided/ the plan, pcb/boardfile.py reads and writes the board
@@ -24,6 +24,7 @@ kicad_mcp/
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
+    given.py             what a caller gave, checked: numbers and texts, with the errors that name them (stdlib only)
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
   bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
     equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
@@ -34,6 +35,7 @@ kicad_mcp/
     to_js.py             BakedCircuit.cs as JavaScript, for avr8js and rp2040js
   calc/                engineering calculators
     copper_heat.py       how warm a net's tracks and vias get, each cooled by the copper it is joined to
+    plane.py             points, segments and outlines in the plane
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)

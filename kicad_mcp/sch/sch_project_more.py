@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 import shutil
 import uuid as _uuidlib
@@ -33,25 +32,18 @@ from . import hierarchy as H
 from . import schematic as SC
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
+from ..kicad.given import number as _num, text as _text
+from ..kicad.paths import expand_uri, lib_table
 from ..answer import first
-from ..app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
+from ..app import KICAD_CONFIG, check_not_open, mcp
 
 GRID = 1.27
-_CTRL = re.compile(r"[\x00-\x1f\x7f]")
 _LIB_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-+]{0,63}$")
 _MANDATORY = ("Reference", "Value", "Footprint", "Datasheet", "Description")
 
 
 def _uuid() -> str:
     return str(_uuidlib.uuid4())
-
-
-def _text(v, what: str, max_len: int = 200, empty: bool = False) -> str:
-    if not isinstance(v, str):
-        raise TypeError(f"{what} must be a string, got {type(v).__name__}")
-    if (not empty and not v.strip()) or len(v) > max_len or _CTRL.search(v):
-        raise ValueError(f"Bad {what} {v!r}: 1..{max_len} characters, no control characters")
-    return v
 
 
 def _lib_name(v, what: str = "library name") -> str:
@@ -65,15 +57,6 @@ def _item_name(v, what: str = "symbol name") -> str:
     _text(v, what, 100)
     if re.search(r'[:/\\"<>|?*]', v) or v.strip() != v or v in (".", ".."):
         raise ValueError(f"Bad {what} {v!r}: no : / \\ \" < > | ? * and no leading/trailing spaces")
-    return v
-
-
-def _num(v, what: str, lo: float = -1000.0, hi: float = 1000.0) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise TypeError(f"{what} must be a number, got {v!r}")
-    v = float(v)
-    if not math.isfinite(v) or not lo <= v <= hi:
-        raise ValueError(f"{what} {v!r} out of range [{lo:g}, {hi:g}]")
     return v
 
 
@@ -105,14 +88,6 @@ def _kind(kind) -> str:
     return k
 
 
-def _expand(uri: str, project_dir: Path | None) -> Path:
-    env = {"KIPRJMOD": str(project_dir or "")}
-    for v in ("10", "9", "8"):
-        env[f"KICAD{v}_SYMBOL_DIR"] = str(SYMBOL_DIR)
-        env[f"KICAD{v}_FOOTPRINT_DIR"] = str(FOOTPRINT_DIR)
-    return Path(re.sub(r"\$\{(\w+)\}", lambda m: env.get(m.group(1), os.environ.get(m.group(1), m.group(0))), uri))
-
-
 def _table_entries(path: Path, project_dir: Path | None, scope: str) -> list[dict]:
     if not path.exists():
         return []
@@ -121,7 +96,7 @@ def _table_entries(path: Path, project_dir: Path | None, scope: str) -> list[dic
     for lib in S.find(tree, "lib"):
         g = lambda h: (S.first(lib, h) or [None, ""])[1]
         uri = g("uri")
-        out.append({"name": g("name"), "type": g("type"), "uri": uri, "path": str(_expand(uri, project_dir)),
+        out.append({"name": g("name"), "type": g("type"), "uri": uri, "path": str(expand_uri(uri, project_dir)),
                     "description": g("descr"), "options": g("options"), "scope": scope,
                     "disabled": S.first(lib, "disabled") is not None})
     return out
@@ -267,7 +242,7 @@ def set_library_table_uri(project: str, kind: str, name: str, uri: str) -> dict:
     s, e = span
     block = re.sub(r'\(uri\s+"(?:[^"\\]|\\.)*"\)', lambda m: f"(uri {S.q(uri)})", text[s:e], count=1)
     _write_table(pd, k, text[:s] + block + text[e:])
-    p = _expand(uri, pd)
+    p = expand_uri(uri, pd)
     return {"name": name, "uri": uri, "path": str(p), "exists": p.exists()}
 
 
@@ -754,9 +729,8 @@ def copy_library_footprint(footprint: str, project: str, dest_library: str, new_
     text = src.read_text(encoding="utf-8")
     text = re.sub(r'^\((footprint|module)\s+(?:"(?:[^"\\]|\\.)*"|\S+)', lambda m: f"({m.group(1)} {S.q(new)}",
                   text, count=1)
-    from ..app import _lib_table
     from ..output.fab import datasheet_of
-    if not datasheet_of(text) and lib not in _lib_table(pd / "fp-lib-table", pd):
+    if not datasheet_of(text) and lib not in lib_table(pd / "fp-lib-table", pd):
         text = _name_source(text, footprint)  # drawn in a library elsewhere: say which, for fab_package
     old = out.read_text(encoding="utf-8") if out.exists() else None
     write_text(out, text)

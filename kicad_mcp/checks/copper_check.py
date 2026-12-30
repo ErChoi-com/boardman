@@ -1390,23 +1390,10 @@ def _upstream(tree, ref):
     if tree.unsure(comp):
         return None
     sup = set(tree.supply(comp))
-    adj: dict = {}
-    for r2, (x, y, _) in tree.links.items():
-        if r2 != ref and tree.comp_of[x] == comp:
-            adj.setdefault(x, set()).add(y)
-            adj.setdefault(y, set()).add(x)
-
-    def reach(start):
-        seen, todo = {start}, [start]
-        while todo:
-            for m in adj.get(todo.pop(), ()):
-                if m not in seen:
-                    seen.add(m)
-                    todo.append(m)
-        return seen
-    if sup & reach(a):
+    side_a, side_c = tree.sides(ref)
+    if sup & side_a:
         return a
-    if sup & reach(c):
+    if sup & side_c:
         return c
     return None
 
