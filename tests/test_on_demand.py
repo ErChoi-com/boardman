@@ -175,18 +175,30 @@ def test_an_error_about_something_else_is_left_alone(computer):
     assert r[0] and "install" not in r[1].lower() and not computer.asked
 
 
-def test_in_a_terminal_install_py_asks_by_itself(computer, capfd):
-    """Here nobody is at the terminal, so it is not installed. With someone there who says yes, install.py ends with 0, and do() is run again."""
+TERMINAL = """
+import shutil, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from kicad_mcp import installed
+installed.INSTALL_PY = Path(sys.argv[2])
+def do():
+    if not shutil.which("qqcc"):
+        raise FileNotFoundError(installed.how_to_get("qqcc"))
+    return "done"
+print(installed.in_terminal(do))
+"""
+
+
+def test_in_a_terminal_install_py_asks_by_itself(computer):
+    """In a program of its own, since a child of this one writes past pytest on Windows. Nobody is at that terminal, so it is not installed.
+    With someone there who says yes, install.py ends with 0, and do() is run again."""
     computer.has()
 
-    def do():
-        if not shutil.which("qqcc"):
-            raise FileNotFoundError(installed.how_to_get("qqcc"))
-        return "done"
-    with pytest.raises(SystemExit):
-        installed.in_terminal(do)
-    assert "26 MB" in capfd.readouterr().out
-    assert on_demand.run(["qqcc"]) == "" and installed.in_terminal(do) == "done"
+    def start():
+        return subprocess.run([sys.executable, "-c", TERMINAL, str(ROOT), str(installed.INSTALL_PY)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    r = start()
+    assert r.returncode == 1 and "26 MB" in r.stdout and "done" not in r.stdout and not computer.tools.exists(), r.stdout + r.stderr
+    assert on_demand.run(["qqcc"]) == "" and "done" in start().stdout
 
 
 def test_what_a_message_names_is_read_back():
