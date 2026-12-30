@@ -7,7 +7,7 @@ server.py              entry point (stdio); keeps pcbnew's C++ prints off the MC
 install.py             installs what dependencies.json lists; any Python, nothing else (docs/setup.md)
 kicad_mcp/
   installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
-  app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
+  app.py               shared MCP instance, pcbnew helpers; hands on kicad/'s paths and kicad-cli runner
   legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
   _copper/             the router, grown out of copper-kicad-mcp's guided/v2: pcb/core/ is the algorithm on plain data (no KiCad, no
                        part kinds), pcb/v2/ its stages, pcb/guided/ the plan, pcb/boardfile.py reads and writes the board
@@ -15,6 +15,7 @@ kicad_mcp/
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
   compact.py           the short forms of an answer's rows and texts
   families.py          tool families (add, set, list, get, delete, check, export, ...) and their instructions
+  several.py           one call of a family with several things in it: in turn, and all or nothing where files change
   recipes.py           MCP prompts: the tool chains for common edits, with the checks between them
   kicad/               KiCad itself: where it is, running kicad-cli, reading and splicing its files
     cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started
@@ -23,6 +24,7 @@ kicad_mcp/
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
+    given.py             what a caller gave, checked: numbers and texts, with the errors that name them (stdlib only)
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
   bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
     equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
@@ -33,6 +35,7 @@ kicad_mcp/
     to_js.py             BakedCircuit.cs as JavaScript, for avr8js and rp2040js
   calc/                engineering calculators
     copper_heat.py       how warm a net's tracks and vias get, each cooled by the copper it is joined to
+    plane.py             points, segments and outlines in the plane
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)
@@ -136,6 +139,12 @@ kicad_mcp/
                          and set them down better, over and over), grow.py (more room round what many wires cross), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
     pairs.py             which nets are the two lines of a pair, and the parts that stand in both alike
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
+    choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps
+    arrange_choices.py   the big choices as entries of that list, a board placed by them, and which of its conditions any layout misses
+    place_board.py       what a caller sees of it: placement_guide, place_board, placement_trouble
+    judgement.py         what the placer finds weak in a layout: parts short of room, lines that cross, chips apart
+    cut_off.py           which pads of a poured net are cut off from the rest of it, and where
+    picture.py           a flat picture of a layout to look at (render_board)
     placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where
     track_room.py        whether the tracks a placement asks for find room, tile by tile, before any is drawn
@@ -344,6 +353,8 @@ kicad_mcp/
     layout_checks.py     check_impedance (routed tracks and the planes along them against impedance targets),
                          check_part_heat (each part's dissipation and junction temperature, hot parts passed to the
                          search)
+    stands.py            how a layout stands, asked of a board as it is (check_layout)
+    told.py              what finish_board says of a board that isn't done: what failed, what stood in the way, what to change next
     finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
                          side, the best kept)
 tests/

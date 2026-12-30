@@ -35,6 +35,7 @@ import random
 import re
 
 from . import bounds as B
+from . import choices as CH
 from . import decaps as D
 from . import kept as G
 from . import place_limits as L
@@ -45,19 +46,14 @@ from . import settle as S
 from . import spacing as SP
 from . import track_room as TR
 from . import via_room as V
+from ..kicad.given import finite as _num
 
-KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room")
+KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm", "room", "edge", "at_pin", "rotation")
 # every weight / share / count is a rule: place_rules.RULES (auto_place rules=..., kicad_mcp_layout.json)
 TOL = 1e-6
 
 
 # ----------------------------------------------------------------------------- validation
-def _num(v, what) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-        raise ValueError(f"{what} must be a finite number, got {v!r}")
-    return float(v)
-
-
 def _rect(v, what) -> list[float]:
     if not isinstance(v, (list, tuple)) or len(v) != 4:
         raise ValueError(f"{what} must be [x0, y0, x1, y1] (mm), got {v!r}")
@@ -101,7 +97,7 @@ def named_region(name: str, bbox) -> list[float]:
 
 def validate(constraints, refs, outline_bbox) -> dict:
     """Normalised constraints, or ValueError / KeyError naming what is wrong."""
-    out = {"keepouts": [], "regions": {}, "side": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0, "room": {}}
+    out = {"keepouts": [], "regions": {}, "side": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0, "room": {}, "edge": {}, "rotation": {}}
     if constraints is None:
         return out
     if not isinstance(constraints, dict):
@@ -161,7 +157,11 @@ def validate(constraints, refs, outline_bbox) -> dict:
             raise ValueError(f"room must be 0 mm or more, got {room!r}")
     hot = constraints.get("hot")
     if hot is not None:
-        out["hot"] = _ref_list(hot, refs, "hot")
+        out["hot"] = _ref_list(hot, refs, "hot", 1)
+    if constraints.get("edge") is not None:
+        out["edge"] = CH.edges(constraints["edge"], refs, _ref)
+    if constraints.get("rotation") is not None:
+        out["rotation"] = CH.turns(constraints["rotation"], refs, _ref)
     if constraints.get("hot_spacing_mm") is not None:
         s = _num(constraints["hot_spacing_mm"], "hot_spacing_mm")
         if s <= 0:
@@ -272,8 +272,9 @@ class ConstrainedPlacer(P.Placer):
     of polygonal keep-outs (rectangular keep-outs come in as locked #OBST parts, like holes), and whose cost
     knows the wishes `together` and `apart`: on a full board the annealing can't make up for a first layout that didn't."""
 
-    def __init__(self, parts, outline, regions=None, polys=None, together=(), apart=(), **kw):
+    def __init__(self, parts, outline, regions=None, polys=None, together=(), apart=(), turned=None, **kw):
         self.regions = regions or {}
+        self.turned = turned or {}      # {ref: the one angle it may stand at}
         self.polys = polys or []        # (bbox, polygon, the side it is on or None for both)
         super().__init__(parts, outline, **kw)
         self.together = [list(g) for g in together]
@@ -304,8 +305,14 @@ class ConstrainedPlacer(P.Placer):
             return sum(x for x, _ in near) / len(near), sum(y for _, y in near) / len(near)
         return super().target(p)
 
+    def rotations(self, p):
+        return [self.turned[p.ref]] if p.ref in self.turned else super().rotations(p)
+
+    def _edge_rot(self, p, edge):
+        return self.turned.get(p.ref, None) if p.ref in self.turned else super()._edge_rot(p, edge)
+
     def legal(self, p, x, y, rot, side=None):
-        if not super().legal(p, x, y, rot, side):
+        if rot != self.turned.get(p.ref, rot) or not super().legal(p, x, y, rot, side):
             return False
         if p.ref in self.regions or self.polys:
             r = p.rect(x, y, rot, side)
@@ -1254,6 +1261,10 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     fps = snapshot["footprints"]
     board_refs = {d["ref"] for d in fps}
     cons = validate(constraints, board_refs, ol["bbox"])
+    if at := (constraints or {}).get("at_pin"):
+        at = CH.pins(at, fps)
+        fps = [{**d, "near": at[d["ref"]]} if d["ref"] in at else d for d in fps]
+        snapshot = {**snapshot, "footprints": fps}
     rules = P.validate_rules(rules)
     snapshot = {**snapshot, "facts": {**(snapshot.get("facts") or {}), "room": cons["room"]}} if cons["room"] else snapshot
     two = sides == "both"
@@ -1308,6 +1319,13 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     parts = build()
     by = {p.ref: p for p in parts}
     poly2 = [(bb, poly, on) for bb, poly, _, on in polys]
+    if cons["edge"]:
+        bare = ConstrainedPlacer(build(), ol, rules=rules, turned=cons["rotation"])
+        for ref, e in cons["edge"].items():
+            along = [round(v, 4) for v in CH.strip(by[ref], e, ol["bbox"], bare._edge_rot(by[ref], e), edge_clearance + grid)]
+            cons["regions"][ref] = CH.both(ref, e, along, cons["regions"].get(ref))
+        hard = True
+    cons["regions"] = {ref: CH.over_the_edge(by[ref], reg, ol["bbox"]) for ref, reg in cons["regions"].items()}
     for ref, s in cons["side"].items():
         if by[ref].fixed and by[ref].side != s:
             raise ValueError(f"{ref} is fixed (locked / keep / a hole / not in refs) on the {by[ref].side} side, "
@@ -1318,7 +1336,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
             if not _inside(p.rect(), reg):
                 raise ValueError(f"{ref} is fixed (locked / keep / bottom side / not in refs) and its courtyard "
                                  f"{[round(v, 2) for v in p.rect()]} is outside its region {reg}")
-        elif not _region_feasible(p, reg, box, [k["bbox"] for k in keepouts if k.get("side") is None],
+        elif not p.edge_hint and not _region_feasible(p, reg, box, [k["bbox"] for k in keepouts if k.get("side") is None],
                                   [q for q in poly2 if q[2] is None], grid):
             raise ValueError(f"region {reg} cannot hold {ref}: its courtyard does not fit inside the region and the "
                              "board clear of the keep-outs in any rotation")
@@ -1328,7 +1346,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         got = ConstrainedPlacer(build(around), ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
                                 grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules, first=early,
                                 two_sided=two, want=cons["side"], hot=cons["hot"], keepouts=keepouts + around, tech=snapshot.get("tech"), facts=snapshot.get("facts"),
-                                together=cons["together"] if wishes else (), apart=cons["apart"] if wishes else ())
+                                together=cons["together"] if wishes else (), apart=cons["apart"] if wishes else (), turned=cons["rotation"])
         if head is None:        # nothing set down yet
             return got
         got.goals, got.goal_sides = goals or {}, sides or {}
@@ -1407,7 +1425,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     if not rep["hard_ok"]:
         raise ValueError("hard constraints cannot be met (nothing was changed): "
                          f"keep-out violations {rep['keepout_violations']}, region violations "
-                         f"{rep['region_violations']}; unplaced {unplaced}")
+                         f"{rep['region_violations']}; unplaced {unplaced}{CH.crowded(cons['regions'], [v['ref'] for v in rep['region_violations']] + unplaced)}")
     moves = [{"ref": p.ref, "x": p.x, "y": p.y, "rot": p.rot % 360, "side": p.side}
              for p in parts if not p.fixed and p.placed and not p.ref.startswith("#OBST")]
     roles = {}

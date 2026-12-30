@@ -9,9 +9,6 @@ import re
 from functools import lru_cache
 
 NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
-
-
-NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
 GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)     # a ground net, by its name
 
 

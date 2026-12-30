@@ -1,13 +1,13 @@
 """Shared MCP instance, paths and pcbnew helpers."""
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import os
 import re
-import shutil
-import sys
-import subprocess
+import threading
+import time
 import weakref
 from collections import OrderedDict
 from pathlib import Path
@@ -29,42 +29,10 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
 from . import answer
+from .kicad import cli as _kicad_cli
 from .kicad.files import save_board
-
-# Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
-_CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
-KICAD_BIN = Path(os.environ.get("KICAD_BIN") or (Path(_CLI_ON_PATH).parent if _CLI_ON_PATH
-                                                 else r"C:\Program Files\KiCad\10.0\bin"))
-KICAD_SHARE = Path(os.environ.get("KICAD_SHARE", KICAD_BIN.parent / "share" / "kicad"))
-KICAD_CLI = KICAD_BIN / ("kicad-cli.exe" if os.name == "nt" else "kicad-cli")
-FOOTPRINT_DIR = Path(os.environ.get("KICAD_FOOTPRINT_DIR", KICAD_SHARE / "footprints"))
-SYMBOL_DIR = Path(os.environ.get("KICAD_SYMBOL_DIR", KICAD_SHARE / "symbols"))
-def config_dir(env=os.environ, platform: str = sys.platform) -> Path:
-    """KiCad 10's user settings folder (global sym-lib-table / fp-lib-table, kicad_common.json), found
-    the way KiCad finds it, so the server and kicad-cli (which inherits our environment) read the same
-    one: KICAD_CONFIG_HOME plus the version when set, else the platform's own settings folder."""
-    if env.get("KICAD_CONFIG_HOME"):
-        base = Path(env["KICAD_CONFIG_HOME"])
-    elif platform == "win32":
-        base = Path(env.get("APPDATA") or "~") / "kicad"
-    elif platform == "darwin":
-        base = Path("~/Library/Preferences/kicad")
-    else:
-        base = Path(env.get("XDG_CONFIG_HOME") or "~/.config") / "kicad"
-    return base.expanduser() / "10.0"
-
-
-def kicad_vars(folder: Path | None = None) -> dict:
-    """Path variables set in KiCad's Preferences (kicad_common.json environment.vars)."""
-    try:
-        common = (folder or KICAD_CONFIG) / "kicad_common.json"
-        v = json.loads(common.read_text(encoding="utf-8"))["environment"]["vars"]
-        return {str(k): str(x) for k, x in v.items()} if isinstance(v, dict) else {}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
-
-
-KICAD_CONFIG = config_dir()
+from .kicad.paths import (FOOTPRINT_DIR, KICAD_BIN, KICAD_CLI, KICAD_CONFIG, KICAD_SHARE, SYMBOL_DIR,  # noqa: F401
+                          check_not_open, config_dir, kicad_vars, open_in_gui, resolve_fp_lib)  # (most for the tools' modules)
 
 mcp = FastMCP(
     "kicad",
@@ -72,17 +40,21 @@ mcp = FastMCP(
         "Drive KiCad 10. All coordinates are millimetres; KiCad's Y axis points DOWN. "
         "Pads are addressed as 'REF.PAD' (e.g. 'R1.2'). File tools edit files on disk: close the "
         "board/schematic in the KiCad GUI first or it will overwrite them. Tools named for a verb (add, set, "
-        "list, get, delete, move, connect, check, export...) take one keyword naming what they act on, with its "
-        "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. "
+        "list, get, delete, move, connect, check, export...) take a keyword naming what they act on, with its "
+        "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. Several in one call run in turn, "
+        "all or none of them where files change: move(footprint=[{...}, {...}]), get(pads=[{...}, {...}], net_info={...}); one that leaves out the "
+        "file means the one before it. "
         "Like rows are sent as {same, usual, columns, rows}: `same` holds for every row, `usual` unless the row's last {...} (column \"...\") "
         "says otherwise, null means the row has no such field, a map's rows are a map, groups share the fields beside their rows. Like texts are {text, values}: the "
         "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest of every list it names. "
         "The live tool acts on the board open in a running PCB editor. A new board in three calls: "
         "design_from_netlist (parts and nets as text; tool_help shows the format, check_only=True tries it) -> "
-        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package; check(board=...) says "
-        "what is wrong with the design itself, render(3d={..., 'show': true}) shows it. By hand, the same flow is "
+        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package. To lay out a board that is there: "
+        "placement_guide(board_path) once, then finish_board with your big choices as `constraints`, and again with one of them changed until "
+        "it says ok; that takes minutes a call. check(board=...) says "
+        "what is wrong with the design itself, check(layout=...) how the layout stands, render(board=...) shows it. By hand, the same flow is "
         "create(project=...) -> add(symbol=...) and connect(label=...) -> sync_pcb_from_schematic -> "
-        "set(board_outline=...) -> auto_place -> add(zone=...) -> route(board=...) -> fill_zones -> "
+        "set(board_shape=...) -> place(board=...) -> add(zone=...) -> route(board=...) -> fill_zones -> "
         "tidy(silkscreen=...) -> run_drc. "
         "Use pcb_apply / sch_apply to make many edits in one call. To change part of a finished design "
         "(remove a part, move parts into an area, any selective edit), follow the prompts (recipes) of the "
@@ -106,8 +78,8 @@ GROUP_OF_MODULE = {
     "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch", "redraw": "sch",
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "specctra": "pcb",
-    "guided_route": "pcb", "place_route": "pcb", "arrange_board": "pcb", "arrange_route": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb",
-    "panelize": "pcb", "explore_pcb": "pcb",
+    "guided_route": "pcb", "place_route": "pcb", "arrange_board": "pcb", "arrange_route": "pcb", "place_board": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb",
+    "panelize": "pcb", "explore_pcb": "pcb", "stands": "pcb", "picture": "pcb",
     "live": "live", "live_edit": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
@@ -119,10 +91,10 @@ GROUP_OF_MODULE = {
 LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_duplicate_symbols")  # lib tools in sch/pcb modules
 # the tools a netlist-first design agent needs end to end (profile "design" = core + these)
 DESIGN_TOOLS = {
-    "board_info", "set_board_shape", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
+    "board_info", "set_board_shape", "place_board", "layout_rules", "fit_board_outline",
     "tidy_silkscreen", "route_board", "repair_routing", "reconnect_pin", "name_net", "add_zone", "fill_zones",
     "set_net_class", "set_design_rules",
-    "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
+    "check_design", "check_board", "check_layout", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
     "check_edge_connectors", "check_3d_models", "estimate_cost", "lookup_price", "record_price",
 }
@@ -197,7 +169,7 @@ def slim_schema(node):
     for k, v in node.items():
         if k == "title" and isinstance(v, str):
             continue
-        if k == "default" and v is None:
+        if k == "default" and v is None or k == "additionalProperties" and v is True:       # both are what is meant without the word
             continue
         out[k] = slim_schema(v) if k != "properties" else {pk: slim_schema(pv) for pk, pv in v.items()}
     alts = out.get("anyOf")
@@ -206,6 +178,8 @@ def slim_schema(node):
         if len(rest) == 1 and len(rest) < len(alts):
             del out["anyOf"]
             out.update(rest[0])
+        elif rest:
+            out["anyOf"] = rest
     return out
 
 
@@ -370,15 +344,41 @@ def family_signatures(name: str, kinds=None) -> dict:
     return {"type": "object", "properties": out}
 
 
-def call_family(name: str, /, **kw):       # a kind may be called name, too
-    """Run family `name` with one kind=arguments keyword, as the MCP tool does."""
+def _members_of(name: str, kw: dict) -> list:
+    """The tools behind family `name` that a call with these keywords runs."""
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
-    unknown = sorted(set(kw) - set(kinds))
-    given = [k for k in kinds if kw.get(k) is not None]
-    if unknown or len(given) != 1:
-        raise ValueError(f"{name}: give exactly one of {sorted(FAMILIES.get(name) or kinds)}, got {unknown + given or 'none'}")
-    member = kinds[given[0]]
-    return _ALL[member][0](**_member_args(member, kw[given[0]]))
+    return [kinds[k] for k in kw if k in kinds and kw[k] is not None]
+
+
+def call_family(name: str, /, **kw):       # a kind may be called name, too
+    """Run family `name` with its kind=arguments keywords, as the MCP tool does: one, or several in turn (several.py)."""
+    from . import several
+    kinds = FAMILIES.get(name, {}) | RETIRED[name]
+    kw = {_meant(name, kinds, k): v for k, v in kw.items()}
+    unknown, jobs = sorted(set(kw) - set(kinds)), several.jobs_of(kw)
+    if unknown or not jobs:
+        listed = sorted(FAMILIES.get(name) or kinds)
+        near = [k for k in listed if any(u.rstrip("s") in k or k.rstrip("s") in u for u in unknown)]
+        raise ValueError(f"{name}: " + (f"no kind {', '.join(unknown)}; {elsewhere(unknown, near)}. " if unknown else "")
+                         + f"Give one or more of {listed}, each with its arguments or a list of them")
+    if len(jobs) > 1:
+        return several.run(name, kinds, jobs)
+    kind, args = jobs[0]
+    return _ALL[kinds[kind]][0](**_member_args(kinds[kind], args))
+
+
+def _meant(name: str, kinds: dict, kind: str) -> str:
+    """get(footprint=...) means footprint_properties: a read whose first word only one kind here begins with is that kind. What changes something
+    is never guessed at."""
+    from .several import PUT_BACK
+    begin = [k for k in kinds if k.startswith(f"{kind}_")]
+    return begin[0] if kind not in kinds and name not in PUT_BACK and len(begin) == 1 else kind
+
+
+def elsewhere(kinds: list[str], near: list[str]) -> str:
+    """Where a kind is that the family asked for doesn't have: under another verb, or here by a similar name."""
+    under = [f"{f}({k}=...)" for k in kinds for f, ks in FAMILIES.items() if k in ks]
+    return "; ".join(x for x in (f"did you mean {' or '.join(under)}" if under else "", f"near it here: {', '.join(near)}" if near else "") if x) or "nothing near it"
 
 
 @functools.lru_cache(maxsize=None)
@@ -401,6 +401,11 @@ def _known(tool: str, model, args: dict) -> dict:
     now = ARGUMENTS_NOW.get(tool, {})
     args = {now.get(k, k): v for k, v in args.items()}
     has = [f.alias or n for n, f in model.model_fields.items()]
+    whole = next((k for k in ("footprint", "symbol", "lib_id") if k in has and k not in args), None)
+    if whole and {"library", "name"} <= set(args) and not {"library", "name"} & set(has):       # the two halves of 'Library:Name'
+        args[whole] = f"{args.pop('library')}:{args.pop('name')}"
+    if other := _file_by_another_name(args, has, [f.alias or n for n, f in model.model_fields.items() if f.is_required()]):
+        args[other[1]] = args.pop(other[0])
     if wrong := sorted(set(args) - set(has)):
         import difflib
         near = {w: difflib.get_close_matches(w, has, 1) for w in wrong}
@@ -409,10 +414,95 @@ def _known(tool: str, model, args: dict) -> dict:
     return args
 
 
+# What tools call the design they work on. Which of the names a tool has is no choice of its caller's, so one stands for another as
+# long as the kind of file is the one the tool wants (None: any).
+THE_FILE = {"board_path": ".kicad_pcb", "schematic_path": ".kicad_sch", "path": None, "project": None}
+
+
+def _file_by_another_name(args: dict, has: list, required: list) -> tuple | None:
+    """(name given, name the tool has) when the caller gave the design's file under the name that another tool has for it, or an id as
+    plain `id`, and there is one place only where it can go."""
+    open_ = [n for n in required if n not in args]
+    for k in set(args) - set(has):
+        if k in THE_FILE:
+            to = [n for n in open_ if n in THE_FILE and (THE_FILE[n] is None or str(args[k]).lower().endswith(THE_FILE[n]))]
+        else:
+            to = [n for n in open_ if k == "id" and n.endswith("_id")]
+        if len(to) == 1:
+            return k, to[0]
+    return None
+
+
 def _family_tool(name: str):
     """Swap the placeholder schema of a family for the real one (_Meta already dispatches it)."""
-    listed = family_schema if os.environ.get("KICAD_MCP_SCHEMAS", "short").lower() == "full" else family_signatures
-    mcp._tool_manager.get_tool(name).parameters = listed(name, _KINDS.get(name))
+    full = os.environ.get("KICAD_MCP_SCHEMAS", "short").lower() == "full"
+    listed = (family_schema if full else family_signatures)(name, _KINDS.get(name))
+    for kind in listed["properties"].values():      # its arguments, or a list of them (several.py)
+        kind["type"] = ["object", "array"]
+    mcp._tool_manager.get_tool(name).parameters = listed
+
+
+# ----------------------------------------------------------------------------- long runs
+# Tools that may take minutes. They run in a thread, so that the server still answers a ping or a list meanwhile, and tell a client that
+# asked for progress how far they are. pcbnew isn't made for two threads: one tool at a time all the same (_ONE).
+LONG = {"finish_board", "auto_place", "route_board", "place_and_route", "explore_layouts", "repair_routing", "check_board", "place_board", "check_layout"}
+NO_BOARD = {"tool_help", "read_answer"}      # texts and kept answers: they needn't wait for a long tool
+TELL_S = 5.0                 # seconds between two reports: often enough for a client that gives up on a silent server
+_ONE = threading.Lock()
+_SAID: dict = {"text": ""}
+
+
+def progress(text: str) -> None:
+    """What a long tool is at, in a few words, for the next report to the client. Costs nothing where nobody listens."""
+    _SAID["text"] = text
+
+
+async def _tell(ctx, seconds: float) -> None:
+    try:
+        await ctx.report_progress(round(seconds, 1), None, _SAID["text"] or "working")
+    except Exception:  # noqa: BLE001 - no client that listens (a direct call, one that is gone): the work goes on
+        pass
+
+
+async def _aside(tool: str, run):
+    """run() in a thread, with a report every TELL_S. A client that gives up leaves the thread to its end, and the next tool waits for it."""
+    def work():
+        try:
+            return run()
+        finally:
+            _ONE.release()
+    if not _ONE.acquire(blocking=False):
+        await asyncio.to_thread(_ONE.acquire)
+    progress(now_names(tool).partition("(")[0])
+    t0, ctx, task = time.time(), mcp.get_context(), asyncio.ensure_future(asyncio.to_thread(work))
+    while not (await asyncio.wait({task}, timeout=TELL_S))[0]:
+        await _tell(ctx, time.time() - t0)
+    return task.result()
+
+
+async def _here(run, waits: bool = True):
+    """run() in place, once no long tool is at work; at once when it touches no board (waits=False)."""
+    if not waits:
+        return run()
+    if not _ONE.acquire(blocking=False):
+        await asyncio.to_thread(_ONE.acquire)
+    try:
+        return run()
+    finally:
+        _ONE.release()
+
+
+BRIEF: dict = {}             # tool -> f(result): what a client is sent of it; the whole is kept for read_answer
+
+
+def _briefly(tool: str, result):
+    if tool in BRIEF and isinstance(result, list):      # a picture and what is said of it
+        return [_briefly(tool, r) for r in result]
+    if tool not in BRIEF or not isinstance(result, dict):
+        return result
+    out = BRIEF[tool](result)
+    left = ", ".join(k for k in result if k not in out)
+    return {**out, "more": f"read_answer(id='{answer.STORE.keep(answer._json(answer._whole(result)))}', path=...) has {left}"} if left else out
 
 
 class _Meta:
@@ -431,9 +521,16 @@ class _Meta:
     async def call_fn_with_arg_validation(self, fn, is_async, arguments, direct):
         try:
             if self._name:
-                return call_family(self._name, **arguments)
+                run, tools = functools.partial(call_family, self._name, **arguments), _members_of(self._name, arguments)
+                got = await (_aside(long[0], run) if (long := [t for t in tools if t in LONG]) else _here(run))
+                from .several import jobs_of
+                return _briefly(tools[0], got) if len(tools) == 1 and len(jobs_of(arguments)) == 1 else got       # of several, each is short already
             arguments = _known(self._tool, self._base.arg_model, arguments)
-            return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
+            if is_async or direct:
+                return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
+            args = self._base.arg_model.model_validate(self._base.pre_parse_json(arguments)).model_dump_one_level()
+            run = functools.partial(fn, **args)
+            return _briefly(self._tool, await (_aside(self._tool, run) if self._tool in LONG else _here(run, self._tool not in NO_BOARD)))
         except Exception as e:
             said = str(e)
             if (now := answer.fit_error(now_names(said))) != said:
@@ -543,7 +640,7 @@ def angle(deg: float, what: str = "rotation") -> float:
 def movable(fp):
     """Refuse to move or rotate a locked footprint."""
     if fp.IsLocked():
-        raise PermissionError(f"{fp.GetReference()} is locked; unlock it with set_footprint_locked first")
+        raise PermissionError(f"{fp.GetReference()} is locked; unlock it with set_items_locked first")
     return fp
 
 
@@ -643,20 +740,6 @@ def load(board_path: str):
     return b
 
 
-def open_in_gui(path: str | Path) -> bool:
-    """KiCad writes ~<name>.<ext>.lck next to a file it has open."""
-    p = Path(path)
-    return (p.parent / f"~{p.name}.lck").exists()
-
-
-def check_not_open(path: str | Path):
-    if os.environ.get("KICAD_MCP_ALLOW_OPEN") != "1" and open_in_gui(path):
-        raise RuntimeError(
-            f"{Path(path).name} is open in KiCad, which would overwrite this change when it saves. "
-            "Close it in KiCad first, or use the live_* tools for the open board "
-            "(set KICAD_MCP_ALLOW_OPEN=1 to override).")
-
-
 def save(board, board_path: str):
     p = Path(board_path)
     k = _ckey(p)
@@ -669,7 +752,11 @@ def save(board, board_path: str):
     name = getattr(board, "spelled", "")        # where its project is: another spelling would get a project of its own
     if not name or _ckey(Path(name)) != k:
         name = _spelled(p)
+    was = [(t, t.GetNetname()) for t in board.GetTracks()]
     save_board(board, name)
+    # KiCad gives loose copper that touches another net's that net, without a word: no check would call it a short then
+    board.touching = [{"at": [round(mm(t.GetPosition().x), 3), round(mm(t.GetPosition().y), 3)], "layer": t.GetLayerName(), "net": n, "touches": t.GetNetname()}
+                      for t, n in was if n and t.GetNetname() != n]
     _CACHE[k] = (_stamp(p), board)
     _remember(name, p, board)
 
@@ -788,82 +875,11 @@ def flip(fp):
         fp.Flip(fp.GetPosition(), False)
 
 
-# ----------------------------------------------------------------------------- kicad-cli
-def cli_env(args) -> dict | None:
-    """The environment for a kicad-cli call: for a DRC or ERC, settings that name only the libraries the design
-    uses (same report, a fifth of the time); else None, ours as it is. KICAD_MCP_FULL_LIBS=1 turns it off."""
-    if tuple(args[:2]) not in (("pcb", "drc"), ("sch", "erc")) or os.environ.get("KICAD_MCP_FULL_LIBS") == "1":
-        return None
-    from .kicad.lib_config import slim_config_home
-    home = slim_config_home(Path(args[-1]).resolve(), KICAD_CONFIG,
-                            {"KICAD10_TEMPLATE_DIR": str(KICAD_SHARE / "template"), "KICAD10_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
-                             "KICAD10_SYMBOL_DIR": str(SYMBOL_DIR), **kicad_vars()})
-    return {**os.environ, "KICAD_CONFIG_HOME": str(home)} if home else None
-
-
-def run_cli(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
-    """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
-    named, with where to get it."""
-    env = cli_env(args)
-    # its own (hidden) console: kicad-cli can raise a console Ctrl-C event, which would otherwise
-    # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    for _ in range(3):
-        try:
-            r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, creationflags=flags, env=env)
-        except FileNotFoundError:
-            raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
-                                    "or set KICAD_BIN to its bin folder") from None
-        # 0xC000013A with no output: the process was stopped while starting (seen when several
-        # kicad-cli start at once), not a real failure: try again
-        if not (r.returncode == 0xC000013A and not ((r.stdout or "") + (r.stderr or "")).strip()):
-            break
-    return r
-
-
-def cli(*args: str, timeout: int = 300) -> str:
-    r = run_cli(*args, timeout=timeout)
-    out = (r.stdout + r.stderr).strip()
-    if r.returncode != 0:
-        raise RuntimeError(f"kicad-cli {' '.join(args[:3])} failed ({r.returncode}): {out}")
-    return out
+# kicad-cli: run_cli gives back what it did, cli its output, or an error where it fails
+run_cli, cli, cli_env = _kicad_cli.run, _kicad_cli.output, _kicad_cli.cli_env
 
 
 # ----------------------------------------------------------------------------- footprint libs
-def _lib_table(path: Path, project_dir: Path | None) -> dict[str, Path]:
-    if not path.exists():
-        return {}
-    env = {
-        "KICAD10_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
-        "KICAD9_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
-        "KICAD8_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
-        "KIPRJMOD": str(project_dir or ""),
-    }
-    out = {}
-    for name, uri in re.findall(r'\(lib\s+\(name\s+"([^"]+)"\).*?\(uri\s+"([^"]+)"\)', path.read_text(encoding="utf-8")):
-        uri = re.sub(r"\$\{(\w+)\}", lambda m: env.get(m.group(1), os.environ.get(m.group(1), m.group(0))), uri)
-        out[name] = Path(uri)
-    return out
-
-
-def resolve_fp_lib(lib: str, project_dir: Path | None = None) -> Path:
-    """Footprint library nickname (or a .pretty path) -> folder. Project table wins over global."""
-    p = Path(lib)
-    if p.suffix == ".pretty" and p.exists():
-        return p
-    tables = {}
-    tables.update(_lib_table(KICAD_CONFIG / "fp-lib-table", project_dir))
-    if project_dir:
-        tables.update(_lib_table(Path(project_dir) / "fp-lib-table", project_dir))
-    if lib in tables and tables[lib].exists():
-        return tables[lib]
-    cand = FOOTPRINT_DIR / f"{lib}.pretty"
-    if cand.exists():
-        return cand
-    raise FileNotFoundError(f"Footprint library {lib!r} not found. Use list_footprint_libraries.")
-
-
 def load_footprint(lib_and_name: str, project_dir: Path | None = None):
     """'Resistor_SMD:R_0805_2012Metric' -> FOOTPRINT (not yet on a board)."""
     if ":" not in lib_and_name:

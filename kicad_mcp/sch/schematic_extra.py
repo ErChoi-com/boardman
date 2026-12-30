@@ -2,7 +2,6 @@
 copper-kicad-mcp (MIT): lint, annotate, text notes, title block, paper size. Written fresh here."""
 from __future__ import annotations
 
-import math
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -10,6 +9,7 @@ from pathlib import Path
 from . import hierarchy as H
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
+from ..calc.plane import on_segment as _on_segment
 from ..answer import first
 from ..app import check_not_open, mcp
 from .schematic import Sch, _pin_positions, _prop, _sym_summary, _uuid
@@ -20,13 +20,6 @@ _PAPERS = {"A5", "A4", "A3", "A2", "A1", "A0", "A", "B", "C", "D", "E", "USLette
 
 def _k(x, y):
     return (round(float(x), 2), round(float(y), 2))
-
-
-def _on_segment(p, a, b, tol=0.01) -> bool:
-    (px, py), (ax, ay), (bx, by) = p, a, b
-    if abs((bx - ax) * (py - ay) - (by - ay) * (px - ax)) > tol * max(1.0, math.hypot(bx - ax, by - ay)):
-        return False
-    return min(ax, bx) - tol <= px <= max(ax, bx) + tol and min(ay, by) - tol <= py <= max(ay, by) + tol
 
 
 def _off_grid(v: float) -> bool:

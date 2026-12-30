@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import base64
 import json
-import math
 import re
 from pathlib import Path
 
 from ..kicad import sexpr as S
 from ..kicad.files import write_bytes, write_text
+from ..kicad.given import within
 from ..app import KICAD_SHARE, mcp
 
 TEMPLATE_DIR = KICAD_SHARE / "template"
@@ -83,12 +83,7 @@ def _legacy_to_vars(text: str) -> str:
 
 # ============================================================================= values
 def _num(v, what: str, lo: float = -COORD_LIMIT_MM, hi: float = COORD_LIMIT_MM, lo_open: bool = False) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ValueError(f"{what} must be a number, got {v!r}")
-    v = float(v)
-    if not math.isfinite(v) or v < lo or v > hi or (lo_open and v == lo):
-        raise ValueError(f"{what} must be in {'(' if lo_open else '['}{lo:g}, {hi:g}], got {v!r}")
-    return v
+    return within(v, what, lo, hi, lo_open)
 
 
 def _int(v, what: str, lo: int, hi: int) -> int:

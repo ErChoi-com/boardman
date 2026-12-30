@@ -336,6 +336,19 @@ def _statements(text: str):
             i = j + 1
 
 
+def _coordinate(s: str, fmt: tuple[int, int], trailing_omitted: bool, k: float) -> float:
+    """A coordinate as written in the file, in mm: with its own point, or digits in the format (whole, decimal places).
+    k: mm in the file's unit."""
+    if "." in s:
+        return float(s) * k
+    ii, dd = fmt
+    digits = s.lstrip("+-")
+    if trailing_omitted:
+        digits = digits.ljust(ii + dd, "0")
+    v = int(digits or "0") / 10 ** dd
+    return (-v if s.startswith("-") else v) * k
+
+
 class Gerber:
     """A parsed Gerber file. objs: ('F', ap, x, y, dark) / ('D', ap, pts, dark) / ('R', pts, dark)."""
 
@@ -356,15 +369,7 @@ class Gerber:
         return MM_PER_INCH if self.units == "in" else 1.0
 
     def _num(self, s: str) -> float:
-        if "." in s:
-            return float(s) * self._k()
-        ii, dd = self.fmt or GERBER_DEFAULT_FORMAT
-        neg = s.startswith("-")
-        digits = s.lstrip("+-")
-        if self.zeros == "T":
-            digits = digits.ljust(ii + dd, "0")
-        v = int(digits or "0") / 10 ** dd
-        return (-v if neg else v) * self._k()
+        return _coordinate(s, self.fmt or GERBER_DEFAULT_FORMAT, self.zeros == "T", self._k())
 
     def _parse(self, text: str):
         x = y = 0.0
@@ -628,16 +633,8 @@ class Excellon:
         self._parse(text)
 
     def _num(self, s: str) -> float:
-        k = MM_PER_INCH if self.units == "in" else 1.0
-        if "." in s:
-            return float(s) * k
-        ii, dd = self.fmt or EXCELLON_DEFAULT_FORMAT[self.units]
-        neg = s.startswith("-")
-        digits = s.lstrip("+-")
-        if self.zeros == "LZ":  # leading zeros kept: trailing omitted
-            digits = digits.ljust(ii + dd, "0")
-        v = int(digits or "0") / 10 ** dd
-        return (-v if neg else v) * k
+        # LZ: leading zeros kept, trailing ones omitted
+        return _coordinate(s, self.fmt or EXCELLON_DEFAULT_FORMAT[self.units], self.zeros == "LZ", MM_PER_INCH if self.units == "in" else 1.0)
 
     def _parse(self, text: str):
         lines = [ln.strip() for ln in text.splitlines()]

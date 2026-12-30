@@ -24,6 +24,7 @@ from pathlib import Path
 
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
+from ..calc.plane import on_segment as _on_segment
 from ..app import check_not_open, mcp
 from . import schematic as SC
 from . import sch_router as R
@@ -75,13 +76,6 @@ def _overlap(a, b, eps=0.01) -> bool:
 
 def _grow(b, d):
     return (b[0] - d, b[1] - d, b[2] + d, b[3] + d)
-
-
-def _on_segment(p, a, b, tol=0.01) -> bool:
-    (px, py), (ax, ay), (bx, by) = p, a, b
-    if abs((bx - ax) * (py - ay) - (by - ay) * (px - ax)) > tol * max(1.0, math.hypot(bx - ax, by - ay)):
-        return False
-    return min(ax, bx) - tol <= px <= max(ax, bx) + tol and min(ay, by) - tol <= py <= max(ay, by) + tol
 
 
 def _natural(s: str):

@@ -77,6 +77,8 @@ def add_track(board_path: str, points_mm: list[list[float]], width_mm: float | N
         b.Add(t)
         out.append(_track_info(t))
     save(b, board_path)
+    if bad := getattr(b, "touching", None):
+        out[-1] = {**out[-1], "short": bad}
     return out
 
 
@@ -90,7 +92,11 @@ def route_pads(board_path: str, from_pad: str, to_pad: str, width_mm: float | No
     route_board."""
     b = load(board_path)
     pa, pb = find_pad(b, from_pad), find_pad(b, to_pad)
-    name = pa.GetNetname() or pb.GetNetname() or f"Net-({from_pad.replace('.', '-Pad')})"
+    one, two = (p.GetNetname() if not p.GetNetname().startswith("unconnected-") else "" for p in (pa, pb))
+    if one and two and one != two:
+        raise ValueError(f"{from_pad} is on {one} and {to_pad} on {two}: a track between them would be a short. Nothing was drawn; "
+                         "set(net=...) puts a pad on another net")
+    name = one or two or pa.GetNetname() or pb.GetNetname() or f"Net-({from_pad.replace('.', '-Pad')})"
     n = get_or_create_net(b, name)
     pa.SetNet(n)
     pb.SetNet(n)
@@ -142,7 +148,8 @@ def add_via(board_path: str, x_mm: float, y_mm: float, net: str | None = None,
         v.SetIsFree(True)
     b.Add(v)
     save(b, board_path)
-    return _track_info(v)
+    short = getattr(b, "touching", None)
+    return {**_track_info(v), **({"short": short} if short else {})}
 
 
 @mcp.tool()
@@ -154,18 +161,24 @@ def list_tracks(board_path: str, net: str | None = None) -> list[dict]:
 
 
 @mcp.tool()
-def delete_tracks(board_path: str, net: str | None = None, layer: str | None = None,
-                  include_vias: bool = True) -> str:
-    """Delete tracks (and vias) - all of them, or only those on a net and/or layer."""
+def delete_tracks(board_path: str, net: str | list[str] | None = None, layer: str | None = None,
+                  include_vias: bool = True, rect_mm: list[float] | None = None) -> str:
+    """Delete tracks (and vias) - all of them, or only those on a net (or several) and/or layer, and wholly inside rect_mm [x0, y0, x1, y1]."""
     b = load(board_path)
-    net, lid = known_net(b, net), layer_id(b, layer) if layer else None
+    nets, lid = None if net is None else {known_net(b, n) for n in ([net] if isinstance(net, str) else net)}, layer_id(b, layer) if layer else None
+    inside = None
+    if rect_mm is not None:
+        x0, y0, x1, y1 = rect_mm
+        inside = pcbnew.BOX2I(pt(min(x0, x1), min(y0, y1)), pcbnew.VECTOR2L(iu(abs(x1 - x0)), iu(abs(y1 - y0))))
     n = 0
     for t in list(b.GetTracks()):
         if isinstance(t, pcbnew.PCB_VIA) and not include_vias:
             continue
-        if net is not None and t.GetNetname() != net:
+        if nets is not None and t.GetNetname() not in nets:
             continue
         if lid is not None and not isinstance(t, pcbnew.PCB_VIA) and t.GetLayer() != lid:
+            continue
+        if inside is not None and not inside.Contains(t.GetBoundingBox()):
             continue
         b.Delete(t)
         n += 1

@@ -23,13 +23,13 @@ from __future__ import annotations
 
 import csv
 import json
-import math
 import re
 from pathlib import Path
 
 from . import hierarchy as H
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
+from ..kicad.given import one_line as _text, to_number as _num
 from ..app import check_not_open, cli, mcp
 from .schematic import Sch, _lib_file, _lib_key, _lib_pins, _prop, _resolve_symbol, _uuid
 
@@ -44,18 +44,6 @@ _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 # ----------------------------------------------------------------------------- validation helpers
-def _num(v, what: str, lo: float = -LIMIT_MM, hi: float = LIMIT_MM) -> float:
-    if isinstance(v, bool):
-        raise ValueError(f"{what} must be a number, got {v!r}")
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        raise ValueError(f"{what} must be a number, got {v!r}") from None
-    if not math.isfinite(f) or not lo <= f <= hi:
-        raise ValueError(f"{what} {v!r} out of range [{lo:g}, {hi:g}]")
-    return f
-
-
 def _xy(p, what: str) -> tuple[float, float]:
     if not isinstance(p, (list, tuple)) or len(p) != 2:
         raise ValueError(f"{what} must be [x, y] in mm, got {p!r}")
@@ -68,12 +56,6 @@ def _color(c, what: str) -> tuple:
     r, g, b = (int(_num(x, what, 0, 255)) for x in c[:3])
     a = _num(c[3], f"{what} alpha", 0, 1) if len(c) == 4 else 1.0
     return r, g, b, a
-
-
-def _text(v, what: str, max_len: int = 200) -> str:
-    if not isinstance(v, str) or not v.strip() or _CTRL.search(v) or len(v) > max_len:
-        raise ValueError(f"{what} must be a non-empty single-line string (max {max_len}), got {v!r}")
-    return v
 
 
 def _style(stroke_width_mm, stroke_type, stroke_color, fill, fill_color) -> str:

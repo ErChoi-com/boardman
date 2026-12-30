@@ -23,35 +23,17 @@ import pcbnew
 from .. import app
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
+from ..kicad.given import one_line as _text, to_number as _num
 from ..app import KICAD_SHARE, check_not_open, find_fp, load, mcp, save
 from ..calc.calculators import stacked_er, sublayers
 
-_CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 # ----------------------------------------------------------------------------- helpers
-def _num(v, what: str, lo: float, hi: float) -> float:
-    if isinstance(v, bool):
-        raise ValueError(f"{what} must be a number, got {v!r}")
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        raise ValueError(f"{what} must be a number, got {v!r}") from None
-    if not math.isfinite(f) or not lo <= f <= hi:
-        raise ValueError(f"{what} {v!r} out of range [{lo:g}, {hi:g}]")
-    return f
-
-
 def _vec3(v, what: str, lo: float, hi: float) -> list[float]:
     if not isinstance(v, (list, tuple)) or len(v) != 3:
         raise ValueError(f"{what} must be [x, y, z], got {v!r}")
     return [_num(x, what, lo, hi) for x in v]
-
-
-def _text(v, what: str, max_len: int) -> str:
-    if not isinstance(v, str) or not v.strip() or _CTRL.search(v) or len(v) > max_len:
-        raise ValueError(f"{what} must be a non-empty single-line string (max {max_len}), got {v!r}")
-    return v
 
 
 def _int(v, what: str) -> int:

@@ -18,14 +18,28 @@ SERIES_VAR = "COPPER_EXPECT_KICAD_SERIES"   # read by _copper/pcb/workers/_kigua
 ROOT = str(Path(__file__).resolve().parents[2])   # the folder holding kicad_mcp
 
 
+def cli_env(args) -> dict | None:
+    """The environment for a kicad-cli call: for a DRC or ERC, settings that name only the libraries the design
+    uses (same report, a fifth of the time); else None, ours as it is. KICAD_MCP_FULL_LIBS=1 turns it off."""
+    if tuple(args[:2]) not in (("pcb", "drc"), ("sch", "erc")) or os.environ.get("KICAD_MCP_FULL_LIBS") == "1":
+        return None
+    from .lib_config import slim_config_home
+    home = slim_config_home(Path(args[-1]).resolve(), paths.KICAD_CONFIG,
+                            {"KICAD10_TEMPLATE_DIR": str(paths.KICAD_SHARE / "template"),
+                             "KICAD10_FOOTPRINT_DIR": str(paths.FOOTPRINT_DIR), "KICAD10_SYMBOL_DIR": str(paths.SYMBOL_DIR),
+                             **paths.kicad_vars()})
+    return {**os.environ, "KICAD_CONFIG_HOME": str(home)} if home else None
+
+
 def run(*args: str, timeout: int | None = 300, utf8: bool = False) -> subprocess.CompletedProcess:
     """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
     named, with where to get it. utf8: decode its output as UTF-8, replacing what isn't."""
+    env = cli_env(args)
     enc = {"encoding": "utf-8", "errors": "replace"} if utf8 else {}
     for _ in range(3):
         try:
             r = subprocess.run([str(paths.KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, **enc)
+                               stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, env=env, **enc)
         except FileNotFoundError:
             raise FileNotFoundError(f"kicad-cli not found at {paths.KICAD_CLI}: install KiCad 10 (README, Setup) "
                                     "or set KICAD_BIN to its bin folder") from None

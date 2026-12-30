@@ -5,6 +5,7 @@ the snapshot it reads is built here from pcbnew.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from pathlib import Path
@@ -180,6 +181,7 @@ def _tech(b, board_path: str) -> dict:
     nc = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
     line, stack = layer_geometry(board_path, "F.Cu"), board_stackup(board_path)
     return {"track": mm(nc.GetTrackWidth()), "clearance": mm(nc.GetClearance()), "via": mm(nc.GetViaDiameter()),
+            "edge": mm(b.GetDesignSettings().m_CopperEdgeClearance),
             "height": line["height_mm"], "er": line["er"], "foil": line["thickness_mm"],
             "copper_mm": sum(s["thickness_mm"] for s in stack if s["type"] == "copper"),
             "layers": max(1, b.GetCopperLayerCount() - len({z.GetFirstLayer() for z in b.Zones() if not z.GetIsRuleArea() and z.GetFirstLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu)})),
@@ -287,55 +289,6 @@ def layout_report(board_path: str, gap_mm: float = 0.0) -> dict:
             "footprints": len(snap["footprints"]), "has_outline": snap["outline"] is not None}
 
 
-def _standing(b, board_path: str, rules: dict) -> tuple[dict, dict]:
-    """(the board as the placer sees it, what principles_report says of it as it stands)."""
-    from . import place_anneal as PA
-    snap = snapshot(b, board_path)
-    if not snap["outline"]:
-        raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
-    snap["tech"], snap["facts"] = _tech(b, board_path), bounds.facts_of(board_path) if rules["bounds"] == "formula" else {}
-    two = any(d.get("side") == "bottom" for d in snap["footprints"])
-    stay = {d["ref"] for d in snap["footprints"] if d.get("locked")}
-    return snap, PA.principles_report(snap, [], rules, two, stay=stay)
-
-
-@mcp.tool()
-def placement_guide(board_path: str | None = None) -> dict:
-    """Read this before you steer auto_place: the placement rules in short words. How the placer works, which few big choices are worth
-    making for it (which chip goes where, on which side, what belongs together or apart), how to go round by round, and every limit it
-    keeps (heat, volts, loop inductance, supply capacitors, crystals, bending, the assembler's gaps, vias under ball-grid chips ...) with what
-    it asks, why, and what to do when it is missed. With a board: also what each limit comes to there, its size and layers, and its
-    chips, plugs and groups, with the nets between them."""
-    from . import placement_guide as G
-    if board_path is None:
-        return {"guide": G.STEER, "limits": [{"limit": k, "asks": a, "why": w, "if_missed": f} for k, (a, w, f) in G.LIMITS.items()]}
-    b = load(board_path)
-    rules = P.validate_rules(project_rules(board_path))
-    snap, rep = _standing(b, board_path, rules)
-    return {"guide": G.STEER, "limits": G.for_board(rules, rep["bounds"], rep["limits_checked"]), "board": G.board(snap, rules)}
-
-
-@mcp.tool()
-def placement_trouble(board_path: str) -> dict:
-    """What is wrong with the placement as it stands, routed or not, in a form to act on: every connection KiCad's own check finds
-    open (which pads, where, what stands closest round the tighter end, how many mm are missing there for a via), every placement limit
-    that is missed (what it is for, the mm wanted and reached, what stands between), the areas where more track is wanted than fits, and
-    `room`: {part: mm} to pass to auto_place as constraints.room, with rules={"start": "here"} to mend the layout rather than make a
-    new one. On a board that isn't routed yet the open connections say nothing and are left out."""
-    from . import trouble
-    from .pcb_more import _drc_json
-    b = load(board_path)
-    rules = P.validate_rules(project_rules(board_path))
-    snap, rep = _standing(b, board_path, rules)
-    routed = any(t.GetClass() != "PCB_VIA" for t in b.GetTracks())
-    opens = _drc_json(board_path).get("unconnected_items", []) if routed else []
-    parts = [P.Part(d) for d in snap["footprints"]]
-    for p in parts:
-        p.placed = True
-    P.classify(parts, [], rules)
-    return {"routed": routed, **trouble.report(parts, opens, rep["limits_missed"], rep["track_room"], snap["tech"], rules)}
-
-
 @mcp.tool()
 def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] | None = None,
                spacing_mm: float | None = None, edge_clearance_mm: float = 0.5, grid_mm: float = 0.5,
@@ -368,7 +321,11 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
       together [[refs],...]         keep each group close (soft).
       apart [{"refs":[a,b],"min_mm":d}]  keep a and b at least d apart (soft).
       side {ref: "top" | "bottom"}  the board side of that part (hard; needs sides="both").
-      hot [refs], hot_spacing_mm (5)  spread heat sources at least that far apart (soft).
+      hot [refs], hot_spacing_mm (5)  warm parts: at least that far from each other (soft), and off what heat harms.
+      edge {ref: "left"|"right"|"top"|"bottom"}  the board edge that a plug or header goes to (hard).
+      at_pin {ref: "U2.5"}          the pin a capacitor or resistor is there for, where the drawing doesn't say it. Kept with the part.
+      rotation {ref: 0|90|180|270}  the angle that part stands at, as KiCad shows it (hard): a main chip turned to face its plugs,
+                                    or a plug whose footprint doesn't tell which way it opens.
     Bad or infeasible constraints raise an error and leave the board unchanged. The result's
     constraints_report gives hard_ok, violations and the soft-constraint distances.
     rules not given come from the project's kicad_mcp_layout.json (see layout_rules), then defaults.
@@ -446,6 +403,9 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
                 flip(fp)
             fp.SetPosition(pcbnew.VECTOR2I(iu(m["x"]), iu(m["y"])))
             fp.SetOrientationDegrees(m["rot"])
+        for ref, pin in ((constraints or {}).get("at_pin") or {}).items():      # later judgements and layouts go by it too
+            by[ref].SetField(S.NEAR, pin)
+            by[ref].GetField(S.NEAR).SetVisible(False)
         save(b, board_path)
     after = snapshot(b, board_path) if apply else None
     return {"ok": not res["unplaced"] and not res["principles_report"]["limits_missed"], "applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
@@ -773,6 +733,10 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     fps = _by_ref(b)
     ol = _outline(b)
     edge = ol["bbox"] if ol else None
+    from .edge_silk import outline_of
+    area = outline_of(b) if ol and ol.get("polygon") else None          # no rectangle: a notch or a tongue has edges of its own
+    if area:
+        area.Inflate(-iu(SILK_EDGE_MM), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, iu(0.01))
     # everything keyed by index into fps: references can repeat (REF** on holes and logos)
     cys = {i: _courtyard(fp)[0] for i, fp in enumerate(fps)}
     pads = {i: [_bbox_mm(p.GetBoundingBox()) for p in fp.Pads()] for i, fp in enumerate(fps)}
@@ -800,6 +764,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         return any(s.Collide(me, 0) for s in near)
 
     def free(r, ref):
+        if area and not all(area.Contains(pcbnew.VECTOR2I(iu(x), iu(y))) for x in (r[0], (r[0] + r[2]) / 2, r[2]) for y in (r[1], (r[1] + r[3]) / 2, r[3])):
+            return False
         if edge and (r[0] < edge[0] + SILK_EDGE_MM or r[1] < edge[1] + SILK_EDGE_MM
                      or r[2] > edge[2] - SILK_EDGE_MM or r[3] > edge[3] - SILK_EDGE_MM):
             return False

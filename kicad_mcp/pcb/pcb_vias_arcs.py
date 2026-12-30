@@ -16,6 +16,7 @@ import pcbnew
 from .. import app as _app
 from ..answer import first
 from ..app import forget, get_or_create_net, iu, layer_id, load, mcp, mm, save
+from ..kicad.given import within
 
 VIA_TYPES = {"through": pcbnew.VIATYPE_THROUGH, "blind": pcbnew.VIATYPE_BLIND,
              "buried": pcbnew.VIATYPE_BURIED, "microvia": pcbnew.VIATYPE_MICROVIA}
@@ -385,15 +386,6 @@ def _teardrop_targets(b, vias: bool, pads: bool, nets, refs):
     return out
 
 
-def _ratio(v, what: str, hi: float) -> float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ValueError(f"{what} must be a number, got {v!r}")
-    f = float(v)
-    if not math.isfinite(f) or f <= 0 or f > hi:
-        raise ValueError(f"{what} must be in (0, {hi:g}], got {v!r}")
-    return f
-
-
 @mcp.tool()
 def set_teardrops(board_path: str, enabled: bool = True, vias: bool = True, pads: bool = True,
                   nets: list[str] | None = None, refs: list[str] | None = None,
@@ -419,13 +411,13 @@ def set_teardrops(board_path: str, enabled: bool = True, vias: bool = True, pads
         v = _positive_mm(max_width_mm, "max_width_mm")
         setters.append(lambda it, v=v: it.SetTeardropMaxWidth(v))
     if length_ratio is not None:
-        v = _ratio(length_ratio, "length_ratio", 5.0)
+        v = within(length_ratio, "length_ratio", 0, 5.0, lo_open=True)
         setters.append(lambda it, v=v: it.SetTeardropBestLengthRatio(v))
     if width_ratio is not None:
-        v = _ratio(width_ratio, "width_ratio", 1.0)
+        v = within(width_ratio, "width_ratio", 0, 1.0, lo_open=True)
         setters.append(lambda it, v=v: it.SetTeardropBestWidthRatio(v))
     if max_track_width_ratio is not None:
-        v = _ratio(max_track_width_ratio, "max_track_width_ratio", 1.0)
+        v = within(max_track_width_ratio, "max_track_width_ratio", 0, 1.0, lo_open=True)
         setters.append(lambda it, v=v: it.SetTeardropMaxTrackWidth(v))
     for flag, fn in ((curved, "SetTeardropCurved"), (prefer_zone_connections, "SetTeardropPreferZoneConnections"),
                      (allow_two_tracks, "SetTeardropAllowSpanTwoTracks")):

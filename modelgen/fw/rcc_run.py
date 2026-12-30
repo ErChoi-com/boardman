@@ -12,6 +12,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
 import svdrepl as G  # noqa: E402
+from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
 
 # STM32L151 (RM0038): Cortex-M3; flash 0x08000000, SRAM 0x20000000 (Table 5). FAMILY_MEMORY=1: the memory
@@ -28,15 +29,7 @@ def chip(name):
 
 def build(name, out):
     cpu, cb, cs, rb, rs = chip(name)
-    out.mkdir(parents=True, exist_ok=True)
-    ld = (HERE / "link.ld.in").read_text().replace("CODE_BASE", hex(cb)).replace("CODE_SIZE", hex(cs)) \
-        .replace("RAM_BASE", hex(rb)).replace("RAM_SIZE", hex(rs))
-    (out / "link.ld").write_text(ld)
-    elf = out / "rcc.elf"
-    subprocess.run(["arm-none-eabi-gcc", f"-mcpu={cpu}", "-mthumb", "-Os", "-ffreestanding", "-nostdlib",
-                    "-nostartfiles", f"-DRAM_BASE={hex(rb)}u", "-T", str(out / "link.ld"), "-o", str(elf),
-                    str(HERE / "rcc.c"), "-lgcc"], check=True)
-    return elf
+    return build_firmware("rcc.c", out, cpu, (cb, cs), (rb, rs))
 
 
 def run(name, repl, outdir):

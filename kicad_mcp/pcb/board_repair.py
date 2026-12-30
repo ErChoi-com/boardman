@@ -64,8 +64,8 @@ def repair_routing(board_path: str) -> dict:
     from .guided_route import remove_dangling, route_board
     from .pcb_more import delete_items, drc_violations
     v = drc_violations(board_path, severity="error", max_items=10000)
-    rip = sorted({it["uuid"] for x in v["violations"] if x["type"] in _COPPER for it in x["items"]
-                  if it.get("uuid") and it["description"].startswith(("Track", "Via", "Arc"))})
+    tracks = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}        # by what it is, not by its name: "Arc" is a line of the outline too
+    rip = sorted({it["uuid"] for x in v["violations"] if x["type"] in _COPPER for it in x["items"] if it.get("uuid") in tracks})
     if rip:
         delete_items(board_path, rip)
     stubs = remove_dangling(board_path)

@@ -220,6 +220,73 @@ def test_seeds_side_by_side_give_what_they_give_alone():
     assert best["at"] == alone[best["seed"]]["at"] and best["rank"] == min(a["rank"] for a in alone)
 
 
+def test_a_capacitor_is_never_asked_nearer_than_courtyards_let_it():
+    """Catches: a limit that no layout can keep, because the pads' clearance is less than what the two courtyards already take."""
+    import math
+    from kicad_mcp.pcb import board_conditions as BC, bounds as B
+    pad = lambda n, x, net, w=2.0: {"num": n, "lx": x, "ly": 0.0, "w": w, "h": 1.5, "net": net}      # noqa: E731
+    fps = [{"ref": "U1", "value": "REG", "footprint": "Package_TO_SOT_SMD:SOT-223-3", "lbbox": [-4.5, -3.7, 4.5, 3.7], "lsolids": [[-4.1, -3.3, 4.1, 3.3]],
+            "pad_list": [pad("1", -3.1, "GND"), pad("2", 3.1, "+3V3"), pad("3", 0.0, "VBUS")]},
+           {"ref": "C1", "value": "10u", "footprint": "Capacitor_SMD:C_0805_2012Metric", "lbbox": [-1.8, -1.1, 1.8, 1.1], "lsolids": [[-1.4, -0.7, 1.4, 0.7]],
+            "pad_list": [pad("1", -0.9, "+3V3", 1.0), pad("2", 0.9, "GND", 1.0)]}]
+    bd = BC.Board({"footprints": fps, "tech": B.TECH, "facts": {}}, {"decap_max_mm": 0.1, "reservoir_max_mm": 0.1})
+    asked = next(c.upper for c in BC.of_board(bd) if c.of[0].startswith("C1"))
+    touching = (4.5 - 3.1) + (1.8 - 0.9)            # pad to pad with the two courtyards edge to edge
+    assert asked >= touching + B.PART_GRID / math.sqrt(2) - .01
+
+
+def test_bodies_keep_off_a_border_with_a_notch():
+    """Catches: a body whose corners are inside while a notch reaches into it, and one that stands right at a border that is no rectangle."""
+    border = [(0, 0), (20, 0), (20, 20), (11, 20), (11, 9), (9, 9), (9, 20), (0, 20)]
+    pb = Problem((1, 1, 19, 19), [Body("a", (-4, -3, 4, 3), [("n", 0, 0)]), Body("b", (-2, -2, 2, 2), [("n", 0, 0)])], border=border, inset=1.0)
+    at = arrange(pb)["at"]
+    assert len(at) == 2
+    for b in pb.bodies:
+        x, y, t, s = at[b.name]
+        x0, y0, x1, y1 = (v + d for v, d in zip(box_at(b.box, t, s), (x, y, x, y)))
+        assert x1 <= 8 + 1e-6 or x0 >= 12 - 1e-6 or y1 <= 8 + 1e-6, (b.name, x0, y0, x1, y1)
+
+
+def _fp(ref, x, y, box, pads, side="top", rot=0, **kw):
+    return {"ref": ref, "value": ref, "footprint": "Lib:" + ref, "x": x, "y": y, "rot": rot, "side": side, "lbbox": box, "lsolids": [box], "courtyard": True, "pad_list": pads, **kw}
+
+
+def test_only_the_pegs_of_a_plug_shut_the_far_side_and_a_logo_shuts_pads_alone():
+    """Catches: the whole box round a plug's pegs lost to the other side's parts, and a chip that may not cover a logo with its middle."""
+    peg = lambda x, y: {"num": "", "lx": x, "ly": y, "w": 1.0, "h": 1.0, "type": "npth", "net": ""}      # noqa: E731
+    pad = lambda n, x, y, net: {"num": n, "lx": x, "ly": y, "w": 0.5, "h": 0.5, "type": "smd", "net": net}      # noqa: E731
+    plug = _fp("J1", 10, 10, [-9, -9, 9, 9], [peg(-8, -8), peg(8, 8), pad("1", 0, 8, "A")], locked=True)
+    logo = _fp("LOGO1", 10, 10, [-1, -1, 1, 1], [], side="bottom", locked=True, courtyard=False)
+    chip = _fp("U1", 60, 0, [-3, -3, 3, 3], [pad("1", -2.7, 0, "A"), pad("2", 2.7, 0, "B"), pad("3", 0, 2.7, "GND")])
+    one = _fp("R1", 60, 9, [-1, -.5, 1, .5], [pad("1", -.7, 0, "B"), pad("2", .7, 0, "GND")])
+    snap = {"footprints": [plug, logo, chip, one], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
+    pb = BC.problem(snap, both=True, edge=0.5, step=0.5)
+    assert "LOGO1" not in [b.name for b in pb.bodies]
+    got = arrange(pb)
+    assert not got["left"] and got["at"]["U1"][3] == got["at"]["R1"][3] == 1, got["at"]         # the plug's own side is full
+    lay = lambda name, at: [box_at(f, at[2], at[3]) for f in next(b for b in pb.bodies if b.name == name).feet]     # noqa: E731
+    for name in ("U1", "R1"):
+        x, y, t, s = got["at"][name]
+        for f in lay(name, got["at"][name]):
+            assert f[0] + x >= 11 - 1e-6 or f[2] + x <= 9 + 1e-6 or f[1] + y >= 11 - 1e-6 or f[3] + y <= 9 + 1e-6, (name, "a pad on the logo")
+        b = box_at(next(b for b in pb.bodies if b.name == name).box, t, s)
+        for px, py in ((2, 2), (18, 18)):
+            assert b[0] + x >= px + .5 or b[2] + x <= px - .5 or b[1] + y >= py + .5 or b[3] + y <= py - .5, (name, "over a peg")
+
+
+def test_a_part_that_stands_askew_on_the_far_side_is_there():
+    """Catches: a chip at 45 degrees on the bottom taken for one on the top, so that two parts were set down on one another."""
+    pad = {"num": "1", "lx": 1.0, "ly": 0.5, "w": 0.5, "h": 0.5, "type": "smd", "net": "A"}
+    snap = {"footprints": [_fp("U1", 10, 10, [-2, -1, 3, 1], [pad], side="bottom", rot=30, locked=True)], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
+    b, = BC.problem(snap, both=True).bodies
+    assert b.at == (10, 10, 0, 1)
+    x0, y0, x1, y1 = box_at(b.box, 0, 1)
+    # the footprint mirrored in y, then turned: its four corners by hand
+    c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+    corners = [(x * c + y * s, -x * s + y * c) for x in (-2, 3) for y in (-1, 1)]
+    assert (x0, y0, x1, y1) == pytest.approx((min(x for x, _ in corners), min(y for _, y in corners), max(x for x, _ in corners), max(y for _, y in corners)), abs=1e-3)
+
+
 def test_two_pins_of_one_part_are_never_asked_nearer_than_both_can_come():
     wide = _two("C1", 20, 20, "A", "GND")
     chip = _two("U1", 10, 10, "A", "GND")
@@ -241,6 +308,30 @@ def test_a_resistor_in_a_line_stands_at_the_pin_that_sends():
     a, b = ({**u, "pad_list": [{**p, "net": n if k == 4 else None, "pt": pt if k == 4 else "passive"} for k, p in enumerate(u["pad_list"])]} for u, n, pt in ((a, "CLK", "input"), (b, "CLK_A", "output")))
     got, = BC.related(BC.Board(_snap([r, a, b])))
     assert got.of[1].startswith("U2") and got.of[0] == "R1.1"
+
+
+def test_protection_and_a_port_capacitor_stand_at_the_plug():
+    """Catches: a two-pin TVS that is taken for the chip's, and ports whose capacitors all went to the chips."""
+    pad = lambda n, x, net, pt="passive": {"num": n, "lx": x, "ly": 0.0, "w": .5, "h": .5, "type": "smd", "net": net, "pt": pt}      # noqa: E731
+    two = lambda ref, value, a, b: _fp(ref, 0, 0, [-1, -.5, 1, .5], [pad("1", -.7, a), pad("2", .7, b)], value=value)      # noqa: E731
+    chip = _fp("U1", 0, 0, [-3, -3, 3, 3], [pad("1", -2.7, "D+", "bidirectional"), pad("2", 2.7, "+5V", "power_in"), pad("3", 0, "GND", "power_in")])
+    plugs = [_fp(f"J{k}", 0, 0, [-3, -3, 3, 3], [pad("1", -2, "+5V"), pad("2", 0, "D+" if k == 1 else f"D{k}"), pad("3", 2, "GND")]) for k in (1, 2)]
+    snap = {"footprints": [chip, *plugs, two("D1", "TVS", "GND", "D+"), *(two(f"C{k}", "100n", "+5V", "GND") for k in range(1, 5))],
+            "outline": {"bbox": [0, 0, 40, 40]}, "tech": B.TECH, "facts": {}}
+    at = {c.of[0].split(".")[0]: c.of[1].split(".")[0] for c in BC.of_board(BC.Board(snap)) if c.quantity == "distance"}
+    assert at["D1"] == "J1"
+    assert sorted(at[f"C{k}"] for k in range(1, 5)) == ["J1", "J2", "U1", "U1"]
+    few = {**snap, "footprints": [f for f in snap["footprints"] if f["ref"] not in ("C3", "C4")]}
+    assert {at.of[1].split(".")[0] for at in BC.of_board(BC.Board(few)) if at.of[0][0] == "C" and at.quantity == "distance"} == {"U1"}     # not one for each: the chip keeps them
+
+
+def test_a_crystal_may_go_to_its_chips_side():
+    pad = lambda n, x, net: {"num": n, "lx": x, "ly": 0.0, "w": .5, "h": .5, "type": "smd", "net": net}      # noqa: E731
+    y = _fp("Y1", 0, 0, [-2, -2, 2, 2], [pad("1", -1, "XI"), pad("2", 1, "XO")], value="12MHz", lsolids=[[-1.5, -1.5, 1.5, 1.5]])
+    y["footprint"] = "Crystal:Crystal_SMD_3225"
+    snap = {"footprints": [y], "outline": {"bbox": [0, 0, 20, 20]}, "tech": B.TECH, "facts": {}}
+    body, = BC.problem(snap, both=True).bodies
+    assert body.sides == (0, 1)
 
 
 def test_bodies_that_many_wires_cross_get_the_room_that_is_free():
