@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -47,7 +47,7 @@ class Item:
         self.plug = self.kind in ("J", "P", "CN", "USB", "X", "BT") and len(self.pads) > 1
         self.crystal = P.is_crystal(self.ref, self.fpid)
         self.chip = self.kind in ("U", "IC", "Q", "M", "T") and len(self.pads) > 2
-        self.guard = self.kind in ("U", "IC", "D") and len(self.pads) > 2 and bool(GUARD.search(f"{self.value} {self.fpid}"))
+        self.guard = self.kind in ("U", "IC", "D") and len(self.pads) > 1 and bool(GUARD.search(f"{self.value} {self.fpid}"))
         self.role = "crystal" if self.crystal else "other"        # what the formulas ask for
         self.farad = P.cap_farads(self.value) if self.kind == "C" else None
         self.wide = max(self.solid[2] - self.solid[0], self.solid[3] - self.solid[1])
@@ -117,6 +117,8 @@ class Board:
     def gap(self, a, b) -> float:
         """What the assembler and the volts between them ask for."""
         mm = max(G.table_gap(self.fig["part_gaps"], G.kind(a.fpid), G.kind(b.fpid)) or 0.0, self.fig["min_gap_mm"])
+        if a.hole or b.hole:        # a bare hole is an edge of the board to the rules
+            mm = max(mm, self.tech.get("edge", 0.0))
         volts = self.facts.get("volts") or {}
         u, v = ([0.0 if P.is_ground(n) else volts[n.lstrip("/")] for n in x.nets if P.is_ground(n) or n.lstrip("/") in volts] for x in (a, b))
         return max(mm, B.spacing_for_volts(max(max(u) - min(v), max(v) - min(u)))) if u and v else mm
@@ -137,6 +139,18 @@ class Board:
 
 
 # ----------------------------------------------------------------------------- the conditions
+def named(bd):
+    """What somebody said a part is there for (the footprint's field Near, "U2.5"): that pin, and no other."""
+    for i in bd.items:
+        ref, _, num = (i.d.get("near") or "").partition(".")
+        u = bd.by.get(ref)
+        k = next((k for k, p in enumerate(u.pads) if str(p.get("num")) == num), None) if u else None
+        a = i.on(u.pads[k].get("net")) if k is not None else []
+        if a:
+            big = i.kind == "C" and (i.farad or 0) >= bd.fig["reservoir_uf"] * 1e-6
+            yield bd.near(i, a[0], u, k, bd.fig["reservoir_max_mm" if big else "decap_max_mm"], f"it was named for {u.ref}'s pin {num}")
+
+
 def switchers(bd):
     """A switching regulator: the loop its current jumps round in (input capacitor, switch, diode, ground) and its switch node, both short."""
     f = bd.fig
@@ -210,7 +224,8 @@ def crystals(bd):
 
 def supplies(bd):
     """Every supply pin its capacitor: the pin draws its current from there while the rail is still too far. Capacitors and pins are
-    paired off by how near they are drawn, one for each pin before any gets a second, a regulator's largest first."""
+    paired off by how near they are drawn, one for each pin before any gets a second, a regulator's largest first. Then the plugs, where there
+    is one for each: what is plugged in draws its first current there."""
     f = bd.fig
     for net in sorted(bd.nets):
         caps = [c for c in _to_ground(bd, net) if c.ref not in bd.served]
@@ -222,9 +237,14 @@ def supplies(bd):
             makes = u.pads[k].get("pt") == "power_out"
             pairs += [(not makes, -(c.farad or 0) if makes else 0, bd.drawn(c, u), c.farad or 0, c.ref, u.ref, k) for c in caps]
         pairs.sort()
+        plugs = {j.ref: k for j, k in reversed(bd.nets[net]) if j.plug}
+        ports = sorted((bd.drawn(c, bd.by[j]), c.farad or 0, c.ref, j, k) for j, k in plugs.items() for c in caps)
         while len(given) < len(caps):
             round_ = set()
-            for _, _, _, _, c, u, k in pairs:
+            now = [t[-3:] for t in pairs]
+            if rows and plugs and len(caps) - len(given) >= len(plugs):
+                now, plugs = [t[-3:] for t in ports], {}
+            for c, u, k in now:
                 if c not in given and (u, k) not in round_:
                     round_.add((u, k))
                     given.add(c)
@@ -242,9 +262,9 @@ def supplies(bd):
 def guards(bd):
     """What protects a plug's lines stands at the plug: a discharge must not get past it."""
     for e in bd.items:
-        plugs = [(j, k, i) for n in sorted(e.nets) if not P.is_ground(n) and not P.is_power(n) for j, k in bd.nets[n] if j.plug for i in e.on(n)[:1]] if e.guard else []
+        plugs = [(P.is_power(n), j, k, i) for n in sorted(e.nets) if not P.is_ground(n) for j, k in bd.nets[n] if j.plug for i in e.on(n)[:1]] if e.guard else []
         if plugs:
-            j, k, i = max(plugs, key=lambda t: (len(t[0].nets & e.nets), -t[1]))
+            _, j, k, i = max(plugs, key=lambda t: (not t[0], len(t[1].nets & e.nets), -bd.drawn(e, t[1]), -t[2]))
             yield bd.near(e, i, j, k, B.related(True, bd.fig, bd.tech)["at_most_mm"], "protection stands at the plug")
 
 
@@ -321,14 +341,15 @@ def bending(bd):
     """A board bends most at its edges and screws, and a ceramic capacitor cracks: it stands where the strain has faded to what it is tested for."""
     clear = B.bend_clear(bd.fig, bd.tech)
     for c in bd.items:
-        if G.CERAMIC.search(c.fpid) and not c.fixed and clear:
+        if G.CERAMIC.search(c.fpid) and not c.d.get("locked") and clear:
             yield C.Condition("to edge", (c.ref,), lower=round(max(clear - c.skin, 0), 2), by="formula", why="near an edge the board bends and cracks it")
             for h in bd.items:
                 if G.SCREW.search(h.fpid):
                     yield C.Condition("gap", (c.ref, h.ref), lower=round(max(clear - c.skin, 0), 2), by="formula", why=f"the screw at {h.ref} bends the board there")
 
 
-SOURCES = [switchers, crystals, supplies, guards, related, feeds, warmth, bending]        # in this order: what one has taken the next leaves alone
+SOURCES = [named, switchers, crystals, supplies, guards, related, feeds, warmth, bending]        # in this order: what one has taken the next leaves alone
+LIMIT = {named: "related", switchers: "inductance", crystals: "stray", supplies: "inductance", guards: "related", related: "related", feeds: "drop", warmth: "heat", bending: "bending"}   # placement_guide's names
 
 
 # ----------------------------------------------------------------------------- the bodies
@@ -365,6 +386,14 @@ def _lines(i, outline, box) -> tuple:
     return tuple(out)
 
 
+def _reached(lines, outline, region) -> tuple:
+    """Those of the lines at edges that a plug's region reaches: it stands at one of them, along that region. None: it may stand anywhere in it."""
+    if region is None:
+        return lines
+    far = lambda a, v: v > (outline[a] + outline[a + 2]) / 2       # noqa: E731
+    return tuple((a, v, t) for a, v, t in lines if (region[a + 2] > outline[a + 2] - 1e-3 if far(a, v) else region[a] < outline[a] + 1e-3))
+
+
 def _behind(i) -> tuple | None:
     """The box it takes on the other side: what goes through the board there."""
     if i.hole:
@@ -372,6 +401,23 @@ def _behind(i) -> tuple | None:
     r = [(p["lx"], p["ly"], max(p.get("w", 0), p.get("h", 0)) / 2) for p in i.pads if p.get("type") in ("tht", "npth")] + \
         [(p["lx"], p["ly"], max(p.get("w", 0), p.get("h", 0)) / 2) for p in i.pads if p.get("far")]
     return (min(x - h for x, _, h in r), min(y - h for _, y, h in r), max(x + h for x, _, h in r), max(y + h for _, y, h in r)) if r else None
+
+
+def _set_down(i, box) -> tuple:
+    """A box of a part that stays, as it lies on the board."""
+    x, y, rot, far = i.d["x"], i.d["y"], i.d.get("rot", 0), i.d.get("side") == "bottom"
+    xy = [P.tf(a, -b if far else b, rot) for a in box[::2] for b in box[1::2]]
+    return x + min(a for a, _ in xy), y + min(b for _, b in xy), x + max(a for a, _ in xy), y + max(b for _, b in xy)
+
+
+def _foot(p, more: float = 0.0) -> tuple:
+    w, h = p.get("w", 0) / 2 + more, p.get("h", 0) / 2 + more
+    return p["lx"] - w, p["ly"] - h, p["lx"] + w, p["ly"] + h
+
+
+def _flat(i) -> bool:
+    """A logo or a mark: no pads and no courtyard, only a drawing. A part may stand over it, but not with a pad on it."""
+    return i.fixed and not i.pads and not i.d.get("courtyard") and not i.hole
 
 
 def fair(sizes, area, share) -> float:
@@ -395,7 +441,7 @@ def _beyond(bd, a, b, conditions) -> float:
 
 
 def of_board(bd) -> list:
-    out = [c for f in SOURCES for c in f(bd)]
+    out = [replace(c, limit=LIMIT.get(f, "")) for f in SOURCES for c in f(bd)]
     crowd: dict = {}
     for c in out:
         if c.quantity == "distance" and bd.pin(c.of[0])[0].ref in bd.served:
@@ -451,10 +497,12 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
         if r not in bd.by:
             raise ValueError(f"no part {r!r} on this board")
         bd.by[r].fixed = True           # a logo has no pads and stays all the same
+    bare = [(int(i.d.get("side") == "bottom"), _set_down(i, i.box)) for i in bd.items if _flat(i)]
+    bd.items = [i for i in bd.items if not _flat(i)]
     ol = snapshot["outline"]
     out, tech = ol["bbox"], bd.tech
     box = (out[0] + edge, out[1] + edge, out[2] - edge, out[3] - edge)
-    conditions = [*of_board(bd), *conditions]
+    conditions = [*(c for c in of_board(bd) if c.limit not in bd.fig["without"]), *conditions]
     areas = [c for c in conditions if c.quantity == "area"]
     regions: dict = {}
     for c in areas:
@@ -475,23 +523,28 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
     for g, group in enumerate(together):
         for r in group:
             joined[r].append((f"\0together{g}", (bd.by[r].box[0] + bd.by[r].box[2]) / 2, (bd.by[r].box[1] + bd.by[r].box[3]) / 2))
-    bodies = []
+    bodies, pegs = [], []
     for i in bd.items:
         side = int(i.d.get("side") == "bottom")
         small = _light(i) if both == "small" else i.kind in ("R", "C", "L", "FB", "D", "Q", "RN") or i.chip
         told = next((c.side for c in areas if c.of == (i.ref,) and c.side), None)
-        sides = (int(told == "bottom"),) if told else (0, 1) if both and small and not i.crystal else (side if both else 0,)
+        sides = (int(told == "bottom"),) if told else (0, 1) if both and (small or i.crystal and both != "small") else (side if both else 0,)
         bodies.append(Body(i.ref, i.box, [(p["net"] if live(p.get("net")) and not P.is_ground(p["net"]) else None, *_xy(p)) for p in i.pads] + joined[i.ref],
                            back=_behind(i), sides=sides, turns=(0,) if len(i.pads) < 2 else (0, 1, 2, 3),
-                           lines=_lines(i, out, box) if (i.plug or i.d.get("antenna")) and i.ref not in regions else (), inside=regions.get(i.ref),
+                           lines=_reached(_lines(i, out, box), out, regions.get(i.ref)) if i.plug or i.d.get("antenna") else (), inside=regions.get(i.ref),
                            at=(i.d["x"], i.d["y"], round(i.d.get("rot", 0) / 90) % 4, side) if i.fixed else None))
+        bodies[-1].feet = tuple(_foot(p) for p in i.pads)
+        if i.fixed and not i.hole and bodies[-1].back:       # each peg and each pin shuts its own spot on the other side, not all that lies between them
+            pegs += [(1 - side, _set_down(i, _foot(p, max(tech["clearance"], tech.get("edge", 0.0) if p.get("type") == "npth" else 0)))) for p in i.pads if p.get("type") in ("tht", "npth") or p.get("far")]
+            bodies[-1].back, bodies[-1].both = None, any(p.get("type") == "tht" and p.get("net") for p in i.pads)
         got = V.Under(P.Part(i.d), tech)        # a grid of balls gets its inner ones out by vias, whose places the other side should leave open
         if got.want:
             bodies[-1].open, bodies[-1].clear = tuple(got.places[k] for k in sorted(got.useful)), got.near
         if i.fixed and i.d.get("rot", 0) % 90:          # it stands askew: its box as it lies there
-            xy = [P.tf(x, -y if side else y, i.d["rot"]) for x in i.box[::2] for y in i.box[1::2]]
-            bodies[-1].box, bodies[-1].at = (min(x for x, _ in xy), min(y for _, y in xy), max(x for x, _ in xy), max(y for _, y in xy)), (i.d["x"], i.d["y"], 0, 0)
-            bodies[-1].pins = [(n, *P.tf(x, -y if side else y, i.d["rot"])) for n, x, y in bodies[-1].pins]
+            x0, y0, x1, y1 = (v - i.d["xy"[k % 2]] for k, v in enumerate(_set_down(i, i.box)))
+            back = -1 if side else 1            # on the far side the search mirrors it once more
+            bodies[-1].box, bodies[-1].at = (x0, y0, x1, y1) if back > 0 else (x0, -y1, x1, -y0), (i.d["x"], i.d["y"], 0, side)
+            bodies[-1].pins = [(n, u, back * v) for n, x, y in bodies[-1].pins for u, v in (P.tf(x, back * y, i.d["rot"]),)]
     bodies += rims(bd) if any(r.b[0][0] == "\0" for r in row) else []
     n = len(bodies)
     need, want = np.zeros((n, n)), np.zeros((n, n))
@@ -506,7 +559,7 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
             own = bd.served.get(i.ref, (0,))[0] is j or bd.served.get(j.ref, (0,))[0] is i
             use = 0.0 if not i.pads or not j.pads else min(even, bd.beside(i, j)) if own else min(even, B.of_use(pins[a], pins[b], tech, bd.fig["label_mm"]))
             want[a, b] = want[b, a] = max(need[a, b], use)
-    shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in [*(snapshot.get("keepouts") or ()), *(snapshot.get("copper_texts") or ())]] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside]
+    shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in [*(snapshot.get("keepouts") or ()), *(snapshot.get("copper_texts") or ())]] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside] + pegs
     for g in C.overlap(conditions):
         if g.first.quantity == "gap" and "*" in g.first.of:
             a = next(k for k, i in enumerate(bd.items) if i.ref in g.first.of)
@@ -519,7 +572,7 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
-    return Problem(box, bodies, row, need, want, shut, poly, step, wire=tech["track"] + tech["clearance"], crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
+    return Problem(box, bodies, row, need, want, shut, bare, poly, edge, step, wire=tech["track"] + tech["clearance"], crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
 
 
 def too_much(pb: Problem) -> list[str]:

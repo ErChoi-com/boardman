@@ -19,11 +19,11 @@ from pathlib import Path
 import pcbnew
 
 from . import explore_core as E, explore_pcb as X
-from ..app import check_not_open, forget, load, mcp, mm
-from ..kicad.files import write_bytes
+from . import told as T
+from ..app import check_not_open, forget, load, mcp, mm, progress
+from ..kicad.files import write_bytes, write_text
 from ..calc.choices import chosen
 from ..pcb.edge_silk import outline_of, stands_on
-from ..pcb.placer import SIDES
 from ..pcb.fabs import DEFAULT, fab as fab_entry, fabs
 
 # What finish_board decides by when nothing else tells: {name: (default, least, most, what it is and why that)}. The
@@ -214,6 +214,7 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, opt
         did["copper_layers"] = layers
     b = load(pcb)
     ds = b.GetDesignSettings()
+    now = {k: mm(getattr(ds, f)) for k, f in rules._RULE_FIELDS.items()}
     least = {**KICAD_RULES, **fab_entry(fab, pcb, needs="preset")["preset"]}    # KiCad's own where the fab names none
 
     def stand_at(want):
@@ -223,6 +224,9 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, opt
     if other or stand_at(KICAD_RULES):          # nobody's own choice: KiCad's, or another fab's from an earlier run
         rules.set_design_rules(pcb, preset=fab)
         did["rules"] = fab if not other else f"{fab}, where {other}'s stood"
+    elif low := {k: v for k, v in (rules.fab_limits(pcb, fab)[0] or {}).items() if k in now and now[k] < v - 1e-6}:
+        rules.set_design_rules(pcb, **low)      # the owner's rules stand, but for what the fab can't make: the router would draw to it
+        did["rules_raised_to_what_the_fab_makes"] = {k: [now[k], v] for k, v in low.items()}
     now = rules._class_info(rules._classes(load(pcb))["Default"])
     if other:
         up = {k: max(now[k], least[m]) for k, m in (("track_width_mm", "min_track_width_mm"), ("clearance_mm", "min_clearance_mm"),
@@ -266,19 +270,40 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, opt
         ground, supply = _largest_net(b, GROUND), _largest_net(b, POWER, SUPPLY_NAME) if inside else None
         last = b.GetCopperLayerCount() - 2      # from six layers on: ground beside both outer layers, the supply between
         pours = [(ground, "In1.Cu" if inside else "B.Cu"), (supply, f"In{max(2, last - 1)}.Cu")] + [(ground, f"In{last}.Cu")] * (last > 3)
+        two = sides != "top" and not inside        # parts and tracks cut up a pour on either side, so each side's joins what the other's can't
+        if two:
+            pours = [(ground, "F.Cu"), (ground, "B.Cu")]
         pours = [(net, layer) for net, layer in pours if net]
         for net, layer in pours:
             routing.add_zone(pcb, net, layer=layer, fill=False)
+        if two and pours:
+            _joined_solidly(pcb)
+            did["ground_pads"] = "surface-mount ones joined to the pour without thermal spokes: on a board this full there is no room for those"
         if pours:
             did["pour"] = ", ".join(f"{net} on {layer}" for net, layer in pours)
     return did
+
+
+def _joined_solidly(pcb: str) -> None:
+    """Pours that take surface-mount pads whole and give spokes only to pins with a hole. Spokes need free copper on two sides of a pad; a pad
+    that finds none is an error, and the router then gives up good tracks beside it."""
+    from ..app import save
+    b = load(pcb)
+    for z in b.Zones():
+        if not z.GetIsRuleArea():
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_THT_THERMAL)
+    save(b, pcb)
+
+
+SIDES = ("top", "small", "both")
+OWN_POUR = "ground on top, by finish_board"
 
 
 def layout_worker(spec: dict) -> dict:
     """One try: place (spec['place']: all, or the named parts), route, measure, and finish a clean one. Runs in a
     process of its own (explore_core.run_all)."""
     from ..pcb.guided_route import route_board
-    from ..pcb.layout import auto_place
+    from ..pcb.arrange_choices import limits_missed, loosened, placed
     pcb, t0, out = spec["pcb"], time.time(), {"name": spec["name"]}
     if spec["place"]:
         every = {f.GetReference() for f in load(pcb).GetFootprints() if not f.IsLocked()}
@@ -286,14 +311,99 @@ def layout_worker(spec: dict) -> dict:
         holes = _holes_to_corners(pcb, placing)
         refs = None if spec["place"] is True else sorted(placing - holes)
         if refs is None or refs:
-            r = auto_place(pcb, seed=spec["seed"], refs=refs, rules=spec["placement"] or None, sides=spec["sides"])
-            out["unplaced"] = r.get("unplaced") or []
+            steer = dict(spec.get("steer") or {})
+            if asked := {**(spec.get("placement") or {}), **(steer.get("rules") or {})}:
+                steer["rules"] = asked
+            if spec["place"] is True:
+                _bare(pcb)
+            r = placed(pcb, sides=spec["sides"], refs=refs, seed=spec["seed"], mend=bool(spec.get("mend")), **steer)
+            out["unplaced"] = r["unplaced"]
+            if spec.get("until") == "place":
+                out["wires_mm"] = r["wire_mm"]
+            out["facing_in"] = len(T.facing_in(pcb))
+            how = {k: steer.get(k) for k in ("constraints", "rules")}
+            out["limits_missed"] = len(limits_missed(pcb, **how))
+            out.update(loosened(pcb, **how))
     out["place_s"] = round(time.time() - t0, 1)
+    if spec.get("until") == "place" or out.get("unplaced"):       # a board that lacks a part isn't worth minutes of routing
+        out.update(_not_routed(pcb))
+        return {**out, "seconds": round(time.time() - t0, 1)}
+    _other_grounds(pcb)
+    write_text(_so_far(pcb), json.dumps(out))
     route_board(pcb, plan={"global": {**spec["route"], "time_budget_s": spec["route_s"]}})
     out.update(_measure(pcb))
     if _clean(out):
         out["done"] = _finishing(pcb, [], spec["fab"])
+    elif spec["place"]:
+        out["room"] = T.trouble_of(pcb, spec.get("steer")).get("room") or {}
     return {**out, "seconds": round(time.time() - t0, 1)}
+
+
+OTHER_GROUND = "a second ground, by finish_board"
+
+
+def _other_grounds(pcb: str) -> list[str]:
+    """A ground of its own (a power stage's, an analog part's) that nobody has poured: an area round its pads on both outer layers, over the board-wide
+    pours. The router takes such a net for poured and would leave every pad of it open."""
+    from ..app import save
+    from ..design.netlist_design import GROUND
+    from ..output.gerber_view import _hull
+    from ..pcb.routing import add_zone
+    b = load(pcb)
+    poured, at = {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()}, {}
+    for p in b.GetPads():
+        if GROUND.match(p.GetNetname().rpartition("/")[2] or "") and p.GetNetname() not in poured:
+            box = p.GetBoundingBox()
+            at.setdefault(p.GetNetname(), []).append([(mm(x), mm(y)) for x in (box.GetLeft(), box.GetRight()) for y in (box.GetTop(), box.GetBottom())])
+    if not poured:          # there is no board-wide ground either: that is somebody's choice
+        return []
+    done = []
+    for net, pads in sorted(at.items()):
+        if len(pads) < T.LEFT_FROM:
+            continue
+        xy = [(x + dx, y + dy) for pad in pads for x, y in pad for dx, dy in ((-ROUND_MM, 0), (ROUND_MM, 0), (0, -ROUND_MM), (0, ROUND_MM))]
+        for layer in ("F.Cu", "B.Cu"):
+            add_zone(pcb, net, layer=layer, polygon_mm=[list(p) for p in _hull(xy)], priority=1 + len(done), fill=False)
+        done.append(net)
+    if done:
+        b = load(pcb)
+        for z in b.Zones():
+            if z.GetNetname() in done:
+                z.SetZoneName(OTHER_GROUND)
+        save(b, pcb)
+    return done
+
+
+ROUND_MM = 0.5          # so much pour beyond a ground's outermost pads: a via's room
+
+
+def _so_far(pcb: str) -> Path:
+    return Path(pcb).with_suffix(".so-far.json")
+
+
+def _cut_short(row: dict, pcb: str) -> dict:
+    """A try that ran out of time while it was routing, as far as it had come: the router writes the board after each of its stages, and half an
+    hour's work with a few connections open is worth more than an error."""
+    if "timed out" not in str(row.get("error")) or not _so_far(pcb).exists():
+        return row
+    try:
+        forget(pcb)
+        return {**{k: v for k, v in row.items() if k != "error"}, **json.loads(_so_far(pcb).read_text(encoding="utf-8")), **_measure(pcb),
+                "stopped": row["error"].rpartition(": ")[2]}
+    except Exception:           # it was cut off while the file was being written
+        return row
+
+
+def _bare(pcb: str) -> None:
+    """Every part is placed anew: the tracks that joined the old places go, but for locked ones, and so does the pour that _top_pour laid
+    round them. The router then starts from what it had the first time; with the top poured already it takes longer and does worse."""
+    from ..app import save
+    b = load(pcb)
+    old = [t for t in b.GetTracks() if not t.IsLocked()] + [z for z in b.Zones() if z.GetZoneName() in (OWN_POUR, OTHER_GROUND)]
+    for t in old:
+        b.Delete(t)
+    if old:
+        save(b, pcb)
 
 
 def _holes_to_corners(pcb: str, placing: set[str]) -> set[str]:
@@ -339,6 +449,20 @@ def _across_edge(b) -> set[str]:
         or min(s.Distance(p.GetPosition()) for s in lines) < max(p.GetDrillSize().x, p.GetDrillSize().y) // 2)}
 
 
+def _as_it_stood(pcb: str, new: str) -> dict | None:
+    """The board from before (a copy of it), by the rules the new one is held to: another fab's may refuse what the last one's took."""
+    rules = Path(new).with_suffix(".kicad_pro")
+    if rules.exists():
+        write_bytes(Path(pcb).with_suffix(".kicad_pro"), rules.read_bytes())
+        forget(pcb)
+    return T.standing(pcb, _measure)
+
+
+def _not_routed(pcb: str) -> dict:
+    """_measure of a layout that isn't to be routed yet: no connection counts as open; what the parts themselves do wrong is an error."""
+    return {**_measure(pcb), "open": 0}
+
+
 def _measure(pcb: str) -> dict:
     """Connections left open, DRC errors (label_errors: those of the print, which the last steps tidy), track
     length and vias of the board as saved, its pours filled afresh."""
@@ -381,22 +505,36 @@ def _power_copper(pcb: str) -> tuple[list[str], list[str]]:
             if f["check"] in ("track_current", "via_current") and not f["ok"]], unknown
 
 
+def _unsaid(pcb: str) -> list[str]:
+    """Why no supply's width was judged at all: nobody gave a current. [] where the intent has loads (_power_copper speaks then)."""
+    f = Path(pcb).parent / "intent.json"
+    try:
+        if f.exists() and json.loads(f.read_text(encoding="utf-8")).get("loads"):
+            return []
+    except (OSError, ValueError, AttributeError):
+        return []
+    nets = sorted({t.GetNetname() for t in load(pcb).GetTracks() if X.is_power(t.GetNetname())})
+    return [f"{', '.join(nets)}: the intent gives no current for them, so their width was judged by nothing (intent.json loads: {{net: amps}})"] if nets else []
+
+
 def _copper_errors(r: dict) -> int:
     return r["errors"] - r.get("label_errors", 0)
 
 
 def _rank(r: dict, via_as_mm: float = OPTIONS["via_as_mm"][0]) -> tuple:
-    """Fewest parts left off, then nets left open, then DRC errors, then power copper too thin for its current, then
+    """Fewest parts left off, then plugs that face into the board, then nets left open, then DRC errors, then limits of the placement that are missed, then power copper too
+    thin for its current, then what an engineer would want to see (told.look_at: a line that goes all round, a pair that differs), then
     labels with no room, then the smallest board where the tries differ in size, then copper."""
     done = r.get("done") or {}
-    return (len(r.get("unplaced") or ()), r["open"], _copper_errors(r), len(done.get("left") or ()),
-            len(done.get("power_too_thin") or ()), len(done.get("labels_with_no_room") or ()),
+    return (len(r.get("unplaced") or ()), r.get("facing_in") or 0, r["open"], _copper_errors(r), r.get("limits_missed") or 0,
+            len(done.get("left") or ()) + len(done.get("print_flaws") or ()),
+            len(done.get("power_too_thin") or ()), len(done.get("look_at") or ()), len(done.get("labels_with_no_room") or ()),
             math.prod(r.get("board_mm") or ()),
-            r["tracks_mm"] + via_as_mm * r["vias"], r["name"])
+            r.get("wires_mm") or r["tracks_mm"] + via_as_mm * r["vias"], r["name"])
 
 
 def _clean(r: dict) -> bool:
-    return "error" not in r and not (r.get("unplaced") or r["open"] or _copper_errors(r))
+    return "error" not in r and not (r.get("unplaced") or r.get("facing_in") or r["open"] or _copper_errors(r) or r.get("limits_missed"))
 
 
 def _starved(pcb: str) -> list[str]:
@@ -422,6 +560,7 @@ def _starved(pcb: str) -> list[str]:
 
 def _top_pour(pcb: str) -> dict:
     """A ground pour on the top layer too, kept only if DRC finds no more errors and nothing more open with it."""
+    from ..app import save
     from ..pcb.routing import add_zone
     b = load(pcb)
     zones = [z for z in b.Zones() if not z.GetIsRuleArea()]
@@ -429,6 +568,9 @@ def _top_pour(pcb: str) -> dict:
         return {}
     before, was = _measure(pcb), Path(pcb).read_bytes()
     add_zone(pcb, zones[0].GetNetname(), layer="F.Cu", fill=False)
+    b = load(pcb)
+    next(z for z in b.Zones() if not z.GetIsRuleArea() and z.IsOnLayer(pcbnew.F_Cu)).SetZoneName(OWN_POUR)
+    save(b, pcb)
     after, solid = _measure(pcb), []
     for _ in range(3):              # one left out can take the last spoke of its neighbour's
         if after["errors"] <= before["errors"]:
@@ -442,14 +584,50 @@ def _top_pour(pcb: str) -> dict:
     return {}
 
 
+def _vias_under_chips(pcb: str) -> dict:
+    """Vias in the heat pads that have none, down to the copper on the other side: as many of the net class's own as fit a grid one
+    drill and a half apart and stay off everything else. Kept only where KiCad's check finds nothing new."""
+    from ..app import save
+    b = load(pcb)
+    todo = T.bare_heat_pads(b)
+    if not todo:
+        return {}
+    was, before, put = Path(pcb).read_bytes(), _measure(pcb), {}
+    b = load(pcb)
+    pads = {f"{f.GetReference()}.{p.GetNumber()}": p for f in b.GetFootprints() for p in f.Pads()}
+    for name in todo:
+        p = pads[name]
+        spots = T.via_spots(b, p) if any(z.GetNetCode() == p.GetNetCode() and not z.GetIsRuleArea() for z in b.Zones()) else []
+        for x, y, size, drill in spots:             # only where a pour of its net takes the heat over
+            v = pcbnew.PCB_VIA(b)
+            v.SetPosition(pcbnew.VECTOR2I(x, y))
+            v.SetWidth(pcbnew.F_Cu, size)
+            v.SetDrill(drill)
+            v.SetNet(p.GetNet())
+            b.Add(v)
+        if spots:
+            put[name] = len(spots)
+    if put:
+        save(b, pcb)
+        after = _measure(pcb)
+        if (after["open"], after["errors"]) <= (before["open"], before["errors"]):
+            return {"vias_under_chips": put}
+        write_bytes(pcb, was)
+        forget(pcb)
+    return {}
+
+
 @mcp.tool()
 def finish_board(board_path: str, size_mm: list[float] | None = None, place: bool | None = None, tries: int = 6,
                  seconds: int = 240, fab: str = DEFAULT, order_files: bool = False, layers: int | None = None,
-                 options: dict | None = None, sides: str = "top") -> dict:
-    """Lay a board out in one call: the step after design_from_netlist (or sync_pcb_from_schematic). Sets what is still
-    missing (the fab's limits, a net class fine enough for the closest pins, a board size, a ground pour), then places
-    and routes the board in several ways side by side, pours ground on the top, tidies the labels, runs DRC
-    and keeps the one with nothing open, no DRC error, room for every label, and the smallest board or least copper. What
+                 options: dict | None = None, sides: str = "top", constraints: dict | None = None, rules: dict | None = None,
+                 keep: list[str] | None = None, keep_better: bool = True, until: str = "finish") -> dict:
+    """Lay a board out in one call: the step after design_from_netlist (or sync_pcb_from_schematic). Read placement_guide first if you want
+    a say in it: `constraints` takes your big choices, and a second call that changes one never leaves the board worse.
+    until="place" stops once the parts are placed; place=false routes them as they stand. Sets what is missing
+    (the fab's limits, a net class for the closest pins, a size, a ground pour), places and routes in several ways
+    side by side, pours ground on top, tidies the labels, runs DRC and keeps the best: nothing open, no error, room for
+    every label, then the smallest board or least copper. What
     you have set or placed yourself stays; mounting holes nobody has placed go to its corners. size_mm keeps the top left
     corner of an outline that is there.
     size_mm: [width, height] of the board; left out, an outline already drawn stays, else one is picked from the parts.
@@ -460,15 +638,23 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     kicad_mcp/data/fabs.json). order_files=True: fab_package too, when the board is clean.
     layers: 4 (or 6, 8) for a board that two layers can't hold: ground and the busiest supply each get a layer inside,
     ground a second one from six on.
-    sides: "both" places parts on the bottom too, for a small or crowded board (auto_place's help says which parts); put
+    sides: "both" places parts on the bottom too, for a small or crowded board, "small" only resistors, beads and ceramic capacitors; put
     connectors that belong there on the bottom first (set_footprint_side), as those stay on their side.
+    constraints: the big choices, as auto_place takes them: {"regions": {"U1": "center", "U4": "right"}, "edge": {"J1": "left"},
+    "room": {"U1": 3}, "apart": [{"refs": ["U3", "U5"], "min_mm": 15}], "hot": ["U2"], "at_pin": {"C2": "U2.5"},
+    "rotation": {"U1": 180}, "side": {"U4": "bottom"}}.
+    With them, or with rules (auto_place's; every limit loosened shows in the answer) or keep (parts that stay where they are), all
+    other unlocked parts are placed anew, and their old tracks go. keep_better: a layout that comes out worse than a routed board that was
+    there is not written; the answer says what went wrong with it all the same.
     options: what it decides by itself, each changeable: fill, below_too, aspect, smaller, grow (the size it picks), margin_mm,
     fine_share, route_s, via_as_mm, placement {rule: value} (see layout_rules), route {a route_board plan's global field:
     value}, net_class {track_width_mm, clearance_mm, via_diameter_mm, via_drill_mm} for the whole board. The answer's "decided" gives the values used.
-    Returns ok, what is left to fix (left), what to change when connections stay open (try), power copper too thin for the
-    intent's loads (power_too_thin), what kept those currents from being judged (currents_not_judged: ok says nothing of
-    them then), spots the fab can't make (below_fab), and the board's figures. A checkpoint is taken before the board is written."""
-    from ..design.checkpoints import checkpoint
+    Returns ok, what is left to fix (left), what of the print is clipped or covered (print_flaws), power copper too thin for the
+    intent's loads (power_too_thin), what kept those currents from being judged (currents_not_judged: ok says nothing of them then), spots the
+    fab can't make (below_fab), and the board's figures; when it isn't done, `trouble` (which connections and limits failed, where, what stood
+    in the way, how much room was missing), `next` and `try`: what to change. A checkpoint is taken before the board is written."""
+    from ..design.checkpoints import checkpoint, keep_copy
+    from ..pcb.arrange_choices import no_place
     fab_entry(fab, board_path, needs="preset")
     fab, opt = fab.lower(), _options(options)
     if size_mm is not None and (not isinstance(size_mm, (list, tuple)) or len(size_mm) != 2 or
@@ -477,13 +663,20 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     if not 1 <= tries <= 24 or not 10 <= seconds <= 3600:
         raise ValueError("tries wants 1 to 24, seconds 10 to 3600")
     if sides not in SIDES:
-        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
+        raise ValueError(f"sides must be 'top', 'small' or 'both', got {sides!r}")
     if layers not in (None, 2, 4, 6, 8):
         raise ValueError("layers wants 2, 4, 6 or 8")
+    if until not in ("place", "finish"):
+        raise ValueError(f"until must be 'place' or 'finish', got {until!r}")
+    if until == "place" and (place is False or order_files):
+        raise ValueError("until='place' only places: leave place=false and order_files out")
     pcb = Path(board_path).resolve()
     if pcb.suffix != ".kicad_pcb" or not pcb.exists():
         raise FileNotFoundError(f"{board_path} is not an existing .kicad_pcb")
     check_not_open(pcb)
+    steer = {k: v for k, v in {"constraints": constraints, "rules": rules, "keep": keep}.items() if v}
+    if steer and place is False:
+        raise ValueError(f"{', '.join(steer)} steer the placing, and place=false leaves every part where it is: leave place out")
     if not list(load(str(pcb)).GetFootprints()):
         raise ValueError("the board has no parts yet: design_from_netlist or sync_pcb_from_schematic puts them there")
     if layers and layers < (has := load(str(pcb)).GetCopperLayerCount()):
@@ -493,40 +686,67 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     try:
         was = _as_it_is(pcb)
         base = str(E.copy_design(str(pcb), work / "base"))
-        loose = _to_place(base) if place is None else None if place else set()
+        loose = _to_place(base) if place is None and not steer else set() if place is False else None
+        if until == "place" and loose == set():
+            raise ValueError("every part is placed already: place=true places them again, constraints say what to change")
+        stood = str(E.copy_design(base, work / "stood")) if loose is None and keep_better and until == "finish" else None
         did = _set_up(base, size_mm, fab, loose, layers, opt, sides)
-        place = True if loose is None or len(loose) == len(list(load(base).GetFootprints())) else sorted(loose)
-        rows = _rounds(base, work, did, place, tries, seconds, fab, opt, sides)
+        old = _as_it_stood(stood, base) if stood else None
+        if steer:
+            T.try_out(base, steer, sides)
+        # every part that may move is still to place: the same as placing them all anew, plugs that are locked or not
+        place = True if loose is None or loose and loose >= {f.GetReference() for f in load(base).GetFootprints() if not f.IsLocked()} else sorted(loose)
+        rows = _rounds(base, work, did, place, tries, seconds, fab, opt, sides, steer or None, until)
         good = sorted((r for r in rows if "error" not in r), key=lambda r: _rank(r, opt["via_as_mm"]))
         if not good:
             raise RuntimeError("no try finished: " + "; ".join(dict.fromkeys(r["error"] for r in rows)))
         best = good[0]
-        out = best.get("done") or _finishing(best["pcb"], best.get("unplaced") or [], fab)
+        if best.get("unplaced"):
+            until = "place"         # nothing was routed, and why a part has no place is what to know now
+        progress("ground on top, labels, checks" if until == "finish" else "checks")
+        out = (best.get("done") or _finishing(best["pcb"], best.get("unplaced") or [], fab)) if until == "finish" else _only_placed(best)
+        now = {**T.judged(best, out), **({"not_routed": True} if until == "place" else {})}
+        worse = T.why_worse(old, now) if old and "board_mm" not in did else None
+        facing = T.facing_in(best["pcb"])
+        told = T.trouble(best["pcb"], now, steer) if place else {}
+        if best.get("unplaced"):
+            told = {"trouble": {"no_place": no_place(best["pcb"], best["unplaced"], constraints, rules, keep, sides), **told.get("trouble", {})}}
+        look = T.look_at(best["pcb"]) if until == "place" else {}
+        shown = {**({"before": old} if old else {}), "now": now, "written": not worse}
         check_not_open(pcb)             # it took a while: KiCad may have opened the board since
         if _as_it_is(pcb) != was:
             raise RuntimeError(f"{pcb.name} or its project or schematic was changed while finish_board was working: "
                                "nothing was written, run it again")
         cp = checkpoint(str(pcb), "before-finish")
-        _write(Path(best["pcb"]), pcb)
+        if not worse:
+            _write(Path(best["pcb"]), pcb)
+        else:           # kept all the same: who asked for it may want it
+            shown["kept_as_checkpoint"] = keep_copy(str(pcb), "not-written", {pcb.with_suffix(x): Path(best["pcb"]).with_suffix(x) for x in (".kicad_pcb", ".kicad_pro")})["id"]
     finally:
         forget()
         shutil.rmtree(work, ignore_errors=True)
     x0, y0, x1, y1 = _board_box(load(str(pcb)))
+    said = T.next_step(now, {**told, "facing_in": facing}, steer, sides, worse)
+    thin = [t for t in out.get("power_too_thin") or () if PIN_WIDE not in t]
+    if thin:
+        said["verdict"] += f"; {len(thin)} supply tracks or vias too thin for their current"
+        said["next"] = [*said.get("next", ()), "power_too_thin names them: edit(tracks=...) widens a track, a second via beside one shares its current"]
     from ..output.fab import _limit_spots, _spots_text, below_fab_limits
     from ..pcb.rules import fab_limits
     limits, _ = fab_limits(str(pcb), fab)
     below = _limit_spots(load(str(pcb)), limits, below_fab_limits(str(pcb), fab)) if limits else []
-    res = {"ok": not out["left"] and not below, **out,
+    res = {"ok": not out["left"] and not below and not now["facing_in"] and not now["limits_missed"] and (not worse or not any(T.rank(old))) and not thin, **said, **({"compared": shown} if old else {}), **out, **told, **look,
+           **({"loosened": best["loosened"]} if best.get("loosened") else {}),
            **({"below_fab": f"{len(below)} spot(s) {fab} can't make: {_spots_text(below)}. place=true lays the board out again "
                             "within its limits; fab_package's waive orders it as it is"} if below else {}), "board_mm": [round(x1 - x0, 1), round(y1 - y0, 1)],
            "set": {k: v for k, v in did.items() if k not in ("board_mm", "picked")}, "kept": best["name"],
            "fab": fab, "decided": opt,
            "placed": "every part" if place is True else
                      place or "nothing: the parts stay where they stood (place=true places them again)",
-           "tries": [{k: r[k] for k in ("name", "board_mm", "open", "errors", "label_errors", "tracks_mm", "vias", "unplaced",
-                                     "seconds", "error")
+           "tries": [{k: r[k] for k in ("name", "board_mm", "open", "errors", "label_errors", "facing_in", "limits_missed", "wires_mm", "tracks_mm", "vias",
+                                     "unplaced", "seconds", "stopped", "error")
                       if r.get(k) not in (None, [])}
-                     | ({"labels_with_no_room": len(no)} if (no := (r.get("done") or {}).get("labels_with_no_room")) else {})
+                     | {k: len(r["done"][k]) for k in ("power_too_thin", "look_at", "labels_with_no_room") if (r.get("done") or {}).get(k)}
                      for r in rows],
            "checkpoint": cp["id"]}
     if res["open"]:
@@ -568,35 +788,58 @@ def _write(src: Path, dst: Path) -> None:
         raise
 
 
+def _mend(best: dict, steer: dict, room: dict) -> dict:
+    """The steering for a layout made from the best one so far, with room where its open connections lacked it. What was asked for before
+    and didn't do gets half as much again on top (room: {ref: mm} so far, kept up to date here)."""
+    for ref, mm_ in (best.get("room") or {}).items():
+        room[ref] = round(max(room[ref] + mm_ / 2, mm_), 2) if ref in room else mm_
+    cons = steer.get("constraints") or {}
+    return {**steer, "constraints": {**cons, "room": {**room, **(cons.get("room") or {})}}}
+
+
 def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float,
-            fab: str = DEFAULT, opt: dict | None = None, sides: str = "top") -> list[dict]:
-    """The tries, a round of as many as run at once at a time, until one is clean with its
-    power copper as wide as it can be, the tries run out or the time does.
-    A board whose size was picked here is tried in several sizes, and grows after a round with nothing clean."""
+            fab: str = DEFAULT, opt: dict | None = None, sides: str = "top", steer: dict | None = None, until: str = "finish") -> list[dict]:
+    """The tries, a round of as many as run at once at a time, until one is clean with its power copper as wide as it can be, the
+    tries run out or the time does.
+    A board whose size was picked here is tried in several sizes, and grows after a round with nothing clean. On one whose size stands,
+    the first try of a later round mends the best layout so far where it got stuck; the others are new ones.
+    steer: auto_place's constraints, rules and keep, for every try."""
     at_once = min(tries, max(1, (os.cpu_count() or 2) - 1))
-    t0, rows, grown, opt = time.time(), [], 1.0, opt or _options(None)
+    t0, rows, grown, room, opt = time.time(), [], 1.0, {}, opt or _options(None)
     ways = [w for _, w in E.variants(X.SIDE, "route")]          # to route a placement that stays as it is
     sizing = did.get("picked") and place
     while len(rows) < tries and (not rows or time.time() - t0 < seconds):
-        specs = []
+        specs, stuck = [], min((r for r in rows if r.get("room") and not r.get("unplaced") and "error" not in r), key=_rank, default=None)
+        progress(f"{'placing' if until == 'place' else 'placing and routing' if place else 'routing'} in {min(at_once, tries - len(rows))} ways at once"
+                 + (f"; best of {len(rows)} so far: {min(r['open'] for r in rows if 'error' not in r)} open" if any("error" not in r for r in rows) else ""))
         for i in range(len(rows), min(tries, len(rows) + at_once)):
             name = f"{'placement' if place else 'routing'}-{i + 1}"
+            mend = i == len(rows) and place is True and not sizing and stuck
             specs.append({"worker": "kicad_mcp.explore.finish:layout_worker", "name": name, "seed": i, "place": place, "sides": sides,
-                          "fab": fab, "placement": opt.get("placement") or {},
+                          "fab": fab, "placement": opt.get("placement") or {}, "until": until,
                           "route": {**({} if place else ways[i % len(ways)]), **(opt.get("route") or {})},
-                          "route_s": opt["route_s"],
-                          "pcb": str(E.copy_design(base, work / name)), "timeout": 900 + 10 * opt["route_s"]})
+                          "route_s": opt["route_s"], "timeout": 900 + 10 * opt["route_s"],
+                          "pcb": str(E.copy_design(stuck["pcb"] if mend else base, work / name))})
+            if steer or mend:
+                specs[-1] |= {"steer": _mend(stuck, steer or {}, room) if mend else steer, "mend": bool(mend)}
             if sizing:
                 specs[-1]["board_mm"] = list(_size_for(load(base), opt, grown * (opt["smaller"] if i % 3 == 1 else 1), sides))
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
-        rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
+        rows += [{**_cut_short(r, s["pcb"]), **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
         clean = [r for r in rows if _clean(r)]
         if any(all(PIN_WIDE in t for t in (r.get("done") or {}).get("power_too_thin") or ()) for r in clean):
             break
         if not clean:
             grown *= opt["grow"]
     return rows
+
+
+def _only_placed(best: dict) -> dict:
+    """What _finishing says, of a layout that isn't routed yet."""
+    off = [f"{r} found no place on the board" for r in best.get("unplaced") or ()]
+    return {"left": off, "open": 0, "errors": best["errors"], "wires_mm": best.get("wires_mm"), "tracks_mm": 0.0, "vias": 0,
+            "routed": "no: finish_board(place=false) routes the parts as they stand now"}
 
 
 def _finishing(pcb: str, unplaced: list[str], fab: str = DEFAULT) -> dict:
@@ -609,23 +852,24 @@ def _finishing(pcb: str, unplaced: list[str], fab: str = DEFAULT) -> dict:
     if m["open"] or m["errors"]:
         repair_routing(pcb)
     _trim_stubs(pcb)
-    both = _top_pour(pcb)
+    both = {**_top_pour(pcb), **_vias_under_chips(pcb)}
     silk = tidy_silkscreen(pcb, fab=fab)
     m = _measure(pcb)
     d = run_drc(pcb, max_items=None)
     say = lambda v: f"{v['description']}: " + "; ".join(v["items"])  # noqa: E731
-    left = [say(v) for v in d["unconnected_details"]] + [say(v) for v in d["details"] if v["severity"] == "error"
-                                                         or v["type"] in SILK_KINDS]
+    left = [say(v) for v in d["unconnected_details"]] + [say(v) for v in d["details"] if v["severity"] == "error"]
+    print_flaws = [say(v) for v in d["details"] if v["severity"] != "error" and v["type"] in SILK_KINDS]      # the board works all the same
     b = load(pcb)
     off = {**{r: "has a hole that runs over the board edge" for r in _across_edge(b)},
            **{r: "lies off the board" for r in _off_board(b)}, **{r: "found no place on the board" for r in unplaced}}
     left = [f"{r} {why}" for r, why in sorted(off.items())] + left
-    out = {"left": left, **m, **both}
+    out = {"left": left, **m, **both, **({"print_flaws": print_flaws} if print_flaws else {})}
+    out |= T.look_at(pcb)
     if silk["hidden"]:
         out["labels_with_no_room"] = silk["hidden"]
     thin, unknown = _power_copper(pcb)
     if thin:
         out["power_too_thin"] = thin
-    if unknown:
+    if unknown := unknown or _unsaid(pcb):
         out["currents_not_judged"] = unknown
     return out

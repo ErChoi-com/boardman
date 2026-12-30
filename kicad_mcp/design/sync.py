@@ -21,7 +21,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     files' and footprints (a changed one keeps its place, side, angle and lock), and assign every pad its net.
     Symbols need a Footprint field (set it with add_symbol(footprint=...) or set_symbol_field).
     remove_extra=True deletes footprints whose symbol no longer exists (mounting holes etc. 'H*'
-    and anything locked are kept). Run this again any time the schematic changes."""
+    and anything locked are kept). Run it again after a change of the schematic."""
     from ..sch.hierarchy import project_root
     board_path = board_path or str(project_root(schematic_path).with_suffix(".kicad_pcb"))
     comps, nets = NL.read(schematic_path)

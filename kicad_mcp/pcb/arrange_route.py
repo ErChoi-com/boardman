@@ -26,7 +26,7 @@ def arrange_and_route(board_path: str, conditions: list | None = None, sides: st
     Answers {open, errors, missed, best: {seed, round}, tries: [...], open_on_every_seed: nets that no seed could join}."""
     from .arrange_board import arrange_board
     from .guided_route import route_board
-    from .layout import placement_trouble
+    from .place_board import placement_trouble
     f = Path(board_path)
     b = load(board_path)
     for t in list(b.GetTracks()):

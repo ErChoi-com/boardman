@@ -176,3 +176,18 @@ def test_trim_stubs_sees_a_joint_on_an_arc_track(work):
     finally:
         G._drc_json = real
     assert _state(b) == before
+
+
+def test_repair_routing_leaves_the_outline_alone(work):
+    """Catches: a rounded corner of the board taken for a track, because KiCad calls both an arc: the outline was no longer closed."""
+    from kicad_mcp.pcb.board_shapes import set_board_shape
+    from kicad_mcp.pcb.routing import add_track
+    b = _two(work)
+    set_board_shape(b, "rect", x_mm=100, y_mm=100, width_mm=60, height_mm=40, corner_radius_mm=8)
+    drawn = lambda: sorted(d.m_Uuid.AsString() for d in load(b).GetDrawings())  # noqa: E731
+    before = drawn()
+    add_track(b, [[101.5, 104], [104, 101.5]], width_mm=0.3, net="A")          # across the rounded corner
+    forget(b)
+    repair_routing(b)
+    forget(b)
+    assert drawn() == before

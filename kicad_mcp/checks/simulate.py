@@ -696,7 +696,7 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
     settle(OUT, 1%), thd(OUT, 1k), avg(OUT, from=1m, to=2m), rms, min, max, pp, final, at(OUT, 1m), cross(OUT, 1.65); for ac
     gain(OUT, 1k), phase(OUT, 1k), peak, f_peak, bandwidth, low_cut, and of a loop gain unity, phase_margin, gain_margin;
     'OUTP-OUTN' is a difference.
-    vary: the same with other values, in one go: {'parts': {'R1': ['1k', '2k']}, 'temp': [-20, 25, 85]} runs every
+    vary: the same with other values: {'parts': {'R1': ['1k', '2k']}, 'temp': [-20, 25, 85]} runs every
     combination; {'tolerance': {'R*': '1%', 'C1': '10%'}, 'runs': 200} that many boards with random values within it. Values here and in measure are as on a schematic ('1M' is a million); in params as SPICE has
     them ('1meg').
     Returns the spread of each figure and the values at its worst; op varies the probes, the others need measure.

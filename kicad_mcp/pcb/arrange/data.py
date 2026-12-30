@@ -23,6 +23,8 @@ class Body:
     inside: tuple | None = None     # the box it has to stay in
     open: tuple = ()                # (x, y) points under it, on the other side, that are better left free,
     clear: float = 0.0              # ... with so much round them
+    feet: tuple = ()                # boxes of its pins about its origin: what may stand on nothing of Problem.bare
+    both: bool = False              # its pins are reached from both sides, though it takes no room on the other
 
 
 @dataclass
@@ -49,7 +51,9 @@ class Problem:
     need: np.ndarray | None = None  # [body, body] the gap between their boxes that must be kept on the same side
     want: np.ndarray | None = None  # ... and the one that is wished for where there is room
     shut: list = field(default_factory=list)        # (side or None for both, box) nothing may stand on
-    border: list | None = None      # corners of the area to stay in, where that is no rectangle
+    bare: list = field(default_factory=list)        # (side, box) a body may cover, but not with its feet
+    border: list | None = None      # corners of the area to stay in, where that is no rectangle,
+    inset: float = 0.0              # ... and how far off it to stay
     step: float = 0.5               # origins lie on a grid this fine
     wire: float = 0.0               # the width one wire takes up, with what keeps it from the next
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
@@ -90,7 +94,7 @@ def order(pb: Problem) -> list[int]:
     r = lambda v: tuple(round(float(x), 3) for x in v)      # noqa: E731
     k_of = {b.name: k for k, b in enumerate(pb.bodies)}
     ends = [(k_of[u.a[0]], u.a[1] or 0, k_of[u.b[0]], u.b[1] or 0, r((u.lower, min(u.upper, 1e9)))) for u in pb.rules]
-    seen = [(r(b.box), r(b.back or ()), len(b.pins), r(b.at or ()), b.sides, b.turns, r(b.inside or ()), tuple(sorted(r(x) for x in b.lines)),
+    seen = [(r(b.box), r(b.back or ()), b.both, tuple(sorted(r(f) for f in b.feet)), len(b.pins), r(b.at or ()), b.sides, b.turns, r(b.inside or ()), tuple(sorted(r(x) for x in b.lines)),
              tuple(r((x, y)) for _, x, y in b.pins)) for b in pb.bodies]
     rank: list = [0] * len(seen)
     while True:

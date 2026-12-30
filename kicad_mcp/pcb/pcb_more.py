@@ -38,7 +38,7 @@ from ..kicad.files import write_bytes
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
 from ..answer import first
 from ..checks.cli_tools import picked, violation_row
-from ..app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
+from ..app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, known_net, layer_id, load, mcp, mm, pt,
                   save)
 
 _KEEP: list = []  # pcbnew objects detached from the board: kept alive so Python never frees them
@@ -780,7 +780,7 @@ def _lib_file(footprint_file) -> Path:
     if p.suffix != ".kicad_mod" or p.parent.suffix != ".pretty":
         raise ValueError("footprint_file must be a .kicad_mod inside a .pretty library folder")
     if not p.is_file():
-        raise FileNotFoundError(f"No footprint file {p}")
+        raise FileNotFoundError(f"No footprint file {p}. A part on a board carries its footprint with it: get.footprint_properties and get.pads read it there")
     return p
 
 
@@ -1022,6 +1022,9 @@ def _kind(t) -> str:
     return "via" if isinstance(t, pcbnew.PCB_VIA) else "arc" if isinstance(t, pcbnew.PCB_ARC) else "track"
 
 
+_VIA_NAMES = {pcbnew.VIATYPE_THROUGH: "through", pcbnew.VIATYPE_BLIND: "blind", pcbnew.VIATYPE_BURIED: "buried", pcbnew.VIATYPE_MICROVIA: "microvia"}
+
+
 def _titem(t) -> dict:
     d = {"uuid": _u(t), "kind": _kind(t), "net": t.GetNetname(), "locked": t.IsLocked()}
     if d["kind"] == "via":
@@ -1032,7 +1035,7 @@ def _titem(t) -> dict:
         except TypeError:
             dia = t.GetWidth()
         d.update({"x_mm": mm(p.x), "y_mm": mm(p.y), "diameter_mm": mm(dia), "drill_mm": mm(t.GetDrillValue()),
-                  "layers": [_canon(top), _canon(bot)]})
+                  "type": _VIA_NAMES.get(t.GetViaType(), "?"), "layers": [_canon(top), _canon(bot)]})
     else:
         s, e = t.GetStart(), t.GetEnd()
         d.update({"start_mm": [mm(s.x), mm(s.y)], "end_mm": [mm(e.x), mm(e.y)], "width_mm": mm(t.GetWidth()),
@@ -1044,24 +1047,23 @@ def _titem(t) -> dict:
 
 
 @mcp.tool()
-def query_tracks(board_path: str, net: str | None = None, layer: str | None = None,
+def query_tracks(board_path: str, net: str | list[str] | None = None, layer: str | None = None,
                  rect_mm: list[float] | None = None, kind: str = "all", max_items: int = 1000) -> dict:
     """Tracks, arcs and vias with their uuids (for edit_tracks / delete_items / set_items_locked),
-    filtered by net, copper layer (a via matches every layer it spans), rectangle [x0,y0,x1,y1] mm
+    filtered by net (or several), copper layer (a via matches every layer it spans), rectangle [x0,y0,x1,y1] mm
     (anything touching it) and kind ('all', 'track' = straight and arc, 'arc', 'via')."""
     b = load(board_path)
     if kind not in ("all", "track", "arc", "via"):
         raise ValueError("kind must be all, track, arc or via")
     lid = _layer(b, layer) if layer is not None else None
     box = _rect(rect_mm) if rect_mm is not None else None
-    if net is not None:
-        _str(net, "net")
+    nets = None if net is None else {known_net(b, _str(n, "net")) for n in ([net] if isinstance(net, str) else net)}
     items = []
     for t in b.GetTracks():
         k = _kind(t)
         if kind == "via" and k != "via" or kind == "track" and k == "via" or kind == "arc" and k != "arc":
             continue
-        if net is not None and t.GetNetname() != net:
+        if nets is not None and t.GetNetname() not in nets:
             continue
         if lid is not None and not t.IsOnLayer(lid):
             continue
@@ -1101,16 +1103,25 @@ def _by_uuid(b, uuids, kinds=("tracks", "drawings", "zones", "footprints")):
 
 
 @mcp.tool()
-def edit_tracks(board_path: str, uuids: list[str], width_mm: float | None = None, layer: str | None = None,
+def edit_tracks(board_path: str, uuids: list[str] | None = None, width_mm: float | None = None, layer: str | None = None,
                 net: str | None = None, start_mm: list[float] | None = None, end_mm: list[float] | None = None,
-                via_diameter_mm: float | None = None, via_drill_mm: float | None = None) -> list[dict]:
-    """Edit individual tracks / arcs / vias by uuid (from query_tracks): width and copper layer of
-    tracks, net of any of them, via diameter and drill; start_mm / end_mm move the ends of one straight
-    track. For bulk changes by net or layer use modify_tracks."""
+                via_diameter_mm: float | None = None, via_drill_mm: float | None = None, of_net: str | None = None,
+                on_layer: str | None = None, thinner_than_mm: float | None = None) -> list[dict] | dict:
+    """Change tracks / arcs / vias: width and copper layer of tracks, net of any of them, via diameter and drill; start_mm / end_mm
+    move the ends of one straight track. Which ones: uuids (from query_tracks), or every one of_net, on_layer, thinner_than_mm
+    (those given all hold; vias only when a via's size is what changes). Wider or moved tracks can clash: run_drc says."""
     b = load(board_path)
-    if not isinstance(uuids, list) or not uuids:
-        raise ValueError("uuids must be a non-empty list (see query_tracks)")
-    items = _by_uuid(b, uuids, ("tracks",))
+    chosen = [v for v in (of_net, on_layer, thinner_than_mm) if v is not None]
+    if chosen and uuids is not None:
+        raise ValueError("say which tracks by uuids, or by of_net / on_layer / thinner_than_mm, not both")
+    if chosen:
+        items = _tracks_that(b, of_net, on_layer, thinner_than_mm, via_diameter_mm is not None or via_drill_mm is not None)
+        if not items:
+            return {"changed": 0, "note": "no track is of that net, on that layer and that thin"}
+    elif not isinstance(uuids, list) or not uuids:
+        raise ValueError("say which tracks: uuids, a non-empty list (see query_tracks), or of_net, on_layer, thinner_than_mm")
+    else:
+        items = _by_uuid(b, uuids, ("tracks",))
     w = _num(width_mm, "width_mm", 0.01, 50) if width_mm is not None else None
     lid = None
     if layer is not None:
@@ -1156,7 +1167,17 @@ def edit_tracks(board_path: str, uuids: list[str], width_mm: float | None = None
         if e:
             t.SetEnd(pt(*e))
     save(b, board_path)
-    return [_titem(t) for t in items]
+    return {"changed": len(items)} if chosen else [_titem(t) for t in items]
+
+
+def _tracks_that(b, net, layer, thinner_than, vias: bool) -> list:
+    """Every track (every via, when a via's size is what changes) of that net, on that layer, below that width."""
+    if net is not None and b.FindNet(_str(net, "of_net")) is None:
+        raise KeyError(f"No net {net!r}")
+    lid = _layer(b, layer) if layer is not None else None
+    lim = iu(_num(thinner_than, "thinner_than_mm", 0, 50)) if thinner_than is not None else None
+    return [t for t in b.GetTracks() if (_kind(t) == "via") == vias and (net is None or t.GetNetname() == net)
+            and (lid is None or t.IsOnLayer(lid)) and (lim is None or vias or t.GetWidth() < lim)]
 
 
 @mcp.tool()
@@ -1238,6 +1259,7 @@ def set_items_locked(board_path: str, locked: bool, uuids: list[str] | None = No
             if not z.GetIsRuleArea() and z.GetNetCode() == ni.GetNetCode():
                 sel[_u(z)] = z
     for k in kinds or []:
+        k = f"{k}s" if f"{k}s" in _LOCK_KINDS else k
         if k not in _LOCK_KINDS:
             raise ValueError(f"kinds: one of {_LOCK_KINDS}")
         pool = {"tracks": [t for t in b.GetTracks() if not isinstance(t, pcbnew.PCB_VIA)],
@@ -1877,6 +1899,10 @@ _HJ_NAMES = {v: k for k, v in _HJ.items()}
 
 
 def _text_item(b, uid):
+    own = next((t for f in b.GetFootprints() for t in (f.Reference(), f.Value(), *f.GraphicalItems())
+                if _u(t).lower() == str(uid).lower() and t.GetClass() in ("PCB_FIELD", "PCB_TEXT")), None)       # a label that belongs to a part
+    if own:
+        return own
     it = _by_uuid(b, [uid], ("drawings",))[0]
     if it.GetClass() not in ("PCB_TEXT", "PCB_TEXTBOX"):
         raise ValueError(f"{uid} is a {it.GetClass()}, not a text or text box")
@@ -1886,7 +1912,7 @@ def _text_item(b, uid):
 def _text_state(board_path, uid) -> dict:
     b = load(board_path)
     t = _text_item(b, uid)
-    p = t.GetPosition() if t.GetClass() == "PCB_TEXT" else t.GetStart()
+    p = t.GetStart() if t.GetClass() == "PCB_TEXTBOX" else t.GetPosition()
     return {"uuid": uid, "class": t.GetClass(), "text": t.GetText(), "x_mm": mm(p.x), "y_mm": mm(p.y),
             "size_mm": mm(t.GetTextSize().x), "thickness_mm": mm(t.GetTextThickness()),
             "rotation_deg": round(t.GetTextAngleDegrees() % 360, 3), "bold": t.IsBold(), "italic": t.IsItalic(),
@@ -1920,7 +1946,7 @@ def edit_text(board_path: str, uuid: str, text: str | None = None, x_mm: float |
         raise ValueError("Give both x_mm and y_mm")
     if x_mm is not None:
         x, y = _xy([x_mm, y_mm], "position")
-        if t.GetClass() == "PCB_TEXT":
+        if t.GetClass() != "PCB_TEXTBOX":
             acts.append(lambda: t.SetPosition(pt(x, y)))
         else:
             acts.append(lambda: t.Move(pcbnew.VECTOR2I(iu(x) - t.GetStart().x, iu(y) - t.GetStart().y)))

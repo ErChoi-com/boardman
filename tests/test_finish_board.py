@@ -336,6 +336,20 @@ def test_a_board_made_for_one_fab_is_held_to_the_next_ones_limits(work):
     assert "rules" not in F._set_up(pcb, None, "jlcpcb")
 
 
+def test_a_board_that_stands_is_judged_by_the_new_fabs_rules_and_stays_ok_where_it_is_the_better_one(work, monkeypatch):
+    """With no longer layout let through (LONGER = 0), the next fab's was refused in favour of the board that fab can't make. And
+    where nothing fails on either, the board that stays is as good as asked: that was called not ok."""
+    from kicad_mcp.output.fab import below_fab_limits
+    monkeypatch.setattr(F.T, "LONGER", 0)
+    pcb = str(_new(work))
+    assert F.finish_board(pcb, tries=1)["ok"] and below_fab_limits(pcb, "oshpark")
+    r = F.finish_board(pcb, tries=1, fab="oshpark", place=True)
+    assert r["ok"] and r["compared"]["written"] and r["compared"]["before"]["errors"] and not below_fab_limits(pcb, "oshpark"), r
+    was = Path(pcb).read_bytes()
+    r = F.finish_board(pcb, tries=1, fab="oshpark", place=True)
+    assert r["ok"] and not r["compared"]["written"] and "not written over" in r["verdict"] and Path(pcb).read_bytes() == was, r
+
+
 def test_layers_already_there_are_not_taken_away_unasked(work):
     pcb = str(_new(work))
     F._set_up(pcb, None, "jlcpcb", None, 4)
@@ -560,6 +574,52 @@ def test_labels_with_no_room_count_before_the_size():
     rows = [row("small", [20, 20], labels_with_no_room=["R1"]), row("middle", [22, 22]), row("large", [25, 25]),
             row("silk", [18, 18], left=["Silkscreen overlap"])]
     assert [r["name"] for r in sorted(rows, key=F._rank)] == ["middle", "large", "small", "silk"]
+
+
+def test_a_try_that_runs_out_of_time_keeps_what_it_had_routed(work, monkeypatch):
+    """Catches: half an hour of routing on a hard board, and "no try finished: timed out" for all of it."""
+    base = str(_new(work))
+
+    def slow(specs, at_once, runs):
+        for s in specs[1:]:
+            F._so_far(s["pcb"]).write_text('{"unplaced": [], "limits_missed": 1}')
+        return [{"name": s["name"], "error": "worker failed: timed out after 1800 s"} for s in specs]
+    monkeypatch.setattr(F.E, "run_all", slow)
+    monkeypatch.setattr(F, "_measure", lambda pcb: {"open": 2, "errors": 0, "tracks_mm": 5.0, "vias": 1})
+    monkeypatch.setattr(F.os, "cpu_count", lambda: 3)
+    first, second = F._rounds(base, work / "w", {}, True, 2, 999)
+    assert first["error"]                                  # nothing was placed yet: there is nothing to keep
+    assert "error" not in second and second["open"] == 2 and second["limits_missed"] == 1 and second["stopped"] == "timed out after 1800 s"
+
+
+def test_a_second_ground_gets_an_area_of_its_own(work):
+    """Catches: a power stage's own ground left wholly open: the router leaves a ground with many pads to a pour that nobody made."""
+    import pcbnew
+    from kicad_mcp.app import save
+    from kicad_mcp.pcb.board import place_footprint, set_board_outline
+    from kicad_mcp.pcb.routing import add_zone
+    pcb = str(_new(work))
+    set_board_outline(pcb, 100, 100, 60, 60)
+    for k in range(8):
+        place_footprint(pcb, "Resistor_SMD:R_0603_1608Metric", x_mm=110 + 5 * (k % 4), y_mm=110 + 6 * (k // 4), ref=f"R{90 + k}", value="1k")
+    b = load(pcb)
+    nets = {n: pcbnew.NETINFO_ITEM(b, n) for n in ("PGND", "GND")}
+    for n in nets.values():
+        b.Add(n)
+    for k in range(8):
+        p1, p2 = b.FindFootprintByReference(f"R{90 + k}").Pads()
+        p1.SetNet(nets["PGND"]), p2.SetNet(nets["GND"] if k < 3 else b.FindNet(""))
+    save(b, pcb)
+    assert F._other_grounds(pcb) == []                              # no pour at all: somebody's choice
+    add_zone(pcb, "GND", layer="B.Cu", fill=False)
+    assert F._other_grounds(pcb) == ["PGND"] and F._other_grounds(pcb) == []
+    zones = [z for z in load(pcb).Zones() if z.GetNetname() == "PGND"]
+    assert {z.GetFirstLayer() for z in zones} == {pcbnew.F_Cu, pcbnew.B_Cu} and all(z.GetAssignedPriority() > 0 for z in zones)
+    for f in load(pcb).GetFootprints():
+        for p in f.Pads():
+            assert p.GetNetname() != "PGND" or all(z.Outline().Contains(p.GetPosition()) for z in zones)
+    F._bare(pcb)
+    assert not [z for z in load(pcb).Zones() if z.GetNetname() == "PGND"]           # placed anew: the area follows
 
 
 def test_every_value_it_decides_by_can_be_changed(work, monkeypatch):

@@ -14,7 +14,9 @@ from ..app import (iu, FOOTPRINT_DIR, angle, find_fp, flip, fp_info, layer_id, l
 
 @mcp.tool()
 def board_info(board_path: str) -> dict:
-    """Summary of a .kicad_pcb: outline, layer count, footprint/track/via/zone/net counts."""
+    """Summary of a .kicad_pcb: outline, layer count, footprint/track/via/zone/net counts, and `extents`: the boxes
+    [x0, y0, x1, y1] (mm) round everything on it and round each kind of thing."""
+    from .pcb_more import board_extents
     b = load(board_path)
     bbox = b.GetBoardEdgesBoundingBox()
     tracks = list(b.GetTracks())
@@ -28,6 +30,7 @@ def board_info(board_path: str) -> dict:
         "nets": b.GetNetCount() - 1,
         "outline_mm": {"x": mm(bbox.GetX()), "y": mm(bbox.GetY()),
                         "width": mm(bbox.GetWidth()), "height": mm(bbox.GetHeight())},
+        "extents": {k: v for k, v in board_extents(board_path).items() if v},
     }
 
 
@@ -51,16 +54,30 @@ def get_pads(board_path: str, ref: str) -> list[dict]:
 
 
 @mcp.tool()
-def move_footprint(board_path: str, ref: str, x_mm: float, y_mm: float,
-                   relative: bool = False, rotation_deg: float | None = None) -> dict:
-    """Move a footprint to (x_mm, y_mm), or by that offset when relative=True. Optionally set its rotation."""
+def move_footprint(board_path: str, ref: str, x_mm: float | None = None, y_mm: float | None = None, relative: bool = False,
+                   rotation_deg: float | None = None, turn_deg: float | None = None, side: str | None = None) -> dict:
+    """Where a footprint stands: its place (x_mm, y_mm; by that much when relative=True), its angle (rotation_deg, or turn_deg more than
+    now, counter-clockwise) and its side ('top' | 'bottom'). What is left out stays as it is. Several parts: a list."""
+    if side not in (None, "top", "bottom"):
+        raise ValueError("side must be 'top' or 'bottom'")
+    if all(v is None for v in (x_mm, y_mm, rotation_deg, turn_deg, side)):
+        raise ValueError("nothing to change: give x_mm and y_mm, rotation_deg, turn_deg or side")
+    if rotation_deg is not None and turn_deg is not None:
+        raise ValueError("give rotation_deg (the angle) or turn_deg (by how much), not both")
     b = load(board_path)
     fp = movable(find_fp(b, ref))
-    rot = angle(rotation_deg) if rotation_deg is not None else None
-    new = offset(fp.GetPosition(), x_mm, y_mm) if relative else pt(x_mm, y_mm)
-    fp.SetPosition(new)
+    rot = angle(rotation_deg) if rotation_deg is not None else angle(turn_deg, "turn_deg") if turn_deg is not None else None
+    at = fp.GetPosition()
+    if relative:
+        new = offset(at, x_mm or 0.0, y_mm or 0.0)
+    else:
+        new = pt(mm(at.x) if x_mm is None else x_mm, mm(at.y) if y_mm is None else y_mm)
+    if side is not None and (side == "bottom") != fp.IsFlipped():
+        flip(fp)
+    if x_mm is not None or y_mm is not None:
+        fp.SetPosition(new)
     if rot is not None:
-        fp.SetOrientationDegrees(rot)
+        fp.SetOrientationDegrees(rot if turn_deg is None else angle(fp.GetOrientationDegrees() + rot))
     save(b, board_path)
     return fp_info(fp)
 

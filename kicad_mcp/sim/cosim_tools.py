@@ -87,13 +87,13 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
     set, before the run: {'STICK_X': 0.3 (of its track), 'SW5': true, 'supply': 4.6, 'rumble': 128}; bounce_ms: how long those
     switches bounce; usb: an output report from the host in hex. run_s: circuit time to run (at most 2; a second takes
     about half a minute to compute, and many minutes while a PWM drives a motor).
-    engine='live', at the start: about real time instead. The circuit is first baked into a small model, some seconds once per
-    circuit, and compared with ngspice; `circuit` in the answer says how far its values can be off, or why this circuit runs
-    in ngspice ('exact') after all. Returns min, mean and max over this run of the supply rails, the nets in watch and the load
+    engine='live', at the start: about real time instead. The circuit is made into a small model and compared with ngspice; `circuit` in the
+    answer says how far its values can be off, or why it runs in ngspice ('exact') after all. Returns min, mean and max over this run of
+    the supply rails, the nets in watch and the load
     currents, the firmware's new reports and serial lines, and what can't be trusted.
     circuit={'seed': 7, 'override': {'R3': '100k'}} starts the circuit afresh with other values while the firmware runs on: a
     seed draws every part within its tolerance. watch: more nets to record, given at the start or with circuit. slice_s: how
-    often the two sides meet (default half the firmware's tick). Its id works for looking in renode(...) too."""
+    often the two sides meet (default half the firmware's tick). Its id works in renode(...) too."""
     from . import cosim as C
     if close:
         _get(id).close()
