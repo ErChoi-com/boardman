@@ -1,6 +1,6 @@
 {
  "part": "INA219",
- "note": "TI INA219 (SBOS448G, Dec 2015). ShuntVoltage in volts (10 uV per count, two's complement); BusVoltage in volts (4 mV per count in bits 15:3). Power and Current are computed by the part from Calibration and are not modelled (they keep their reset value 0). A conversion is always ready: CNVR reads 1. Writing RST resets every register.",
+ "note": "TI INA219 (SBOS448G, Dec 2015). ShuntVoltage in volts (10 uV per count, two's complement, no further than the range PG sets); BusVoltage in volts (4 mV per count in bits 15:3, 16 or 32 V by BRNG). Current = shunt * Calibration / 4096 and power = current * bus / 5000, as section 8.5.1 has them; OVF where they don't fit 16 bits. A conversion is always ready: CNVR reads 1. Writing RST resets every register.",
  "datasheet": "https://www.ti.com/lit/ds/symlink/ina219.pdf",
  "bus": "i2c",
  "i2c_address": "0x40",
@@ -26,6 +26,16 @@
  ],
  "byte_order": "big",
  "auto_increment": false,
+ "lacks": {"": "The averaging, the time a conversion takes and the power-down modes aren't simulated: a new reading is always ready."},
+ "properties": {
+  "ShuntVoltage": 0.0,
+  "BusVoltage": 0.0
+ },
+ "terms": {
+  "RANGE": "4000 << (CONFIGURATION >> 11 & 3)",
+  "PRODUCT": "s(SHUNT_VOLTAGE, 16) * (CALIBRATION & 0xFFFE) / 4096",
+  "AMPS": "s(CURRENT, 16)"
+ },
  "registers": [
   {
    "name": "CONFIGURATION",
@@ -151,21 +161,24 @@
  ],
  "hooks": [
   {
-   "kind": "value_source",
+   "kind": "formula",
    "register": "SHUNT_VOLTAGE",
-   "property": "ShuntVoltage",
-   "counts_per_unit": 100000,
-   "shift": 0,
-   "default": 0.0
+   "value": "clamp(round(ShuntVoltage * 100000), -RANGE, RANGE)"
   },
   {
-   "kind": "value_source",
+   "kind": "formula",
    "register": "BUS_VOLTAGE",
-   "property": "BusVoltage",
-   "counts_per_unit": 250,
-   "shift": 3,
-   "constant": 2,
-   "default": 0.0
+   "value": "clamp(round(BusVoltage * 250), 0, 8000 if CONFIGURATION >> 13 & 1 else 4000) << 3 | 2 | (PRODUCT > 32767 or PRODUCT < -32768)"
+  },
+  {
+   "kind": "formula",
+   "register": "CURRENT",
+   "value": "PRODUCT"
+  },
+  {
+   "kind": "formula",
+   "register": "POWER",
+   "value": "abs(AMPS) * (BUS_VOLTAGE >> 3) / 5000"
   }
  ]
 }

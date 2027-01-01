@@ -18,6 +18,8 @@ import time
 import unittest
 from pathlib import Path
 
+import pytest
+
 import kicad_mcp  # noqa: F401
 import test_fwsim_rp2040 as R
 import test_usb as T
@@ -214,6 +216,20 @@ def test_the_bench_offers_usbip_again_after_a_restart():
         b.run(0.3)
         assert b.usbip_port == port and "ready" in b.usbip_status() and b.errors == [], (b.usbip_status(), b.errors)
         socket.create_connection(("127.0.0.1", port), 5).close()
+    finally:
+        b.close()
+
+
+def test_a_port_that_is_taken_leaves_the_simulated_host_its_device():
+    """Catches: the host paused for a server that never listened, so that the board's reports stopped without a word."""
+    d = T._gamepad()
+    b = B.make_bench(str(next((d / "board").glob("*.kicad_sch"))), str(d / "firmware" / "out" / "gamepad.elf"), str(d / "firmware"))
+    try:
+        with socket.create_server(("127.0.0.1", 0)) as taken:
+            with pytest.raises(ValueError, match="port"):
+                b.usbip(taken.getsockname()[1])
+        b.run(0.3)
+        assert b.usbip_port is None and "False" in b.backend._r.cmd(f"sysbus.{b.plan['usb']} Paused")
     finally:
         b.close()
 

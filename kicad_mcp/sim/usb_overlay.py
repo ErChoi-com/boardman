@@ -2,7 +2,7 @@
 Renode machine, and what the host saw, read back.
 
 Renode's STM32F0 files only tag the USB peripheral. The overlay puts BoardmanStm32Usb.cs in its
-place, with the oscillator it runs from, and connects BoardmanUsbHost.cs, which does what a PC does:
+place and connects BoardmanUsbHost.cs, which does what a PC does:
 reset, enumeration, polling every IN endpoint at its interval. The host is also a UART in Renode
 (HOST), so a CDC device's serial data is read and typed like any other UART's.
 """
@@ -16,7 +16,7 @@ from . import hid_report
 HOST = "usbHost"
 USBIP = "usbIp"                 # the USB/IP server that can take the host's place (bench.Bench.usbip)
 MODELS = Path(__file__).parents[1] / "data" / "renode"
-SOURCES = ("BoardmanStm32F0Hsi48.cs", "BoardmanStm32Usb.cs", "BoardmanUsbHost.cs", "BoardmanUsbIp.cs")     # the last two name the device
+SOURCES = ("BoardmanStm32Usb.cs", "BoardmanUsbHost.cs", "BoardmanUsbIp.cs")     # the last two name the device
 CPUS = ("stm32f042", "stm32f072")       # the STM32F0 with a USB peripheral and a Renode CPU file
 DM, DP = "PA11", "PA12"
 CLASSES = {0x02: "CDC", 0x03: "HID", 0x08: "mass storage", 0x0A: "CDC data", 0xFF: "vendor"}
@@ -39,9 +39,6 @@ usb: USB.BoardmanStm32Usb @ sysbus 0x40005C00
 
 {USBIP}: USB.BoardmanUsbIp @ sysbus
     device: usb
-
-hsi48: Miscellaneous.BoardmanStm32F0Hsi48 @ sysbus
-    rcc: rcc
 """
 
 

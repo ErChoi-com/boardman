@@ -28,6 +28,10 @@ with fine steps (`reltol=1e-5`), on inputs that nothing was chosen by: half are 
 Two rest elsewhere in the first half millisecond, before ngspice has settled. A circuit with two states to rest in, a latch, can start in the other one than ngspice does; the comparison then
 shows volts, and `noticed` says not to rely on it. `test_bake.py` keeps three of these circuits.
 
+Fourteen shapes that boards are full of, with parts drawn at random, in about 270 runs: buck and boost converters, an H-bridge, a relay, a MOSFET level shifter, a charge pump,
+a ringing coil and capacitor, a Zener clamp, a peak detector, LEDs, transistor stages, a key matrix, a bridge of resistors, a switched supply. Nearly all are within 10 mV, a ringing coil
+within 21 mV. Two differ more: a boost converter at 24 V by up to 0.2 V, as its edges take 20 ns in ngspice and no time here, and an H-bridge with every transistor off, which floats.
+
 ## How a circuit is baked
 
 `kicad_mcp/bake/bake.py`, a plain loop; it knows the parts' equations and no kind of circuit.

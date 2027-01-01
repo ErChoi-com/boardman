@@ -1,0 +1,120 @@
+{
+ "source": "RCC fields: ST's register data (embassy-rs/stm32-data-generated e299a0e), compared field by field; its text: RM0091 chapter 6, RM0360. Internal triggers: RM0091 tables 62, 66 and 71; DMA requests: ST's DMA tables in the same data, as controller:channel from 0:request:mask=value, the last of SYSCFG_CFGR1, which moves some of them",
+ "add": "stm32f0.repl",
+ "pages": [
+  [
+   "STM32F0[3-5]|STM32F04|STM32F070.6",
+   1024
+  ],
+  ["", 2048]
+ ],
+ "clocks": {
+  "hse_usual": 8000000,
+  "apb2_from": "0x40010000",
+  "HSI": 8000000,
+  "HSI48": 48000000,
+  "SW": {"at": [4, 0, 2]},
+  "SYSCLK": {"by": "SW", "of": ["HSI", "HSE", "PLL", "HSI48"]},
+  "PLLSRC": {"at": [4, 15, 2]},
+  "PLLIN": {"by": "PLLSRC", "of": ["HSI/2", "HSI/PREDIV", "HSE/PREDIV", "HSI48/PREDIV"]},
+  "PREDIV": {"at": [44, 0, 4], "plus": 1},
+  "PLLMUL": {"at": [4, 18, 4], "values": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16]},
+  "PLL": "PLLIN*PLLMUL",
+  "HPRE": {"at": [4, 4, 4], "values": [1, 1, 1, 1, 1, 1, 1, 1, 2, 4, 8, 16, 64, 128, 256, 512]},
+  "HCLK": "SYSCLK/HPRE",
+  "PPRE": {"at": [4, 8, 3], "values": [1, 1, 1, 1, 2, 4, 8, 16]},
+  "TWICE": {"at": [4, 8, 3], "values": [1, 1, 1, 1, 2, 2, 2, 2]},
+  "TIMER1": "HCLK/PPRE*TWICE",
+  "TIMER2": "HCLK/PPRE*TWICE"
+ },
+ "syscfg": {"at": "0x40010000", "size": 28, "constants": "", "ports": {}},
+ "main_output": "1 15 16 17",
+ "triggers": {
+  "timer1": "15 2 3 -",
+  "timer2": "1 15 3 -",
+  "timer3": "1 2 15 -",
+  "timer15": "2 3 - -"
+ },
+ "cycles_per_instruction": 1.5,
+ "dma_requests": {
+  "adc1": {
+   "ADC": "dma1:0::0x100=0x0 dma1:1::0x100=0x100"
+  },
+  "i2c1": {
+   "RX": "dma1:2::0x8000000=0x0 dma1:6::0x8000000=0x8000000",
+   "TX": "dma1:1::0x8000000=0x0 dma1:5::0x8000000=0x8000000"
+  },
+  "i2c2": {
+   "RX": "dma1:4",
+   "TX": "dma1:3"
+  },
+  "spi1": {
+   "RX": "dma1:1",
+   "TX": "dma1:2"
+  },
+  "spi2": {
+   "RX": "dma1:3::0x1000000=0x0 dma1:5::0x1000000=0x1000000",
+   "TX": "dma1:4::0x1000000=0x0 dma1:6::0x1000000=0x1000000"
+  },
+  "timer1": {
+   "CH1": "dma1:1::0x10000000=0x0 dma1:5::0x10000000=0x10000000",
+   "CH2": "dma1:2::0x10000000=0x0 dma1:5::0x10000000=0x10000000",
+   "CH3": "dma1:4 dma1:5::0x10000000=0x10000000",
+   "CH4": "dma1:3",
+   "COM": "dma1:3",
+   "TRIG": "dma1:3",
+   "UP": "dma1:4 dma1:4"
+  },
+  "timer15": {
+   "CH1": "dma1:4",
+   "COM": "dma1:4",
+   "TRIG": "dma1:4",
+   "UP": "dma1:4"
+  },
+  "timer16": {
+   "CH1": "dma1:2::0x2800=0x0 dma1:3::0x2800=0x800 dma1:5::0x2800=0x2000",
+   "UP": "dma1:2::0x2800=0x0 dma1:3::0x2800=0x800 dma1:5::0x2800=0x2000"
+  },
+  "timer17": {
+   "CH1": "dma1:0::0x5000=0x0 dma1:1::0x5000=0x1000 dma1:6::0x5000=0x4000",
+   "UP": "dma1:0::0x5000=0x0 dma1:1::0x5000=0x1000 dma1:6::0x5000=0x4000"
+  },
+  "timer2": {
+   "CH1": "dma1:4",
+   "CH2": "dma1:2::0x20000000=0x0 dma1:6::0x20000000=0x20000000",
+   "CH3": "dma1:0",
+   "CH4": "dma1:3::0x20000000=0x0 dma1:6::0x20000000=0x20000000",
+   "UP": "dma1:1"
+  },
+  "timer3": {
+   "CH1": "dma1:3::0x40000000=0x0 dma1:5::0x40000000=0x40000000",
+   "CH3": "dma1:1",
+   "CH4": "dma1:2",
+   "TRIG": "dma1:3::0x40000000=0x0 dma1:5::0x40000000=0x40000000",
+   "UP": "dma1:2"
+  },
+  "timer6": {
+   "UP": "dma1:2"
+  },
+  "timer7": {
+   "UP": "dma1:3"
+  },
+  "usart1": {
+   "RX": "dma1:2::0x400=0x0 dma1:4::0x400=0x400",
+   "TX": "dma1:1::0x200=0x0 dma1:3::0x200=0x200"
+  },
+  "usart2": {
+   "RX": "dma1:4::0x2000000=0x0 dma1:5::0x2000000=0x2000000",
+   "TX": "dma1:3::0x2000000=0x0 dma1:6::0x2000000=0x2000000"
+  },
+  "usart3": {
+   "RX": "dma1:2::0x4000000=0x4000000 dma1:5::0x4000000=0x0",
+   "TX": "dma1:1::0x4000000=0x4000000 dma1:6::0x4000000=0x0"
+  },
+  "usart4": {
+   "RX": "dma1:5",
+   "TX": "dma1:6"
+  }
+ },
+ "dma_remap": "0x40010000"
+}

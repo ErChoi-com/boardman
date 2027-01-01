@@ -374,7 +374,7 @@ def test_renode_board_wires_leds_and_buttons_as_drawn(work):
     res = _F().export_renode(_mcu(work), str(out), firmware=_write(work, GOOD, "ioc"), elf="build/fw.elf")
     repl = (out / "board.repl").read_text(encoding="utf-8")
     resc = (out / "board.resc").read_text(encoding="utf-8")
-    assert 'using "platforms/cpus/stm32f4.repl"' in repl, repl
+    assert 'using "./stm32f4.repl"' in repl and (out / "stm32f4.repl").is_file(), repl
     parts, wires = _repl(repl)
     led = {n: t for n, t in parts.items() if t[0] == "Miscellaneous.LED"}
     btn = {n: t for n, t in parts.items() if t[0] == "Miscellaneous.Button"}
@@ -500,7 +500,7 @@ def test_lm75b_is_attached_from_its_makers_register_table(work):
     assert (u2["cls"], u2["bus"], u2["addr"], u2["model"]) == ("I2C.LM75Stub", "i2c1", LM75B_ADDR, "register_table"), u2
     assert Path(u2["table"]) == TABLE_DIR / "lm75.json" and u2["datasheet"] == TI_LM75B, u2
     code = Path(u2["code"])
-    assert code == (out / "LM75Stub.cs").resolve() and res["includes"] == [code.as_posix()], (u2, res["includes"])
+    assert code == (out / "LM75Stub.cs").resolve() and [c for c in res["includes"] if not Path(c).name.startswith("Boardman")] == [code.as_posix()], (u2, res["includes"])
     assert "public class LM75Stub : II2CPeripheral" in code.read_text(encoding="utf-8")
     repl = (out / "board.repl").read_text(encoding="utf-8")
     assert re.search(r"^U2: I2C\.LM75Stub @ i2c1 0x48$", repl, re.M), repl
@@ -644,7 +644,7 @@ def test_a_bus_part_with_no_model_is_said_until_a_table_is_given(work):
         assert re.search(rf"^{re.escape(line)}$", repl, re.M), (line, repl)
     assert re.search(r"^gpioPortB:\n(?:    .*\n)*?    12 -> spi2_cs@0$", repl, re.M), repl
     assert f"// Datasheet: {FIXTURE_URL}" in (out / "DS1621Stub.cs").read_text(encoding="utf-8")
-    assert sorted(Path(c).name for c in res["includes"]) == ["DS1621Stub.cs", "LM75Stub.cs", "MAX31865Stub.cs"], res
+    assert sorted(n for c in res["includes"] if not (n := Path(c).name).startswith("Boardman")) == ["DS1621Stub.cs", "LM75Stub.cs", "MAX31865Stub.cs"], res
 
     _ds1621_table(Path(sch).parent / "register_tables")            # the project's own folder: no argument needed
     res = _F().export_renode(sch, str(work / "project"), firmware=fw)

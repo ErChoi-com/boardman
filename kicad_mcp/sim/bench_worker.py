@@ -28,7 +28,9 @@ CRYSTAL_HZ = (30e3, 60e6)               # a value outside this isn't a frequency
 
 def _frequency(value: str) -> float | None:
     """The frequency in a crystal's value: 16MHz, 16M, 32.768kHz, ABM3-16.000MHZ-B2-T, 8,000 MHz, or a bare 16 (MHz)."""
-    found = [float(m.group(1).replace(",", ".")) * {"K": 1e3, "M": 1e6}[m.group(2).upper()] for m in FREQ.finditer(value)]
+    said = [m for m in FREQ.finditer(value)]
+    said = [m for m in said if m[0].upper().endswith("HZ")] or said         # "FC-12M 32.768kHz": what has its unit, not the type's name
+    found = [float(m.group(1).replace(",", ".")) * {"K": 1e3, "M": 1e6}[m.group(2).upper()] for m in said]
     if re.fullmatch(r"\d+(\.\d+)?", value.strip()):
         found = [float(value) * 1e6]
     return next((hz for hz in found if CRYSTAL_HZ[0] <= hz <= CRYSTAL_HZ[1]), None)
@@ -128,7 +130,8 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
 
     fitted, crystal = _crystal(S, chip["clock"]["crystal_pins"])
     has = {str(d.get("name", "")).upper() for d in S.parts[S.mcu].get("pins", {}).values()}
-    clock, said = _clock(name, chip, fw, crystal, elf, fitted, not has & set(chip["clock"]["crystal_pins"]))
+    clock_from = {"fw": {"sysclk_hz": fw.get("sysclk_hz")}, "crystal": crystal, "fitted": fitted, "module": not has & set(chip["clock"]["crystal_pins"])}
+    clock, said = _clock(name, chip, elf=elf, **clock_from)
     not_simulated.append(said)
     not_simulated += _unchecked(chip, S.part_names[0], "internal" in said or "a new chip" in said)
 
@@ -162,7 +165,7 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
     uarts = list(chip["uarts"])
     return {"schematic": str(schematic), "cpu": name, "mcu": S.mcu, "mcu_part": S.part_names[0], "simulator": chip["package"],
             "repl": None, "includes": [], "usb": None, "usbip": bool(chip.get("usb")), "gpio_layout": None, "ports": {}, "adc": "adc", "vref": vcc,
-            "vcc": vcc, "avcc": avcc if avcc is not None else vcc, "aref": aref, "clock": clock, "analog_only": sorted(analog_only),
+            "vcc": vcc, "avcc": avcc if avcc is not None else vcc, "aref": aref, "clock": clock, "clock_from": clock_from, "analog_only": sorted(analog_only),
             "reset_pin": chip["reset_pin"], "io": chip["io"], "timers": {}, "timer_af": {}, "parts": [], "screens": [], "uarts": uarts,
             "firmware_uarts": uarts, "not_simulated": not_simulated,
             "pulls": {p: q["pull_external"] for p, q in board["pins"].items() if q["pull_external"]}, **around(S, board), **board}
@@ -186,6 +189,8 @@ class WorkerBackend(Backend):
         self._sent = ({}, {})
         self._supply = {"avcc": p["avcc"], "aref": p["aref"]}
         self._vcc = p["vcc"]
+        p["clock"], said = _clock(p["cpu"], fwsim.CHIPS[p["cpu"]], elf=self.elf, **p["clock_from"])      # a rebuilt ELF may have other fuses
+        p["not_simulated"][:] = [said if n.startswith("Clock: ") else n for n in p["not_simulated"]]
         self.sim = fwsim.Worker(p["cpu"], self.elf, **p["clock"], avcc=p["avcc"], aref=p["aref"],
                                 pins=sorted(p["pins"]), pulls=p["pulls"])
         self.sim.wall_s = self.wall_s
@@ -294,6 +299,7 @@ class WorkerBackend(Backend):
             out.leds[ref] = {"on": self._lit.get(ref, False)}
             if q.get("oe") and "duty" in q:
                 out.leds[ref]["duty"] = round(q["duty"] if lit else 1 - q["duty"], 5)
+        out.led_events.sort(key=lambda e: e["t"])       # they were gathered LED by LED
 
     # -- the rest
     def _address(self, a: int) -> int:

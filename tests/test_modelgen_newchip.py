@@ -225,5 +225,5 @@ def test_a_missing_input_names_its_source(tmp_path):
     here = tmp_path / "there.svd"
     here.write_text("x", encoding="utf-8")
     assert N.missing_inputs([here]) is None
-    said = N.missing_inputs([here, N.local_path("dl\\svd\\FE310.svd"), N.local_path("dl/cmsis-svd-data/data/STMicro/A.svd"), N.local_path("dl/cmsis-svd-stm32/b.svd")])
-    assert said.startswith("3 input") and all(w in said for w in ("dl/svd/FE310.svd: the line of urls.txt", "cmsis-svd/cmsis-svd-data", "modm-io/cmsis-svd-stm32")), said
+    said = N.missing_inputs([here, N.local_path("dl\\svd\\NOT_THERE.svd"), N.local_path("dl/cmsis-svd-data/data/STMicro/A.svd"), N.local_path("dl/cmsis-svd-stm32/b.svd")])
+    assert said.startswith("3 input") and all(w in said for w in ("dl/svd/NOT_THERE.svd: the line of urls.txt", "cmsis-svd/cmsis-svd-data", "modm-io/cmsis-svd-stm32")), said

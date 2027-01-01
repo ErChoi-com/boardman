@@ -13,7 +13,7 @@ from .fw_chips import Chip, clock_enables, rcc_address
 V2 = {"MODER": 0x00, "AFRL": 0x20, "AFRH": 0x24}
 F1 = {"CRL": 0x00, "CRH": 0x04}
 MODES = {"in": "an input", "out": "an output", "af": "set to a peripheral", "analog": "analog"}
-NO_READ_BACK = ("stm32f0", "stm32f1", "stm32h7")       # Renode's RCC of these gives the value after reset, whatever was written
+NO_READ_BACK = ("stm32h7",)       # Renode's RCC of these gives the value after reset, whatever was written
 H7_CORE_1 = (0x130, 0x190, 0x60)            # an H7's RCC has the same enables a second time, for the one core: from, to, how far up
 LEAST_BRR = 16                              # by 16 fold oversampling (each manual, USART_BRR); by 8 fold it is 8
 RATES = sorted({r * k for r in (300, 14400, 62500, 100000) for k in (1, 2, 4, 8, 16, 32, 64)} | {31250, 57600, 115200, 128000, 230400, 256000, 420000, 460800,

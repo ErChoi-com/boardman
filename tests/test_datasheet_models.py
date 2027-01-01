@@ -90,22 +90,33 @@ CHECKS = [
     ("ina219", "shunt_read_only", [("set", "ShuntVoltage", 0), ("w", 1, 0x12, 0x34), ("w", 1), ("r", 2)], [0x00, 0x00], 18),
     ("ina219", "calibration_fs0_void", [("w", 5, 0xFF, 0xFF), ("w", 5), ("r", 2)], [0xFF, 0xFE], 24),
     ("ina219", "pointer_kept", [("w", 0), ("r", 2), ("r", 2)], [0x39, 0x9F], 15),
+    # its worked example, Table 8: 20 mV over the shunt, 11.98 V, calibration 5000h: 10 A at 1 mA a bit, 119.8 W at 20 mW a bit
+    ("ina219", "example_current", [("set", "ShuntVoltage", 0.02), ("set", "BusVoltage", 11.98), ("w", 5, 0x50, 0x00), ("w", 4), ("r", 2)], [0x27, 0x10], "Table 8"),
+    ("ina219", "example_power", [("w", 3), ("r", 2)], [0x17, 0x66], "Table 8"),
+    ("ina219", "shunt_stops_at_pg", [("set", "ShuntVoltage", 0.1), ("w", 0, 0x21, 0x9F), ("w", 1), ("r", 2)], [0x0F, 0xA0], "Table 4"),   # PG = /1: 40 mV
+    ("ina219", "overflow_flag", [("w", 0, 0x39, 0x9F), ("w", 5, 0xFF, 0xFE), ("w", 2), ("r", 2)], [0x5D, 0x9B], 23),
     # TI TCA9555 (SCPS200E): outputs and configuration 1s, polarity 0s at reset; input ports read-only
     ("tca9555", "output_reset", [("w", 2), ("r", 2)], [0xFF, 0xFF], 24),
     ("tca9555", "polarity_reset", [("w", 4), ("r", 2)], [0x00, 0x00], 24),
     ("tca9555", "configuration_reset", [("w", 6), ("r", 2)], [0xFF, 0xFF], 24),
-    ("tca9555", "input_read_only", [("w", 0, 0x55), ("w", 0), ("r", 1)], [0x00], 24),
+    ("tca9555", "input_read_only", [("w", 0, 0x55), ("w", 0), ("r", 1)], [0xFF], 24),
+    ("tca9555", "inputs_follow_the_pins", [("set", "Port1", 0x3C), ("w", 1), ("r", 1)], [0x3C], 23),
     ("tca9555", "output_pair_write", [("w", 2, 0xAA, 0x55), ("w", 2), ("r", 2)], [0xAA, 0x55], 21),
+    ("tca9555", "an_output_reads_back", [("w", 6, 0xF0), ("w", 0), ("r", 1)], [0xFA], 23),                # low half out: A of AAh; high half in: 1s
+    ("tca9555", "polarity_turns_inputs", [("w", 4, 0xFF), ("w", 0), ("r", 1)], [0x05], 24),
     # Microchip MCP9808 (DS20005095B): TA 13-bit two's complement, 0.0625 C per count; POR Table 5-3
     ("mcp9808", "config_reset", [("w", 1), ("r", 2)], [0x00, 0x00], 33),
     ("mcp9808", "manufacturer_id", [("w", 6), ("r", 2)], [0x00, 0x54], 33),
     ("mcp9808", "device_id", [("w", 7), ("r", 2)], [0x04, 0x00], 33),
     ("mcp9808", "resolution_reset", [("w", 8), ("r", 1)], [0x03], 33),
-    ("mcp9808", "ta_25", [("set", "Temperature", 25), ("w", 5), ("r", 2)], [0x01, 0x90], 25),
-    ("mcp9808", "ta_m25", [("set", "Temperature", -25), ("w", 5), ("r", 2)], [0x1E, 0x70], 25),
+    # bits 15:13 on top: the three limits are 0 C after power-up, so 25 C is over two of them and -25 C under the third (p24)
+    ("mcp9808", "ta_25", [("set", "Temperature", 25), ("w", 5), ("r", 2)], [0xC1, 0x90], 25),
+    ("mcp9808", "ta_m25", [("set", "Temperature", -25), ("w", 5), ("r", 2)], [0x3E, 0x70], 25),
     ("mcp9808", "manufacturer_id_read_only", [("w", 6, 0, 0), ("w", 6), ("r", 2)], [0x00, 0x54], 27),
     ("mcp9808", "tupper_bits_12_to_2", [("w", 2, 0xFF, 0xFF), ("w", 2), ("r", 2)], [0x1F, 0xFC], 22),
     ("mcp9808", "resolution_bits_1_0", [("w", 8, 0xFF), ("w", 8), ("r", 1)], [0x03], 29),
+    ("mcp9808", "ta_over_tupper", [("w", 4, 0x05, 0x00), ("w", 2, 0x01, 0xE0), ("set", "Temperature", 31), ("w", 5), ("r", 2)], [0x41, 0xF0], 24),   # 80 and 30 C
+    ("mcp9808", "interrupt_clear_reads_0", [("w", 1, 0x00, 0x20), ("w", 1), ("r", 2)], [0x00, 0x00], 19),
     ("mcp9808", "pointer_kept", [("w", 6), ("r", 2), ("r", 2)], [0x00, 0x54], 13),
     # ST LIS3DH (DocID17530 Rev 2), SPI: command = RW | MS | address
     ("lis3dh", "who_am_i", [("x", READ | 0x0F, 0)], [0x33], 34),
@@ -113,6 +124,13 @@ CHECKS = [
     ("lis3dh", "ctrl_reg1_reset", [("x", READ | 0x20, 0)], [0x07], 31),
     ("lis3dh", "who_am_i_read_only", [("x", 0x0F, 0), ("x", READ | 0x0F, 0)], [0x33], 31),
     ("lis3dh", "ms_writes_then_reads_on", [("x", MS | 0x20, 0x57, 0x01), ("x", READ | MS | 0x20, 0, 0)], [0x57, 0x01], 27),
+    ("lis3dh", "without_ms_it_stays", [("x", READ | 0x20, 0, 0)], [0x57, 0x57], 27),
+    ("lis3dh", "data_ready", [("x", READ | 0x27, 0)], [0x0F], 40),
+    ("lis3dh", "one_g_10_bits", [("x", READ | MS | 0x2C, 0, 0)], [0x80, 0x3E], "Table 4"),                # 250 digits of 4 mg, left-justified
+    ("lis3dh", "m0p35_g_high_resolution", [("x", 0x23, 0x08), ("set", "AccelerationX", -0.35), ("x", READ | MS | 0x28, 0, 0)], [0x20, 0xEA], "Table 4"),
+    ("lis3dh", "two_g_at_16_g", [("x", 0x23, 0x38), ("set", "AccelerationY", 2), ("x", READ | MS | 0x2A, 0, 0)], [0x70, 0x0A], "Table 4"),    # 167 of 12 mg
+    ("lis3dh", "stops_at_full_scale", [("x", 0x23, 0x08), ("set", "AccelerationY", 3), ("x", READ | MS | 0x2A, 0, 0)], [0xF0, 0x7F], "Table 4"),
+    ("lis3dh", "boot_clears_itself", [("x", 0x24, 0x80), ("x", READ | 0x24, 0)], [0x00], 38),
 ]
 
 

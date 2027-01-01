@@ -131,5 +131,6 @@
    "shift": 7,
    "default": 25.0
   }
- ]
+ ],
+ "lacks": {"OS": "Its OS output isn't simulated."}
 }

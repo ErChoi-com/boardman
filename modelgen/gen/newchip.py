@@ -111,12 +111,6 @@ def classes(text: str) -> dict:
     return {m.group(1): m.group(2) for m in re.finditer(r"^(\w+)\s*:\s*([\w.]+)\s*@", text, re.M)}
 
 
-# a Renode class written for one register layout of a block that ST gave a new one later: (a register that only the new layout has, what
-# that means). Names from ST's reference manuals, the classes' layouts from Renode's sources
-OLD_LAYOUT = {"I2C.STM32F1_I2C": ("TIMINGR", "no part on the bus answers"), "UART.STM32_UART": ("ISR", "nothing is sent or received"),
-              "SPI.STM32SPI": ("CFG1", "nothing is sent or received")}
-
-
 def not_modelled(text: str, svd: dict) -> list[str]:
     """What a model that loads still can't do, told from its own text and the chip's SVD (G.read_svd's)."""
     at = {p["base"]: {G._unprefixed(r, n, p.get("group")) for r in p["regs"] if "." not in r} for n, p in svd["peripherals"].items()}
@@ -124,11 +118,11 @@ def not_modelled(text: str, svd: dict) -> list[str]:
     fixed: dict = {}
     for m in re.finditer(r"^(\w+)\s*:\s*([\w.]+)\s*@\s*sysbus\s*<?\s*(0x[0-9A-Fa-f]+)[^\n]*\n((?:[ \t]+[^\n]*\n)*)", text, re.M):
         name, cls, base, body = m[1], m[2], int(m[3], 16), m[4]
-        if cls in OLD_LAYOUT and OLD_LAYOUT[cls][0] in at.get(base, ()):
+        if G.other_layout(cls, at.get(base, ())):
             wrong.setdefault(cls, []).append(name)
         if cls == "Timers.STM32_Timer" and (hz := re.search(r"^\s+frequency:\s*(\d+)", body, re.M)):
             fixed.setdefault(int(hz[1]), []).append(name)
-    out = [f"{', '.join(names)}: not modelled. {cls} has another register layout than this chip's (which has {OLD_LAYOUT[cls][0]}): {OLD_LAYOUT[cls][1]}"
+    out = [f"{', '.join(names)}: not modelled. {cls} has another register layout than this chip's (which has {G.OLD_LAYOUT[cls][0]}): {G.OLD_LAYOUT[cls][1]}"
            for cls, names in wrong.items()]
     out += [f"{', '.join(names)}: count at a fixed {hz / 1e6:g} MHz, taken from a chip that Renode ships, whatever this one's clock is" for hz, names in fixed.items()]
     if m := re.search(r"^// (systickFrequency not set [^\n]*)", text, re.M):

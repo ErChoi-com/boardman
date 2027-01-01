@@ -68,7 +68,8 @@ L151 has no calibration. The manuals forbid a start while the ADC is off, so the
 - **ADC, all chips:** hardware triggers, injected channels, analog watchdogs, oversampling, differential inputs. A start set
   up for a trigger waits for ever, with a warning. Conversions take no realistic time.
 - **L151:** the second bank of channels (ADC_CFG), and DELS's fixed delays (2 and up count as no delay).
-- **U5's I2C** gets the class of the F1, whose registers are different: no I2C part answers there.
+- ~~U5's I2C~~ works since 2027-01-01: it had been given the class of the F1, copied from Renode's own L552 file (a temperature sensor on
+  I2C1 of a generated U575 reads 25 °C). The same held for U375 and WBA52.
 - **I2C by DMA on H5:** receiving is wired but was not tested; sending is not wired.
 - **U5's ADC and DMA:** channel offset, gain, writing calibration factors back, the second DMA (LPDMA), and PCSEL (a channel
   converts without being selected first).

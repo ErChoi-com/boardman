@@ -6,6 +6,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { PinTrace } from './pins.mjs';
+import { avrInstructions } from './avr_instructions.mjs';
 import { TinyTimer1 } from './attiny_timer1.mjs';
 
 const FLICKER_HZ = 60;      // a timer output faster than this is a waveform, not separate events
@@ -93,7 +94,7 @@ class Avr {
   constructor(cfg) {
     this.cfg = cfg;
     this.spec = CHIPS[cfg.chip];
-    this.A = createRequire(import.meta.url)(join(cfg.lib, 'dist/cjs/index.js'));
+    this.A = { ...createRequire(import.meta.url)(join(cfg.lib, 'dist/cjs/index.js')), avrInstruction: avrInstructions(cfg.lib) };
     this.prog = new Uint16Array(this.spec.flash / 2).fill(0xffff);
     const bytes = new Uint8Array(this.prog.buffer);
     this.eeprom = new this.A.EEPROMMemoryBackend(this.spec.eeprom);
@@ -159,7 +160,7 @@ class Avr {
     if (old) { cpu.data[spec.WDTCSR] = 0x08; this.wdt.enabledValue = true; this.wdt.resetWatchdog();
                cpu.addClockEvent(this.wdt.checkWatchdog, this.wdt.watchdogTimeout - cpu.cycles); }
     this.timers = Object.entries(spec.timers).map(([base, c]) => new A.AVRTimer(cpu, { ...A[base], ...c }));
-    this.timers.forEach(t => this.fastPwm(t));
+    this.timers.forEach(t => { this.fastPwm(t); this.shortPeriods(t); });
     this.timer1 = spec.timer1 ? new TinyTimer1(this) : null;
     this.eep = new A.AVREEPROM(cpu, this.eeprom, { ...A.eepromConfig, ...spec.eepromConfig });
     this.eepromTime();
@@ -276,6 +277,18 @@ class Avr {
       cb.owner = t;
       this.cpu.addClockEvent(cb, t.divider - (this.cpu.cycles - t.lastCycle));
       return undefined;
+    };
+  }
+
+  // a whole period within one instruction matches every compare value (OCR = 0 in CTC: a match at each count; grbl starts its stepper timer so).
+  // avr8js compares the counts before and after, which are then the same
+  shortPeriods(t) {
+    const updated = t.timerUpdated.bind(t);
+    let last = t.lastCycle;
+    t.timerUpdated = (value, was) => {
+      const counted = (t.lastCycle - last) / (t.divider || 1), top = t.TOP;
+      last = t.lastCycle;
+      if (counted > top && (was + counted) % (top + 1) === value) updated(top, -1); else updated(value, was);
     };
   }
 

@@ -472,8 +472,20 @@ def chip_svd(path) -> dict:
     return S
 
 
+# a Renode class written for one register layout of a block that ST gave a new one later: (a register that only the new layout has, what
+# that means). Names from ST's reference manuals, the classes' layouts from Renode's sources
+OLD_LAYOUT = {"I2C.STM32F1_I2C": ("TIMINGR", "no part on the bus answers"), "UART.STM32_UART": ("ICR", "nothing is sent or received"),
+              "SPI.STM32SPI": ("TXDR", "nothing is sent or received")}
+
+
+def other_layout(cls, regs) -> bool:
+    """Whether a block with these registers can't be one of this class."""
+    return cls in OLD_LAYOUT and OLD_LAYOUT[cls][0] in regs
+
+
 def learn(pairs) -> list[dict]:
-    """Known peripherals from (repl path, svd path) pairs, matched by base address."""
+    """Known peripherals from (repl path, svd path) pairs, matched by base address. One whose class has another register layout
+    than the chip teaches nothing: Renode's STM32L552 file gives its I2C the F1's class."""
     known = []
     for repl, svd in pairs:
         R, S = read_repl(repl), chip_svd(svd)
@@ -484,6 +496,8 @@ def learn(pairs) -> list[dict]:
             if e.get("addr") is None or e.get("type") is None or e["addr"] not in by_addr:
                 continue
             sn, sp = _svd_twin(by_addr[e["addr"]], rn)
+            if other_layout(e["type"], sp["regs"]):
+                continue
             stem, idx = _stem(sn)
             prefix = rn[: len(rn) - len(idx)] if idx and rn.upper().endswith(idx) else None
             conns, ranges = {}, {}
@@ -594,13 +608,23 @@ def unmodelled(known) -> dict:
     return measured(known)[0]
 
 
-def nearest(known, stem, regs, name=None, offsets=frozenset()):
+def _fields_at(shape) -> dict:
+    """{offset: the (bit, width) of its fields}."""
+    out: dict = {}
+    for o, *field in shape:
+        out.setdefault(o, set()).add(tuple(field))
+    return out
+
+
+def nearest(known, stem, regs, name=None, shape=()):
     """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring). When that
     block's class is shown (PROBE) to leave some of this block's register offsets unhandled, an example
     similar enough whose class has fewer shown gaps there and more offsets shown read than shown missing
     (net) than the match takes its place, the highest net first: Renode's G0 file gives its EXTI a class
     without the G0's EXTICR and IMR. Unmeasured offsets count for no class, so a class probed nowhere near
-    this block (net 0) cannot look cleaner than one shown to read most of it and miss one."""
+    this block (net 0) cannot look cleaner than one shown to read most of it and miss one. An example's offset
+    counts as read only where its register has most of its fields in the same places as this block's: the H7's
+    ADC answers at offsets of an L4's with other registers."""
     best, key = None, (0.0, False)
     scored = []
     for k in known:
@@ -614,20 +638,25 @@ def nearest(known, stem, regs, name=None, offsets=frozenset()):
     score = key[0]
     if best is None or score < MIN_SIMILARITY:
         return None, score
-    if offsets:
+    if mine := _fields_at(shape):
         gaps, good = measured(known)
-        miss = lambda t: len(gaps.get(t, frozenset()) & offsets)
-        net = lambda t: len(good.get(t, frozenset()) & offsets) - miss(t)
+
+        def miss(t):
+            return len(gaps.get(t, frozenset()) & mine.keys())
+
+        def net(k):
+            its = _fields_at(k.get("shape", ()))
+            return sum(not its or _jaccard(mine[o], its.get(o, set())) >= SAME_REGISTER for o in good.get(k["type"], frozenset()) & mine.keys()) - miss(k["type"])
         if miss(best["type"]):
-            alt = [(net(k["type"]), s, k["svd_name"] == name, k) for s, k in scored
-                   if s >= MIN_SIMILARITY and miss(k["type"]) < miss(best["type"])
-                   and net(k["type"]) > net(best["type"])]
+            alt = [(n, s, k["svd_name"] == name, k) for s, k in scored
+                   if s >= MIN_SIMILARITY and miss(k["type"]) < miss(best["type"]) and (n := net(k)) > net(best)]
             if alt:
                 _, s, _, k = max(alt, key=lambda t: t[:3])
                 return k, s
     return best, score
 
 
+SAME_REGISTER = 0.5          # (bit, width) Jaccard at which two registers at one offset are taken for the same
 MIN_SHAPE_SIMILARITY = 0.7   # (offset, bit, width) Jaccard at which a block with other register names is the same IP
 MIN_SHAPE_CONTAINED = 0.95   # or: this much of the block's layout is in the example's (a smaller part: 8 GPIO pins of 16)
 MIN_SHAPE_CONTAINED_JACCARD = 0.45   # ... with this much overlap left, and a name of the same kind
@@ -1878,7 +1907,7 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None, manual=None)
         if sp["base"] >= CORE_PRIVATE:
             continue
         stem, idx = _stem(sn)
-        k, score, word = *nearest(known, stem, sp["regs"], sn, frozenset(o for o, _, _ in sp.get("shape", ()))), None
+        k, score, word = *nearest(known, stem, sp["regs"], sn, sp.get("shape", ())), None
         by_shape = by_role = False
         if _selects(sp["regs"]) and stem != LINE_STEM and (k is None or not _selects(k["regs"])):
             holders = [x for x in known if _selects(x["regs"]) and x["stem"] != LINE_STEM

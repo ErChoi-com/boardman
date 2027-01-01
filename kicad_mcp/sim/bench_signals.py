@@ -24,6 +24,7 @@ import math
 import re
 import struct
 
+from .bench import by_name, is_pressed
 from .elf_info import OBJECT, read_elf
 
 NUMBER = re.compile(r"(?<![\w.])((?:[A-Za-z_]\w*)(?:[ ./-][A-Za-z_]\w*){0,2})\s*[:=]\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)(?![\w.]*[xX])"
@@ -121,9 +122,8 @@ class Signals:
 
     @staticmethod
     def _of(rows: list, name: str, what: str, *keys) -> dict:
-        for r in rows:
-            if name in [str(r.get(k)) for k in keys]:
-                return r
+        if r := by_name(rows, name, what, *[k for k in keys if k != "label"], label="label" if "label" in keys else None):
+            return r
         raise KeyError(f"no {what} {name!r}; there are {', '.join(str(r[keys[0]]) for r in rows) or 'none'}")
 
     def _variable(self, name: str) -> tuple[int, str]:
@@ -398,7 +398,8 @@ class Signals:
             raise ValueError(f"{addr} takes a number, got {v!r}")
         if head == "button":
             ref = self._of(self.plan["buttons"], name, "button", "id", "net", "label")["id"]
-            c.press(ref, bool(v)) if c else self.bench.press(ref, bool(v))
+            down = is_pressed(next(b for b in self.plan["buttons"] if b["id"] == ref), v)
+            c.press(ref, down) if c else self.bench.press(ref, down)
         elif head == "input":
             net = self._of(self.plan["analog"], name, "analog input", "net", "pin")["net"]
             if not 0 <= v <= self.plan["vref"]:

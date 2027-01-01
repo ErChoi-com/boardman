@@ -48,8 +48,8 @@ def parse(desc: bytes) -> dict:
     """{input: [field], output: [field], feature: [field], report_ids: [...]}; a field is
     {name, page, usage, bit, size, min, max, const, null, report_id}, bit counted from the report's
     first byte after its id. Array (selector) fields get usage None."""
-    g = {"usage_page": 0, "logical_min": 0, "logical_max": 0, "report_size": 0, "report_count": 0, "report_id": None}
-    stack, local = [], {"usage": [], "usage_min": None, "usage_max": None}
+    g = {"usage_page": 0, "logical_min": 0, "logical_max": (0, 0), "report_size": 0, "report_count": 0, "report_id": None}
+    stack, usages, ends = [], [], {}              # usages: (page or None, the first, the last) in the order of their items; ends: of a range half told
     out = {"input": [], "output": [], "feature": [], "report_ids": []}
     offset = {}                                   # (kind, report id) -> next bit
     i = 0
@@ -78,7 +78,7 @@ def parse(desc: bytes) -> dict:
             elif key == "logical_min":
                 g[key] = _signed(data)
             elif key == "logical_max":
-                g[key] = _signed(data)
+                g[key] = _signed(data), u         # which of them holds, the minimum says (Linux reads it so too)
             elif key == "report_id":
                 g[key] = u
                 if u not in out["report_ids"]:
@@ -87,31 +87,30 @@ def parse(desc: bytes) -> dict:
                 g[key] = u
         elif typ == 2:                            # local
             key = _LOCAL.get(tag)
+            what = (u >> 16 if size == 4 else None, u & 0xFFFF)         # an item of 4 bytes has its page with it
             if key == "usage":
-                local["usage"].append(u)
+                usages.append((what[0], what[1], what[1]))
             elif key:
-                local[key] = u
+                ends[key] = what
+                if len(ends) == 2:
+                    usages.append((ends["usage_min"][0], ends["usage_min"][1], ends["usage_max"][1]))
+                    ends = {}
         elif typ == 0:                            # main
             kind = _MAIN.get(tag)
             if kind in ("input", "output", "feature"):
                 const, var, null = bool(u & 1), bool(u & 2), bool(u & 0x40)
-                lo, hi = g["logical_min"], g["logical_max"]
-                if lo >= 0 and hi < lo:           # 0x25 0xFF written as 255: read the maximum unsigned
-                    hi = int.from_bytes(int(hi).to_bytes(4, "little", signed=True)[:max(1, (g["report_size"] + 7) // 8)],
-                                        "little")
-                usages = list(local["usage"])
-                if local["usage_min"] is not None and local["usage_max"] is not None:
-                    usages += list(range(local["usage_min"], local["usage_max"] + 1))
+                lo = g["logical_min"]
+                hi = g["logical_max"][lo >= 0]
+                named = [(g["usage_page"] if page is None else page, n) for page, first, last in usages for n in range(first, last + 1)]
                 key = (kind, g["report_id"])
                 for n in range(g["report_count"]):
-                    usage = (usages[min(n, len(usages) - 1)] if usages else None) if var else None
-                    page = g["usage_page"]
+                    page, usage = named[min(n, len(named) - 1)] if named and var else (g["usage_page"], None)
                     out[kind].append({
                         "name": _name(page, usage, const), "page": page, "usage": usage,
                         "bit": offset.get(key, 0), "size": g["report_size"], "min": lo, "max": hi,
                         "const": const, "null": null, "array": not var and not const, "report_id": g["report_id"]})
                     offset[key] = offset.get(key, 0) + g["report_size"]
-            local = {"usage": [], "usage_min": None, "usage_max": None}
+            usages, ends = [], {}
     for kind in ("input", "output", "feature"):
         for f in out[kind]:
             if not f["const"] and f["size"] < 32 and f["max"] >= 1 << f["size"] and f["min"] >= 0:

@@ -64,14 +64,14 @@ def test_an_access_to_nowhere_is_an_error(work):
 
 
 def test_real_addresses_are_no_error(work):
-    """RAM, a modelled register, and the F0's flash interface, which Renode names but doesn't model.
+    """RAM, a modelled register, and the F0's CRS, which Renode names but doesn't model.
     Catches: every Renode warning turned into an error."""
-    for chip, address in ((F411, 0x20000100), (F411, 0x40020014), (F072, 0x40022000)):
+    for chip, address in ((F411, 0x20000100), (F411, 0x40020014), (F072, 0x40006C00)):
         out = F.run_firmware(_sch(work / f"{address:x}", chip), _elf(work, address), seconds=0.01)
         assert out["errors"] == [] and out["ran_seconds"] >= 0.01, (hex(address), out)
-        if address == 0x40022000:       # the warning was there to be told apart
+        if address == 0x40006C00:       # the warning was there to be told apart
             log = (work / f"{address:x}" / chip[1] / "renode" / "renode.log").read_text(encoding="utf-8", errors="replace")
-            assert "(tag: 'FLASH_INTERFACE')" in log and "non existing peripheral at 0x40022000" in log, log[-2000:]
+            assert "(tag: 'CRS')" in log and "non existing peripheral at 0x40006C00" in log, log[-2000:]
 
 
 def test_a_real_register_renode_leaves_out_is_not_an_error(work):
@@ -152,7 +152,7 @@ def test_what_renode_only_names_is_told_once_each(work):
 def test_a_missing_peripheral_is_told_on_each_family(work):
     """An access to a peripheral that Renode lacks, on six chips whose files say so in different ways. The addresses are the
     reference manuals' (memory map). Catches: `not_modelled` silent, as it was on F1, F4 and F7, or the family's own peripheral called an error."""
-    for lib, value, address, name in (("STM32F4:STM32F411CEUx", "STM32F411CEUx", 0x40012000, "ADC1"), ("STM32F1:STM32F103C8Tx", "STM32F103C8T6", 0x40012400, "ADC1"),
+    for lib, value, address, name in (("STM32F4:STM32F411CEUx", "STM32F411CEUx", 0x40012000, "ADC1"), ("STM32F1:STM32F103C8Tx", "STM32F103C8T6", 0x40006400, "CAN1"),
                                       ("STM32F7:STM32F746VGTx", "STM32F746VGT6", 0x40007400, "DAC"), ("STM32F0:STM32F072CBTx", "STM32F072CBT6", 0x40007400, "DAC"),
                                       ("STM32H7:STM32H753VITx", "STM32H753VIT6", 0x40007400, "DAC1"), ("STM32L0:STM32L072CBTx", "STM32L072CBT6", 0x40007400, "DAC")):
         out = F.run_firmware(_sch(work, (f"MCU_ST_{lib}", value)), _elf(work, address), seconds=0.01)
