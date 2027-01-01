@@ -1,0 +1,10 @@
+{
+ "ble_hid_host": {
+  "elf": "ble_hid_host.elf", "chip": "nRF52840", "baud": 1000000, "reads": "hid_host",
+  "what": "a computer with Bluetooth Low Energy: connects to the first device that offers HID (gamepad, keyboard, mouse), pairs, reads its report map and battery, takes its reports and can send output reports",
+  "takes": ["out <report id> <hex>", "feature <report id> <hex>", "disconnect", "forget", "off", "on"],
+  "source": "modelgen/nrf/firmware/zephyr/hid_host on Zephyr v4.5.1 (Apache-2.0), built by build.sh there",
+  "not_simulated": ["what one operating system does in its own way: this host follows the Bluetooth and HID-over-GATT specifications and asks for a 30 ms interval first",
+                    "range, interference by Wi-Fi and the antenna: both devices hear each other at -50 dBm"]
+ }
+}
