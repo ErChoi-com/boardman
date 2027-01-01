@@ -28,7 +28,7 @@ def pin_things(s, sym, lib, ref: str, power: bool = False) -> list[Thing]:
     out = []
     entry = {q["number"]: q for q in SC._lib_pins(lib, SC._sym_summary(sym)["unit"])}
     for p in SC._pin_positions(s, sym):
-        num = p["pin"].rsplit(".", 1)[1]
+        num = S.ref_pin(p["pin"])[1]
         line = T.lead(p, entry.get(num, {}))
         if line is None:
             continue

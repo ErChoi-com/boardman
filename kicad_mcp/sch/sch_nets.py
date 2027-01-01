@@ -113,7 +113,7 @@ def _pin_number(sch: SC.Sch, pin: str) -> str:
     except KeyError:
         if "." not in pin:
             raise KeyError(f"No pin {pin!r}: give REF.number or REF.name (R1.2, U3.SDO)") from None
-        ref, name = pin.rsplit(".", 1)
+        ref, name = S.ref_pin(pin)
         hits = [p["pin"] for _, _, t in sch.find_units(ref) for p in SC._pin_positions(sch, t) if p["name"] == name]
         if len(hits) != 1:
             raise KeyError(f"No pin {pin!r}" + (f" (the name fits {hits})" if hits else "")) from None
@@ -277,7 +277,7 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
     path = str(sch.path)
     original = sch.text
     pin = _pin_number(sch, pin)
-    node = tuple(pin.rsplit(".", 1))
+    node = S.ref_pin(pin)
     before = _nets(path)
     old = next(n for n, ns in before.items() if node in ns)
     target = next((n for n in before if n == net), None)

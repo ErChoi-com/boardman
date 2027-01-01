@@ -202,7 +202,7 @@ def _any_pin_xy(sch: Sch, pin_ref: str) -> dict:
     """'U1.7' -> pin dict on whichever unit carries it (or a sheet pin '<sheet>.<pin>')."""
     if not isinstance(pin_ref, str) or "." not in pin_ref:
         raise ValueError(f"Pin must be 'REF.PIN', got {pin_ref!r}")
-    ref = pin_ref.rsplit(".", 1)[0]
+    ref = S.ref_pin(pin_ref)[0]
     if _placed_units(sch, ref):
         pins = _unit_pins(sch, ref)
         for p in pins:

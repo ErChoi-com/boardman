@@ -227,8 +227,8 @@ def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, 
     groups = _clusters({p: m.pins[p]["cell"] for p in pins}, reach)
     parts: dict = {}
     for p in m.pins:
-        parts.setdefault(p.rsplit(".", 1)[0], {"pins": set()})["pins"].add(p)
-    served = frozenset(p for p in pins if _serves(parts, p.rsplit(".", 1)[0]))
+        parts.setdefault(S.ref_pin(p)[0], {"pins": set()})["pins"].add(p)
+    served = frozenset(p for p in pins if _serves(parts, S.ref_pin(p)[0]))
     groups = _merge_caps(groups, {p: m.pins[p]["cell"] for p in pins}, frozenset() if _is_ground(value) else served)
     out = {"rail": value, "groups": [], "symbols": []}
     for i, g in enumerate(groups):

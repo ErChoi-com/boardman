@@ -444,6 +444,33 @@ def test_pins_between_the_grid_lines_are_wired(work):
     assert not _kinds(sch) - {"off_grid"}        # J2.2 itself
 
 
+def test_a_pin_number_or_name_with_a_dot_is_found(work):
+    """RM3.1.1 was "No symbol 'RM3.1'": Olimex's resistor networks number their pins 1.1 to 4.2, and a module has pins called 3.3V."""
+    from kicad_mcp.kicad.sexpr import ref_pin
+    from kicad_mcp.sch.sch_nets import name_net, reconnect_pin
+    assert [ref_pin(q) for q in ("U1.7", "RM3.1.1", "J2.3.3V", "1.1V_1.2", "#PWR05.1", "U3B.A1")] == [
+        ("U1", "7"), ("RM3", "1.1"), ("J2", "3.3V"), ("1.1V_1", "2"), ("#PWR05", "1"), ("U3B", "A1")]
+    sch = _new(work)
+    pin = '(pin passive line (at {} {} {}) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    pins = [(-5.08, 1.27, 0, "A", "1.1"), (-5.08, -1.27, 0, "3.3V", "2.1"), (5.08, 1.27, 180, "B", "1.2"), (5.08, -1.27, 180, "C", "2.2")]
+    Path(sch).with_name("Mine.kicad_sym").write_text(
+        '(kicad_symbol_lib (version 20241209) (generator "t")\n(symbol "Pack" (property "Reference" "RM" (at 0 6 0) (effects (font (size 1.27 1.27)))) '
+        '(property "Value" "Pack" (at 0 -6 0) (effects (font (size 1.27 1.27))))\n(symbol "Pack_1_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '
+        "(stroke (width 0) (type default)) (fill (type none)))\n" + "\n".join(pin.format(*p) for p in pins) + ")))", encoding="utf-8")
+    Path(sch).with_name("sym-lib-table").write_text(
+        '(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    SC.add_symbol(sch, "Mine:Pack", 76.2, 76.2, ref="RM3")
+    SC.add_symbol(sch, "Mine:Pack", 127, 76.2, ref="RM4")
+    SC.label_pin(sch, "RM3.1.1", "SDA")
+    SC.label_pin(sch, "RM4.1.2", "SDA")
+    name_net(sch, "RM3.2.2", "SCL")
+    reconnect_pin(sch, "RM4.3.3V", "SCL")       # by its name
+    nets = lambda: {n["name"].lstrip("/"): sorted(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1}  # noqa: E731
+    assert nets() == {"SDA": ["RM3.1.1", "RM4.1.2"], "SCL": ["RM3.2.2", "RM4.2.1"]}
+    redraw_schematic(sch)
+    assert nets() == {"SDA": ["RM3.1.1", "RM4.1.2"], "SCL": ["RM3.2.2", "RM4.2.1"]}
+
+
 def test_a_sheets_ways_out_survive_a_redraw(work):
     """A net can leave a sheet under two labels, or under another name than the sheet above gives it, and a supply can too: the
     connection to the other sheet was left out, and the redraw refused."""

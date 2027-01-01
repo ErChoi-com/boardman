@@ -229,7 +229,8 @@ def bare_heat_pads(b) -> list[str]:
             continue
         area = lambda p: p.GetSize().x * p.GetSize().y  # noqa: E731
         big = max(pads, key=area)
-        if big.GetAttribute() == pcbnew.PAD_ATTRIB_PTH or area(big) < 3 * max(area(p) for p in pads if p.GetNumber() != big.GetNumber()):
+        others = [area(p) for p in pads if p.GetNumber() != big.GetNumber()]       # none on a shield or a clip: every pad has the one number
+        if big.GetAttribute() == pcbnew.PAD_ATTRIB_PTH or not others or area(big) < 3 * max(others):
             continue
         holes = [p for p in f.Pads() if p.HasHole() and p.GetNetCode() == big.GetNetCode() and big.HitTest(p.GetPosition())]
         if not holes and not any(v.GetNetCode() == big.GetNetCode() and big.HitTest(v.GetPosition()) for v in vias):

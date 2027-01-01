@@ -564,7 +564,7 @@ def get_symbol_pins(schematic_path: str, ref: str) -> list[dict]:
 
 
 def _pin_xy(sch: Sch, pin_ref: str):
-    ref = pin_ref.rsplit(".", 1)[0]
+    ref = S.ref_pin(pin_ref)[0]
     try:
         units = sch.find_units(ref)
     except KeyError:

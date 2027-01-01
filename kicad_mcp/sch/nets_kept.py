@@ -120,7 +120,7 @@ def check(path, text: str, nets: dict, rails: dict, ports: list) -> None:
             raise ValueError(f"{say(q)} and {say(r)} are one net by a port label or by the part's own pins; nothing was written")
     want = {q: g for g in of.values() for q in g}
     mine, ends = T._partition(scan)
-    drawn = {q: q for q in pins} | {f"{q.rpartition('.')[0]}.{n}": q for q in pins for n in S.one_by_one(q.rpartition(".")[2])}
+    drawn = {q: q for q in pins} | {f"{S.ref_pin(q)[0]}.{n}": q for q in pins for n in S.one_by_one(S.ref_pin(q)[1])}
     kicad = [frozenset(drawn.get(q, q) for q in g) for _, g in kicad_nets(Path(path).name, text)]      # [1,15,38] of the symbol is three there
     listed = {q for g in kicad for q in g}      # not a part kept off the board, say
     for got in [*kicad, *(g for g in mine if not g & listed)]:

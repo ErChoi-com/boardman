@@ -110,7 +110,7 @@ def _placed_shapes(sch, t, lib):
         lens = {p["number"]: p.get("length", 0) for p in SC._lib_pins(lib, info["unit"])}
         for p in SC._pin_positions(sch, t):
             ox, oy = (round(v) for v in p["outward"])
-            ln = float(lens.get(p["pin"].rsplit(".", 1)[1], 0) or 0)
+            ln = float(lens.get(S.ref_pin(p["pin"])[1], 0) or 0)
             ix, iy = p["x_mm"] - ox * ln, p["y_mm"] - oy * ln
             if ox < 0:
                 l = max(l, ix)
@@ -245,13 +245,13 @@ class _Model:
             for p in SC._pin_positions(sch, t):
                 cell = (_c(p["x_mm"]), _c(p["y_mm"]))
                 ox, oy = p["outward"]
-                length = _c(libpins.get(p["pin"].rsplit(".", 1)[1], {}).get("length", 0))
+                length = _c(libpins.get(S.ref_pin(p["pin"])[1], {}).get("length", 0))
                 for k in range(1, length + 1):
                     self.geo.add((cell[0] - ox * k, cell[1] - oy * k))
                 node = self._node("P")
-                line = T.lead(p, libpins.get(p["pin"].rsplit(".", 1)[1], {}))
+                line = T.lead(p, libpins.get(S.ref_pin(p["pin"])[1], {}))
                 if line and not (info["ref"] or "").startswith("#"):
-                    for _, box in T.pin_texts(lib, line, p["pin"].rsplit(".", 1)[1], p["name"]):
+                    for _, box in T.pin_texts(lib, line, S.ref_pin(p["pin"])[1], p["name"]):
                         self.geo.update(_box_cells(box))
                 if (info["ref"] or "").startswith("#"):  # power symbol: a net by its value
                     if by_name and info["value"] != "PWR_FLAG":  # a flag marks a rail, it isn't one

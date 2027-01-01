@@ -1123,7 +1123,7 @@ class _Conn:
                 self.pins.append((pin, node, power))
                 if power and by_name and pin["type"] == "power_in":   # a PWR_FLAG names no net
                     self.union(node, ("NAME", SC._prop(sym, "Value") or ""))
-                elif not power and pin["type"] == "power_in" and pin["pin"].rpartition(".")[2] in hidden:
+                elif not power and pin["type"] == "power_in" and S.ref_pin(pin["pin"])[1] in hidden:
                     self.by_pin_name.add(node)
                     if by_name:
                         self.union(node, ("NAME", pin["name"]))

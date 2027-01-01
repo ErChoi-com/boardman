@@ -798,7 +798,7 @@ def find_pad(board, pad_ref: str):
     """'R1.2' -> PAD."""
     if "." not in pad_ref:
         raise ValueError(f"Pad must be 'REF.PAD', got {pad_ref!r}")
-    ref, num = pad_ref.rsplit(".", 1)
+    ref, num = S.ref_pin(pad_ref)
     fp = find_fp(board, ref)
     for pad in fp.Pads():
         if pad.GetNumber() == num:

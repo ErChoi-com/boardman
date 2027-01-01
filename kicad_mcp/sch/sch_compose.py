@@ -780,7 +780,7 @@ class Sheet:
         out = Drawing()
         first = 2                       # a wire comes to a line's start: that keeps clear of the pins further on
         for net, y in zip(nets, rows):
-            whole = {q for q in self.nets[net] if q.rsplit(".", 1)[0] in {part.ref, *(self.by_key[s].ref for (h, _), v in
+            whole = {q for q in self.nets[net] if S.ref_pin(q)[0] in {part.ref, *(self.by_key[s].ref for (h, _), v in
                                                                                     self.hung.items() if h == part.key for s, _ in v)}}
             if net in self.names or len(self.nets[net]) - len(whole) > 1:
                 out.label("local", net, 0.0, y, 0 if d > 0 else 180, "", net)
