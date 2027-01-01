@@ -355,3 +355,19 @@ def test_reused_sheet_keeps_units_together(work):
                                                          "Amplifier_Operational:LM324"]),
                                       "units": [1, 2, 3] if rng.random() < 0.5 else [1, 2],
                                       "extra": rng.randint(0, 2)}, holds, seeds=range(5))
+
+
+def test_a_deleted_part_goes_with_all_its_units(work):
+    """A resistor network drawn as four units: "Deleted RN1", and three of them still stood there."""
+    root = _fresh(work)
+    sub = H.add_sheet(root, "Sub", x_mm=152.4, y_mm=50.8)["file"]
+    M.add_symbol_units(root, "Amplifier_Operational:LM324", 50.8, 50.8, ref="U1", units=[1, 2, 5])
+    SC.add_symbol(root, "Device:R", 25.4, 127, ref="R1")
+    assert SC.delete_symbol(root, "U1") == "Deleted U1 (3 units)"
+    assert [s["ref"] for s in SC.list_schematic_symbols(root)] == ["R1"]
+    SC.add_symbol(root, "Amplifier_Operational:LM324", 50.8, 50.8, ref="U1")
+    SC.add_symbol(sub, "Amplifier_Operational:LM324", 50.8, 50.8, ref="U2", unit=2)
+    SC.add_symbol(sub, "Device:R", 25.4, 127, ref="R2")
+    Path(sub).write_text(Path(sub).read_text(encoding="utf-8").replace('"U2"', '"U1"'), encoding="utf-8")
+    assert SC.delete_symbol(root, "U1") == "Deleted U1; the project still has a U1 on another sheet"
+    assert sorted(c["ref"] for c in get_netlist(root)["components"]) == ["R1", "R2", "U1"]

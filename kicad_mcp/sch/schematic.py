@@ -877,13 +877,16 @@ def _shift_block(block: str, dx: float, dy: float, rotation: float | None = None
 
 @mcp.tool()
 def delete_symbol(schematic_path: str, ref: str) -> str:
-    """Remove a placed symbol (wires and labels around it stay)."""
+    """Remove a placed part with every unit it has on this sheet (wires and labels around it stay)."""
+    from .hierarchy import used_refs
     sch = Sch(schematic_path)
-    s, e, _ = sch.find_symbol(ref)
-    line_start = sch.text.rfind("\n", 0, s) + 1
-    sch.text = sch.text[:line_start] + sch.text[e:].lstrip(" \t").removeprefix("\n")
+    units = sch.find_units(ref)
+    for s, e, _ in reversed(units):
+        line_start = sch.text.rfind("\n", 0, s) + 1
+        sch.text = sch.text[:line_start] + sch.text[e:].lstrip(" \t").removeprefix("\n")
     sch.save()
-    return f"Deleted {ref}"
+    return (f"Deleted {ref}" + (f" ({len(units)} units)" if len(units) > 1 else "")
+            + (f"; the project still has a {ref} on another sheet" if ref in used_refs(sch.path) else ""))
 
 
 @mcp.tool()

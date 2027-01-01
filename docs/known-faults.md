@@ -76,6 +76,7 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 
 ## From the stress test on other people's designs (pull request 66)
 - a redraw leaves alone: a sheet that is placed more than once, and one whose sheet boxes carry a bus
+- a redraw refuses, after the drawing, a sheet with a pin that its symbol draws at several places (a connector's shield on four sides): it joins only one of them
 - panelize: mouse bites at the places KiCad's panel rules give can come nearer to a pad or a track than the board's hole clearance; run_drc on the panel tells them
 - tidy(silkscreen=...) takes over four minutes on boards of some 500 parts and more
 - a board whose parts are numbered otherwise than its schematic (a keyboard drawn once and placed twice): sync puts the schematic's nets on the
