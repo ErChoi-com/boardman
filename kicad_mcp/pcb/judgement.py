@@ -43,14 +43,12 @@ def _between(lay, name, big, k) -> tuple:
 
 
 def _crossed(lay, name, big) -> list[dict]:
-    pairs, wires, whose = [_between(lay, name, big, k) for k in range(len(lay.nets))], [], []
-    for k, w in enumerate(lay.wires):
-        wires.append(w)
-        whose += [pairs[k]] * len(w)
+    whose, w = [], lay.wires
+    for k, rows in enumerate(lay.rows):
+        whose += [_between(lay, name, big, k)] * len(w[rows])
     if not whose:
         return []
     many: Counter = Counter()
-    w = np.concatenate(wires)
     for a, b in np.argwhere(np.triu(_cross(w, w), 1)):
         if whose[a] and whose[b]:
             many[tuple(sorted((whose[a], whose[b])))] += 1

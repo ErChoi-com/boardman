@@ -13,7 +13,7 @@ from .layout import Layout
 def grow(pb: Problem, places) -> Problem:
     """The same problem, with the gaps that are wished for as wide as the wires of this layout ask."""
     lay = Layout(pb, places)
-    wires, box = np.concatenate([*lay.wires, np.zeros((0, 4))]), np.array(pb.box)
+    wires, box = lay.wires, np.array(pb.box)
     all_of, there = _along(wires, box[None])[0], (box[2] - box[0]) * (box[3] - box[1])
     size = np.maximum(lay.around[:, 2:] - lay.around[:, :2], 0)
     area = np.maximum(size.prod(1), 1e-9)
