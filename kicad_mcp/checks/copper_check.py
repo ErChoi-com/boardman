@@ -40,6 +40,7 @@ import pcbnew
 from ..calc import calculators as CA
 from ..app import find_net, load, mcp
 from ..calc.copper_heat import MOST_OVER, rises
+from ..pcb import outlines
 
 DT_DEFAULT = 10.0            # degC rise the copper may take from its own current (IPC-2221)
 DT_MAX = 100.0
@@ -98,42 +99,6 @@ def _seg_dist(p, a, b):
     L2 = dx * dx + dy * dy
     t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
     return math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy), t
-
-
-def _rings(polyset) -> list[np.ndarray]:
-    out = []
-    for i in range(polyset.OutlineCount()):
-        chains = [polyset.COutline(i)] + [polyset.CHole(i, h) for h in range(polyset.HoleCount(i))]
-        for ch in chains:
-            n = ch.PointCount()
-            if n >= 3:
-                out.append(np.array([[ch.CPoint(k).x, ch.CPoint(k).y] for k in range(n)], dtype=float) / 1e6)
-    return out
-
-
-def _edges(rings) -> np.ndarray:
-    """(E, 4) x1 y1 x2 y2 of every ring edge, in mm."""
-    es = [np.hstack([r, np.roll(r, -1, axis=0)]) for r in rings]
-    return np.vstack(es) if es else np.zeros((0, 4))
-
-
-def _nm(rings) -> np.ndarray:
-    """_edges in whole nanometres, as KiCad has them."""
-    return np.rint(_edges(rings) * 1e6).astype(np.int64)
-
-
-def _touch(one, other, P: np.ndarray, Q: np.ndarray) -> bool:
-    """Whether two polygons have a point in common; P and Q are their edges (_nm). What one.Collide(other, 0) says, without
-    cutting a whole pour into triangles for each pad."""
-    near = Q[(np.maximum(Q[:, :2], Q[:, 2:]) >= P.reshape(-1, 2).min(0)).all(1)
-             & (np.minimum(Q[:, :2], Q[:, 2:]) <= P.reshape(-1, 2).max(0)).all(1)]
-    a, b, c, d = P[:, None, :2], P[:, None, 2:], near[None, :, :2], near[None, :, 2:]
-
-    def side(p, q, r):          # of the line from p to q that r lies on
-        return np.sign((q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0]))
-    cross = (side(a, b, c) * side(a, b, d) <= 0) & (side(c, d, a) * side(c, d, b) <= 0) \
-        & ((np.minimum(a, b) <= np.maximum(c, d)) & (np.minimum(c, d) <= np.maximum(a, b))).all(-1)
-    return bool(cross.any()) or any(q.Contains(pcbnew.VECTOR2I(*xy)) for q, E in ((other, P), (one, Q)) for xy in E[:1, :2].tolist())
 
 
 def _crossings(E: np.ndarray, c: float, axis: int) -> np.ndarray:
@@ -442,10 +407,10 @@ class _Copper:
                     continue
                 ps = z.GetFilledPolysList(lid)
                 outs = [pcbnew.SHAPE_POLY_SET(ps.COutline(i)) for i in range(ps.OutlineCount())]
-                own = [_rings(o) for o in outs]
-                rings = _rings(ps) if any(ps.HoleCount(i) for i in range(len(outs))) else [r for o in own for r in o]
+                own = [outlines.rings(o) for o in outs]
+                rings = outlines.rings(ps) if any(ps.HoleCount(i) for i in range(len(outs))) else [r for o in own for r in o]
                 if rings:
-                    layers.setdefault(name, []).append((z, _edges(rings), ps.Area() / 1e12, [(o, _nm(r)) for o, r in zip(outs, own)]))
+                    layers.setdefault(name, []).append((z, outlines.edges(rings), ps.Area() / 1e12, [(o, outlines.nm(r)) for o, r in zip(outs, own)]))
         if not layers:
             return
         area = sum(zz[2] for zs in layers.values() for zz in zs)
@@ -499,8 +464,8 @@ class _Copper:
                     continue
                 poly = pad.GetEffectivePolygon(lid, pcbnew.ERROR_INSIDE)
                 pbb = pad.GetBoundingBox()
-                shape = _nm(_rings(poly))
-                touched = [k for k, (_, o, bb, edges) in enumerate(outs) if bb.Intersects(pbb) and _touch(poly, o, shape, edges)]
+                shape = outlines.nm(outlines.rings(poly))
+                touched = [k for k, (_, o, bb, edges) in enumerate(outs) if bb.Intersects(pbb) and outlines.touch(poly, o, shape, edges)]
                 if not touched:
                     continue
                 zone = outs[touched[0]][0]
@@ -539,7 +504,7 @@ class _Copper:
             return k
         for i in range(len(outs)):
             for j in range(i + 1, len(outs)):
-                if outs[i][0] is not outs[j][0] and outs[i][2].Intersects(outs[j][2]) and _touch(outs[i][1], outs[j][1], outs[i][3], outs[j][3]):
+                if outs[i][0] is not outs[j][0] and outs[i][2].Intersects(outs[j][2]) and outlines.touch(outs[i][1], outs[j][1], outs[i][3], outs[j][3]):
                     canon[cf(j)] = cf(i)
         grid["canon"] = [cf(k) for k in range(len(outs))]
         root = _components(mask, hlink, vlink)

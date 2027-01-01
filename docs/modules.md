@@ -147,6 +147,7 @@ kicad_mcp/
     place_board.py       what a caller sees of it: placement_guide, place_board, placement_trouble
     judgement.py         what the placer finds weak in a layout: parts short of room, lines that cross, chips apart
     cut_off.py           which pads of a poured net are cut off from the rest of it, and where
+    outlines.py          the edges of polygons as arrays, and whether two polygons touch
     picture.py           a flat picture of a layout to look at (render_board)
     placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where
