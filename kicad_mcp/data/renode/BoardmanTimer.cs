@@ -951,6 +951,15 @@ namespace Antmicro.Renode.Peripherals.Timers
 
         private const int Channels = 4, FirstTrigger = 16, ResetInput = 255;
         private const ulong Nanoseconds = 1000000000;
+
+        private enum Registers          // their names, for who looks at the chip
+        {
+            Control1 = 0x00, Control2 = 0x04, SlaveModeControl = 0x08, DmaOrInterruptEnable = 0x0C, Status = 0x10, EventGeneration = 0x14,
+            CaptureOrCompareMode1 = 0x18, CaptureOrCompareMode2 = 0x1C, CaptureOrCompareEnable = 0x20, Counter = 0x24, Prescaler = 0x28, AutoReload = 0x2C,
+            RepetitionCounter = 0x30, CaptureOrCompare1 = 0x34, CaptureOrCompare2 = 0x38, CaptureOrCompare3 = 0x3C, CaptureOrCompare4 = 0x40,
+            BreakAndDeadTime = 0x44, DmaControl = 0x48, DmaAddressForFullTransfer = 0x4C
+        }
+
         private const int Cr1 = 0, Cr2 = 1, Smcr = 2, Dier = 3, Sr = 4, Egr = 5, Ccmr1 = 6, Ccmr2 = 7, Ccer = 8, Cnt = 9, Psc = 10, Arr = 11,
             Rcr = 12, Ccr1 = 13, Bdtr = 17, Dcr = 18, Dmar = 19;
         private const uint EnableBit = 1, UdisBit = 2, UrsBit = 4, OpmBit = 8, DirBit = 16, CenterBits = 0x60, ArpeBit = 0x80, AoeBit = 1 << 14, MoeBit = 1 << 15;

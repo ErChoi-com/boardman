@@ -21,16 +21,17 @@ MODELS = Path(__file__).parents[1] / "data" / "renode"
 CHIPS = MODELS / "chips"
 TIMER, DMA = "Timers.BoardmanTimer", "DMA.BoardmanDma"
 TIMERS = (TIMER, "Timers.STM32_Timer")
-OURS = {"Timers.STM32_Timer": (TIMER, ()), "Timers.NRF52840_Timer": ("Timers.BoardmanNrfTimer", ()), "DMA.STM32G0DMA": (DMA, ()), "DMA.STM32DMA": (DMA, ("    numberOfChannels: 8", '    select: "chsel"'))}
+OURS = {"Timers.STM32_Timer": (TIMER, ()), "Timers.NRF52840_Timer": ("Timers.BoardmanNrfTimer", ()), "I2C.STM32F1_I2C": ("I2C.BoardmanI2cF1", ()), "DMA.STM32G0DMA": (DMA, ()), "DMA.STM32DMA": (DMA, ("    numberOfChannels: 8", '    select: "chsel"'))}
 # a signal of ST's DMA tables -> the output of Renode's class, or ours, that stands for it
 OUTPUTS = {TIMER: {"UP": "UpdateDma", "TRIG": "TriggerDma", "COM": "CommutationDma", **{f"CH{i}": f"Channel{i}Dma" for i in range(1, 5)}},
            "UART.STM32F7_USART": {"RX": "ReceiveDmaRequest"}, "UART.STM32_UART": {"RX": "DMARequest"}, "SPI.STM32SPI": {"RX": "DMAReceive"},
-           "I2C.STM32F7_I2C": {"RX": "DmaReceive"}, "I2C.STM32F1_I2C": {"RX": "RxDMARequest", "TX": "TxDMARequest"},
+           "I2C.STM32F7_I2C": {"RX": "DmaReceive"}, "I2C.BoardmanI2cF1": {"RX": "RxDMARequest", "TX": "TxDMARequest"},
            "Analog.STM32_ADC": {"ADC": "DMARequest"}, "Analog.BoardmanAdc": {"ADC": "DMARequest"}}
 # how "ready to send" shows in the registers of a class that has no output for it: (offset, the bits that are all set), from the manuals'
 # USART, SPI and I2C chapters: enabled, its DMA requests on, its data register empty
 READY = {"UART.STM32F7_USART": ((0x00, 0x9), (0x08, 0x80), (0x1C, 0x80)), "UART.STM32_UART": ((0x0C, 0x2008), (0x14, 0x80), (0x00, 0x80)),
-         "SPI.STM32SPI": ((0x00, 0x40), (0x04, 0x2), (0x08, 0x2)), "I2C.STM32F7_I2C": ((0x00, 0x4001), (0x18, 0x2))}
+         "SPI.STM32SPI": ((0x00, 0x40), (0x04, 0x2), (0x08, 0x2)), "I2C.STM32F7_I2C": ((0x00, 0x4001), (0x18, 0x2)),
+         "I2C.BoardmanI2cF1": ((0x04, 0x800), (0x14, 0x80))}
 OTHER_NAMES = {"adc1": "adc", "dma1": "dma", "uart4": "usart4", "uart5": "usart5", "uart7": "usart7", "uart8": "usart8"}
 LIBRARIES = 60
 SELECTED_AT_CSELR = ("stm32l0",)        # its DMA takes the request from CSELR (RM0376 11.3.3)

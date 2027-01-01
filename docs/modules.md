@@ -265,7 +265,7 @@ kicad_mcp/
     fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
                          finds the compilers; fw_run.py: run_firmware on a folder
     fw_pin_rules.py      check(firmware_pins)'s: a function the chip hasn't got on a pin, direction, pull and clock against the board
-    renode_chip.py       the chip's Renode file, with boardman's own models where Renode's are wrong or missing (timers, DMA, clocks, flash,
+    renode_chip.py       the chip's Renode file, with boardman's own models where Renode's are wrong or missing (timers, DMA, I2C, clocks, flash,
                          ADC: data/renode/*.cs), as data/renode/chips/<cpu>.json describes them, each a named entry
     stm32_clocks.py      what clock an STM32's timers have, from the pin file's core clock and APB prescalers
     stm32_setup.py       after a run on an STM32: clock enables, pin modes, alternate functions and baud rates against the pin file

@@ -388,3 +388,81 @@ def test_a_machine_with_boardmans_models_can_be_saved(tmp_path, renode, part, co
     renode.cmd('emulation RunFor "0.01"', 60)
     assert word(renode, 0x20000800) > was + 2, part
     renode.cmd("logLevel 1")
+
+
+I2C = """#include <stdint.h>
+#define R(a) (*(volatile uint32_t *)(a))
+extern uint32_t _estack;
+#define CR1 R(0x40005400)
+#define CR2 R(0x40005404)
+#define DR R(0x40005410)
+#define SR1 R(0x40005414)
+#define SR2 R(0x40005418)
+#define OUT(i) ((volatile uint8_t *)0x20000800)[i]
+enum { START = 1 << 8, STOP = 1 << 9, ACK = 1 << 10, POS = 1 << 11, SB = 1, ADDR = 2, BTF = 4, RXNE = 1 << 6, TXE = 1 << 7 };
+static void until(uint32_t bit) { while (!(SR1 & bit)) { } }
+static void from(uint8_t reg)
+{
+    CR1 |= START; until(SB); DR = 0x76 << 1; until(ADDR); (void)SR2;
+    until(TXE); DR = reg; until(BTF);
+    CR1 |= START | ACK; until(SB); DR = 0x76 << 1 | 1;
+}
+static void read(uint8_t reg, int n, volatile uint8_t *to)          /* RM0008 26.3.3 and AN2824: one byte, two, and more */
+{
+    from(reg);
+    if (n == 2) CR1 |= POS;
+    until(ADDR);
+    if (n == 1) { CR1 &= ~ACK; (void)SR2; CR1 |= STOP; until(RXNE); *to = DR; return; }
+    (void)SR2;
+    if (n == 2) { CR1 &= ~ACK; until(BTF); CR1 |= STOP; *to++ = DR; *to = DR; CR1 &= ~POS; return; }
+    while (n > 3) { until(RXNE); *to++ = DR; n--; }
+    until(BTF); CR1 &= ~ACK; *to++ = DR; until(BTF); CR1 |= STOP; *to++ = DR; until(RXNE); *to = DR;
+}
+static void write(uint8_t reg, uint8_t v)                             /* and the next START beside a STOP that isn't over */
+{
+    CR1 |= START; until(SB); DR = 0x76 << 1; until(ADDR); (void)SR2; DR = reg; until(TXE); DR = v; until(TXE); CR1 |= STOP;
+}
+void Reset_Handler(void)
+{
+    for (int i = 0; i < 64; i++) OUT(i) = 0;
+    R(APB1) |= 1 << 21; R(AHB) |= DMAON; CR2 = HZ / 1000000; R(0x4000541C) = HZ / 200000; CR1 = 1;
+    for (int i = 0; i < 6; i++) read(0x88 + i, 1, &OUT(i));
+    read(0x88, 2, &OUT(8)); read(0x88, 6, &OUT(16));
+    write(0xF2, 5); read(0xF2, 1, &OUT(6));
+    R(0xE000E014) = 0xFFFFFF; R(0xE000E018) = 0; R(0xE000E010) = 5;
+    while (SR2 & 2) { }
+    uint32_t t = R(0xE000E018); read(0x88, 3, &OUT(24)); while (SR2 & 2) { } R(0x20000840) = t - R(0xE000E018);
+#ifdef STREAM
+    R(0x40026000 + 0x14) = 6; R(0x40026000 + 0x18) = 0x40005410; R(0x40026000 + 0x1C) = 0x20000820; R(0x40026000 + 0x10) = 1 << 25 | 1 << 10 | 1;
+#else
+    R(0x40020084) = 6; R(0x40020088) = 0x40005410; R(0x4002008C) = 0x20000820; R(0x40020080) = 1 << 7 | 1;
+#endif
+    from(0x88); CR2 |= 1 << 11 | 1 << 12; until(ADDR); (void)SR2;
+    while (R(LEFT)) { } CR1 |= STOP; while (SR2 & 2) { } CR2 &= ~(3 << 11);
+    read(0xD0, 1, &OUT(7)); R(0x20000844) = SR1;
+    CR1 |= START; until(SB); DR = 0x40 << 1; while (!(SR1 & 1 << 10)) { } SR1 = 0; CR1 |= STOP; while (SR2 & 2) { }
+    R(0x20000848) = 1;
+    for (;;) { }
+}
+__attribute__((section(".isr_vector"), used)) const void *vectors[32] = {&_estack, Reset_Handler};
+"""
+
+
+@pytest.mark.parametrize("part, core, flags", [
+    ("STM32F103C8T6", "cortex-m3", ["-DAPB1=0x4002101C", "-DAHB=0x40021014", "-DDMAON=1", "-DHZ=8000000", "-DLEFT=0x40020084"]),
+    ("STM32F411CEU6", "cortex-m4", ["-DAPB1=0x40023840", "-DAHB=0x40023830", "-DDMAON=1<<21", "-DHZ=16000000", "-DLEFT=0x40026014", "-DSTREAM=0"])])
+def test_the_first_i2c_reads_one_byte_two_and_more_at_its_speed(tmp_path, renode, part, core, flags):
+    """A BME280's calibration by each of the manual's ways of ending a read, and by DMA; a START beside a STOP; an address nobody has. Catches: bytes that come
+    before the program says that it wants no more (Renode's model, nine times as fast as 1 MHz), one byte too many asked of the part, a START that is lost."""
+    machine(renode, tmp_path, part, built(tmp_path, "i2c", I2C, core, flags))
+    for c in renode_chip.load_models([str(renode_chip.MODELS / "BoardmanBme280.cs")], F.renode_exe()):
+        renode.cmd(c, 60)
+    renode.cmd('machine LoadPlatformDescriptionFromString "bme: I2C.BoardmanBme280 @ i2c1 0x76"', 60)
+    renode.cmd('emulation RunFor "0.03"', 60)
+    got = b"".join(word(renode, 0x20000800 + i).to_bytes(4, "little") for i in range(0, 64, 4))
+    one = got[:6]
+    assert len(set(one)) > 3 and got[6:8] == bytes([5, 0x60]), got.hex(" ")
+    assert (got[8:10], got[16:22], got[24:27], got[32:38]) == (one[:2], one, one[:3], one), got.hex(" ")
+    bits = 1 + 9 + 9 + 1 + 9 + 3 * 9 + 1            # START, address, register, START, address, the bytes, STOP, at 100 kHz
+    assert word(renode, 0x20000840) / int(flags[3][5:]) == pytest.approx(bits * 10e-6, rel=0.05), part
+    assert (word(renode, 0x20000844), word(renode, 0x20000848)) == (0, 1), part
