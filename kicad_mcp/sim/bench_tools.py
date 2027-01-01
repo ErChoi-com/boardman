@@ -229,7 +229,8 @@ def main(argv=None) -> int:
     ap.add_argument("--chip", action="append", metavar="FILE", help="chip.json of a chip of your own on the board")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args(argv)
-    r = bench_open(a.board, a.elf, a.firmware, a.pcb, a.mcu, True, not a.no_browser, a.port, a.mips, a.usbip, a.chip)
+    from ..installed import in_terminal
+    r = in_terminal(lambda: bench_open(a.board, a.elf, a.firmware, a.pcb, a.mcu, True, not a.no_browser, a.port, a.mips, a.usbip, a.chip))
     print(f"Test bench for {r['mcu']} at {r['url']}  (Ctrl+C to stop)")
     for item in r["not_simulated"]:
         print("not simulated:", item)

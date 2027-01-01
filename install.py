@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Installs what boardman needs, from the list in dependencies.json. Any Python from 3.9 on can run it; it needs nothing else.
 
-    python3 install.py                    the groups most people want: boards, simulation, firmware
-    python3 install.py all                everything; or name groups and single items: python3 install.py boards chips renode
+    python3 install.py                    for using boardman: boards and simulation
+    python3 install.py dev                for working on boardman: all that its tests need too
+    python3 install.py all                everything; or name groups and single items: python3 install.py firmware chips
     python3 install.py --check            changes nothing: says what is there, too old or missing, and what that blocks
     python3 install.py --dry-run          changes nothing: says what would be installed, how large it is and where it goes
 
@@ -18,6 +19,7 @@ import contextlib
 import glob
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -169,6 +171,7 @@ class Dependencies:
         if bad := [n for n in [*names, *without] if n not in [*known, "all"]]:
             raise SystemExit(f"no group or item {', '.join(bad)}. Groups: {', '.join(self.groups)}. Items: {', '.join(self.items)}")
         names = names or [g for g, d in self.groups.items() if d.get("default")]
+        names = [n for name in names for n in (name, *self.groups.get(name, {}).get("with", []))]
         out: dict[str, dict] = {}
 
         def add(item: dict):
@@ -364,7 +367,8 @@ class Installer:
             if not shutil.which("sudo"):
                 raise Failed(f"needs administrator rights, and there is no sudo. As root: {' '.join(cmd)}")
             cmd = ["sudo", "env", "DEBIAN_FRONTEND=noninteractive", *cmd]
-        env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "PATH": os.pathsep.join([os.environ.get("PATH", ""), *self.deps.added["path"]])}
+        env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "PATH": os.pathsep.join(
+            [os.environ.get("PATH", ""), *settings(self.deps, list(self.deps.items.values()))["path"], *self.deps.added["path"]])}
         self.log.parent.mkdir(parents=True, exist_ok=True)
         with open(self.log, "ab") as log:
             log.write(f"\n$ {' '.join(cmd)}\n".encode())
@@ -409,13 +413,13 @@ class Installer:
         return file
 
     def get_download(self, url: str, way: dict, item: dict):
-        """An archive, unpacked into its own folder. strip: how many folders around its content to leave out (1)."""
+        """An archive, unpacked into its own folder. strip: how many folders around its content to leave out (1). leave: what of it not to unpack."""
         to = Path(self.deps.one(way["to"]))
         to.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=to.parent, prefix=".part-") as tmp:
             file = self.fetch(url, way["hash"], Path(tmp))
             out = Path(tmp) / "out"
-            unpack(file, out)
+            unpack(file, out, *([way["leave"]] if "leave" in way else []))
             for _ in range(way.get("strip", 1)):
                 inside = list(out.iterdir())
                 if len(inside) == 1 and inside[0].is_dir():
@@ -438,8 +442,8 @@ class Installer:
             self.run([*git, "init", "-q", str(at)])
             self.tried(lambda: self.run([*git, "-C", str(at), "fetch", "-q", "--depth", "1", url, way["at"]]))
             self.run([*git, "-C", str(at), "checkout", "-q", "FETCH_HEAD"])
-            if way.get("submodules"):
-                self.tried(lambda: self.run([*git, "-C", str(at), "submodule", "update", "-q", "--init", "--depth", "1"]))
+            if parts := way.get("submodules"):
+                self.tried(lambda: self.run([*git, "-C", str(at), "submodule", "update", "-q", "--init", "--depth", "1", "--", *parts]))
             self.put(at, to)
 
     def get_apt(self, packages: list[str], way: dict, item: dict):
@@ -571,22 +575,25 @@ def apt_sources() -> list[str]:
     return out
 
 
-def unpack(file: Path, to: Path):
+def unpack(file: Path, to: Path, leave: str = r"\Z."):
+    """leave: a pattern of the names in the archive that nobody here needs."""
+    out = re.compile(leave).search
     if os.name == "nt":
         to = Path("\\\\?\\" + os.path.abspath(to))        # else Windows stops at paths of 260 characters
     to.mkdir()
     if file.suffix == ".zip":
         with zipfile.ZipFile(file) as z:
-            z.extractall(to)            # leaves out .. and drive names by itself
+            z.extractall(to, [n for n in z.namelist() if not out(n)])       # leaves out .. and drive names by itself
         return
     with tarfile.open(file) as t:
+        members = [m for m in t.getmembers() if not out(m.name)]
         if hasattr(tarfile, "data_filter"):
-            t.extractall(to, filter="data")
+            t.extractall(to, members, filter="data")
         else:
             root = to.resolve()
-            if bad := [m.name for m in t.getmembers() if root not in [(root / m.name).resolve(), *(root / m.name).resolve().parents]]:
+            if bad := [m.name for m in members if root not in [(root / m.name).resolve(), *(root / m.name).resolve().parents]]:
                 raise Failed(f"{file.name} would write outside its folder: {bad[0]}")
-            t.extractall(to)
+            t.extractall(to, members)
 
 
 # ----------------------------------------------------------------------------- what boardman is told
@@ -644,7 +651,12 @@ def for_github(new: dict):
 
 # ----------------------------------------------------------------------------- what the person sees
 def size(mb: float) -> str:
-    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
+    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{math.ceil(mb) if mb < 1 else round(mb)} MB"
+
+
+def sizes(items: list[dict]) -> tuple[float, float]:
+    """(MB to download, MB on the disk) of these together."""
+    return sum(i.get("down", 0) for i in items), sum(i.get("mb", 0) for i in items)
 
 
 def plain(text: str) -> str:
@@ -698,13 +710,8 @@ def main(argv: list[str] | None = None) -> int:
     return finish(deps, items, states, a)
 
 
-def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -> int:
-    todo = [i for i in items if not states[i["name"]].ok and states[i["name"]].how != "unsupported"]
-    if a.check:
-        gone = [i for i in items if not states[i["name"]].ok]
-        print(f"\n{len(items) - len(gone)} of {len(items)} are there." + (f" To add the rest: {command('all' if not a.what else ' '.join(a.what))}" if todo else ""))
-        return 1 if gone else 0
-    installer = Installer(deps, a.verbose)
+def ways_for(deps: Dependencies, todo: list[dict], states: dict[str, State], installer: Installer, no_admin: bool = False) -> tuple[dict, dict]:
+    """How each of these can be installed here, {name: way}, and why the others can't, {name: why}."""
     ways, left = {}, {}
     for i in todo:
         way = {"pip": i["packages"]} if "packages" in i else installer.way(i)
@@ -719,15 +726,48 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
         elif not way:
             left[i["name"]] = f"it comes with {short(deps.items[i['comes_with']])}, but isn't in the one on this computer" if "comes_with" in i else \
                 f"none of {', '.join(sorted({installer.by(g) for g in i['get']}))} is on this computer"
-        elif a.no_admin and installer.needs_admin(way):
+        elif no_admin and installer.needs_admin(way):
             left[i["name"]] = "needs administrator rights"
         else:
             ways[i["name"]] = way
+    return ways, left
+
+
+def names() -> list[str]:
+    d = json.loads(LIST.read_text(encoding="utf-8"))
+    return [*d["items"], *d["groups"]]
+
+
+def missing(what: list[str], env: dict) -> tuple[list[dict], list[str]]:
+    """For boardman itself: what of this isn't here, [{name, title, down, mb, by, admin}], and why any of it can't be installed here."""
+    deps = Dependencies(json.loads(LIST.read_text(encoding="utf-8")), system_names(), env)
+    items = deps.chosen(what)
+    states = {i["name"]: check(deps, i) for i in items}
+    todo, installer = [i for i in items if not states[i["name"]].ok], Installer(deps)
+    ways, left = ways_for(deps, [i for i in todo if states[i["name"]].how != "unsupported"], states, installer)
+    never = [f"no way to install {short(i)} on this system is known" + (f": {i['site']}" if "site" in i else "") for i in todo if states[i["name"]].how == "unsupported"]
+    return ([{"name": i["name"], "title": short(i), "down": i.get("down", 0), "mb": i.get("mb", 0), "by": installer.by(w), "admin": installer.needs_admin(w)}
+             for i in todo if (w := ways.get(i["name"]))],
+            never + [f"{short(i)}: {left[i['name']]}" for i in todo if i["name"] in left and deps.items[i["name"]].get("comes_with") not in ways])
+
+
+def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -> int:
+    todo = [i for i in items if not states[i["name"]].ok and states[i["name"]].how != "unsupported"]
+    if a.check:
+        gone = [i for i in items if not states[i["name"]].ok]
+        print(f"\n{len(items) - len(gone)} of {len(items)} are there." + (f" To add the rest: {command('all' if not a.what else ' '.join(a.what))}" if todo else ""))
+        return 1 if gone else 0
+    installer = Installer(deps, a.verbose)
+    ways, left = ways_for(deps, todo, states, installer, a.no_admin)
     plan(deps, [i for i in todo if i["name"] in ways], ways, installer)
-    if others := [g for g in deps.groups if g not in {i["group"] for i in items}]:
-        print(f"\nNot asked for. Add them by name, or everything with {command('all')}")
+    more = {g: [i for i in deps.chosen([g]) if i["name"] not in states and (i.get("get") or "requirements" in i)]      # what this system can add
+            for g in deps.groups if g not in {i["group"] for i in items}}
+    if others := [g for g in more if more[g]]:
+        print(f"\nNot asked for. To add one: {command(others[0])}")
+        print(f"  {'':<13}{'download':>8}{'on disk':>9}")
         for g in others:
-            print(f"  {g:<13}{size(sum(i.get('mb', 0) for i in deps.items.values() if i['group'] == g)):>7}  {plain(deps.groups[g]['for'])}")
+            down, mb = sizes(more[g])
+            print(f"  {g:<13}{size(down):>8}{size(mb):>9}  {plain(deps.groups[g]['for'])}")
     if a.dry_run:
         return 0
     if ways and not a.yes and not agreed(ways, installer, left):
@@ -758,23 +798,26 @@ def plan(deps: Dependencies, items: list[dict], ways: dict, installer: Installer
     if not items:
         print("\nNothing to install.")
         return
-    print("\nTo install:")
+    print(f"\nTo install:\n  {'':<44}{'download':>8}{'on disk':>9}")
     for i in items:
         way = ways[i["name"]]
         where = installer.where(way)
-        print(f"  {short(i):<44}{size(i.get('mb', 0)):>7}  {installer.by(way)}{f' to {where}' if where else ''}"
+        print(f"  {short(i):<44}{size(i.get('down', 0)):>8}{size(i.get('mb', 0)):>9}  {installer.by(way)}{f' to {where}' if where else ''}"
               + (", as administrator" if installer.needs_admin(way) else ""))
-    total = sum(i.get("mb", 0) for i in items)
+    down, total = sizes(items)
     free = shutil.disk_usage(next(p for p in [deps.tools, *deps.tools.parents] if p.exists())).free / 1e6
-    print(f"  About {size(total)} on the disk, which has {size(free)} free." + (" THAT IS NOT ENOUGH." if free < total * 1.2 else ""))
+    print(f"  About {size(down)} to download, {size(total)} on the disk, which has {size(free)} free." + (" THAT IS NOT ENOUGH." if free < total * 1.2 else ""))
 
 
 def agreed(ways: dict, installer: Installer, left: dict) -> bool:
     admin = [n for n, w in ways.items() if installer.needs_admin(w)]
-    if not sys.stdin.isatty():
+    try:
+        said_ = "" if not sys.stdin.isatty() else input("\nInstall these? [y]es, " + ("[w]ithout those that need administrator rights, " if admin else "") + "[n]o: ").strip().lower() or "n"
+    except EOFError:            # Windows takes an input that is nothing at all for a terminal
+        said_ = ""
+    if not said_:
         print("\nNobody is here to say yes: run it with --yes.")
         return False
-    said_ = input("\nInstall these? [y]es, " + ("[w]ithout those that need administrator rights, " if admin else "") + "[n]o: ").strip().lower()
     if said_.startswith("w") and admin:
         for n in admin:
             del ways[n]

@@ -3,13 +3,15 @@
 Runs examples/gamepad-two-stick/play.py as a reader does and holds its lines against the block in the README: the same
 words, and the numbers as close as ngspice's versions are to each other. The picture on the page is held against a new one the same way.
 
-Needs Renode (RENODE), libngspice, kicad-cli (KICAD_BIN) and arm-none-eabi-gcc.
+Needs Renode (RENODE), libngspice and kicad-cli (KICAD_BIN); the comparison with a new build arm-none-eabi-gcc and sh.
 """
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from kicad_mcp.sim.fwsim import elf_image
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -26,6 +28,14 @@ def _differs(shown: str, printed: str, off=OFF) -> str | None:
         most = off if isinstance(off, float) else max(off[len(x.partition(".")[2])], 0.03 * float(x) if float(x) >= 200 else 0)
         if abs(float(x) - float(y)) > most:
             return f"{x} in the README, {y} now"
+
+
+def test_the_firmware_that_is_played_is_the_one_in_the_folder(work):
+    """Catches a change to the sources without a new gamepad.elf beside them."""
+    kept = ROOT / "examples" / "gamepad-two-stick" / "firmware"
+    shutil.copytree(kept, work / "f", ignore=shutil.ignore_patterns("out"))
+    subprocess.run([shutil.which("sh"), str(work / "f" / "build.sh")], check=True, capture_output=True, timeout=120)
+    assert elf_image(str(work / "f" / "out" / "gamepad.elf")) == elf_image(str(kept / "gamepad.elf")), "copy firmware/out/gamepad.elf over firmware/gamepad.elf"
 
 
 def test_the_readmes_example_prints_what_the_readme_shows(work):

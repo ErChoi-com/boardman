@@ -5,9 +5,8 @@ Parts of this project are adapted from the projects below, used under the MIT Li
 ## mixelpixx/KiCAD-MCP-Server
 https://github.com/mixelpixx/KiCAD-MCP-Server
 
-Used in `kicad_mcp/pcb/rules.py` (net-class pattern escaping), `kicad_mcp/pcb/specctra.py` (SES placement
-stripping, track locking around SES import) and the archived `kicad_mcp/legacy/freerouting.py` (Freerouting
-runtime discovery).
+Used in `kicad_mcp/pcb/rules.py` (net-class pattern escaping) and `kicad_mcp/pcb/specctra.py` (SES placement
+stripping, track locking around SES import).
 Also informed the subprocess zone fill in `kicad_mcp/pcb/routing.py`, the hierarchical-sheet tools in
 `kicad_mcp/sch/hierarchy.py`, and the tool list of `kicad_mcp/pcb/pcb_extra.py` (keep-outs, stitching vias,
 point/region queries, footprint arrays and replacement, stackup), `kicad_mcp/sch/schematic_extra.py` and
@@ -199,6 +198,35 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Raspberry Pi pico-examples
+https://github.com/raspberrypi/pico-examples
+
+`tests/firmware/pico-examples/uart_tx.c` and `uart_tx.pio` are its `pio/uart_tx`, at `sdk-2.1.1`, unchanged. Only a test uses them.
+
+```
+Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products
+   derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 # Run as a program, not included

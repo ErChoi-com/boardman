@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 from . import app as _app
+from .installed import offers
 from .kicad.files import write_bytes
 
 LOOKS = {"calc", "list", "get", "check", "search"}
@@ -93,6 +94,8 @@ def run(family: str, kinds: dict, jobs: list) -> list:
             got = _app._briefly(member, _app._ALL[member][0](**args))
         except Exception as e:  # noqa: BLE001 - whatever a tool raises, said with which of them it was
             said = _app.now_names(str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)).rstrip(".")
+            if offers(said) and (family in LOOKS or i == 1):
+                raise                   # the user is asked for what is missing, and then the call is made again
             if family in LOOKS:
                 out.append({kind: {"error": said}})
                 continue

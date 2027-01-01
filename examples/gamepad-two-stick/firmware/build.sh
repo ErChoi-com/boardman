@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build the gamepad firmware: out/gamepad.elf (+ .bin for DFU / SWD flashing)
+# Build the gamepad firmware: out/gamepad.elf (+ .bin for DFU / SWD flashing). gamepad.elf beside this file is such a build, kept so that
+# the example runs without a compiler: copy the new one over it when the firmware changes (tests/test_example_play.py compares them)
 set -e
 cd "$(dirname "$0")"
 mkdir -p out

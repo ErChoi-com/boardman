@@ -88,17 +88,16 @@ Look at a folder from someone else before you have it built.
 
 ## The compilers
 
-None is needed for boards. When one is missing, the answer says so with these lines, and `create` lists it in `to_install`. PATH is searched first, then where Arm's installer,
-STM32CubeCLT, the Arduino IDE, PlatformIO and the Pico extension of VS Code put theirs.
+None is needed for boards, or to run firmware that is compiled already. When one is missing, boardman offers to
+[install it](setup.md#installed-when-it-is-needed), and `create` lists it in `to_install`. PATH is searched first, then where Arm's installer, STM32CubeCLT, the Arduino IDE, PlatformIO and
+the Pico extension of VS Code put theirs, so what you have is used.
 
-| Program | For | Windows | Debian, Ubuntu |
-|---|---|---|---|
-| arm-none-eabi-gcc | STM32, RP2040 | `winget install Arm.GnuArmEmbeddedToolchain` | `sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib` |
-| avr-gcc | ATmega, ATtiny | `winget install ZakKemble.avr-gcc`, or the Arduino IDE with its AVR boards | `sudo apt install gcc-avr avr-libc` |
-| cmake, ninja | Pico SDK, CMake folders | `winget install Kitware.CMake`, `winget install Ninja-build.Ninja` | `sudo apt install cmake ninja-build` |
-| make | Makefile folders | `winget install ezwinports.make` | `sudo apt install make` |
-| pio | PlatformIO folders | `python -m pip install platformio`, or its VS Code extension | `pipx install platformio` |
-| arduino-cli | sketches | `winget install ArduinoSA.CLI`, then `arduino-cli core install arduino:avr` | [its install page](https://arduino.github.io/arduino-cli/latest/installation/), then the same |
-| Pico SDK | RP2040 | VS Code's Raspberry Pi Pico extension, or `git clone --branch 2.1.1 https://github.com/raspberrypi/pico-sdk` and `PICO_SDK_PATH` | the clone |
+| For | Before it is needed |
+|---|---|
+| STM32, C and C++ | `python3 install.py firmware` |
+| ATmega, ATtiny | `python3 install.py avr` |
+| RP2040 | `python3 install.py pico`. Its Pico SDK has the part for USB; for a Pico W's Wi-Fi and Bluetooth run `git submodule update --init` in the SDK's folder (80 MB) |
+| folders of PlatformIO, Arduino, CMake and make | `python3 install.py projects`, or one of `platformio`, `arduino-cli`, `cmake`, `make` |
 
-The winget names are from its catalogue; the tests install these programs from their makers' downloads instead.
+[setup.md](setup.md) has their sizes and versions. An ARM compiler from Ubuntu or Debian has no C++ library:
+`sudo apt install libstdc++-arm-none-eabi-newlib` adds it (464 MB); `install.py` takes Arm's own compiler, which has it.
