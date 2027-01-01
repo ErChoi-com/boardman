@@ -1,5 +1,12 @@
 """KiCad MCP server package. Importing it registers every tool on `kicad_mcp.app.mcp`."""
+import os
+
 from . import installed  # noqa: F401  (first: the modules below read the environment)
+
+# One thread for numpy's linear algebra. Its matrices here are small (a few hundred rows), and with a thread for each core they
+# wait for one another: up to ten times as long where several candidates, or KiCad, run at the same time.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 from .app import mcp
 from .design import project, batch, sync, checkpoints, netlist_design, redraw  # noqa: F401
 from .pcb import board, rules, routing, specctra, layout, live, live_edit, guided_route, place_route, arrange_board, arrange_route, place_board, pcb_extra, highspeed, board_shapes, pcb_vias_arcs, pcb_models_stackup, panelize, pcb_more, diff_pairs, board_repair, edge_check, picture  # noqa: F401
