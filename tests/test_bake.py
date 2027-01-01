@@ -178,7 +178,7 @@ def _against_ngspice(lines, watch, can, run, slice_s=1e-4, rows=None, **k):
     b = K.bake(lines, watch, K.random_probe(can, slice_s, 60, 1), run, **k)
     p = K.random_probe(can, slice_s, 40, 2)
     r = K.tried(b.model, b.save, K.read(lines), p, run)
-    exact, _ = spice_rows(lines, watch, set(), p, set(can))
+    exact, _ = spice_rows(lines, watch, set(), p)
     if rows is not None:
         rows += [r["rows"], exact]
     return b, K.distance(r["rows"], exact, watch)
@@ -336,3 +336,30 @@ def test_a_shortcut_finds_the_same_model_sooner(node):
     slow, quick = K.bake(lines, watch, p, node, all_of_it), K.bake(lines, watch, p, node, all_of_it, hints=rails)
     a, b = (K.tried(x.model, x.save, K.read(lines), p, node)["rows"] for x in (slow, quick))
     assert K.distance(a, b, watch)["v"][0] < 5e-3 and len(quick.path) < len(slow.path), (len(quick.path), len(slow.path))
+
+
+def test_a_zener_that_just_begins_to_conduct_has_a_state_to_rest_in(node):
+    """A clamp whose working point lies between leakage and the rated breakdown current, with no series resistance to hide it. Catches: a step in the breakdown's curve
+    (from 5 % of the rated current to none), where no voltage fits and the solver went round for ever."""
+    lines = [FILTER[0], ".model dz d (is=1e-12 n=1.2 rs=5 bv=3.3 ibv=1m cjo=80p)", "Vs vcc 0 dc 5", _line("a", "ina"), "R1 vcc z 2937", "D1 0 z dz", "R2 ina z 118.5k",
+             "C1 z 0 66n", "R3 z o 17k", "C2 o 0 77n"]
+    b, off = _against_ngspice(lines, ["v(z)", "v(o)"], {"va": {"levels": (0, 3.3)}}, node, 5e-4)
+    assert off["v"][0] < 0.01, (off, b.path)
+    for rail in (3.2, 3.25, 3.3, 3.35, 3.4):
+        lines[2] = f"Vs vcc 0 dc {rail + 0.05}"
+        assert _against_ngspice(lines, ["v(z)", "v(o)"], {"va": {"levels": (0, 3.3)}}, node, 5e-4)[1]["v"][0] < 0.01, rail
+
+
+def test_a_floating_net_goes_on_drooping_while_a_pwm_runs(node):
+    """An H-bridge with its switches off: a PWM too low for the MOSFETs' gates, and the motor held by its diodes' capacitance alone. Catches: the leap over the PWM's periods
+    letting a net that only drifts stand still, because how much its drift changed was next to nothing (0.37 V off after 4 ms)."""
+    off = ["Ra ina ga 100", "Rb inb gb 100", "M1 x ga 0 0 nf", "M2 y gb 0 0 nf", "Rpa vcc pa 1k", "Rpb vcc pb 1k", "M3 pa gb 0 0 nf", "M4 pb ga 0 0 nf", "M5 x pa vcc vcc pf",
+           "M6 y pb vcc vcc pf", "D1 0 x sch", "D2 0 y sch", "D3 x vcc sch", "D4 y vcc sch", "L1 x m 0.00026", "Rm m y 18.65"]
+    lines = [FILTER[0], ".model nf nmos (level=1 vto=1.5 kp=0.5)", ".model pf pmos (level=1 vto=-1.5 kp=0.3)", ".model sch d (is=1e-7 n=1.05 rs=0.1 cjo=50p)",
+             "Vs vs 0 dc 5", "Rs vs vcc 0.05", "Cs vcc 0 47u", _line("a", "ina"), _line("b", "inb"), *off]
+    can = {"va": {"states": [0.0, 3.3]}, "vb": {"states": [0.0, 1.0], "pwm": [1e5]}}
+    b = K.bake(lines, ["v(x)", "v(y)"], K.random_probe(can, 5e-4, 60, 1), node)
+    p = K.Probe(start={"va": 3.3, "vb": 0.0}, changes=[[1, "vb", 1e5, 0.4], [4, "va", 0.0]], slice_s=5e-4, slices=14)
+    x = [K.tried(b.model, b.save, K.read(lines), p, node)["rows"][-1][1][3],
+         K.tried(b.model, b.save, K.read(lines), p, lambda q: node({**q, "leaps": False}))["rows"][-1][1][3]]
+    assert x[1] < 2.4 and abs(x[0] - x[1]) < 0.01, x
