@@ -255,7 +255,7 @@ class _Model:
                         self.geo.update(_box_cells(box))
                 if (info["ref"] or "").startswith("#"):  # power symbol: a net by its value
                     if by_name and info["value"] != "PWR_FLAG":  # a flag marks a rail, it isn't one
-                        self.uf.union(node, ("PWR", info["value"]))
+                        self._called(node, "PWR", info["value"])
                 else:
                     self.pins[p["pin"]] = {"cell": cell, "out": (ox, oy), "node": node, "name": p["name"], "type": p["type"]}
                 self._put(cell, "pin", node)
@@ -288,7 +288,7 @@ class _Model:
         for kind, text, cell in self._labels:
             node = self._node("LB")
             if by_name:
-                self.uf.union(node, (kind, text))
+                self._called(node, kind, text)
             self._put(cell, "label", node)
         for a, b in wires:
             self._add_wire(a, b, attach)
@@ -338,6 +338,11 @@ class _Model:
     def add_label_box(self, box):
         self.label_boxes.append(box)
         self.geo.update(_label_cells(box))      # later wires keep off
+
+    def _called(self, node, kind: str, name: str) -> None:
+        """A name on a node: on one sheet KiCad joins what has one name, whichever kinds of label and supply symbol say it."""
+        self.uf.union(node, (kind, name))
+        self.uf.union(node, ("N", name))
 
     def _node(self, kind):
         self.n += 1

@@ -305,3 +305,25 @@ def test_a_rail_is_drawn_with_the_symbol_the_design_has_for_it(work):
     assert project_nets(root)["VIN_RAW"] == {"R1.1", "R2.1", "R3.1"}
     with pytest.raises(KeyError, match="VIN_ROW"):
         SC.connect_power(root, "R2.2", "VIN_ROW")
+
+
+def test_one_name_is_one_net_on_a_sheet_whatever_says_it(work):
+    """A local label and a supply symbol or a global label of one name are one net to KiCad. Read as two, the move of a module on
+    somebody's robot joined five of its nets and was told as five pins that had had no connection."""
+    import itertools
+
+    from kicad_mcp.design.sync import get_netlist
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.sch.nets_kept import joins
+    from kicad_mcp.sch.sch_router import _Model
+    for i, (a, b) in enumerate(itertools.combinations(("local", "global", "hierarchical", "power"), 2)):
+        root = create_project(str(Path(work) / f"n{i}"), "t")["schematic"]
+        sch = add_sheet(root, "Sub", x_mm=152.4, y_mm=50.8)["file"]
+        for ref, x, kind in (("R1", 50.8, a), ("R2", 101.6, b)):
+            SC.add_symbol(sch, "Device:R", x, 50.8, ref=ref)
+            SC.connect_power(sch, ref + ".1", "+3V3") if kind == "power" else SC.label_pin(sch, ref + ".1", "+3V3", kind=kind)
+        both = {"R1.1", "R2.1"}
+        assert any(both <= set(n["pins"]) for n in get_netlist(root)["nets"]), (a, b)
+        assert any(both <= pins for pins, _ in joins(SC.Sch(sch))), (a, b)
+        m = _Model(SC.Sch(sch))
+        assert m.comp(m.pins["R1.1"]["node"]) == m.comp(m.pins["R2.1"]["node"]), (a, b)

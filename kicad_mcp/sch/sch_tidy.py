@@ -333,13 +333,14 @@ def _net_key(name) -> tuple:
 
 
 def _partition(scan: Scan) -> tuple[set, set]:
-    """(set of pin sets, set of (pin set, external names)) of the sheet: groups joined by their names."""
+    """(set of pin sets, set of (pin set, external names)) of the sheet: groups joined by their names. On one sheet KiCad joins
+    what has one name, whichever kinds of label and supply symbol say it."""
     groups, pin_group = _connect(scan)
     uf = _UF()
     for gi, grp in enumerate(groups):
         uf.find(gi)
         for n in grp.names:
-            uf.union(gi, _net_key(n))
+            uf.union(gi, ("N", _net_key(n)[1]))
     nets: dict = defaultdict(set)
     ext: dict = defaultdict(set)
     for (pi, j), gi in pin_group.items():
