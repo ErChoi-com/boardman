@@ -10,8 +10,6 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 6. VDD typed passive passes when marked no-connect.
 8. Windows CI: circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
 11. XL4016's reference (1.25 V) has no limits in the table: its datasheet is not read, so ±1 % is taken and said. MP1584's, XL4015's and TPS562200's limits hold at 25 °C only.
-12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
-13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us. The firmware now runs as long, so it no longer adds up.
 
 ## From the whole-version audit of 1684ddf (none worse than main)
 - stale copper is judged twice, with different tolerances
@@ -20,35 +18,20 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 - excluded ERC errors still count (same on main)
 - release notes: passed may be None; sublayers is a list; net_lengths raises on unknown nets; "1M" is mega; run_firmware refuses another chip's pin file
 
-## From the audit of the simulation code (86d853b)
-The 14 serious ones are repaired, each with a test in tests/test_simulation_audit.py. None of these was seen on a real board.
-- a register table's `note` (what it doesn't model: LIS3DH acceleration, INA219 current, TCA9555 inputs) never reaches the user
-- LIS3DH BOOT and MCP9808 interrupt clear read back 1 instead of clearing themselves
-- generated I2C models: a second register pointer after a repeated START without a STOP is taken as data (read, not run)
-- `I2C_ADDR` "48" is address 0x30 without a warning
-- a USB input report longer than its endpoint's packet is decoded as several reports; no note of it in LIMITS
-- `usbip` on a port in use leaves the simulated USB host paused, and a restarted bench without USB says nothing
-- MX25R, IS25WP, GD25LQ and P25Q part numbers match no model (a digit follows the family's name); mind GD25LQ255 and MX25R512F when that changes
-- a Renode that can't be started leaves its temporary folder and log file open
-- L7805 on a net called VDD is simulated at 8.0 V, and the supply check compares with the same guess
-- a rail that collapses after the first slice isn't reported
-- PGND, GND1 and VSSA float in the co-simulation; firmware.py takes the first two as ground
-- a mistyped ref in `override` or name in `standins`, given to `Cosim` from Python, is ignored: a planted fault is never planted (the `cosimulate` tool refuses it)
-- measure_slices gives 50 ms latency for firmware that never reports
-- an H-bridge's motor shows only the last transistor's drive (read, not run)
-- bench: two switches with the same Value, pressing by label takes the first; a button set to "high" or "closed" counts as released
-- LED events of one step are listed LED by LED, not in time order (AVR, RP2040)
-- "FC-12M 32.768kHz" is read as a 12 MHz crystal
-- the co-simulation's Python hooks on TIM1, 8, 15, 16, 17 and 20 run at every access to those timers: slow for firmware that polls one
-- a restart loads the new ELF but keeps the clock of the old one's fuses (AVR; read, not run)
-- simulate(): nets /OUT and OUT are given as one
-- hid_report.py: a usage range followed by a single usage, a second range, and 4-byte usages give wrong names; a 16-bit maximum written 0x25 0xFF reads 65535
+## In the simulation
+- generated I2C models: a second register pointer after a repeated START with no read in between is taken as data (Renode doesn't tell a model of that START)
+- the design, stress and voltage checks still take nets /OUT and OUT for one; the simulations tell them apart
+- an nRF52840's PPI acts up to 100 us late, as Renode's radio of events runs once a step
+- Renode 1.17.1 fails by itself on an RTC that gives the time base (ST's RTC_ALARM examples on F407, F767 and H753: "un-representable DateTime") and on the L072's RTC wake-up timer (a division by zero)
+- an interrupt of the clock control (HSE ready) never comes, so a program that waits for it stands still
+- an RP2040's PWM or PIO that changes a pin tens of millions of times a second is followed edge by edge: 30 to 70 s of work for a simulated second and more
+- `cosimulate(engine='live')`: a boost converter at 24 V is up to 0.2 V (0.9 %) off ngspice, whose PWM edges take 20 ns; an H-bridge with all its transistors off floats, and its level differs by about 0.1 V
 
 ## From the audit of draft pull request 43
 - own chips: an output of a module inside the chip that nothing drives and nobody reads stops the build as an undriven wire
-- the clock that a program sets (PLL) is held against the pin file's sysclk_hz in run_firmware on F0, F4, F7 and L0; not on an F1 (Renode doesn't give its RCC back) and not on the bench or in cosimulate
+- the clock that a program sets (PLL) is held against the pin file's sysclk_hz in run_firmware; not on the bench or in cosimulate
 - a design file that has a second name (a hard link): the other name keeps the old text
-- an STM32F1 as SPI slave with its inputs floating is judged as three dead lines (not reachable while Renode has no SPI for it), and a timer's input capture on an F1 is listed as set up otherwise
+- an STM32F1 as SPI slave with its inputs floating is judged as three dead lines, and a timer's input capture on an F1 is listed as set up otherwise
 - parts list: a part with a tolerance or an MPN among like ones without it goes into their line, or gets a line whose label doesn't say what differs; like parts whose references start with other letters (SW, RST_SW) get lines of their own
 - a program that slows its clock at the end of a run is told that its ticks are wrong (F0, F4, F7, L0; read, not run)
 - I2C address resistors: two whose Value was never filled in count as alike; 0 ohm and a wire, 10k and 10K0 don't

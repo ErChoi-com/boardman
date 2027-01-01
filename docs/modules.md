@@ -43,6 +43,7 @@ kicad_mcp/
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
     choices.py           what a tool decides by itself as a table of defaults, each changed by name
                          (finish_board options, route_board pour_vias)
+    regulator_name.py    a fixed regulator's output voltage, from what its symbol says of it or from its part number
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
     sch_compose.py       how auto-layout draws: each many-pinned part with all that hangs on its pins as one block, every
@@ -264,6 +265,8 @@ kicad_mcp/
     fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
                          finds the compilers; fw_run.py: run_firmware on a folder
     fw_pin_rules.py      check(firmware_pins)'s: a function the chip hasn't got on a pin, direction, pull and clock against the board
+    renode_chip.py       the chip's Renode file, with boardman's own models where Renode's are wrong or missing (timers, DMA, clocks, flash,
+                         ADC: data/renode/*.cs), as data/renode/chips/<cpu>.json describes them, each a named entry
     stm32_clocks.py      what clock an STM32's timers have, from the pin file's core clock and APB prescalers
     stm32_setup.py       after a run on an STM32: clock enables, pin modes, alternate functions and baud rates against the pin file
     usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
@@ -273,7 +276,7 @@ kicad_mcp/
                          (docs/usb-real-drivers.md: which systems' own drivers have taken it)
     fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process
                          (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
-                         rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
+                         rp2040js, which `python -m kicad_mcp.fwsim` fetches once; avr_instructions.mjs puts right what avr8js gets wrong; bench_worker.py puts the board around it for
                          run_firmware, the bench and the co-simulation
     bench.py             the interactive test bench's board: the firmware running live in
                          Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
