@@ -116,6 +116,16 @@ def _new_vias(ctx: Ctx, price: float, heat: dict) -> None:
                 state.set_status(c.idx, "routed")
 
 
+def _by_track(ctx: Ctx, conn) -> bool:
+    """Whether a supply pad can only get to its pour by a track: no via beside it would come down in the pour, even with no other track in the way."""
+    state, mark, was = ctx.state, ctx.state.begin(), ctx.others.save(ctx)
+    pad = ctx.others.without(ctx, conn)
+    near = ctx.others.served(ctx, conn) or pad is not None and bool(_place(ctx, pad, 0.0, {}))
+    state.rollback(mark)
+    ctx.others.back(ctx, was)
+    return not near
+
+
 def _move_vias(ctx: Ctx, pids, price: float, heat: dict) -> None:
     """The supply vias among these pieces, each to the place where it lies across the fewest tracks and spots fought over."""
     state, warm, done = ctx.state, _warm(heat), set()
@@ -140,7 +150,8 @@ def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
     """``data``: {'before', 'after', 'tries': [open after the rounds, how many rounds it took, open after finish]}: pad-to-pad connections open.
     finish: work units ``ripup.contest`` may use on the few that are left after each try. Never ends with more open than before."""
     state, rep, used0 = ctx.state, StageReport(name="together"), budget.used
-    conns = [c for c in ctx.conns if not is_open(c.b)]
+    # a supply pad far from its pour needs a track like any other, and has to find its way among them: after them there was no room left
+    conns = [c for c in ctx.conns if not is_open(c.b) or state.status(c.idx) != "routed" and _by_track(ctx, c)]
     signals = [c.idx for c in sorted(conns, key=rp.rank) if not rp.held(ctx, c.net)]
 
     def left() -> tuple[int, int]:
@@ -175,6 +186,8 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
     x0, y0, x1, y1 = ctx.board.bbox
     spot, near, far, top = rp.SPOT * rp.lane(ctx), rp.via_worth(ctx), max(x1 - x0, y1 - y0), x1 - x0 + y1 - y0
     # how far a search looks to the side of the direct way: as far as a via is worth, and twice as far each time it finds none, up to the whole board
+
+    reach.update((i, far) for i in signals if is_open(mem.conn(ctx, i).b))      # (their search looks further out by itself)
 
     def missing() -> list[int]:
         return [i for i in signals if state.status(i) != "routed"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -505,9 +506,45 @@ def _still_open(d: dict, nets: list[str] | None, skipped: set) -> list[dict]:
     return out
 
 
+def _gaps(b, net: str) -> list:
+    """[(point, point)]: where the parts of a net that isn't whole come nearest to each other, as many pairs as it lacks connections. (KiCad's check
+    names one of the pairs too, but on a large board another one each time it is asked, and then no two runs are alike.)"""
+    joined, groups, seen = b.GetConnectivity(), [], set()
+    items = [*(p for p in b.GetPads() if p.GetNetname() == net), *(t for t in b.GetTracks() if t.GetNetname() == net)]
+    for first in items:
+        todo, at = [first], []
+        while todo:
+            x = todo.pop()
+            if (k := x.m_Uuid.AsString()) in seen:
+                continue
+            seen.add(k)
+            if isinstance(x, pcbnew.PCB_TRACK):
+                at += [(p.x, p.y) for p in (x.GetStart(), x.GetEnd())]
+            elif isinstance(x, pcbnew.PAD):
+                at.append((x.GetPosition().x, x.GetPosition().y))
+            todo += joined.GetConnectedItems(x)
+        if at:
+            groups.append(sorted(set(at)))
+    groups.sort()
+    out, way = [], {k: min((math.dist(p, q), p, q) for p in groups[0] for q in g) for k, g in enumerate(groups[1:], 1)}
+    while way:                  # the nearest group next, and from it on to the others (Prim)
+        k = min(way, key=lambda k: way[k])
+        out.append(way.pop(k)[1:])
+        for m in way:
+            way[m] = min(way[m], min((math.dist(p, q), p, q) for p in groups[k] for q in groups[m]))
+    return out
+
+
 def _spots(b, opens: list[dict], failed: list) -> list:
-    """Where the connections still open begin and end, and where the search said it got stuck on them."""
-    out = [pcbnew.VECTOR2I(int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6)) for u in opens for i in u["items"] if i.get("pos")]
+    """Where the connections still open come nearest to what they are to join, and where the search said it got stuck on them."""
+    b.BuildConnectivity()
+    out = []
+    for n in sorted({n for u in opens for n in u["nets"]}):
+        here = [u for u in opens if n in u["nets"]]
+        at = [p for pair in _gaps(b, n) for p in pair]
+        if len(at) < 2 * len(here):         # parts of a pour that don't hang together: only the check knows where
+            at += sorted((int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6)) for u in here for i in u["items"] if i.get("pos"))
+        out += [pcbnew.VECTOR2I(*p) for p in at]
     still = {n for u in opens for n in u["nets"]}
     for f in failed:
         if f.get("net") and f["net"] not in still:
@@ -639,13 +676,20 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
 
 
 def _plane_layers(b) -> dict[str, bool]:
-    """{inner layer that a pour covers: whether it is ground's}."""
+    """{inner layer that a pour covers: whether it is ground's}. Not one that the board's setup calls a signal layer, where it calls others power
+    layers and one of those has a ground plane (as plan.plane_layers)."""
+    from .._copper.pcb.guided.plan import PLANE_SHARE
     from .placer import is_ground
     out: dict[str, bool] = {}
+    box, under = b.GetBoardEdgesBoundingBox(), 0.0
+    power = {lid for lid in b.GetEnabledLayers().CuStack() if pcbnew.IsInnerCopperLayer(lid) and b.GetLayerType(lid) == pcbnew.LT_POWER}
+    for lid in power:
+        under = max(under, sum(z.Outline().Area() for z in b.Zones() if not z.GetIsRuleArea() and z.IsOnLayer(lid) and is_ground(z.GetNetname())))
+    told = under >= PLANE_SHARE * box.GetWidth() * box.GetHeight() > 0
     for z in b.Zones():
         if not z.GetIsRuleArea() and not z.IsTeardropArea():
             for lid in z.GetLayerSet().CuStack():
-                if pcbnew.IsInnerCopperLayer(lid):
+                if pcbnew.IsInnerCopperLayer(lid) and not (told and lid not in power):
                     name = b.GetLayerName(lid)
                     out[name] = out.get(name, False) or is_ground(z.GetNetname())
     return out

@@ -1476,7 +1476,24 @@ def run(ctx: Ctx, budget: Budget,
     """Polish every routed, connected connection of ``ctx.state`` (differential pairs excepted; ``only``: just
     these connection ids). Never changes connectivity, never returns a worse ``state.score()`` than it was
     given, never adds illegal copper."""
-    return _Polisher(ctx, budget, only).run(tuple(passes))
+    rep = _Polisher(ctx, budget, only).run(tuple(passes))
+    rep.data["vias_grown"] = _full_vias(ctx)
+    return rep
+
+
+def _full_vias(ctx: Ctx) -> int:
+    """A connection whose pad had room for a small via only (way.fit_vias) got small ones all the way: its net's own where that fits. How many."""
+    state, n = ctx.state, 0
+    for p in [p for p in state.pieces() if p.kind == "via" and p.conn >= 0]:
+        net = ctx.cfg.net(p.net)
+        if p.w < net.via - 1e-9 and ctx.oracle.via_legal(p.x1, p.y1, net.via, net.drill, p.net, frozenset({p.id}), net.clearance):
+            mark = state.begin()
+            state.remove(p.id)
+            state.add(net=p.net, conn=p.conn, kind="via", layer=-1, x1=p.x1, y1=p.y1, x2=p.x2, y2=p.y2, w=net.via, drill=net.drill, stage=p.stage,
+                      protected=p.protected)
+            state.commit(mark)
+            n += 1
+    return n
 
 
 # ── the via-frugal re-route (stage 6 integration) ─────────────────────────

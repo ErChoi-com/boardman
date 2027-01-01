@@ -455,3 +455,16 @@ def test_what_is_shut_in_for_good_is_not_searched_again_each_round(crowded, monk
     rounds, left = _at(crowded, monkeypatch, "together", do)
     wide = [far for net, far in asked if net == "SHUT"]
     assert left >= 1 and len(wide) < sum(rounds), (rounds, left, len(wide))       # (136 in 79 rounds before)
+
+
+def test_a_supply_pad_far_from_its_pour_finds_its_way_among_the_tracks(crowded):
+    """Its way is a track like any other, and it came after all others: when 745 connections had been planned together, 40 pads of four supplies
+    found the chip's surroundings full."""
+    for ref, x, y in (("R8", 111, 108), ("R9", 138, 108)):
+        B.place_footprint(crowded, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, y, rotation_deg=90)
+    for k, ref in enumerate(("C8", "C9")):
+        B.place_footprint(crowded, "Resistor_SMD:R_0402_1005Metric", ref, "1k", 120 + 4 * k, 136)
+    R.assign_net(crowded, "+5V", ["R8.1", "R9.1", "C8.1", "C9.1"])
+    R.add_zone(crowded, "+5V", layer="F.Cu", polygon_mm=[[118, 134.5], [126, 134.5], [126, 137.5], [118, 137.5]])
+    out = route_board(crowded, plan=PLAN)
+    assert not out["failed"] and not run_drc(crowded)["unconnected"], out["failed"]

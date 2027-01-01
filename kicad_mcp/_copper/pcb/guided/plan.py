@@ -185,13 +185,22 @@ def classify(board) -> dict:
     return out
 
 
+PLANE_SHARE = 0.4       # of the board's area under pours: a layer with that much counts as a plane
+
+
 def plane_layers(board) -> list[int]:
-    """Layers mostly covered by one pour (>= 40 % of the board area)."""
-    area = {}
+    """Layers mostly covered by pours. Where the board's setup calls some inner layers power layers and one of those has a ground plane, an inner
+    layer it calls a signal layer is for signals, poured or not: its pour only fills what the tracks leave."""
+    area, ground = {}, {}
     for z in board.pours:
         for l in z["layers"]:
             area[l] = area.get(l, 0.0) + z["area_mm2"]
-    return sorted(board.layers.index(l) for l, a in area.items() if board.area > 0 and a >= 0.4 * board.area)
+            if _GROUND.match(short(z["net"] or "")):
+                ground[l] = ground.get(l, 0.0) + z["area_mm2"]
+    least = PLANE_SHARE * board.area
+    told = any(ground.get(l, 0.0) >= least for l in board.called_power)
+    return sorted(board.layers.index(l) for l, a in area.items() if board.area > 0 and a >= least
+                  and not (told and l in board.layers[1:-1] and l not in board.called_power))
 
 
 _PRIO = {"diff": 90, "clock": 85, "hs": 80, "analog": 60, "signal": 50, "power": 40, "ground": 20}
@@ -367,6 +376,7 @@ def _narrowed(nc, lim: dict, pin: float, board) -> None:
         nc.pin_neck = nc.pin_neck if nc.pin_neck < nc.width - 1e-9 else 0.0
     nc.clearance = max(nc.clearance, lim.get("clearance") or 0.0)
     nc.via = max(nc.via, lim.get("via size") or 0.0)
+    nc.pin_via = nc.pin_via and (max(nc.pin_via[0], lim.get("via size") or 0.0), nc.pin_via[1])
     if lim.get("wire length"):
         nc.max_length = min(nc.max_length or 1e9, lim["wire length"])
     if lim.get("layer"):
@@ -413,6 +423,7 @@ def resolve(board, plan: dict | None) -> Config:
     entries = {}
     for n, d in (base.get("nets") or {}).items():
         entries[n] = dict(d)
+    own = set(entries)                  # nets whose max_vias is no more than the router's own wish
     user_nets = plan.get("nets") or {}
     if not isinstance(user_nets, dict):
         _bad("plan.nets must be an object {net name or glob: {...}}")
@@ -426,6 +437,7 @@ def resolve(board, plan: dict | None) -> Config:
         for n in hits:
             entries.setdefault(n, {}).update(d)
             explicit.add(n)
+            own -= {n} if "max_vias" in d else set()
     used_nets = {n: dict(d) for n, d in entries.items() if d}
 
     # ── order ─────────────────────────────────────────────────────────────
@@ -544,7 +556,7 @@ def resolve(board, plan: dict | None) -> Config:
                 cfg.warnings.append(f"{n}: clearance {c} is below its net class clearance {net.clearance} mm — "
                                     f"using {net.clearance} (KiCad DRC would reject less)")
             nc.clearance = max(c, net.clearance)
-        nc.via, nc.drill = net.via, net.drill
+        nc.via, nc.drill, nc.pin_via = net.via, net.drill, board.rules["least_via"]
         nc.neck_widths = []
         least = d.get("neck", True)
         if least is not False and least is not None:
@@ -568,6 +580,7 @@ def resolve(board, plan: dict | None) -> Config:
             nc.layer_dir.update(_dirs(board, d["direction"], f"{where}.direction"))
         nc.via_cost = _num(d["via_cost"], f"{where}.via_cost", 0.0, 200.0) if d.get("via_cost") is not None else cfg.via_cost
         nc.max_vias = int(_num(d["max_vias"], f"{where}.max_vias", 0, 50)) if d.get("max_vias") is not None else None
+        nc.vias_if_needed = nc.max_vias == 0 and n in own
         nc.max_length = _num(d["max_length"], f"{where}.max_length", 0.1, 1e5) if d.get("max_length") is not None else None
         av = d.get("avoid") or []
         if not isinstance(av, (list, tuple)):

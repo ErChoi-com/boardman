@@ -86,7 +86,7 @@ def pour_connections(board, cfg, nets) -> list[ConnV2]:
         nc = cfg.net(name)
         for a, b, est, _tree in classify._plane_edges(cl):
             out.append(ConnV2(idx=len(out), net=name, a=classify._terminal(a), b=Terminal(x=b.x, y=b.y, layers=()), est=est, role="plane",
-                              width=nc.width, neck=min((*nc.neck_widths, nc.width)), clearance=nc.clearance, via=(nc.via, nc.drill),
+                              width=nc.width, neck=min((*nc.neck_widths, nc.width)), clearance=nc.clearance, via=(nc.via, nc.drill), pin_via=nc.pin_via,
                               rank=(est, len(out)), tree_target=True, pin_neck=nc.pin_neck))
     return out
 
@@ -664,6 +664,7 @@ class _Run:
         ctx2 = Ctx(board=b2, cfg=cfg, x=ctx.x, others=SupplyVias(), oracle=o2, state=None, conns=conns2,
                    history={}, reports=[], progress=None)
         st2 = ctx2.state = pieces.RouteState(o2, conns2)
+        way.fit_vias(ctx2)
 
         def off_plane(c, own):
             """What was laid on the plane to reach the other pad is taken out again when the via alone holds the connection."""

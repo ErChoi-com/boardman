@@ -830,7 +830,7 @@ def _lay(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
     if state.status(job.p) == "routed" or state.status(job.n) == "routed" or state.connected(job.p) \
             or state.connected(job.n):
         return fail("one of the two nets was routed already: the other is routed beside it on its own")
-    if cp.via != cn.via:
+    if cp.via != cn.via and min(cp.via, cn.via) not in (cp.pin_via, cn.pin_via):
         return fail("the two nets use different vias")
     ta, tb = cp.a, cp.b
     na, nb = (cn.b, cn.a) if job.swap else (cn.a, cn.b)
@@ -854,7 +854,7 @@ def _lay(ctx: Ctx, job: PairJob, budget: Budget) -> dict:
     if not combos:
         return fail(f"the pads of the two nets are swapped between {ref_a} and {ref_b}: lanes would have to cross")
     fat = q(2.0 * job.width + job.gap + FAT_EXTRA)
-    via = tuple(cp.via) if cp.via and cp.via[0] > 0 else (0.0, 0.0)
+    via = min(tuple(cp.via), tuple(cn.via)) if cp.via and cp.via[0] > 0 else (0.0, 0.0)
     why = None
     for _rank, _i, _j, GA, GB in sorted(combos, key=lambda c: c[:3])[:2]:
         g1, g2 = next(iter(GA.values())), next(iter(GB.values()))

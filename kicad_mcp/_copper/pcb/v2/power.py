@@ -32,6 +32,7 @@ from ..core import geom
 from ..core.geom import Shape
 from . import classify
 from ..core.oracle import neck_split
+from ..core.way import via_beside
 from ..core.types import CHARGE_PATTERN, ORACLE_CHECKS_PER_UNIT, Budget, ConnV2, Ctx, Piece, StageReport, q
 
 INF = float("inf")
@@ -635,6 +636,16 @@ def _net_info(ctx: Ctx, name: str) -> dict:
     return t
 
 
+def via_of(ctx: Ctx, pad) -> tuple:
+    """(size, drill) of the via that takes this pad down: its net's, or a smaller one where its neighbours leave no more room."""
+    known, key = ctx.history.setdefault("pad_vias", {}), pad_key(ctx.board, pad)
+    if key not in known:
+        net = ctx.board.net_by_id[pad.net].name
+        t = _net_info(ctx, net)
+        known[key] = via_beside(ctx.oracle, _layer_of(pad), pad.x, pad.y, net, t["clearance"], t.get("pin_neck") or t["neck"], t["via"], t.get("pin_via"))
+    return known[key]
+
+
 def _book(ctx: Ctx) -> dict:
     h = ctx.history.get("power")
     if h is None:
@@ -670,7 +681,7 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
         return None
     _gc(ctx)
     info = _net_info(ctx, net.name)
-    size, drill = info["via"]
+    size, drill = via_of(ctx, pad)
     clr = info["clearance"]
     width, neck = info["width"], info.get("pin_neck") or info["neck"]
     layer = _layer_of(pad)
@@ -777,8 +788,8 @@ def make_room(ctx: Ctx, pad, tried: set, pay=lambda: None, **how) -> list[Piece]
     net = ctx.board.net_by_id[pad.net]
     info, key = _net_info(ctx, net.name), pad_key(ctx.board, pad)
     tried.add(key)
-    size, clr = info["via"][0], info["clearance"]
-    want = [v for _c, v in dogbone_candidates(pad, info["via"], clr)]
+    via, clr = via_of(ctx, pad), info["clearance"]
+    size, want = via[0], [v for _c, v in dogbone_candidates(pad, via, clr)]
     owners = {rec["shares"] for rec in h["dogbones"].values() if rec.get("shares")}
     near = sorted((min(math.hypot(v[0] - rec["site"][0], v[1] - rec["site"][1]) for v in want), k) for k, rec in h["dogbones"].items()
                   if not rec.get("shares") and k not in owners and k not in tried and len(want))

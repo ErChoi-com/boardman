@@ -338,7 +338,7 @@ def op_extract(b, a, ctx):
     """Everything the pure-Python router needs, in one compact dict."""
     lays = cu_layers(b)
     lidx = {lid: i for i, (lid, _n) in enumerate(lays)}
-    out = {"layers": [n for _l, n in lays], "rules": _rules(b), "nets": _netclasses(b)}
+    out = {"layers": [n for _l, n in lays], "called_power": [n for l, n in lays if b.GetLayerType(l) == P.LT_POWER], "rules": _rules(b), "nets": _netclasses(b)}
 
     # outline
     ol = {"closed": False, "polys": []}

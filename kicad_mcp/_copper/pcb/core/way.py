@@ -442,6 +442,45 @@ def _thin_starts(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, 
     return out
 
 
+PLACE_STEP = 0.05             # mm: a via beside a pad is looked for in these steps ...
+PLACE_FAR = 4                 # ... and no further out than this many vias with what they keep clear
+
+
+def via_beside(orc, layer: int, x, y, net: str, clr: float | None, width: float, via, least) -> tuple:
+    """The via for what leaves this pad through the board: its net's own, or the least the board allows where the pads round it leave room beside
+    it for that one only (the balls of a grid array stand that close). Tracks don't count, they can move."""
+    if not least or not 0 < least[0] < via[0] - 1e-9:
+        return via
+    px, py, small, blind = q(x), q(y), False, orc.blind
+    orc.blind = True
+    try:
+        for dx, dy in srch.DIRS:
+            k = PLACE_STEP * (1.0 if (dx == 0 or dy == 0) else SQ)
+            for n in range(1, int(PLACE_FAR * (via[0] + (clr or 0.0)) / PLACE_STEP)):
+                at = px + dx * k * n, py + dy * k * n
+                if not orc.seg_legal(layer, px, py, *at, width, net, clr):
+                    break
+                if orc.via_legal(*at, *via, net, clearance=clr):
+                    return via
+                small = small or orc.via_legal(*at, *least, net, clearance=clr)
+    finally:
+        orc.blind = blind
+    return least if small else via
+
+
+def fit_vias(ctx: Ctx) -> None:
+    """Gives each connection the via that both its pads have room for."""
+    got: dict = {}
+    for c in ctx.conns:
+        for t in (c.a, c.b) if c.pin_via and ctx.board.L > 1 else ():
+            if len(t.layers) != 1 or not t.pad:
+                continue
+            key = t.pad, t.x, t.y, c.net
+            if key not in got:
+                got[key] = via_beside(ctx.oracle, t.layers[0], t.x, t.y, c.net, c.clearance or None, c.pin_neck or c.neck or c.width, c.via, c.pin_via)
+            c.via = min(c.via, got[key])
+
+
 def _leaves(ctx: Ctx, conn: ConnV2, term, layer: int, width: float, pad: float) -> bool:
     """Whether a track of this width could leave the pad straight on this layer, were it not for tracks that could move."""
     orc, blind = ctx.oracle, ctx.oracle.blind

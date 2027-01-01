@@ -89,6 +89,7 @@ class ConnV2:
     pin_neck: float = 0.0                    # the least width of the stub out of a pad that ``width`` can't leave; 0 = none
     clearance: float = 0.0
     via: tuple[float, float] = (0.0, 0.0)    # (size, drill)
+    pin_via: tuple[float, float] | None = None      # a smaller one, for a pad beside which ``via`` has no room (way.fit_vias); None = none
     rank: tuple = ()                         # canonical order key
     tree_target: bool = True                 # may tee onto any same-net piece
 
@@ -234,6 +235,10 @@ class Others:
 
     def tidy(self, ctx) -> None:
         """Forget what was put since undone."""
+
+    def served(self, ctx, conn) -> bool:
+        """Has the pad of this pad-to-plane connection got its via?"""
+        return False
 
     def without(self, ctx, conn):
         """The pad of this pad-to-plane connection when it should have a via and has none, else None."""
