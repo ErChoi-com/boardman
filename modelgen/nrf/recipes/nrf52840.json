@@ -20,6 +20,8 @@
   "radio": {"svd": "RADIO", "model": "BoardmanNrfRadio",
     "delays_us": {
      "tx_ramp": {"fast": 40.1, "default": 129.5}, "rx_ramp": {"fast": 40.3, "default": 129.7},
+     "tx_ramp_gap": {"nrf_1m": 140.1, "nrf_2m": 145, "ble_1m": 140.1, "ble_2m": 145, "ble_lr500k": 130, "ble_lr125k": 119.6},
+     "rx_ramp_gap": {"nrf_1m": 140.3, "nrf_2m": 144.8, "ble_1m": 140.3, "ble_2m": 144.8, "ble_lr500k": 130.2, "ble_lr125k": 120.2},
      "tx_start": {"nrf_1m": 0.8, "nrf_2m": -0.1, "ble_1m": 0.8, "ble_2m": -0.1, "ble_lr125k": 2.2, "ble_lr500k": 2.2},
      "tx_end": 0.6, "rx_early": 3.0,
      "rx_preamble": 3.0,

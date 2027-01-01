@@ -218,6 +218,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
+        // ------------------------------------------------------------------ what happened when: tasks and events by name, for tests and for looking
+        public List<(ulong At, string What)> Trace;
+
+        public void Note(string block, string kind, string name)
+        {
+            Trace?.Add((Now, $"{block}_{kind}_{name}"));
+        }
+
         public int OrderOf(uint address)
         {
             return blocks.TryGetValue(address & ~0xFFFu, out var b) ? b.Order(address & 0xFFF) : 0;
@@ -458,6 +466,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         // An event happens. flag: its register shows it; link: PPI sees it (RTC decides both by its own enables).
         public void Event(NrfEventReg e, bool flag = true, bool link = true)
         {
+            if(Chip.Trace != null)
+            {
+                Chip.Note(Name, "EVENTS", e.Name);
+            }
             if(flag && !e.Flag)
             {
                 e.Flag = true;
@@ -495,6 +507,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public void Do(NrfTask t)
         {
+            if(Chip.Trace != null)
+            {
+                Chip.Note(Name, "TASKS", t.Name);
+            }
             if(t.Run != null)
             {
                 t.Run();
@@ -1310,6 +1326,18 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         }
 
         // USB power comes and goes (volts at VBUS)
+        // every task and event of the chip from here on, with its time; WriteTrace: "nanoseconds name" lines
+        public bool Trace
+        {
+            get => chip.Trace != null;
+            set => chip.Trace = value ? new List<(ulong, string)>() : null;
+        }
+
+        public void WriteTrace(string file)
+        {
+            File.WriteAllLines(file, (chip.Trace ?? new List<(ulong At, string What)>()).Select(t => $"{t.At / 1000} {t.What}"));
+        }
+
         public void SetVbus(double volts)
         {
             var on = volts >= 4.35;

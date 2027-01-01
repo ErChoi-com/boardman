@@ -74,7 +74,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 radios.Add(radio);
                 radio.Join(this, EmulationManager.Instance.CurrentEmulation.MasterTimeSource.ElapsedVirtualTime.Ticks * 1000
-                    - radio.Chip.Machine.LocalTimeSource.ElapsedVirtualTime.Ticks * 1000);
+                    - radio.Chip.Machine.ClockSource.CurrentValue.Ticks * 1000);     // a machine's clock starts when it is made
                 foreach(var p in packets.Where(p => p.Sender == null))
                 {
                     radio.Hear(p);
@@ -405,11 +405,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var shorts = regs.Reg("SHORTS").Value;
             var tifs = regs.Field("TIFS", "TIFS").Value;
             var byShortcut = lastDisabled == chip.Now && (shorts >> (tx ? 2 : 3) & 1) != 0 && (shorts >> 1 & 1) != 0;
-            var ramp = Delay(tx ? "tx_ramp" : "rx_ramp", fast ? "fast" : "default");
+            var gap = !fast && tifs != 0 && (shorts & (1 << 2 | 1 << 3)) != 0;             // the hardware keeps the gap on the air; the first ramp-up takes another time then
+            var ramp = gap && !byShortcut ? Delay(tx ? "tx_ramp_gap" : "rx_ramp_gap") : Delay(tx ? "tx_ramp" : "rx_ramp", fast ? "fast" : "default");
             var ready = chip.Now + ramp;
-            if(!fast && byShortcut && tifs != 0)
+            if(gap && byShortcut)
             {
-                // the hardware keeps the gap on the air; the receiver opens a little early
+                // the receiver opens a little early
                 var first = lastBit + tifs * NrfChip.Us;
                 ready = Math.Max(ready, tx ? first - (ulong)Signed("tx_start") : first - Delay("rx_early"));
             }
