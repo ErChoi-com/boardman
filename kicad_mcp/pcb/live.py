@@ -6,6 +6,7 @@ and a board open in the PCB editor.
 from __future__ import annotations
 
 from ..app import mcp
+from ..installed import how_to_get
 
 
 def _connect(timeout_s: float = 5.0):
@@ -31,6 +32,8 @@ def _live_board():
     try:
         k = _connect()
         return k, k.get_board()
+    except ImportError as e:
+        raise RuntimeError(f"editing the board that is open in KiCad needs the package kicad-python. {how_to_get('live')}") from e
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(
             "Could not reach a running KiCad PCB editor over the IPC API. Open the board in KiCad "

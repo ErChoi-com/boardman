@@ -22,7 +22,7 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from ..installed import TOOLS_ENV, tools_dir
+from ..installed import how_to_get, tools_dir
 from .backend import BackendError
 
 NODE_ENV = "NODE"                       # Node.js, when it isn't on PATH
@@ -78,8 +78,7 @@ def find_package(name: str) -> Path:
     p = package_dir(name)
     if (p / "package.json").is_file():
         return p
-    raise FileNotFoundError(f"{name} {PACKAGES[name][0]} isn't in {tools_dir()}: run `python -m kicad_mcp.fwsim` "
-                            f"once to fetch it (or set {TOOLS_ENV} to the folder that has it)")
+    raise FileNotFoundError(f"{name} {PACKAGES[name][0]}, which runs this chip's firmware, isn't in {tools_dir()}. {how_to_get(name)}")
 
 
 def fetch_package(name: str, url: str | None = None) -> Path:
@@ -111,7 +110,8 @@ def fetch_package(name: str, url: str | None = None) -> Path:
 def node_exe() -> str:
     exe = os.environ.get(NODE_ENV) or shutil.which("node")
     if not exe or not (Path(exe).is_file() or shutil.which(exe)):
-        raise FileNotFoundError(f"Node.js not found (version {NODE_MIN} or later): put node on PATH or set {NODE_ENV}")
+        raise FileNotFoundError(f"no Node.js (version {NODE_MIN} or newer), which the simulators of ATmega, ATtiny and RP2040 run on. {how_to_get('node')}. "
+                                f"One that is here already: put it on PATH or set {NODE_ENV}")
     return exe
 
 

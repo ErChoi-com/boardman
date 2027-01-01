@@ -21,6 +21,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from ..checks.verdict import verdict
+from ..installed import how_to_get
 from . import makers as M
 from .build import Built, _find, _run, builds_dir, run_all, shortened
 from .description import SPI_PINS, Description
@@ -34,8 +35,7 @@ ERROR_LINES = 12
 TIMING = "openroad-stapostpnr"
 LOG, ENDED = "librelane.log", "ended"
 KLAYOUT_MIN = (0, 30)             # what LibreLane 3 itself asks for; 0.28 stops with an error in GF180MCU's rules
-HOW_TO_GET = ("Linux and macOS: pip install 'librelane[tools]' in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
-              "Windows: only in WSL 2, with boardman in it too")
+HOW_TO_GET = f"{how_to_get('librelane chip-kit klayout')}. Windows: only in WSL 2, with boardman in it too"
 KLAYOUT_RULES, ON_GATES, SAME = "design rules (KLayout)", "its own tests on the gates", "gates equal the Verilog"
 SETUP, HOLD = "setup time", "hold time"
 # name: (LibreLane's metric, which counts the faults; the step that counts them, by its folder in the run; the report in there).
@@ -293,7 +293,7 @@ def _klayout() -> tuple[Path | None, str]:
     """The KLayout program when the kit's rules can run in it, or None and why not."""
     w = shutil.which(os.environ.get("KLAYOUT") or "klayout")
     if not w:
-        return None, f"needs KLayout {'.'.join(map(str, KLAYOUT_MIN))} or newer (klayout.org), on PATH or in KLAYOUT"
+        return None, f"needs KLayout {'.'.join(map(str, KLAYOUT_MIN))} or newer (klayout.org), on PATH or in KLAYOUT. {how_to_get('klayout')}"
     r = subprocess.run([w, "-b", "-v"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     said, v = r.stdout, re.search(r"KLayout (\d+)\.(\d+)", r.stdout)
     if not v:

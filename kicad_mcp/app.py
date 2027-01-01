@@ -72,7 +72,7 @@ _orig_tool = mcp.tool
 # Groups loaded later at run time with enable_tools (clients that honour tools/list_changed).
 GROUP_OF_MODULE = {
     "project": "core", "cli_tools": "core", "sync": "core", "batch": "core", "checkpoints": "core",
-    "netlist_design": "core", "finish": "core", "tool_profiles": "meta",
+    "netlist_design": "core", "finish": "core", "tool_profiles": "meta", "on_demand": "meta",
     "schematic": "sch", "schematic_extra": "sch", "hierarchy": "sch", "sch_units_buses": "sch",
     "sch_graphics_variants": "sch", "sch_router": "sch", "sch_power": "sch", "sch_autoplace": "sch",
     "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch", "redraw": "sch",

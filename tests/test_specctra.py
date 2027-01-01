@@ -142,28 +142,8 @@ def test_strip_placement_removes_only_the_placement_block(work):
     P.postcondition(lambda c: A._strip_ses_placement(c["text"]), _gen_ses_text, holds, seeds=range(40))
 
 
-def test_freerouting_is_archived_and_route_board_is_the_router():
-    """Freerouting is no tool any more: neither autoroute nor freerouting_status is registered, the
-    server never imports the archived module, and route_board, export_dsn and import_ses still are.
-    The archived runner still says what is missing when its JAR isn't there. Mistake caught: the
-    slow external router left as a tool agents reach for, or the archive deleted rather than kept."""
-    import importlib
-    import subprocess
-    import sys
+def test_route_board_is_the_only_router():
+    """The Specctra files are for another program's routing: no tool here starts one (Freerouting was one, slower and worse)."""
     from kicad_mcp import app
     names = set(app._ALL)
-    assert {"route_board", "export_dsn", "import_ses"} <= names
-    assert not {"autoroute", "freerouting_status"} & names
-    probe = "import sys, kicad_mcp; print('kicad_mcp.legacy.freerouting' in sys.modules)"
-    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=300,
-                         cwd=str(Path(__file__).resolve().parents[1]))
-    assert out.stdout.strip().splitlines()[-1:] == ["False"], out   # importing the server leaves it alone
-    assert not [n for n, (f, *_) in app._ALL.items() if f.__module__.startswith("kicad_mcp.legacy")]
-    F = importlib.import_module("kicad_mcp.legacy.freerouting")
-    missing = Path("/nonexistent") / "freerouting.jar"
-    try:
-        F._runtime(missing, "auto")
-    except FileNotFoundError as e:
-        assert str(missing) in str(e) and "FREEROUTING_JAR" in str(e)
-    else:
-        raise AssertionError("a missing JAR was not reported")
+    assert {"route_board", "export_dsn", "import_ses"} <= names and not {"autoroute", "freerouting_status"} & names

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..installed import how_to_get
 from .build import _find
 
 MODELS = Path(__file__).parents[1] / "data" / "silicon"
@@ -70,11 +71,6 @@ class Family:
         return {k: _find(TOOLS_ENV, (n,), beside, self.how_to_get) for k, n in self.programs.items()}
 
 
-def _how_to_get(apt: str, *msys2: str) -> str:
-    return (f"Ubuntu: apt install {apt}. Windows: in MSYS2, pacman -S {' '.join(f'mingw-w64-ucrt-x86_64-{p}' for p in msys2)}, "
-            f"then {TOOLS_ENV}=C:\\msys64\\ucrt64\\bin")
-
-
 # ----------------------------------------------------------------------------- Lattice iCE40: IceStorm reads its bitstream back into Verilog
 # icebox_vlog up to at least December 2026 takes the 5k die's RAM tiles for the 1k die's, which have the bits of the two clock edges the
 # other way round (IceStorm's own docs/source/ram_tile.rst, and nextpnr's bitstream.cc). A version without these lines is taken for mended
@@ -126,7 +122,7 @@ def _ice40_refuses(cell: dict) -> str | None:
 
 ICE40 = Family(
     programs={"yosys": "yosys", "nextpnr": "nextpnr-ice40", "pack": "icepack"},
-    how_to_get=_how_to_get("yosys nextpnr-ice40 fpga-icestorm", "yosys", "nextpnr", "icestorm"),
+    how_to_get=how_to_get("fpga-ice40"),
     gates="synth_ice40",
     words={"ICESTORM_LC": "logic cells", "ICESTORM_RAM": "RAM blocks"},
     cells=re.compile(r"SB_(LUT4|CARRY|DFF\w*|RAM40_4K\w*|IO)"),     # what icebox_vlog reads back: no PLL or multiplier
@@ -181,7 +177,7 @@ def _ecp5_pack(step, tools: dict, dev: Device, files: dict) -> tuple[set, list]:
 
 ECP5 = Family(
     programs={"yosys": "yosys", "nextpnr": "nextpnr-ecp5", "pack": "ecppack"},
-    how_to_get=_how_to_get("yosys nextpnr-ecp5 fpga-trellis", "yosys", "nextpnr", "prjtrellis"),
+    how_to_get=how_to_get("fpga-ecp5"),
     gates="synth_ecp5 -nodsp",
     words={"TRELLIS_COMB": "logic cells", "TRELLIS_FF": "registers", "DP16KD": "RAM blocks"},
     cells=re.compile("LUT4|PFUMX|L6MUX21|CCU2C|TRELLIS_FF|TRELLIS_DPR16X4|DP16KD"),

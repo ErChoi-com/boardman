@@ -304,26 +304,15 @@ look under a real load, and whether the bonding holds. The simulation has two le
 ## Setup
 
 Verilator and the GNU C++ compiler, and Yosys, which plants the faults and does the proofs. All are free. Without Yosys a chip's tests run, and it is "partly checked".
+Boardman offers each [when it is needed](setup.md#installed-when-it-is-needed); before that:
 
-- **Ubuntu 24.04:** `sudo apt install verilator g++ yosys` (Verilator 5.020, Yosys 0.33).
-- **Windows:** [MSYS2](https://www.msys2.org), and in its shell `pacman -S mingw-w64-ucrt-x86_64-verilator
-  mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-yosys`. Then set `VERILATOR` to `C:\msys64\ucrt64\bin`.
+- `python3 install.py chips fpga-ice40`: Verilator, the compiler and Yosys. On Windows they come through [MSYS2](https://www.msys2.org), which it installs too.
+- `python3 install.py fpga`: for the FPGA stage, of both families; `fpga-ice40` or `fpga-ecp5` for one.
+- `python3 install.py layout`: for the layout stage, LibreLane, its chip kit and KLayout. Linux only.
 
-For the FPGA stage, also free:
-
-- **Ubuntu 24.04:** `sudo apt install yosys nextpnr-ice40 fpga-icestorm`; for the ECP5 `yosys nextpnr-ecp5 fpga-trellis`.
-- **Windows:** in MSYS2's shell, `pacman -S mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-icestorm`; for the
-  ECP5 `mingw-w64-ucrt-x86_64-prjtrellis` in place of the last. They are found beside Verilator; elsewhere, set `FPGA_TOOLS` to their folder.
-- **Newest versions, or macOS (not tried):** unpack [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) and set `FPGA_TOOLS` to
-  its `bin`.
-
-For the layout stage, also free (Linux; macOS should work and wasn't tried):
-
-```bash
-python3.12 -m venv ~/librelane && ~/librelane/bin/pip install 'librelane[tools]==3.1.1'     # about 0.7 GB
-~/librelane/bin/librelane --pdk gf180mcuD --smoke-test                             # gets the chip kit too, about 2 GB
-export LIBRELANE=~/librelane/bin                                                  # PDK_ROOT if the kit isn't in ~/.ciel
-```
+Your own are used if they are there: `VERILATOR` and `FPGA_TOOLS` name their folders. For the newest FPGA tools, or macOS (not tried), unpack
+[OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) and set `FPGA_TOOLS` to its `bin`. `LIBRELANE` names LibreLane's `bin`, and `PDK_ROOT`
+the kit's folder if it isn't `~/.ciel`.
 
 The whole chip also needs KLayout (below), git, and a few Python packages for the maker's own check; the call names what is missing, with the line
 that installs it. A maker's check that breaks off is told as "not checked", never as a fault in the chip.
