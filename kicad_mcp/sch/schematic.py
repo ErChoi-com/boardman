@@ -275,6 +275,15 @@ def _sym_summary(t) -> dict:
             "unit": int(S.first(t, "unit")[1]) if S.first(t, "unit") else 1}
 
 
+def _is_power(sch: Sch, t) -> bool:
+    """Whether a placed symbol is a power symbol: by its drawing, as KiCad asks it, and not by the library it came from. A project that was brought
+    forward from KiCad 5 has them in <project>-rescue."""
+    try:
+        return S.first(sch.lib_symbol_tree(_lib_key(t)), "power") is not None
+    except (KeyError, TypeError):
+        return (_prop(t, "Reference") or "").startswith("#")
+
+
 def _pin_positions(sch: Sch, t) -> list[dict]:
     info = _sym_summary(t)
     lib = sch.lib_symbol_tree(_lib_key(t))
@@ -860,7 +869,8 @@ def _shift_block(block: str, dx: float, dy: float, rotation: float | None = None
 
 
 def _pk(x, y):
-    return (round(float(x), 2), round(float(y), 2))
+    """A point as KiCad compares it, in its own unit of 0.0001 mm: rounded to 0.01, a pin at 169.545 and the symbol on it came out as .54 and .55."""
+    return (round(float(x), 4), round(float(y), 4))
 
 
 @mcp.tool()

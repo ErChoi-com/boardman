@@ -10,6 +10,7 @@ Each case writes a board and runs kicad-cli DRC, so few seeds.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pcbnew
@@ -121,6 +122,39 @@ def test_panel_postcondition(work):
         return True
 
     P.postcondition(f, _gen_panel, holds, seeds=range(10))
+
+
+def test_parts_that_reach_onto_the_next_copy_are_told(work):
+    """A maker's adapter has two connectors that stand out over its edge: in a panel they lay on the next board's parts, and over the
+    mouse bites, and the answer said nothing. The spacing it gives must be enough, and the least in half millimetres that is."""
+    pcb = _source(work)
+    b = load(pcb)
+    b.FindFootprintByReference("R2").SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(130.4), pcbnew.FromMM(106)))      # over the right edge at 130
+    b.FindFootprintByReference("R1").SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(101.8), pcbnew.FromMM(106)))      # just inside the left one
+    b.Save(pcb)
+    forget()
+
+    def told(spacing, cols=2):
+        out = str(work / f"p{spacing}_{cols}.kicad_pcb")
+        said = M.panelize(pcb, out, rows=1, cols=cols, spacing_mm=spacing, rails_mm=0, overwrite=True)["notes"]
+        drc = run_drc(out, max_items=500)["details"]
+        return [n for n in said if "onto the copy" in n], sum(d["type"] == "courtyards_overlap" for d in drc)
+
+    said, overlaps = told(0.5)
+    assert overlaps and len(said) == 1 and said[0].startswith("R2 over R1:"), (said, overlaps)
+    enough = float(re.search(r"spacing_mm ([\d.]+) clears", said[0])[1])
+    assert told(enough) == ([], 0) and told(enough - 0.5)[1] and told(enough - 0.5)[0], enough
+    assert told(0.5, cols=1)[0] == []
+
+
+def test_the_parts_over_the_mouse_bites_are_named(work):
+    pcb = _source(work)
+    b = load(pcb)
+    b.FindFootprintByReference("R2").SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(129), pcbnew.FromMM(110)))         # at the tab in the middle of the edge
+    b.Save(pcb)
+    forget()
+    notes = M.panelize(pcb, str(work / "m.kicad_pcb"), rows=1, cols=2, rails_mm=0)["notes"]
+    assert any(n.startswith("R2 over the mouse bites") for n in notes), notes
 
 
 def test_single_copy_is_the_source(work):

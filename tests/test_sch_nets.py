@@ -181,6 +181,22 @@ def test_reconnect_pin_moves_one_pin_only(work):
         holds(case, f(case))
 
 
+def test_a_pin_with_its_label_straight_on_it_is_moved(work):
+    """Most foreign sheets set a global or hierarchical label on the pin itself, with no wire: it stayed there, so the pin was on both
+    nets, and every such move was refused as "changed other nets"."""
+    for kind in ("global", "local"):
+        sch = create_project(str(work / kind), "t")["schematic"]
+        for i in range(1, 5):
+            SC.add_symbol(sch, "Device:R", 50.8 * i, 76.2, ref=f"R{i}", footprint=_RFP)
+            x, y = next((p["x_mm"], p["y_mm"]) for p in SC.get_symbol_pins(sch, f"R{i}") if p["pin"] == f"R{i}.1")
+            SC.add_label(sch, "AB"[i % 2], x, y, kind=kind)
+        before = _groups(sch)
+        assert before["R1", "1"] == {("R1", "1"), ("R3", "1")} and before["R2", "1"] == {("R2", "1"), ("R4", "1")}, before
+        out = N.reconnect_pin(sch, "R1.1", "A")
+        after = _groups(sch)
+        assert out["changed"] and after["R1", "1"] == {("R1", "1"), ("R2", "1"), ("R4", "1")} and after["R3", "1"] == {("R3", "1")}, after
+
+
 def test_reconnect_pin_restores_the_file_when_the_result_is_wrong(work):
     """When attaching the pin goes wrong (simulated: the pin is put on GND instead of a label), the
     netlist check catches it, says so, and leaves the file byte for byte as it was. Fails if the

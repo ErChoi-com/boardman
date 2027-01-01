@@ -12,14 +12,10 @@ from ..kicad.files import read_text, write_text
 from ..calc.plane import on_segment as _on_segment
 from ..answer import first
 from ..app import check_not_open, mcp
-from .schematic import Sch, _pin_positions, _prop, _sym_summary, _uuid
+from .schematic import Sch, _pin_positions, _pk as _k, _prop, _sym_summary, _uuid
 
 GRID = 1.27
 _PAPERS = {"A5", "A4", "A3", "A2", "A1", "A0", "A", "B", "C", "D", "E", "USLetter", "USLegal", "USLedger"}
-
-
-def _k(x, y):
-    return (round(float(x), 2), round(float(y), 2))
 
 
 def _off_grid(v: float) -> bool:

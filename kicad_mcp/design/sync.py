@@ -20,6 +20,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     beside the board), update values, fields, 'do not populate' / 'exclude from BOM' / 'exclude from position
     files' and footprints (a changed one keeps its place, side, angle and lock), and assign every pad its net.
     Symbols need a Footprint field (set it with add_symbol(footprint=...) or set_symbol_field).
+    A footprint that no library here holds stops only its own part: footprint_not_found names it.
     remove_extra=True deletes footprints whose symbol no longer exists (mounting holes etc. 'H*'
     and anything locked are kept). Run it again after a change of the schematic."""
     from ..sch.hierarchy import project_root
@@ -37,6 +38,13 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
 
     added, updated, missing_fp, replaced = [], [], [], []
     flagged: dict = {}
+    not_found: dict = {}        # a part whose footprint is in no library here doesn't stop the others, as in KiCad's own window
+
+    def drawn(ref: str, name: str):
+        try:
+            return load_footprint(name, proj)
+        except (ValueError, FileNotFoundError, KeyError, OSError) as e:
+            not_found[ref] = f"{name}: {str(e).rstrip('.')}."
     slot = 0
     for c in comps:
         if not c["footprint"]:
@@ -46,17 +54,19 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         if fp is not None and fp.GetFPIDAsString() != c["footprint"]:
             # footprint changed in the schematic: swap it, keeping position/rotation/side
             pos, rot, flipped, locked = fp.GetPosition(), fp.GetOrientationDegrees(), fp.IsFlipped(), fp.IsLocked()
-            b.Delete(fp)
-            fp = load_footprint(c["footprint"], proj)
-            b.Add(fp)
-            fp.SetPosition(pos)
-            if flipped:
-                flip(fp)
-            fp.SetOrientationDegrees(rot)       # after the flip, which changes the angle
-            fp.SetLocked(locked)
-            replaced.append(c["ref"])
+            if new := drawn(c["ref"], c["footprint"]):      # else the one that is there stays
+                b.Delete(fp)
+                fp = new
+                b.Add(fp)
+                fp.SetPosition(pos)
+                if flipped:
+                    flip(fp)
+                fp.SetOrientationDegrees(rot)       # after the flip, which changes the angle
+                fp.SetLocked(locked)
+                replaced.append(c["ref"])
         elif fp is None:
-            fp = load_footprint(c["footprint"], proj)
+            if (fp := drawn(c["ref"], c["footprint"])) is None:
+                continue
             b.Add(fp)
             fp.SetPosition(pt(staging_x_mm + (slot % 5) * 6, staging_y_mm + (slot // 5) * 6))
             slot += 1
@@ -137,6 +147,8 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     return {"board": board_path, "added": added, "replaced_footprint": replaced, "value_updated": updated,
             **({"flags_changed": flagged} if flagged else {}),
             "removed": removed, "symbols_without_footprint": missing_fp,
+            **({"footprint_not_found": {r: f"{w}{' The one on the board stays.' if r in on_board else ' It is not on the board.'}"
+                                        for r, w in not_found.items()}} if not_found else {}),
             "nets": len(nets), "pads_assigned": assigned,
             "note": "New footprints are in a staging grid to the right of the board; move them into place."}
 

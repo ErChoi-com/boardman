@@ -144,3 +144,24 @@ def test_a_move_that_would_join_two_nets_is_refused(work):
     sch = _sheet(work, [("R1", "Device:R", 101.6, 80.01), ("R2", "Device:R", 127, 80.01)], [[[101.6, 76.2], [152.4, 76.2]]])
     out = SC.move_schematic_symbol(sch, "R2", 152.4, 80.01)
     assert out["now_connected"] == {"R2.1": ["R1.1"]}, out
+
+
+def test_a_part_between_the_grid_lines_is_read_as_it_is(work):
+    """Sheets drawn on half steps (0.635 mm) have pins at 169.545: rounded to 0.01 mm the pin came out as .54 and the ground symbol on
+    it as .55, so the package's own reading saw no connection there, and moves, tidying and redrawing went wrong or were refused."""
+    from kicad_mcp.sch.nets_kept import joins
+    shift = 0.635
+    for dx in (0, shift):
+        for dy in (0, shift, 3 * shift):
+            sch = _sheet(work, [("R1", "Device:R", 101.6, 80.01), ("R2", "Device:R", 101.6, 87.63), ("R3", "Device:R", 127, 87.63)])
+            for x in (101.6, 127):
+                SC.add_symbol(sch, "power:GND", x, 91.44)
+            s = SC.Sch(sch)
+            for a, e in sorted(SC.S.top_level_blocks(s.text, "symbol"), reverse=True):
+                s.text = s.text[:a] + SC._shift_block(s.text[a:e], dx, dy) + s.text[e:]
+            s.save()
+            want = {g for g in _nets(sch) if len(g) > 1}
+            assert want == {frozenset(["R1.2", "R2.1"]), frozenset(["R2.2", "R3.2"])}, want
+            assert {pins for pins, _ in joins(SC.Sch(sch)) if len(pins) > 1} == want, (dx, dy, joins(SC.Sch(sch)))
+            SC.move_schematic_symbol(sch, "R2", 7.62, 5.08, relative=True)
+            assert {g for g in _nets(sch) if len(g) > 1} == want

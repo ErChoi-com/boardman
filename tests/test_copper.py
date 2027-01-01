@@ -15,12 +15,13 @@ Boards are built with the server's own tools: schematic -> sync -> move -> track
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp.app import load
+from kicad_mcp.app import forget, load
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.pcb.board import move_footprint, set_board_outline
 from kicad_mcp.design.project import create_project
@@ -540,6 +541,25 @@ def test_a_fill_made_with_the_projects_clearances_is_not_stale(work):
     set_net_class(pcb, "Default", clearance_mm=0.2)
     res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))
     assert [f for f in res["findings"] if f["check"] == "zone_fill" and not f["ok"]], res["findings"]
+
+
+def test_a_boards_own_names_for_its_copper_layers_change_nothing(work):
+    """Nine of 115 foreign boards call In2.Cu "PWR" or F.Cu "Front": the copper check broke off on the first, and judged the second's
+    outer tracks as inner ones, at half their current."""
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
+    add_track(pcb, [[110, 110], [130, 110]], width_mm=0.5, layer="F.Cu", net="+5V")
+    add_track(pcb, [[110, 112.54], [130, 112.54]], width_mm=0.5, layer="B.Cu", net="GND")
+    it = _intent({}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"})
+    want = _C().check_copper(sch, it)
+    assert want["nets"], want
+    text = Path(pcb).read_text(encoding="utf-8")
+    named = re.sub(r'(\(\d+ "B\.Cu" \w+)', r'\1 "PWR, back"', re.sub(r'(\(\d+ "F\.Cu" \w+)', r'\1 "Front"', text, count=1), count=1)
+    assert named.count("Front") == 1 and named.count("PWR, back") == 1
+    Path(pcb).write_text(named, encoding="utf-8")
+    forget(pcb)
+    got = _C().check_copper(sch, it)
+    same = lambda r: [{k: v for k, v in f.items() if k != "src"} for f in r["findings"]]  # noqa: E731
+    assert same(got) == same(want) and got["status"] == want["status"] and got["nets"] == want["nets"], (got, want)
 
 
 def test_a_diode_across_a_regulator_and_a_ring_of_two(work):

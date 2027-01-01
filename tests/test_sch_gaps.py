@@ -350,3 +350,23 @@ def test_a_drawing_that_joins_two_nets_is_not_written(work, monkeypatch):
         with pytest.raises(RuntimeError, match="nothing was written"):
             A.auto_layout_schematic(sch, nets, power=power, no_connect=nc)
         assert Path(sch).read_bytes() == before
+
+
+def test_a_supply_symbol_of_the_projects_own_is_one(work):
+    """Projects brought forward from KiCad 5 hold their supply symbols as <project>-rescue:GND, others draw their own: boardman told them by
+    the library's name, so a redrawn sheet lost the nets' names, and the voltage check knew no supply."""
+    from kicad_mcp.checks.check_voltages import _power_names, check_voltages
+    sch = create_project(str(work / "own"), "own")["schematic"]
+    for i, ref in enumerate(("R1", "R2", "R3")):
+        SC.add_symbol(sch, "Device:R", 76.2 + 25.4 * i, 76.2, ref=ref, value="1k")
+        SC.connect_power(sch, f"{ref}.1", "+3V3")
+        SC.connect_power(sch, f"{ref}.2", "GND")
+    text = Path(sch).read_text(encoding="utf-8")
+    Path(sch).write_text(text.replace('"power:', '"own-rescue:'), encoding="utf-8")
+    assert _power_names(sch) == {"+3V3", "GND"}
+    assert set(read_sheet(sch)["power"]) == {"+3V3", "GND"}
+    nets = lambda: {(n["name"], frozenset(n["pins"])) for n in get_netlist(sch)["nets"]}  # noqa: E731
+    before = nets()
+    redraw_schematic(sch)
+    assert nets() == before
+    assert check_voltages(sch)["nets"]["+3V3"] == 3.3

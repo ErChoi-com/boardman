@@ -55,8 +55,7 @@ def _snap_up(v: float) -> float:
     return round(math.ceil(v / GRID - 1e-6) * GRID, 4)
 
 
-def _k(x, y):
-    return (round(float(x), 2), round(float(y), 2))
+_k = SC._pk
 
 
 def _union(boxes):
@@ -1186,10 +1185,10 @@ def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):
 def _abs_points(lay: Layout, origin):
     """Connection points of a placed layout: pins and chain wire ends / label / power points."""
     X, Y = origin
-    pts = [(round(X + p["lx"], 2), round(Y + p["ly"], 2)) for p in lay.pins]
+    pts = [_k(X + p["lx"], Y + p["ly"]) for p in lay.pins]
     for el in lay.elems.values():
         for a, b in el[1]:
-            pts += [(round(X + a[0], 2), round(Y + a[1], 2)), (round(X + b[0], 2), round(Y + b[1], 2))]
+            pts += [_k(X + a[0], Y + a[1]), _k(X + b[0], Y + b[1])]
     return pts
 
 
@@ -1240,7 +1239,7 @@ def _inline_pairs(pl: Planner, lays: dict, pos: dict, chains: dict) -> list:
         if any(_overlap(segb, ob) for key, j, ob in obstacles
                if not ((key == k1 and j == j1) or (key == k2 and j == j2))):
             continue
-        own = {(round(P1[0], 2), round(P1[1], 2)), (round(P2[0], 2), round(P2[1], 2))}
+        own = {_k(*P1), _k(*P2)}
         mine = set(_abs_points(Layout(None, None, 0, None, [], None, [], {}, {j1: lays[k1].elems[j1]}), pos[k1])) | \
             set(_abs_points(Layout(None, None, 0, None, [], None, [], {}, {j2: lays[k2].elems[j2]}), pos[k2]))
         if any(_on_segment(q, P1, P2) for q in allpts if q not in own and q not in mine):

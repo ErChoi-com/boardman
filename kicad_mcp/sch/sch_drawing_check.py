@@ -54,8 +54,7 @@ GRID = 1.27
 MISREAD = ("wire_through_part", "parts_overlap", "unwired_part", "off_grid")
 
 
-def _k(x, y):
-    return (round(float(x), 2), round(float(y), 2))
+_k = SC._pk
 
 
 def _overlap(a, b, gap=0.0) -> bool:
@@ -127,7 +126,7 @@ def _connectivity(s, segs, labels):
     for _, _, t in s.placed():
         info = SC._sym_summary(t)
         ref, lib = str(info.get("ref", "?")), str(info.get("lib_id", ""))
-        pw = str(info.get("value")) if lib.startswith("power:") else None
+        pw = str(info.get("value")) if SC._is_power(s, t) else None
         for p in SC._pin_positions(s, t):
             pins.append((ref, p["pin"], _k(p["x_mm"], p["y_mm"]), pw, lib, p.get("type", "")))
             parts.setdefault(ref, {"lib": origin(s, lib), "pins": set()})["pins"].add(p["pin"])
@@ -643,7 +642,7 @@ def _sheet(path: Path, made=frozenset(), **over) -> list[dict]:
     for _, _, t in s.placed():
         info = SC._sym_summary(t)
         lib = str(info.get("lib_id", ""))
-        if lib.startswith("power:") and not lib.endswith("PWR_FLAG"):
+        if SC._is_power(s, t) and not lib.endswith("PWR_FLAG"):
             at = S.first(t, "at")
             rot = round(float(at[3]) if len(at) > 3 else 0) % 360
             if rot != 0:

@@ -110,3 +110,20 @@ def test_a_changed_schematic_reaches_a_placed_board(work):
         return True
 
     P.postcondition(run, _gen, holds, seeds=range(12))
+
+
+def test_a_footprint_that_no_library_holds_stops_only_its_own_part(work):
+    """Foreign projects often come without a library of theirs (kbd, Pin_Headers), or name a footprint without one: the whole update
+    was refused. The part's footprint on the board stays, the others are updated, and the answer names it."""
+    p = create_project(str(work / "gone"), "g")
+    sch, pcb = p["schematic"], p["board"]
+    _draw(sch, {"R1": ("Resistor_SMD:R_0805_2012Metric", [], ["A", "B"]), "R2": ("Resistor_SMD:R_0805_2012Metric", [], ["A", "B"])})
+    sync_pcb_from_schematic(sch, pcb)
+    SC.add_symbol(sch, "Device:R", 200, 50.8, ref="R3", value="1", footprint="kbd:R_Axial")
+    SC.set_symbol_field(sch, "R1", "Footprint", "SW_B3U")
+    SC.set_symbol_field(sch, "R2", "Footprint", "Resistor_SMD:R_0402_1005Metric")
+    got = sync_pcb_from_schematic(sch, pcb)
+    assert got["replaced_footprint"] == ["R2"] and got["added"] == [], got
+    assert set(got["footprint_not_found"]) == {"R1", "R3"} and "stays" in got["footprint_not_found"]["R1"] and "not on the board" in got["footprint_not_found"]["R3"], got
+    assert {f.GetReference(): str(f.GetFPID().GetLibItemName()) for f in load(pcb).GetFootprints()} == {
+        "R1": "R_0805_2012Metric", "R2": "R_0402_1005Metric"}

@@ -8,6 +8,7 @@ once, as KiCad does at the first save: the references left in the root's old fil
 is kept in outputs/upgrade_backup/, and the tool's answer says so."""
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import hashlib
 import os
@@ -103,14 +104,20 @@ def _kicad(path: Path, text: str) -> str:
         pass
     with tempfile.TemporaryDirectory(prefix="boardman_older_") as tmp:
         f = Path(tmp) / path.name
-        kind = {".kicad_sch": "sch", ".kicad_pcb": "pcb", ".kicad_sym": "sym", ".kicad_mod": "fp"}[path.suffix]
+        kind = {".kicad_sch": "sch", ".kicad_pcb": "pcb", ".kicad_sym": "sym", ".kicad_mod": "fp", ".lib": "sym"}[path.suffix]
         if kind == "fp":
             f = Path(tmp) / "one.pretty" / path.name
             f.parent.mkdir()
         f.write_text(text, encoding="utf-8")
+        to, more = f, []
+        if path.suffix == ".lib":       # a KiCad 5 library: its descriptions are beside it, and what comes out is another file
+            to = f.with_suffix(".kicad_sym")
+            more = ["-o", str(to)]
+            if path.with_suffix(".dcm").is_file():
+                shutil.copyfile(path.with_suffix(".dcm"), f.with_suffix(".dcm"))
         try:
-            output(kind, "upgrade", str(f.parent if kind == "fp" else f), timeout=900)
-            out = f.read_text(encoding="utf-8")
+            output(kind, "upgrade", *more, str(f.parent if kind == "fp" else f), timeout=900)
+            out = to.read_text(encoding="utf-8")
         except (RuntimeError, OSError) as e:
             raise ValueError(f"{path.name} was written by an older KiCad (format {version(text)}), and KiCad {series()} could not "
                              f"bring it to today's form: {e}") from e
@@ -242,7 +249,7 @@ def _stamp(path: Path) -> tuple:
 
 
 def today(path: Path, text: str) -> str:
-    """The text of an older file in today's form."""
+    """The text of an older file in today's form; a KiCad 5 symbol library (.lib) as today's library."""
     path = Path(os.path.realpath(path))
     key = (_stamp(path), _stamp(project_root(path)) if path.suffix == ".kicad_sch" else None)
     if key not in _MEMORY:
@@ -263,23 +270,37 @@ def beside(path: Path) -> dict[Path, str]:
     return {f: t for f, t in whole_project(path).items() if f != path}
 
 
-def keep(path: Path, data: bytes | None = None) -> None:
+def keep(path: Path, data: bytes | None = None):
     """Before an older file is replaced by one in a newer form (data; None: KiCad is about to write it): a copy of it, and a word for
-    the answer."""
+    the answer. Gives what to call after KiCad has written it: where the form came out the same, the copy and the word are taken back."""
     if path.suffix not in FIRST or not (was := version(_head(path))):
-        return
+        return lambda: None
     if data is not None and version(data[:400].decode("utf-8", "replace")) <= was:
-        return
+        return lambda: None
     folder = path.parent / "outputs" / "upgrade_backup" / f"format_{was}"
-    copy = folder / path.name
+    copy, made = folder / path.name, False
     if not (copy.exists() and copy.read_bytes() == path.read_bytes()):
+        new = [d for d in (folder, *folder.parents) if not d.exists()]
         folder.mkdir(parents=True, exist_ok=True)
         if copy.exists():
             copy = copy.with_name(f"{path.stem}-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}")
         shutil.copy2(path, copy)
-    told = TOLD.get()
+        made = True
+    told, word = TOLD.get(), (str(path), was, str(folder))
     if told is not None:
-        told.append((str(path), was, str(folder)))
+        told.append(word)
+
+    def written():
+        if version(_head(path)) != was:
+            return
+        if told is not None and word in told:
+            told.remove(word)
+        if made:
+            copy.unlink(missing_ok=True)
+            for d in new:
+                with contextlib.suppress(OSError):      # something else is in it
+                    d.rmdir()
+    return written
 
 
 def said(told: list) -> dict:

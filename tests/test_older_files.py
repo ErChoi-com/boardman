@@ -15,10 +15,11 @@ import pytest
 from kicad_mcp import app
 from kicad_mcp.design.batch import sch_apply
 from kicad_mcp.kicad import older, sexpr as S
-from kicad_mcp.kicad.files import read_text
+from kicad_mcp.design.project import create_project
+from kicad_mcp.kicad.files import read_text, write_text
 from kicad_mcp.output.exports import upgrade_files
 from kicad_mcp.pcb.pcb_models_stackup import get_stackup_layers
-from kicad_mcp.sch import netlist
+from kicad_mcp.sch import netlist, schematic as SC
 from kicad_mcp.sch.hierarchy import list_sheets
 from kicad_mcp.sch.schematic import list_schematic_symbols, set_symbol_field
 from kicad_mcp.sch.schematic_extra import lint_schematic
@@ -129,3 +130,38 @@ def test_a_kicad_5_schematic_is_named_not_read_as_empty(tmp_path, name, args):
     (arg, file), = inner.items()
     with pytest.raises(Exception, match="KiCad 5"):
         call(name, **{kind: {arg: str(tmp_path / file)}})
+
+
+def test_a_kicad_5_library_is_read_and_not_written(work):
+    """A project brought forward from KiCad 5 still names its .lib files: reading one said that it was a schematic, and broke off the
+    refresh of every symbol."""
+    from kicad_mcp.sch.sch_graphics_variants import update_symbol_from_library
+    p = create_project(str(work / "five"), "five")
+    root = Path(p["project"]).parent
+    (root / "old.lib").write_text("EESchema-LIBRARY Version 2.4\n#encoding utf-8\n#\n# THING\n#\nDEF THING U 0 40 Y Y 1 F N\nF0 \"U\" 0 150 50 H V C CNN\n"
+                                  "F1 \"THING\" 0 -150 50 H V C CNN\nF2 \"\" 0 0 50 H I C CNN\nF3 \"\" 0 0 50 H I C CNN\nDRAW\n"
+                                  "S -100 100 100 -100 0 1 0 f\nX IN 1 -200 0 100 R 50 50 1 1 I\nX OUT 2 200 0 100 L 50 50 1 1 O\nENDDRAW\nENDDEF\n#\n#End Library\n",
+                                  encoding="utf-8")
+    (root / "sym-lib-table").write_text('(sym_lib_table\n  (lib (name "old")(type "Legacy")(uri "${KIPRJMOD}/old.lib")(options "")(descr ""))\n)\n', encoding="utf-8")
+    ref = SC.add_symbol(p["schematic"], "old:THING", 101.6, 101.6)["ref"]
+    assert {(q["name"], q["type"]) for q in SC.get_symbol_pins(p["schematic"], ref)} == {("IN", "input"), ("OUT", "output")}
+    assert update_symbol_from_library(p["schematic"])["missing"] == []
+    was = (root / "old.lib").read_bytes()
+    with pytest.raises(ValueError, match="KiCad 5 symbol library"):
+        write_text(root / "old.lib", "(kicad_symbol_lib)")
+    assert (root / "old.lib").read_bytes() == was
+
+
+def test_a_board_of_todays_form_is_not_called_brought_forward(work):
+    """A board that KiCad 10 had written was copied away as an older one at its first edit, and the answer said so."""
+    from kicad_mcp.kicad import older
+    from kicad_mcp.pcb.board import set_board_outline
+    p = create_project(str(work / "new"), "new")
+    set_board_outline(p["board"], 100, 100, 30, 20)
+    told = older.TOLD.set([])
+    try:
+        set_board_outline(p["board"], 100, 100, 40, 20)
+        assert older.TOLD.get() == []
+    finally:
+        older.TOLD.reset(told)
+    assert not (Path(p["project"]).parent / "outputs").exists()

@@ -96,12 +96,12 @@ def _range(spec, net: str) -> tuple[float, float]:
 
 def _power_names(schematic_path: str) -> set:
     """Values of the power symbols on every sheet of the project (their net names)."""
-    from ..sch.hierarchy import project_root
+    from ..sch.hierarchy import project_root, tree
+    from ..sch.schematic import Sch, _is_power, _prop
     names = set()
-    for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
-        text = read_text(f)
-        for m in re.finditer(r'\(lib_id "power:[^"]*"\).*?\(property "Value" "([^"]*)"', text, re.S):
-            names.add(m.group(1))
+    for f in {n["file"] for n in tree(project_root(schematic_path)) if Path(n["file"]).exists()}:
+        sheet = Sch(str(f))
+        names |= {str(_prop(t, "Value")) for _, _, t in sheet.placed() if _is_power(sheet, t)}
     return names - {"PWR_FLAG"}
 
 
@@ -802,8 +802,9 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         by_ref.setdefault(ref, []).append((pin, net, typ))
     for ref, pins in sorted(by_ref.items()):
         sup = [volts[n] for _, n, t in pins if t == "power_in" and n in volts]
-        if len(sup) < 2 or ref.startswith("#") or parts.get(ref, {}).get("dnp"):
-            continue
+        if len(sup) < 2 or ref.startswith("#") or parts.get(ref, {}).get("dnp") \
+                or CONNECTOR_REF.match(ref) or parts.get(ref, {}).get("lib", "").startswith("Connector"):
+            continue            # a plug has no supply of its own that its other pins could be above or below
         # a supply pin on a net of unknown voltage (VIN with only caps on it): the known ones may be
         # only its grounds, so the chip's real supply is not known and its pins can't be judged
         blind = sorted({n for _, n, t in pins if t == "power_in" and n not in volts})

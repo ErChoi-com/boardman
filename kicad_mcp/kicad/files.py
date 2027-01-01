@@ -35,6 +35,8 @@ def read_text(path: str | Path) -> str:
     if held and (data := held.get(_real(path))) is not None:
         return data.decode("utf-8").replace("\r\n", "\n")
     text = Path(path).read_text(encoding="utf-8")
+    if text.startswith("EESchema-LIBRARY"):
+        return older.today(Path(path), text)
     if text.startswith("EESchema"):
         raise ValueError(f"{Path(path).name}: {KICAD5}")
     return older.today(Path(path), text) if older.is_older(Path(path), text[:400]) else text
@@ -130,6 +132,9 @@ def _over(path: Path, data: bytes) -> None:
 
 
 def _swap(path: Path, data: bytes) -> None:
+    if path.suffix == ".lib":
+        raise ValueError(f"{path.name} is a KiCad 5 symbol library, which can be read here and not written: save it as .kicad_sym in KiCad "
+                         "(Manage Symbol Libraries, Migrate Libraries) and edit that")
     old = path.stat() if path.exists() else None
     if old and not path.is_file():
         raise IsADirectoryError(f"{path} is not a file")
@@ -192,7 +197,8 @@ def save_board(board, path: str | Path, skip_settings: bool = False) -> None:
     """Save a board with KiCad, which writes beside the file and swaps too (seen in 10.0.9), and says False when it
     could not. skip_settings: leave the project file alone. A copy of a board that an older KiCad wrote is kept (older.py)."""
     import pcbnew
-    older.keep(Path(os.path.realpath(path)))
+    written = older.keep(Path(os.path.realpath(path)))
     if not pcbnew.SaveBoard(str(path), board, skip_settings):
         raise OSError(errno.EIO, "KiCad could not save the board (is the disk full, or the file open or read-only?); "
                       "the file is as it was", str(path))
+    written()

@@ -1044,8 +1044,7 @@ def _net_of(nets: list[dict], pin: str | None = None, label: str | None = None):
     return None
 
 
-def _key(x: float, y: float) -> tuple:
-    return (round(float(x), 3), round(float(y), 3))
+_key = SC._pk
 
 
 class _Conn:
@@ -1514,11 +1513,7 @@ def _project_files(sch: SC.Sch) -> list[Path]:
     return files
 
 
-def _is_power(sch: SC.Sch, t) -> bool:
-    try:
-        return S.first(sch.lib_symbol_tree(SC._lib_key(t)), "power") is not None
-    except (KeyError, TypeError):
-        return (SC._prop(t, "Reference") or "").startswith("#")
+_is_power = SC._is_power
 
 
 def _net_names(sch: SC.Sch) -> set[str]:

@@ -828,7 +828,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     gdir.mkdir(parents=True)
     (out / MANIFEST).write_text(json.dumps({"board": pcb.name}), encoding="utf-8")      # an export that breaks off is still known as ours
     b = load(board_path)
-    copper = [b.GetLayerName(l) for l in b.GetEnabledLayers().CuStack()]
+    copper = [pcbnew.BOARD.GetStandardLayerName(l) for l in b.GetEnabledLayers().CuStack()]      # a name of the board's own may hold a comma
     layers = copper + ["F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"]
     cli("pcb", "export", "gerbers", "-o", str(gdir), "-l", ",".join(layers), "--no-x2", "--no-netlist",
         "--subtract-soldermask", "--precision", "6", str(pcb))

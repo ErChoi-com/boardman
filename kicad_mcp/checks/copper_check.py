@@ -215,7 +215,7 @@ class _Copper:
         self.problems: list = []
 
     def lname(self, lid):
-        return self.b.GetLayerName(lid)
+        return pcbnew.BOARD.GetStandardLayerName(lid)        # the stackup's name: a board may call In2.Cu "PWR" or F.Cu "Top"
 
     def k_layer(self, name):
         return "external" if name in ("F.Cu", "B.Cu") else "internal"
@@ -877,7 +877,7 @@ def _stale_zones(pcb: Path) -> list[dict]:
         a1 = after[k][0] if k in after else 0.0
         if abs(a1 - a0) > FILL_TOL * max(a0, a1, 1e-9):
             out.append({"net": z.GetNetname(), "zone": z.GetZoneName() or z.m_Uuid.AsString()[:8],
-                        "layer": b0.GetLayerName(k[-2]), "filled_mm2": round(a0, 3), "refilled_mm2": round(a1, 3)})
+                        "layer": pcbnew.BOARD.GetStandardLayerName(k[-2]), "filled_mm2": round(a0, 3), "refilled_mm2": round(a1, 3)})
     return out
 
 

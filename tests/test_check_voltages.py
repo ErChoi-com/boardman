@@ -771,3 +771,17 @@ def test_a_chips_ground_is_found_by_its_name_when_its_symbol_calls_it_passive(wo
         SC.label_pin(sch, "U1.8", "MID")
         out = M.check_voltages(sch, rails={"-5V": -5.0} if fails else None)
         assert [v["pin"] for v in out["violations"] if v["check"] == "below_ground"] == ["U1.8"] * fails, out["violations"]
+
+
+def test_a_connector_is_not_judged_as_a_chip(work):
+    """A fan plug with two supply pins drawn as power inputs (jetson's J12) failed as "0 V below the chip's ground 3.3 V": a plug has
+    no supply of its own. The same pins on a chip still fail."""
+    for ref, fails in (("J1", False), ("U1", True)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Logic_LevelTranslator:TXB0104D", 120, 60, ref=ref)
+        for pin, net in (("1", "+3V3"), ("14", "+5V"), ("7", "GND")):
+            SC.connect_power(sch, f"{ref}.{pin}", net)
+        _divider(sch, "-5V", "1k", "1k")
+        SC.label_pin(sch, f"{ref}.8", "MID")
+        out = M.check_voltages(sch, rails={"-5V": -5.0})
+        assert [v["pin"] for v in out["violations"]] == [f"{ref}.8"] * fails, out["violations"]
