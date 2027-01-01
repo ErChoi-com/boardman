@@ -55,6 +55,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public const ulong Us = 1000000;            // one microsecond, in picoseconds
         public const ulong Tick16M = 62500;
 
+        public object Pins;                        // NrfPins
+
         public static NrfChip Of(IMachine machine, string data)
         {
             lock(chips)

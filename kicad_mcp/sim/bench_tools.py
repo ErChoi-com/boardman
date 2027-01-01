@@ -90,13 +90,13 @@ def _bench(bid: str) -> Bench:
 
 @mcp.tool()
 def bench(id: str, press: list[str] | None = None, release: list[str] | None = None, set: dict | None = None,
-          uart: dict | None = None, usb: str | None = None, peer: str | None = None, run_s: float | None = None, pause: bool | None = None,
+          uart: dict | None = None, usb: str | None = None, cable: bool | None = None, peer: str | None = None, run_s: float | None = None, pause: bool | None = None,
           restart: bool = False, mode: str | None = None, elements: list[dict] | None = None, show: str | None = None, close: bool = False) -> dict:
     """Drive an open bench and read it back. press / release: buttons (ref, net or label: 'SW5', 'A') or
     switch pins; set: {input: value}, an analog net to volts, a pin to 'high' / 'low' / 'auto', a button to true / false, or any
     address of show='joins': 'part:U2/Temperature': 30, 'var:gain:f32': 2, 'turn:EN1': 3, or a generator on an input:
     'input:SENSE': {'wave': 'sine', 'hz': 2, 'low': 0, 'high': 3}; uart: {name: text} typed into a UART; usb: a HID output report from
-    the simulated USB host, as hex bytes ('80'); peer: a line for the second device ('out 2 50ff' sends output report 2 over the air); run_s: seconds of board time to run first; pause: true stops the free run, false starts it;
+    the simulated USB host, as hex bytes ('80'); cable: false pulls the USB cable out, true plugs it in (nRF52840, nRF52833: in from the start unless there is a second device); peer: a line for the second device ('out 2 50ff' sends output report 2 over the air); run_s: seconds of board time to run first; pause: true stops the free run, false starts it;
     restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
     mode: 'circuit' goes on with the board's real circuit, from the firmware's reset with the inputs as they are: compiled first (engine in the
     answer says how far it was from ngspice in a trial), then a second takes a few; 'exact' does it with ngspice itself (a second takes about
@@ -117,7 +117,7 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
         desk.restart()
     if elements:
         touched = desk.edit(elements)
-        if not (show or press or release or set or uart or usb or peer or run_s):
+        if not (show or press or release or set or uart or usb or cable is not None or peer or run_s):
             now = {e["id"]: e for e in desk.layout.elements}
             return {"changed": [now.get(i, {"id": i, "removed": True}) for i in touched], "saved_in": str(desk.layout.file), **_wrong(desk)}
     if show:
@@ -133,6 +133,8 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
     here = desk.here.bench
     for u, text in (uart or {}).items():
         here.uart_write(u, str(text))
+    if cable is not None:
+        here.cable(cable)
     if usb is not None:
         here.usb_report(usb)
     if peer is not None:

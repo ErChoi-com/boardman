@@ -805,6 +805,13 @@ class Bench:
         with self._turn():
             self.backend.peer_say(line)
 
+    def cable(self, plugged: bool):
+        """Plug the simulated USB host's cable in, or pull it out. With a second device beside the board it starts out, else in."""
+        if not isinstance(plugged, bool):
+            raise ValueError("cable: true plugs it in, false pulls it out")
+        with self._turn():
+            self.backend.cable(plugged)
+
     def usbip(self, port: int = 0) -> int:
         """Hand the USB device to a real Linux PC in place of the simulated host: a USB/IP server on this machine's
         127.0.0.1 only. Returns its port; there, `usbip attach -r 127.0.0.1 -b 1-1` (standard port 3240) plugs it in."""

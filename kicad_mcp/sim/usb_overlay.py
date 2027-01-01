@@ -53,7 +53,7 @@ def overlay(cpu: str, fw_pins: dict, wired, usb_pins=()) -> dict | None:
     if device := next(iter(own_chips.index().get(cpu, {}).get("usb", ())), None):
         if not {"D+", "D-"} <= set(usb_pins):
             return None
-        return {"lines": [*(_HOST % {"device": device}).split("\n"), *own_chips.CABLE], "includes": [(MODELS / s).resolve().as_posix() for s in SOURCES[-2:]]}
+        return {"lines": (_HOST % {"device": device}).split("\n"), "includes": [(MODELS / s).resolve().as_posix() for s in SOURCES[-2:]]}
     if cpu not in CPUS:
         return None
     if fw_pins:

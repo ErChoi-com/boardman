@@ -61,8 +61,10 @@ def _set(c, values: dict, bounce_ms: float):
                            f"the switches {', '.join(sorted(c.board.switches)) or '(none)'} (true, false), supply (volts), rumble (0 to 255)")
 
 
-def _drive(c, values: dict | None, bounce_ms: float, usb: str | None, say: str | None):
+def _drive(c, values: dict | None, bounce_ms: float, usb: str | None, say: str | None, cable: bool | None = None):
     _set(c, values or {}, bounce_ms)
+    if cable is not None:
+        c.bench.cable(cable)
     if usb is not None:
         c.bench.usb_report(usb)
     if say is not None:
@@ -82,7 +84,7 @@ def _close_all():
 def cosimulate(id: str | None = None, path: str | None = None, elf: str | None = None, firmware: str | None = None, run_s: float | None = None,
                set: dict | None = None, bounce_ms: float = 0.0, usb: str | None = None, watch: list[str] | None = None,
                circuit: dict | None = None, slice_s: float | None = None, engine: str = "exact", peer: str | dict | None = None, say: str | None = None,
-               close: bool = False) -> dict:
+               cable: bool | None = None, close: bool = False) -> dict:
     """The board's real circuit and its firmware simulated together: ngspice's voltages reach the chip's pins and ADC, and
     what the firmware drives (levels, pulls, PWM) switches the circuit. For what bench_open's ideal inputs can't show:
     filters, debounce, a motor pulling a rail down, a wrong pull-up. Start with path (the board's folder or .kicad_sch),
@@ -90,7 +92,7 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
     set, before the run: {'STICK_X': 0.3 (of its track), 'SW5': true, 'supply': 4.6, 'rumble': 128}; bounce_ms: how long those
     switches bounce; usb: an output report from the host in hex. peer, at the start: a second device on the same air, as run_firmware's
     ("ble_hid_host": a computer for a Bluetooth gamepad; the firmware first runs alone until they are linked, and `reports` are those it got);
-    say: a line for it ("out 2 50ff"). run_s: circuit time to run (at most 2; a second takes
+    say: a line for it ("out 2 50ff"); cable: false pulls the USB cable out, true plugs it in (as bench's). run_s: circuit time to run (at most 2; a second takes
     about half a minute to compute, and many minutes while a PWM drives a motor).
     engine='live', at the start: about real time instead. The circuit is made into a small model and compared with ngspice; `circuit` in the
     answer says how far its values can be off, or why it runs in ngspice ('exact') after all. Returns min, mean and max over this run of
@@ -124,7 +126,7 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         try:
             _known_parts(c, circuit)
             _watch(c, watch)
-            _drive(c, set, bounce_ms, usb, say)
+            _drive(c, set, bounce_ms, usb, say, cable)
         except BaseException:
             c.close()
             raise
@@ -150,7 +152,7 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
             _watch(c, watch if watch is not None else c.asked)
         elif watch and (new := [n for n in watch if n.lstrip("/") not in c.asked and n.lstrip("/") not in c.board.rails]):
             raise ValueError(f"{', '.join(new)} wasn't recorded: watch takes more nets only at the start or with circuit={{}}")
-        _drive(c, set, bounce_ms, usb, say)
+        _drive(c, set, bounce_ms, usb, say, cable)
     if gone := [f"{ref}: {why}" for ref, why in c.board.skipped if ref in ((circuit or {}).get("override") or {})]:
         out["left_out"] = gone          # an override that no model takes
     if run_s is None:

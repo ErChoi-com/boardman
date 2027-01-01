@@ -16,13 +16,15 @@ using Antmicro.Renode.Logging;
 using Antmicro.Renode.Peripherals.Bus;
 using Antmicro.Renode.Peripherals.GPIOPort;
 using Antmicro.Renode.Peripherals.Miscellaneous;
+using Antmicro.Renode.Peripherals.SPI;
+using Antmicro.Renode.Peripherals.I2C;
 
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
     // All pins of one chip, numbered 32 * port + pin. A pin's level comes from whoever drives it: the chip, something outside, or its pull resistor.
     public sealed class NrfPins
     {
-        public static NrfPins Of(NrfChip chip) => all.GetValue(chip, c => new NrfPins { chip = c });
+        public static NrfPins Of(NrfChip chip) => (NrfPins)(chip.Pins ??= new NrfPins { chip = chip });
 
         public const int Count = 96;
 
@@ -90,8 +92,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var all = new JObject();
             foreach(var name in names)
             {
-                var parts = name.Substring(1).Split('.');
-                var pin = 32 * int.Parse(parts[0]) + int.Parse(parts[1]);
+                var pin = Number(name);
                 var port = ports[pin / 32];
                 var block = owners[pin] is BoardmanNrfPwm pwm ? pwm.Name : null;
                 var d = new JObject { ["oe"] = Output(pin) != null, ["level"] = level[pin] ? 1 : 0 };
@@ -236,6 +237,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public bool? OutsideLevel(int pin) => outside[pin];
 
         // a PSEL register: -1 when not connected
+        public static int Number(string name) => 32 * int.Parse(name.Substring(1).Split('.')[0]) + int.Parse(name.Split('.')[1]);      // P1.03
+
+        public readonly List<BoardmanNrfWires> Wires = new List<BoardmanNrfWires>();
+
         public static int Number(NrfReg psel) => (psel.Value & 0x80000000) != 0 ? -1 : (int)(psel.Value & 0x7F);
 
         public event Action<int, bool> Changed;
@@ -246,7 +251,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly bool?[] outside = new bool?[Count];
         private readonly bool[] level = new bool[Count];
         private readonly bool[] busy = new bool[Count];
-        private static readonly ConditionalWeakTable<NrfChip, NrfPins> all = new ConditionalWeakTable<NrfChip, NrfPins>();
     }
 
     public class BoardmanNrfGpiote : NrfBlock
@@ -594,8 +598,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
-        public double Supply { get; set; } = 3.0;
-        public double SupplyHigh { get; set; } = 3.0;
+        // a simulated circuit may ring a little below ground
+        public double Supply { get => supply; set => supply = Math.Max(0, value); }
+        public double SupplyHigh { get => supplyHigh; set => supplyHigh = Math.Max(0, value); }
+
+        private double supply = 3.0, supplyHigh = 3.0;
 
         public override void Reset()
         {
@@ -1018,6 +1025,8 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         public void Resistor(int number, string to) => pins.Resistor(first + number, to == "up" ? true : to == "down" ? false : (bool?)null);
 
         // every pin named ("P0.13 P1.02"), of any port: see NrfPins.States
+        public NrfPins Pins => pins;
+
         public string States(string names) => pins.States(names.Split(' '));
 
         public double[] State(int number) => pins.State(first + number);
@@ -1144,5 +1153,70 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         private readonly NrfRegs regs;
         private readonly NrfChip chip;
         private readonly NrfPins pins;
+    }
+}
+
+namespace Antmicro.Renode.Peripherals.Miscellaneous
+{
+    // The wires of a bus on the board, between pins of the chip and the parts there. Any serial block can be joined to any pins, and only the firmware says which:
+    // so parts hang on the wires, and a block finds them when its PSEL registers name these pins. Stands on a port: "wires: Miscellaneous.BoardmanNrfWires @ gpio0 1000 { port: gpio0; i2c: "P0.6 P0.8" }".
+    public class BoardmanNrfWires : IGPIOReceiver, IRegisterablePeripheral<II2CPeripheral, NumberRegistrationPoint<int>>, IRegisterablePeripheral<ISPIPeripheral, NullRegistrationPoint>
+    {
+        // i2c: "P0.6 P0.8", SCL and SDA; spi: "P0.19 P0.20 P0.21", SCK, MOSI and MISO, "-" for one that the board doesn't have
+        public BoardmanNrfWires(IMachine machine, BoardmanNrfGpio port, string i2c = null, string spi = null)
+        {
+            this.machine = machine;
+            pins = (i2c ?? spi).Split(' ').Select(p => p == "-" ? -1 : NrfPins.Number(p)).ToArray();
+            isI2c = i2c != null;
+            port.Pins.Wires.Add(this);
+        }
+
+        public static II2CPeripheral I2c(NrfPins chip, int scl, int sda, int address) =>
+            chip.Wires.Where(w => w.isI2c && w.pins[0] == scl && w.pins[1] == sda).Select(w => w.i2c.TryGetValue(address, out var p) ? p : null).FirstOrDefault(p => p != null);
+
+        // a block may leave MOSI or MISO unconnected; joined to another pin it isn't this bus
+        public static ISPIPeripheral Spi(NrfPins chip, int sck, int mosi, int miso) =>
+            chip.Wires.Where(w => !w.isI2c && w.pins[0] == sck && (mosi < 0 || mosi == w.pins[1]) && (miso < 0 || miso == w.pins[2])).Select(w => w.spi).FirstOrDefault(p => p != null);
+
+        public void Register(II2CPeripheral peripheral, NumberRegistrationPoint<int> registrationPoint)
+        {
+            machine.RegisterAsAChildOf(this, peripheral, registrationPoint);
+            i2c[registrationPoint.Address] = peripheral;
+        }
+
+        public void Unregister(II2CPeripheral peripheral)
+        {
+            machine.UnregisterAsAChildOf(this, peripheral);
+            foreach(var k in i2c.Where(x => x.Value == peripheral).Select(x => x.Key).ToArray())
+            {
+                i2c.Remove(k);
+            }
+        }
+
+        public void Register(ISPIPeripheral peripheral, NullRegistrationPoint registrationPoint)
+        {
+            machine.RegisterAsAChildOf(this, peripheral, registrationPoint);
+            spi = peripheral;
+        }
+
+        public void Unregister(ISPIPeripheral peripheral)
+        {
+            machine.UnregisterAsAChildOf(this, peripheral);
+            spi = null;
+        }
+
+        public void Reset()
+        {
+        }
+
+        public void OnGPIO(int number, bool value)        // only so that a port takes it
+        {
+        }
+
+        private ISPIPeripheral spi;
+        private readonly bool isI2c;
+        private readonly int[] pins;
+        private readonly IMachine machine;
+        private readonly Dictionary<int, II2CPeripheral> i2c = new Dictionary<int, II2CPeripheral>();
     }
 }

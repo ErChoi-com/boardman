@@ -104,6 +104,7 @@ def about(recipe, svd):
         "radio": [*of.get("BoardmanNrfRadio", {})], "usb": [*of.get("BoardmanNrfUsbd", {})], "uarts": [*of["BoardmanNrfUart"]], "ports": [*of["BoardmanNrfGpio"]],
         "io": recipe["io"],
         "buses": {n: "spi" if "i2c: false" in b["lines"] else "i2c spi" for n, b in of["BoardmanNrfSerial"].items()},
+        "wires": "Miscellaneous.BoardmanNrfWires",            # any pin can be any serial line: what parts hang on
         "adc": {"at": [*saadc][0], "pins": {f"P{p // 32}.{p % 32}": p for b in saadc.values() for p in b["pins"]}} if saadc else None,
         # where the chip has something, for what has no model here; unlisted: where Nordic's errata write to registers that are in no manual
         "unlisted": recipe["unlisted"],

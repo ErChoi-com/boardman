@@ -87,7 +87,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         protected void Address(Action acked)
         {
             busy = true;
-            partner = find((int)regs.Reg("ADDRESS").Value);
+            var a = (int)regs.Reg("ADDRESS").Value;
+            partner = find(a) ?? BoardmanNrfWires.I2c(NrfPins.Of(chip), NrfPins.Number(regs.Reg("PSEL.SCL")), NrfPins.Number(regs.Reg("PSEL.SDA")), a);
             Later(Bits(10), () =>
             {
                 if(partner == null)
@@ -502,7 +503,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         protected byte Swap(byte b)
         {
             Sent?.Add(b);
-            var there = partner();
+            var there = partner() ?? BoardmanNrfWires.Spi(NrfPins.Of(chip), NrfPins.Number(regs.Reg("PSEL.SCK")), NrfPins.Number(regs.Reg("PSEL.MOSI")), NrfPins.Number(regs.Reg("PSEL.MISO")));
             if(there != null)
             {
                 return there.Transmit(b);

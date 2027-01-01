@@ -490,7 +490,7 @@ class RenodeBackend(Backend):
         r.cmd("logLevel 2 sysbus")
         r.cmd(f"sysbus LoadELF {_mon_path(self.elf)}", RENODE_START_S)
         r.cmd(RESET_VECTORS)
-        for line in own_chips.ready(self.plan["cpu"]):
+        for line in own_chips.ready(self.plan["cpu"], bool(self.plan["usb"]) and not self.peer):
             r.cmd(line)
         if self.peer:
             r.cmd(self.peer.connect(self.plan["cpu"]))
@@ -675,6 +675,13 @@ class RenodeBackend(Backend):
             return super().peer_say(line)
         for c in self.peer.say(line, self._machine):
             self._r.cmd(c)
+        return None
+
+    def cable(self, plugged):
+        line = own_chips.cable(self.plan["cpu"], plugged) if self.plan["usb"] else None
+        if not line:
+            return super().cable(plugged)
+        self._r.cmd(line)
         return None
 
     def _accesses(self, errors: list) -> list:

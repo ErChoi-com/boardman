@@ -18,8 +18,6 @@ RADIO_STEP_US = 10              # what two chips on one air may be apart: an ans
 AIR = "CreateBoardmanAir"
 SUPPLY = 3.3                    # volts: what the chip is taken to run from where nothing says it
 
-CABLE = ["clock:", "    init:", "        SetVbus 5", ""]        # the host gives its 5 V as long as the simulation runs
-
 
 @cache
 def index() -> dict:
@@ -42,10 +40,10 @@ def write(cpu: str, folder: Path) -> Path:
     return path
 
 
-def ready(cpu: str) -> list[str]:
-    """Monitor lines for a machine of ours once it is loaded."""
+def ready(cpu: str, plugged: bool = False) -> list[str]:
+    """Monitor lines for a machine of ours once it is loaded. plugged: a USB host's cable is in it from the start."""
     a = adc(cpu)
-    return [f"sysbus.{a[0]} Supply {SUPPLY}", f"sysbus.{a[0]} SupplyHigh {SUPPLY}"] if a else []
+    return ([f"sysbus.{a[0]} Supply {SUPPLY}", f"sysbus.{a[0]} SupplyHigh {SUPPLY}"] if a else []) + [x for x in (plugged and cable(cpu, True),) if x]
 
 
 def code(cpu: str) -> list[str]:
@@ -66,6 +64,11 @@ def block_at(cpu: str, address: int) -> str | None:
 def is_real(cpu: str, address: int) -> bool:
     """Whether the real chip has something there: a peripheral of the maker's list, or one of the places that only its errata name."""
     return block_at(cpu, address) is not None or any(int(a, 16) <= address < int(b, 16) for a, b in index()[cpu]["unlisted"])
+
+
+def cable(cpu: str, plugged: bool) -> str | None:
+    """The monitor line that plugs the USB cable in or pulls it out, or None for a chip that doesn't feel the cable's 5 V."""
+    return f"sysbus.clock SetVbus {5 if plugged else 0}" if index().get(cpu, {}).get("usb") else None
 
 
 def adc(cpu: str) -> tuple[str, dict] | None:

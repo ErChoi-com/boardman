@@ -105,6 +105,10 @@ class Backend(abc.ABC):
         """Type a line into the second device beside the board."""
         raise ValueError("no second device stands beside this board: give `peer` when it is opened")
 
+    def cable(self, plugged: bool) -> None:
+        """Plug the USB cable in or pull it out."""
+        raise ValueError("the USB cable can't be pulled out here: there is no simulated USB host, or the model of this chip doesn't feel the cable's 5 V")
+
     # a simulated USB host; plan["usb"] says whether there is one
     def usb_report(self, report: str) -> None:
         raise ValueError("this simulator has no USB host")
