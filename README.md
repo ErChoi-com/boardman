@@ -102,6 +102,8 @@ With Claude, ask for what you want to know: "Does a press of A still count once 
 - [The cheapest part that does the job](partscore/README.md)
 - Example boards: [gamepad](examples/gamepad-two-stick/README.md), [NodeX-F407](examples/NodeX-F407/README.md),
   [flight controller](examples/flight-controller/README.md), [FPGA computer](examples/fpga-computer/README.md)
+- [More boards](https://github.com/ErChoi-com/boardman/tree/boards) from its tests, most of them other people's designs: what it finished, what not,
+  and how Freerouting did
 - The code: [MAP.md](MAP.md), [its tests](docs/setup.md#running-the-tests), [what is still to do](docs/todo.md)
 
 ## License
