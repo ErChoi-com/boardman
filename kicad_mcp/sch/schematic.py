@@ -719,8 +719,8 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
     pinfo = _pin_xy(Sch(schematic_path), pin)
     _joinable(pin, pinfo)
     if not lib_id.endswith("PWR_FLAG"):
-        from .sch_power import _rail_value, join_rail, drawn_symbol
-        rail_value = _rail_value(lib_id, Path(schematic_path).parent)
+        from .sch_power import rail_symbol, join_rail, drawn_symbol
+        lib_id, rail_value = rail_symbol(schematic_path, power)
         j = join_rail(schematic_path, pin, rail_value)
         if j:
             return {"pin": pin, "power": lib_id, "symbol": None, "joined": True, "segments": j["segments"]}

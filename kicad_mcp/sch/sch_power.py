@@ -77,6 +77,28 @@ def _rail_value(lib_id: str, project_dir) -> str:
     return SC._prop(blk, "Value") or lib_id.split(":")[1]
 
 
+def rail_symbol(schematic_path: str, rail: str) -> tuple[str, str]:
+    """(library id, net) of the power symbol for a rail: the library's of that name, else the one the design itself draws it with (a
+    maker's own, or KiCad's VCC with another name on it), brought onto this sheet."""
+    from .sheets import tree
+    lib_id, here = rail if ":" in rail else f"power:{rail}", Path(schematic_path)
+    try:
+        return lib_id, _rail_value(lib_id, here.parent)
+    except (KeyError, ValueError, FileNotFoundError):
+        sheets = dict.fromkeys([here.resolve(), *(Path(n["file"]).resolve() for n in tree(start=here))])
+        for f in sheets:
+            sch = SC.Sch(str(f)) if f.exists() else None
+            for _, _, t in sch.placed() if sch else ():
+                if SC._prop(t, "Value") == rail and ":" in SC._lib_key(t) and SC._is_power(sch, t):
+                    lib_id = SC._lib_key(t)
+                    if f != here.resolve():
+                        mine = SC.Sch(schematic_path)
+                        mine.set_lib_symbol(sch.lib_symbol_text(lib_id))
+                        mine.save()
+                    return lib_id, rail
+        raise
+
+
 def join_rail(schematic_path: str, pin: str, rail: str, reach_cells: int = 6) -> dict | None:
     """Wire the pin to the nearest wire, pin or power symbol already on `rail` within reach, without
     crossing anything. Returns {'segments'} or None when there is nothing close enough."""
@@ -199,8 +221,8 @@ def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, 
         if p not in m.pins:
             SC._pin_xy(sch, p)
             raise KeyError(f"No pin {p!r}")
-    lib_id = rail if ":" in rail else f"power:{rail}"
-    value = _rail_value(lib_id, sch.path.parent)
+    lib_id, value = rail_symbol(schematic_path, rail)
+    sch = SC.Sch(schematic_path)
     reach = max(1, int(round(reach_mm / G)))
     groups = _clusters({p: m.pins[p]["cell"] for p in pins}, reach)
     parts: dict = {}
@@ -230,7 +252,7 @@ def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, 
             # the symbol at the group's top (a supply) or bottom (ground), so power only flows down
             # the page; among pins level with that, one already facing the symbol's way
             best = max(piece, key=lambda p: (m.pins[p]["cell"][1] * natural[1], tuple(m.pins[p]["out"]) == natural))
-            res = SC.connect_power(schematic_path, best, lib_id, ground_symbol=ground_symbol)
+            res = SC.connect_power(schematic_path, best, rail, ground_symbol=ground_symbol)
             out["symbols"].append(res.get("symbol"))
     return out
 
