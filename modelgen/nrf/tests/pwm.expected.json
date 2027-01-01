@@ -12,7 +12,7 @@
  ],
  "results": {
   "RESET_TOP": {"expect": 1023, "source": "PS PWM COUNTERTOP: reset 0x3FF"},
-  "RESET_STATE": {"expect": 0, "source": "PS PWM: ENABLE, MODE, PRESCALER, DECODER, LOOP, SHORTS, INTEN, SEQ[n]: reset 0"},
+  "RESET_STATE": {"expect": 0, "source": "PS PWM: ENABLE, MODE, PRESCALER, DECODER, LOOP, SHORTS, INTEN, SEQ[n].CNT, SEQ[n].ENDDELAY: reset 0; SEQ[n].REFRESH: reset 1 (nrf52840.svd, resetValue 0x00000001), XORed with 1 in the C file"},
   "RESET_PSEL": {"expect": 4294967295, "source": "PS PWM PSEL.OUT[n]: reset 0xFFFFFFFF, disconnected"},
   "PERIOD_1MS": {"expect": {"min": 79998, "max": 80002}, "source": "PS PWM up mode: T = T_PWM_CLK * COUNTERTOP; DIV_1, 16000 is the manual's own example of 1 ms; five periods in 1/16 us"},
   "PERIOD_DIV16": {"expect": {"min": 79998, "max": 80002}, "source": "the same with DIV_16 and 1000"},

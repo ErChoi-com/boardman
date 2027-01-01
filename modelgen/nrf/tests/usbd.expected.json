@@ -87,6 +87,7 @@
   {"delay_us": 20000},
   {"setup": "4040000000000000", "addr": 5, "answer": "ack"},
   {"in": 0, "addr": 5, "until_us": 5000, "answer": "data", "pid": "DATA1", "hex": "", "source": "PS USBD: EP0STATUS lets the status stage through"},
+  {"delay_us": 3000, "source": "SOFs after the PPI set-up of request 0x40, so that CC[0] holds the last SOF before the idle (SUSPEND_US)"},
   {"idle_us": 20000, "source": "USB 2.0 7.1.7.6: no SOF, the bus is suspended"},
   {"resume_us": 20000, "source": "USB 2.0 7.1.7.7: resume signalling for at least 20 ms"},
   {"delay_us": 12000},

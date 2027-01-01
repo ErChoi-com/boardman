@@ -149,7 +149,7 @@ int main(void)
 {
     uint32_t x;
     W(RESET_TOP) = COUNTERTOP; W(RESET_PSEL) = PSEL(0) & PSEL(1) & PSEL(2) & PSEL(3);
-    W(RESET_STATE) = ENABLE | MODE | PRESCALER | DECODER | LOOP | SHORTS | R32(PWM + 0x300u) | SEQ_CNT(0) | SEQ_CNT(1) | SEQ_REFRESH(0) | SEQ_ENDDELAY(0) | SEQ_ENDDELAY(1);
+    W(RESET_STATE) = ENABLE | MODE | PRESCALER | DECODER | LOOP | SHORTS | R32(PWM + 0x300u) | SEQ_CNT(0) | SEQ_CNT(1) | (SEQ_REFRESH(0) ^ 1u) | SEQ_ENDDELAY(0) | SEQ_ENDDELAY(1);
     handler_runs = 0;
     hfxo_on(); clock_on();
     for (uint32_t i = 0; i < 4; i++) { OUTCLR(PIN(i)); PIN_CNF(PIN(i)) = 1; PSEL(i) = PIN(i); }
