@@ -6,9 +6,9 @@
 server.py              entry point (stdio); keeps pcbnew's C++ prints off the MCP channel
 install.py             installs what dependencies.json lists; any Python, nothing else (docs/setup.md)
 kicad_mcp/
-  installed.py         what install.py put on this computer, added to the environment first of all; the tools folder
+  installed.py         what install.py put on this computer, added to the environment first of all; the tools folder; what a message says when something is missing
+  on_demand.py         a program that a call needs and isn't here: the user is asked once, install.py installs it, the call goes on; the tool `install`
   app.py               shared MCP instance, pcbnew helpers; hands on kicad/'s paths and kicad-cli runner
-  legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
   _copper/             the router, grown out of copper-kicad-mcp's guided/v2: pcb/core/ is the algorithm on plain data (no KiCad, no
                        part kinds), pcb/v2/ its stages, pcb/guided/ the plan, pcb/boardfile.py reads and writes the board
   _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)
@@ -474,6 +474,7 @@ tests/
   test_inside.py       the inside view: a source and a pane made up by the test; a press followed to the USB report in Renode; a
                        board whose pins and names are drawn by lot with its circuit; an interrupt from a pin on three kinds of chip
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
+  test_on_demand.py    a yes, a no, a failure, no network, no administrator rights, two calls at once
   test_install.py      install.py on made-up lists (a wrong hash, a failure, a second run), and that dependencies.json is whole and nothing disagrees with it
   setup_check.py       after an installation: the server as a client starts it, and a small job for each group
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others

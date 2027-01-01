@@ -436,3 +436,16 @@ def test_an_elf_without_debug_lines_still_has_names(tmp_path):
     assert e.name(e.symbols["fact"].address + 2) == "fact+0x2" and e.debug
     with pytest.raises(ValueError):
         read_elf(__file__)
+
+
+def test_a_gdb_that_cannot_start_is_passed_over(tmp_path, monkeypatch):
+    """Catches the gdb of Arm's own toolchain, which lacks a library on newer Linux systems, taken before one that works."""
+    elf = read_elf(Path(__file__).parents[1] / "examples/gamepad-two-stick/firmware/gamepad.elf")
+    for name, code in (("arm-none-eabi-gdb", 127), ("gdb-multiarch", 0)):
+        at = tmp_path / (name + (".bat" if os.name == "nt" else ""))
+        at.write_text(f"@exit /b {code}\n" if os.name == "nt" else f"#!/bin/sh\nexit {code}\n", encoding="utf-8")
+        at.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert Path(elf.tool("gdb")).stem == "gdb-multiarch"
+    (tmp_path / Path(elf.tool("gdb")).name).unlink()
+    assert elf.tool("gdb") is None

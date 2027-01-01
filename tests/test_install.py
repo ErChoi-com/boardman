@@ -29,8 +29,8 @@ LIST = json.loads((ROOT / "dependencies.json").read_text(encoding="utf-8"))
 UBUNTU = I.system_names("Linux", "x86_64", {"ID": "ubuntu", "VERSION_ID": "24.04", "ID_LIKE": "debian"})
 SYSTEMS = {"ubuntu": UBUNTU, "windows": I.system_names("Windows", "AMD64")}
 ITEM = {"title", "group", "for", "needs", "comes_with", "only", "on", "tested", "min", "below", "site", "program", "known", "in", "by_path", "folder", "has", "file", "all", "packages",
-        "requirements", "version", "version_is", "code", "code_fails", "env", "set", "path", "get", "mb", "then"}
-WAY = {"apt", "winget", "choco", "brew", "download", "deb", "git", "venv", "copy", "run", "hash", "to", "strip", "at", "submodules", "from", "must", "pip", "system_packages", "version", "admin",
+        "requirements", "version", "version_is", "code", "code_fails", "env", "set", "path", "get", "down", "mb", "then"}
+WAY = {"apt", "winget", "choco", "brew", "download", "deb", "git", "venv", "copy", "run", "hash", "to", "strip", "leave", "at", "submodules", "from", "must", "pip", "system_packages", "version", "admin",
        "repository", "then"}
 
 
@@ -100,29 +100,39 @@ def test_the_workflows_install_from_the_list_alone():
 
 def test_the_code_agrees_with_the_list():
     """Versions that the code has to know too, and the packages that its messages name."""
-    from kicad_mcp.legacy import freerouting
     from kicad_mcp.silicon import layout, makers
     from kicad_mcp.sim import fw_tools, fwsim
     items = LIST["items"]
     assert {n: v for n, (v, _) in fwsim.PACKAGES.items()} == {n: items[n]["tested"] for n in fwsim.PACKAGES}
-    assert (str(fwsim.NODE_MIN), str(freerouting.MIN_JAVA)) == (items["node"]["min"], items["java"]["min"])
+    assert str(fwsim.NODE_MIN) == items["node"]["min"]
     assert I.numbers(items["klayout"]["min"]) == layout.KLAYOUT_MIN
-    assert f"--branch {items['pico-sdk']['tested']} " in fw_tools.PICO_SDK[2]
     usb = (ROOT / "tests" / "test_usb.py").read_text(encoding="utf-8")
     assert items["libopencm3"]["on"]["linux"]["get"][0]["at"] in usb
-    apt = {p for i in items.values() for part in (i, *i.get("on", {}).values()) for g in part.get("get", []) for p in g.get("apt", [])}
-    for name, (_, _, linux, _) in fw_tools.PROGRAMS.items():
-        said = linux.removeprefix(fw_tools.APT).split() if linux.startswith(fw_tools.APT) else []
-        assert set(said) <= apt, name
     # each folder that boardman looks in by itself: nothing in one of these is fetched again or called missing
-    for name, item in (("arm-none-eabi-gcc", "arm-gcc"), ("avr-gcc", "avr-gcc"), ("cmake", "cmake"), ("ninja", "ninja"), ("pio", "platformio"), ("arduino-cli", "arduino-cli")):
-        assert items[item]["known"] == fw_tools.PROGRAMS[name][3], name
+    for name, (_, what, places) in fw_tools.PROGRAMS.items():
+        assert items[{"firmware": "arm-gcc", "avr": "avr-gcc"}.get(what, what)].get("known", []) == places, name
     pip = {re.split(r"[<>=\[]", p)[0].lower() for p in items["librelane"]["on"]["linux-x86_64"]["get"][0]["pip"]}
     for maker in vars(makers).values():
         if isinstance(maker, makers.Maker):
             assert {p.lower() for p in maker.needs.values()} <= pip, maker.name
     folder = I.Dependencies(LIST, UBUNTU, {}).tools
     assert os.environ.get(installed.TOOLS_ENV) or folder == installed.tools_dir()
+
+
+def test_what_a_message_says_to_install_is_on_the_list():
+    """Catches a message that names a group which has gone, or was given another name."""
+    named = {w for f in (ROOT / "kicad_mcp").rglob("*.py") for m in re.findall(r"""how_to_get\(['"]([^'"]+)['"]\)""", f.read_text(encoding="utf-8")) for w in m.split()}
+    assert len(named) > 8 and named <= {*LIST["groups"], *LIST["items"]}, named - {*LIST["groups"], *LIST["items"]}
+
+
+def test_the_usual_install_stays_small():
+    """Without a name it brings what boards need; the rest is installed when a call needs it. Catches a download that grows unseen."""
+    for system, names in SYSTEMS.items():
+        d = I.Dependencies(LIST, names, {})
+        usual, whole = d.chosen([]), d.chosen(["all"])
+        assert {i["group"] for i in usual} == {"boards"} and I.sizes(usual)[0] < {"ubuntu": 330, "windows": 1100}[system], system
+        assert all("down" in i or i["name"] in ("python", "library-tables") for i in whole if i.get("mb") and "comes_with" not in i), \
+            [i["name"] for i in whole if i.get("mb") and "down" not in i]
 
 
 def test_a_system_goes_by_its_narrowest_name():
@@ -141,7 +151,7 @@ class Desk:
         monkeypatch.setenv("PATH", os.environ["PATH"])
         monkeypatch.setattr(I, "LIST", work / "list.json")
         monkeypatch.setattr(I, "WAIT_S", 0)
-        self.items = {}
+        self.items, self.groups = {}, {"g": {"default": True, "for": "all"}, "other": {"for": "more"}}
 
     def archive(self, name: str, files: dict, kind: str = "tar.gz") -> dict:
         """An archive of these files in the folder <name>/, and how a list names it."""
@@ -162,7 +172,7 @@ class Desk:
         self.items[name] = {"title": f"The {name}", "group": "g", "for": f"{name}'s work", **more}
 
     def run(self, *args) -> tuple[int, str]:
-        d = {"folders": {"tools": {"any": ["$BOARDMAN_TOOLS"]}}, "next": [], "groups": {"g": {"default": True, "for": "all"}, "other": {"for": "more"}}, "items": self.items}
+        d = {"folders": {"tools": {"any": ["$BOARDMAN_TOOLS"]}}, "next": [], "groups": self.groups, "items": self.items}
         I.LIST.write_text(json.dumps(d), encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -397,6 +407,33 @@ def test_what_a_group_leaves_out_is_not_installed(desk):
     assert desk.run("--yes")[0] == 0 and [(desk.tools / n).exists() for n in "ab"] == [True, False]
     assert desk.run("--yes", "all", "--without", "other")[0] == 0 and not (desk.tools / "b").exists()
     assert desk.run("--yes", "b")[0] == 0 and (desk.tools / "b").exists()
+
+
+@pytest.mark.parametrize("kind", ["tar.gz", "zip"])
+def test_a_part_of_an_archive_can_be_left_out(desk, kind):
+    """As the ARM compiler's libraries for processors that no microcontroller here has."""
+    files = {f"lib/thumb/{core}/libc.a": "x" for core in ("v6-m", "v7e-m+fp/hard", "v7-a", "v8-a")}
+    desk.item("a", get=[{**desk.archive("a", files, kind), "leave": "/thumb/(?!v6-m|v7e-m)"}], folder=["{tools}/a"])
+    assert desk.run("--yes")[0] == 0
+    assert sorted(p.relative_to(desk.tools / "a" / "lib" / "thumb").as_posix() for p in (desk.tools / "a").rglob("*.a")) == ["v6-m/libc.a", "v7e-m+fp/hard/libc.a"]
+
+
+def test_a_group_brings_the_groups_it_names(desk):
+    desk.item("a", get=[desk.archive("a", {"x": "x"})], folder=["{tools}/a"], group="other")
+    desk.groups["dev"] = {"for": "work on it", "with": ["other"]}
+    assert desk.run("--yes")[0] == 0 and not (desk.tools / "a").exists()
+    assert desk.run("--yes", "dev", "--without", "a")[0] == 0 and not (desk.tools / "a").exists()
+    assert desk.run("--yes", "dev")[0] == 0 and (desk.tools / "a").exists()
+
+
+def test_a_build_finds_the_program_that_the_same_run_installed(desk):
+    """Catches a library that is built with a compiler which this run has only just put into the tools folder."""
+    file, says, shell = (("qqcc.bat", '@copy nul "%~f1"\n', ["cmd", "/c"]) if os.name == "nt" else ("qqcc", '#!/bin/sh\ntouch "$1"\n', ["sh", "-c"]))
+    build = [*shell, "qqcc", "{to}/lib.a"] if os.name == "nt" else [*shell, 'qqcc "$0"', "{to}/lib.a"]
+    desk.item("compiler", program="qqcc", get=[desk.archive("compiler", {file: says})], **{"in": ["{tools}/compiler"]})
+    desk.item("library", needs=["compiler"], folder=["{tools}/library"], has="lib.a", get=[{**desk.archive("library", {"lib.c": "x"}), "then": [build]}])
+    code, said = desk.run("--yes")
+    assert code == 0 and (desk.tools / "library" / "lib.a").exists(), said
 
 
 def test_boardman_takes_the_settings_but_not_over_the_users(work):

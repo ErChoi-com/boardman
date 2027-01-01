@@ -17,6 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..checks.verdict import overall, verdict
+from ..installed import offers
 from .build import Built, build
 from .description import Description, load
 from . import makers as M
@@ -143,6 +144,8 @@ def _proven(desc: Description, seconds: float, faults: int) -> dict:
         try:
             told = planted.faults(desc, names, of, faults)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            if offers(str(e)):
+                raise
             told = {"why": f"no faults were planted to test the tests: {e}"}
         if idle := told.get("unproven"):
             gaps.append(f"the tests of {', '.join(idle)} noticed none of the planted faults")

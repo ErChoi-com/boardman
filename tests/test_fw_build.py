@@ -285,10 +285,10 @@ def test_a_missing_compiler_says_how_to_install_it(monkeypatch):
         monkeypatch.setenv(place, str(B.DIR / "nothing"))
     monkeypatch.setattr(fw_tools, "_places", lambda name, real=fw_tools._places: [p for p in real(name) if str(B.DIR) in str(p)])
     for name in fw_tools.PROGRAMS:
-        with pytest.raises(FileNotFoundError, match=f"{name} .*isn't on this computer. Windows: .*Debian or Ubuntu: "):
+        with pytest.raises(FileNotFoundError, match=f"{name} .*isn't on this computer. To install it: .*install.py\" {fw_tools.PROGRAMS[name][1]}\\."):
             fw_tools.need(name)
     d = folder({"boardman.json": '{"compiler": "arm-none-eabi-gcc"}', "src/main.c": "int main(void) { return 0; }\n"})
-    with pytest.raises(FileNotFoundError, match="winget install Arm.GnuArmEmbeddedToolchain.*apt install gcc-arm-none-eabi"):
+    with pytest.raises(FileNotFoundError, match="install.py\" arm-gcc"):
         run_firmware(elf=str(d), build={"only": True})
 
 
@@ -299,11 +299,11 @@ def test_what_a_pico_project_lacks_is_told(monkeypatch, tmp_path):
     monkeypatch.setattr(fw_tools, "need", lambda name: sys.executable)
     monkeypatch.delenv("PICO_SDK_PATH", raising=False)
     (tmp_path / "CMakeLists.txt").write_text("include(pico_sdk_import.cmake)\n", encoding="utf-8")
-    with pytest.raises(FileNotFoundError, match="git clone .*pico-sdk.*PICO_SDK_PATH"):
+    with pytest.raises(FileNotFoundError, match="install.py\" pico-sdk.*PICO_SDK_PATH"):
         fw_build.build(str(tmp_path))
     assert not fw_build.build(str(tmp_path), {"args": ["-DPICO_SDK_PATH=elsewhere"]})["ok"]     # it is tried, and here fails
     made = create_firmware(B.board("MCU_RaspberryPi:RP2040", "RP2040", {"LED_R": "GPIO25"}), str(tmp_path / "p"))
-    assert any("git clone" in m for m in made["to_install"]), made
+    assert any("install.py" in m for m in made["to_install"]), made
     say = "arm-none-eabi-g++ -c a.cpp\\na.cpp:1:10: fatal error: {}: No such file or directory\\ncompilation terminated."
     for header, package in (("cstdlib", "libstdc++-arm-none-eabi-newlib"), ("stdlib.h", "libnewlib-arm-none-eabi"), ("lvgl.h", None)):
         out = fw_build.build(str(tmp_path), {"command": [sys.executable, "-c", f"print('{say.format(header)}'); raise SystemExit(1)"]})

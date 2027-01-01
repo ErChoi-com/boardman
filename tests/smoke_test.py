@@ -12,7 +12,6 @@ from plain_answer import plain
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from kicad_mcp.app import KICAD_SHARE  # noqa: E402
 
 
 async def main():
@@ -65,10 +64,8 @@ async def main():
         await call("list_schematic_symbols", schematic_path=sch)
         await call("run_erc", schematic_path=sch)
 
-        # schematic move on a real demo schematic
-        demos = sorted((KICAD_SHARE / "demos").rglob("*.kicad_sch"))
-        assert demos, f"no KiCad demo projects in {KICAD_SHARE / 'demos'} (Linux: the kicad-demos package)"
-        demo = demos[0]
+        # schematic move on a real schematic
+        demo = Path(__file__).resolve().parents[1] / "examples" / "gamepad-two-stick" / "board" / "gamepad.kicad_sch"
         sch2 = work / demo.name
         shutil.copy(demo, sch2)
         syms = await call("list_schematic_symbols", schematic_path=str(sch2))

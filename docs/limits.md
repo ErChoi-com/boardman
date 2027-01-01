@@ -3,8 +3,8 @@
 What boardman leaves out or does differently than you might expect. Faults are in [known-faults.md](known-faults.md).
 
 - `route_pads` draws a direct route with at most one bend. Run `run_drc` after it.
-- Freerouting is archived in `kicad_mcp/legacy/freerouting.py` and is no longer a tool: on a 44-part two-layer board it ran
-  about 35 minutes and still failed DRC, where `route_board` took 42 s with no errors. That file says how to bring it back.
+- Freerouting is not built in: on a 44-part two-layer board it ran about 35 minutes and still failed DRC, where `route_board` took
+  42 s with no errors. `export_dsn` and `import_ses` carry a board to it, or another router, and back.
 - Pour planes before `route_board`: the router leaves nets with a zone to the pour and only connects the pads the pour can't reach. Zones added after routing leave those pads unconnected.
 - Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
 - `move_schematic_symbol` drags wires like Eeschema (stubs to labels and power symbols go along, other wires are drawn anew with a bend

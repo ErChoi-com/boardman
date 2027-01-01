@@ -387,15 +387,13 @@ def test_figures_the_stackup_leaves_out_are_said(board):
         assert [x for x in z["assumed"] if "dielectric 1" in x and gone in x], z
 
 
-def test_a_stackup_from_kicads_own_demo_board():
-    """KiCad's demo with 4 layers: its prepregs are two sheets of 0.06813 mm."""
+def test_two_equal_sheets_as_a_real_board_has_them(board):
+    """The prepreg of Tiny Tapeout's demo board, two sheets of 0.06813 mm, saved by KiCad."""
     from kicad_mcp.calc.calculators import layer_geometry
-    demo = Path("/usr/share/kicad/demos/tiny_tapeout/tinytapeout-demo.kicad_pcb")
-    if not demo.is_file():
-        pytest.skip("KiCad's demos are not installed")
-    lays = {x["name"]: x for x in M.get_stackup_layers(str(demo))["layers"]}
-    assert len(lays["dielectric 1"]["sublayers"]) == 2 and math.isclose(lays["dielectric 1"]["thickness_mm"], 0.13626)
-    g = layer_geometry(str(demo), "F.Cu")
+    _saved_stack(board, _sheet(0.06813, 4.3) + " addsublayer " + _sheet(0.06813, 4.3))
+    lay = next(x for x in M.get_stackup_layers(board)["layers"] if x["name"] == "dielectric 1")
+    assert len(lay["sublayers"]) == 2 and math.isclose(lay["thickness_mm"], 0.13626), lay
+    g = layer_geometry(board, "F.Cu")
     assert math.isclose(g["height_mm"], 0.13626) and math.isclose(g["er"], 4.3), g
 
 

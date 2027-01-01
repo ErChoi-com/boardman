@@ -1,12 +1,11 @@
 """Router benchmark: strip every track and via from real boards and route them again from scratch.
 
-    python benchmarks/route_bench.py OUT_DIR [--boards name,...] [--routers builtin,freerouting]
-                                             [--budget 120] [--fr-passes 100] [--fr-timeout 900]
+    python benchmarks/route_bench.py OUT_DIR [--boards name,...] [--budget 120]
 
-Boards come from KiCad's own demo projects (the kicad-demos package, /usr/share/kicad/demos, or
-KICAD_DEMOS) and from this repository's example. Each board is copied to OUT_DIR, every track and
-via is deleted (zones stay, re-filled), and each router runs on its own copy. Every number is
-measured afterwards on the board file the same way for every router:
+Boards come from KiCad's own demo projects (/usr/share/kicad/demos or KICAD_DEMOS; the package
+kicad-demos has them, which install.py doesn't install) and from this repository's example. Each board is copied to OUT_DIR, every track and
+via is deleted (zones stay, re-filled), and the built-in router routes a copy. Every number is
+measured afterwards on the board file:
 
   connections    KiCad's ratsnest before routing and after (kicad-cli DRC "unconnected_items")
   completion     share of the connections that were open before routing and are closed after
@@ -122,36 +121,26 @@ def run_builtin(pcb: Path, budget: int) -> dict:
             "removed_after_drc": len(r.get("removed_after_drc") or [])}
 
 
-def run_freerouting(pcb: Path, passes: int, timeout: int) -> dict:
-    from kicad_mcp.legacy.freerouting import route  # archived runner (PR 4); nothing else imports it
-    r = route(str(pcb), passes=passes, timeout_s=timeout, keep_existing_tracks=True, runtime="java")
-    return {"unrouted_reported": r.get("unrouted_reported")}
-
-
-def bench(name: str, src: Path, out: Path, routers: list[str], a) -> dict:
+def bench(name: str, src: Path, out: Path, budget: int) -> dict:
     res = {"board": name, "source": str(src)}
     ref = copy_project(src, out / name / "original")
     res["original"] = {"drc": drc(ref), "copper": copper(ref)}
-    for router in routers:
-        pcb = copy_project(src, out / name / router)
-        strip(pcb)
-        before = drc(pcb)
-        t = time.time()
-        try:
-            info = run_builtin(pcb, a.budget) if router == "builtin" else run_freerouting(pcb, a.fr_passes,
-                                                                                            a.fr_timeout)
-        except Exception as e:  # noqa: BLE001
-            info = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
-        secs = round(time.time() - t, 1)
-        after = drc(pcb)
-        opened = before["unconnected"]
-        closed = max(0, opened - after["unconnected"])
-        res[router] = {"seconds": secs, "open_before": opened, "drc": after, "copper": copper(pcb),
-                       "completion_pct": round(100.0 * closed / opened, 1) if opened else 100.0, "info": info}
-        print(f"  {name:15s} {router:12s} {res[router]['completion_pct']:6.1f}% "
-              f"open {after['unconnected']:4d}/{opened:<4d} err {after['errors']:3d} warn {after['warnings']:3d} "
-              f"vias {res[router]['copper']['vias']:4d} len {res[router]['copper']['length_mm']:8.1f} "
-              f"{secs:6.0f}s", flush=True)
+    pcb = copy_project(src, out / name / "builtin")
+    strip(pcb)
+    opened = drc(pcb)["unconnected"]
+    t = time.time()
+    try:
+        info = run_builtin(pcb, budget)
+    except Exception as e:  # noqa: BLE001
+        info = {"error": f"{type(e).__name__}: {str(e)[:300]}"}
+    secs = round(time.time() - t, 1)
+    after = drc(pcb)
+    closed = max(0, opened - after["unconnected"])
+    r = res["builtin"] = {"seconds": secs, "open_before": opened, "drc": after, "copper": copper(pcb),
+                          "completion_pct": round(100.0 * closed / opened, 1) if opened else 100.0, "info": info}
+    print(f"  {name:15s} {r['completion_pct']:6.1f}% "
+          f"open {after['unconnected']:4d}/{opened:<4d} err {after['errors']:3d} warn {after['warnings']:3d} "
+          f"vias {r['copper']['vias']:4d} len {r['copper']['length_mm']:8.1f} {secs:6.0f}s", flush=True)
     return res
 
 
@@ -159,10 +148,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--boards", default=",".join(BOARDS))
-    ap.add_argument("--routers", default="builtin,freerouting")
     ap.add_argument("--budget", type=int, default=120, help="built-in router time_budget_s")
-    ap.add_argument("--fr-passes", type=int, default=100)
-    ap.add_argument("--fr-timeout", type=int, default=900)
     a = ap.parse_args()
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -174,7 +160,7 @@ def main():
         if not BOARDS[name].exists():
             print(f"  {name}: {BOARDS[name]} not found, skipped")
             continue
-        results[name] = bench(name, BOARDS[name], out, a.routers.split(","), a)
+        results[name] = bench(name, BOARDS[name], out, a.budget)
         rfile.write_text(json.dumps(results, indent=1))
 
 

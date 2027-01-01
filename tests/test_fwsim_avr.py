@@ -23,7 +23,8 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp.sim import bench as B
 from kicad_mcp.sim import cosim as C
 from kicad_mcp.sim import firmware as F
-from kicad_mcp.sim import fwsim
+from kicad_mcp import installed
+from kicad_mcp.sim import fw_tools, fwsim
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.design.project import create_project
 
@@ -166,9 +167,9 @@ def test_attiny85_timers_and_adc():
 def _arduino() -> str:
     """The sketch built with the Arduino AVR core as installed (its own flags, minus link-time optimization)."""
     _ready()
-    root = Path(os.environ.get("ARDUINO_AVR") or "/usr/share/arduino/hardware/arduino/avr")
-    if not (root / "cores" / "arduino" / "Arduino.h").is_file():
-        raise unittest.SkipTest("no Arduino AVR core: apt install arduino-core-avr, or set ARDUINO_AVR to it")
+    root = next((c.parents[2] for d in fw_tools._roots()["arduino"] for c in d.glob("packages/arduino/hardware/avr/*/cores/arduino/Arduino.h")), None)
+    if not root:
+        raise unittest.SkipTest("no Arduino AVR core: install.py arduino-cli brings it")
     d = Path(tempfile.mkdtemp(dir=_DIR))
     core, libs = root / "cores" / "arduino", [root / "libraries" / n / "src" for n in ("SoftwareSerial", "EEPROM")]
     flags = ["-mmcu=atmega328p", "-DF_CPU=16000000L", "-DARDUINO=10819", "-DARDUINO_AVR_UNO", "-DARDUINO_ARCH_AVR", "-Os",
@@ -713,8 +714,8 @@ def test_a_package_that_does_not_match_its_hash_is_not_installed():
     d.mkdir(exist_ok=True)
     bad = _DIR / "bad.tgz"
     bad.write_bytes(b"not the package")
-    old = os.environ.get(fwsim.TOOLS_ENV)
-    os.environ[fwsim.TOOLS_ENV] = str(d)
+    old = os.environ.get(installed.TOOLS_ENV)
+    os.environ[installed.TOOLS_ENV] = str(d)
     try:
         fwsim.fetch_package("avr8js", bad.as_uri())
     except fwsim.SimError as e:
@@ -722,7 +723,7 @@ def test_a_package_that_does_not_match_its_hash_is_not_installed():
     else:
         raise AssertionError("a wrong download was installed")
     finally:
-        os.environ.pop(fwsim.TOOLS_ENV) if old is None else os.environ.__setitem__(fwsim.TOOLS_ENV, old)
+        os.environ.pop(installed.TOOLS_ENV) if old is None else os.environ.__setitem__(installed.TOOLS_ENV, old)
     assert list(d.iterdir()) == [], list(d.iterdir())
     assert len(base64.b64decode(fwsim.PACKAGES["avr8js"][1])) == hashlib.sha512().digest_size
 

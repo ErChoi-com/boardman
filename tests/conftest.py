@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,6 +132,15 @@ def _fresh_board_cache():
     app._CACHE.clear()
     yield
     app._CACHE.clear()
+
+
+@fixture
+def kicads_models():
+    """For a test that measures the 3D models KiCad ships. `install.py dev` leaves them out (280 MB, 3.4 GB on the disk); the public test
+    runs install them, and tests/ci_skips.json allows no such skip there."""
+    from kicad_mcp.kicad.paths import KICAD_SHARE
+    if not (KICAD_SHARE / "3dmodels").is_dir():
+        raise unittest.SkipTest("KiCad's 3D models aren't here. To install them: python3 install.py models3d")
 
 
 def unconnected(brd: str) -> int:

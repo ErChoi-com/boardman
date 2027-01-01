@@ -244,6 +244,7 @@ def ngspice_lib() -> str:
     """libngspice / ngspice.dll: NGSPICE_LIB, else beside KiCad's binaries (KICAD_BIN, or where KiCad
     installs them), else the system's."""
     from ..app import KICAD_BIN
+    from ..installed import how_to_get
     v = os.environ.get(LIB_ENV)
     if v:
         if Path(v).is_file():
@@ -261,7 +262,7 @@ def ngspice_lib() -> str:
         for n in names:
             if (Path(d) / n).is_file():
                 return str(Path(d) / n)
-    raise FileNotFoundError(f"libngspice not found: install ngspice's shared library or set {LIB_ENV}")
+    raise FileNotFoundError(f"no libngspice, which simulates the circuit. {how_to_get('ngspice')}. One that is here already: set {LIB_ENV} to it")
 
 
 def codemodels(lib: str) -> list[str]:

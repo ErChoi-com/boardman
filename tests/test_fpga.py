@@ -637,10 +637,10 @@ def test_the_mcp_server_offers_it_and_says_what_to_install(work):
     (work / "empty").mkdir()
     tools, groups, answer = _served(work, {TOOLS_ENV: str(work / "empty")}, [("tool_groups", {}), call])
     assert "check" in tools and not groups[0], groups
-    assert answer[0] and "apt install yosys nextpnr-ice40 fpga-icestorm" in answer[1] and "pacman" in answer[1], answer
+    assert answer[0] and "install.py" in answer[1] and "fpga-ice40" in answer[1], answer
     other = str(_copy(BTN8, work / "other", fpga={"device": ECP5}))
     answer = _served(work, {TOOLS_ENV: str(work / "empty")}, [("check", {"own_chip": {"path": other, "stage": "fpga"}})])[1]
-    assert answer[0] and "apt install yosys nextpnr-ecp5 fpga-trellis" in answer[1] and "x86_64-prjtrellis" in answer[1], answer
+    assert answer[0] and "install.py" in answer[1] and "fpga-ecp5" in answer[1], answer
     answer = _served(work, {TOOLS_ENV: str(work / "gone")}, [call])[1]
     assert answer[0] and "no such folder" in answer[1], answer
 
