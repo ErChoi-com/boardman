@@ -22,7 +22,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     // All pins of one chip, numbered 32 * port + pin. A pin's level comes from whoever drives it: the chip, something outside, or its pull resistor.
     public sealed class NrfPins
     {
-        public static NrfPins Of(NrfChip chip) => all.GetValue(chip, c => new NrfPins());
+        public static NrfPins Of(NrfChip chip) => all.GetValue(chip, c => new NrfPins { chip = c });
 
         public const int Count = 96;
 
@@ -58,6 +58,94 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Settle(pin);
         }
 
+        // a pull-up or pull-down on the board; the chip's own goes before it
+        public void Resistor(int pin, bool? to)
+        {
+            resistor[pin] = to;
+            Settle(pin);
+        }
+
+        // ------------------------------------------------------------------ how a pin moved since the last look: its frequency and share of time high, over whole periods
+        private void Moved(int pin, bool now)
+        {
+            if(now)
+            {
+                if(rises[pin]++ == 0)
+                {
+                    firstRise[pin] = chip.Now;
+                    high[pin] = 0;
+                }
+                lastRise[pin] = chip.Now;
+                highThen[pin] = high[pin];
+            }
+            else if(rises[pin] > 0)
+            {
+                high[pin] += chip.Now - Math.Max(lastRise[pin], firstRise[pin]);
+            }
+        }
+
+        // {"P0.13": {"oe": true, "mode": "af", "pull": "up", "level": 1, "hz": 1000.0, "duty": 0.25, "timer": "pwm0"}}; counting starts again
+        public string States(string[] names)
+        {
+            var all = new JObject();
+            foreach(var name in names)
+            {
+                var parts = name.Substring(1).Split('.');
+                var pin = 32 * int.Parse(parts[0]) + int.Parse(parts[1]);
+                var port = ports[pin / 32];
+                var block = owners[pin] is BoardmanNrfPwm pwm ? pwm.Name : null;
+                var d = new JObject { ["oe"] = Output(pin) != null, ["level"] = level[pin] ? 1 : 0 };
+                d["mode"] = owners[pin] != null ? "af" : port.IsOutput(pin % 32) ? "out" : "in";
+                d["pull"] = port.Pull(pin % 32) is bool up ? (up ? "up" : "down") : null;
+                if(block != null)
+                {
+                    d["timer"] = block;
+                }
+                if((owners[pin] as BoardmanNrfPwm)?.Wave(pin) is (double hz, double duty))
+                {
+                    d["duty"] = Math.Round(duty, 6);
+                    if(duty > 0 && duty < 1)
+                    {
+                        d["hz"] = Math.Round(hz, 3);
+                    }
+                }
+                else if(rises[pin] > 1)
+                {
+                    var span = lastRise[pin] - firstRise[pin];
+                    d["hz"] = Math.Round((rises[pin] - 1) * 1e12 / span, 3);
+                    d["duty"] = Math.Round((double)highThen[pin] / span, 6);
+                    last[pin] = d;
+                }
+                else if(rises[pin] == 1 && last[pin] != null)
+                {
+                    d["hz"] = last[pin]["hz"];              // slower than one look: as it was
+                    d["duty"] = last[pin]["duty"];
+                }
+                else
+                {
+                    last[pin] = null;
+                }
+                rises[pin] = 0;
+                all[name] = d;
+            }
+            return all.ToString(Newtonsoft.Json.Formatting.None);
+        }
+
+        // one pin for a circuit beside the chip: whether the chip drives it, its pull (1 up, 2 down), its level, and the hertz and share of time high of a PWM, else 0 and -1
+        public double[] State(int pin)
+        {
+            var output = Output(pin);
+            var pull = ports[pin / 32].Pull(pin % 32);
+            var wave = (owners[pin] as BoardmanNrfPwm)?.Wave(pin);
+            return new[] { output != null ? 1 : 0, pull == true ? 1 : pull == false ? 2 : 0, output == true ? 1 : 0, wave?.Hz ?? 0, output != null && wave != null ? wave.Value.Duty : -1 };
+        }
+
+        private NrfChip chip;
+        private readonly int[] rises = new int[Count];
+        private readonly ulong[] firstRise = new ulong[Count], lastRise = new ulong[Count], high = new ulong[Count], highThen = new ulong[Count];
+        private readonly JObject[] last = new JObject[Count];
+        private readonly bool?[] resistor = new bool?[Count];
+
         public void Settle(int pin)
         {
             var port = ports[pin / 32];
@@ -66,7 +154,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 return;
             }
             var output = Output(pin);
-            var now = output ?? outside[pin] ?? Across(pin, Output) ?? port.Pull(pin % 32) ?? Across(pin, p => ports[p / 32]?.Pull(p % 32)) ?? false;
+            var now = output ?? outside[pin] ?? Across(pin, Output) ?? port.Pull(pin % 32) ?? resistor[pin] ?? Across(pin, p => ports[p / 32]?.Pull(p % 32)) ?? false;
             var said = output ?? outside[pin] ?? port.Pull(pin % 32);
             var tell = wires[pin] != null && said != told[pin];
             told[pin] = said;
@@ -83,6 +171,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 }
                 return;
             }
+            Moved(pin, now);
             level[pin] = now;
             busy[pin] = true;
             port.Sense();
@@ -530,6 +619,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     {
         public BoardmanNrfPwm(IMachine machine, string data, string block) : base(machine, data, block)
         {
+            Name = block.ToLowerInvariant();
             this.machine = machine;
             pins = NrfPins.Of(chip);
             for(var s = 0; s < 2; s++)
@@ -561,6 +651,21 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 regs.Reg($"PSEL.OUT{c}").OnWrite = (_, __) => Wire();
             }
+        }
+
+        public string Name { get; }
+
+        // what it puts on a pin: hertz and share of time high, as the values of this period have it; null: nothing that moves
+        public (double Hz, double Duty)? Wave(int pin)
+        {
+            var c = Array.IndexOf(wired, pin);
+            if(c < 0 || state == State.Off)
+            {
+                return null;
+            }
+            var share = Math.Min((double)(compare[c] & 0x7FFF) / top, 1);
+            var hz = 16e6 / (1 << (int)regs.Reg("PRESCALER").Value) / top / (regs.Reg("MODE").Value != 0 ? 2 : 1);
+            return (hz, (compare[c] & 0x8000) != 0 ? share : 1 - share);
         }
 
         public override void Reset()
@@ -908,6 +1013,14 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
 
         // a wire between two pins of the chip: gpio0 Wire 33 34 joins P1.01 and P1.02
         public void Wire(int a, int b) => pins.Wire(a, b);
+
+        // "up", "down" or anything else for none: a resistor on the board
+        public void Resistor(int number, string to) => pins.Resistor(first + number, to == "up" ? true : to == "down" ? false : (bool?)null);
+
+        // every pin named ("P0.13 P1.02"), of any port: see NrfPins.States
+        public string States(string names) => pins.States(names.Split(' '));
+
+        public double[] State(int number) => pins.State(first + number);
 
         // nothing outside drives the pin any more
         public void Float(int number)

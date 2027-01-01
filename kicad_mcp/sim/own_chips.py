@@ -18,6 +18,8 @@ RADIO_STEP_US = 10              # what two chips on one air may be apart: an ans
 AIR = "CreateBoardmanAir"
 SUPPLY = 3.3                    # volts: what the chip is taken to run from where nothing says it
 
+CABLE = ["clock:", "    init:", "        SetVbus 5", ""]        # the host gives its 5 V as long as the simulation runs
+
 
 @cache
 def index() -> dict:

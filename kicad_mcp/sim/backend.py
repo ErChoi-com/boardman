@@ -28,6 +28,7 @@ class Snapshot:
     errors: list = field(default_factory=list)      # what went wrong: the firmware's fault or the simulator's
     notes: list = field(default_factory=list)       # what the firmware used that isn't simulated
     regs: dict = field(default_factory=dict)        # port or timer -> {register: value}, if the pins are read that way
+    peer: str = ""                                  # the lines that the second device beside the board printed (peers.py)
     screens: dict = field(default_factory=dict)     # display -> what it shows, for those that changed
 
 
@@ -99,6 +100,10 @@ class Backend(abc.ABC):
     def systick_load(self) -> int | None:
         """SysTick's reload value, when the chip has one and the firmware set it."""
         return None
+
+    def peer_say(self, line: str) -> None:
+        """Type a line into the second device beside the board."""
+        raise ValueError("no second device stands beside this board: give `peer` when it is opened")
 
     # a simulated USB host; plan["usb"] says whether there is one
     def usb_report(self, report: str) -> None:

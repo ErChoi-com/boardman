@@ -893,7 +893,8 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         own_chips.write(cpu, out)
     includes = own_chips.code(cpu) + _table_models(rp["attached"], out) + _chip_models(rp, own, out)
     includes += sorted({d["code"] for d in rp["attached"] if "screen" in d})
-    usb = usb_overlay.overlay(cpu, fw["pins"], [p for p, (num, net) in S.gpio.items() if S.wired(net, num)])
+    usb = usb_overlay.overlay(cpu, fw["pins"], [p for p, (num, net) in S.gpio.items() if S.wired(net, num)],
+                              [d["name"] for num, d in S.parts[S.mcu].get("pins", {}).items() if d.get("name") in ("D+", "D-") and S.wired(d.get("net", "").lstrip("/"), num)])
     if usb:
         lines += usb["lines"]
         includes += usb["includes"]

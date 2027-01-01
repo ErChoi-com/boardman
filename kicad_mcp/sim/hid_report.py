@@ -14,9 +14,10 @@ _MAIN = {0x8: "input", 0x9: "output", 0xB: "feature", 0xA: "collection", 0xC: "e
 _GLOBAL = {0x0: "usage_page", 0x1: "logical_min", 0x2: "logical_max", 0x7: "report_size", 0x8: "report_id",
            0x9: "report_count"}
 _LOCAL = {0x0: "usage", 0x1: "usage_min", 0x2: "usage_max"}
-PAGES = {0x01: "Generic Desktop", 0x09: "Button"}
+PAGES = {0x01: "Generic Desktop", 0x02: "Simulation Controls", 0x09: "Button"}
 DESKTOP = {0x30: "X", 0x31: "Y", 0x32: "Z", 0x33: "Rx", 0x34: "Ry", 0x35: "Rz", 0x36: "Slider", 0x37: "Dial",
            0x38: "Wheel", 0x39: "Hat switch"}
+SIMULATION = {0xC4: "Accelerator", 0xC5: "Brake"}       # what Android and Windows call a gamepad's triggers over Bluetooth
 
 
 def descriptor_from_c(text: str, name: str | None = None) -> bytes:
@@ -128,6 +129,8 @@ def _name(page, usage, const) -> str:
         return f"Button {usage}"
     if page == 0x01:
         return DESKTOP.get(usage, f"Desktop 0x{usage:02X}")
+    if page == 0x02 and usage in SIMULATION:
+        return SIMULATION[usage]
     return f"page 0x{page:X} usage 0x{usage:X}"
 
 

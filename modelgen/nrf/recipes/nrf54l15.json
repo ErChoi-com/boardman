@@ -2,6 +2,8 @@
  "_about": "The nRF54L15 as its application core sees it in secure mode. SVD: Nordic's nrf54l15_application.svd. ZEP: Zephyr's measured radio delays, subsys/bluetooth/controller/ll_sw/nordic/hal/nrf5/radio/radio_nrf54lx.h at 6ca1ee1. MDK: nrf54l15 headers of nrfx. Nordic's datasheet wasn't at hand: whatever is marked as an assumption needs its figures.",
  "chip": "nRF54L15",
  "parts": "^NRF54L15",
+ "io": {"vil": [0.3, 0], "vih": [0.7, 0]},
+ "io_source": "PS nRF54L15 GPIO electrical specification. Its drive and pull figures weren't read: the co-simulation's stand-ins are used",
  "unlisted": [["0x40000000", "0x40180000"], ["0x50000000", "0x50180000"]],
  "svd": "nrf54l/nrf54l15/nrf54l15_application.svd",
  "svd_prefix": ["GLOBAL_{}_S", "GLOBAL_{}_NS", "{}_S"],

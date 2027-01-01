@@ -10,6 +10,8 @@
  "memory": [["flash", "0x0", "0x100000", "BoardmanNrfFlash", "nvmc: nvmc"], ["ram", "0x20000000", "0x40000"]],
  "memory_source": "PS 4.2 memory map",
  "interrupt_lines": 48,
+ "io": {"vil": [0.3, 0], "vih": [0.7, 0], "ron_ohms": [200, 100, 400], "pull_up_ohms": [13000, 11000, 16000], "pin_farad": [3e-12, 3e-12, 3e-12], "idd_amp": [0.0063, 0.0033, 0.0063]},
+ "io_source": "PS 6.9.3 GPIO electrical specification: VIL, VIH, 2 mA (1 to 4) at 0.4 V in standard drive, RPU 13 k (11 to 16), CPAD; PS 5.2.1.1 ICPU1: 6.3 mA running from flash on the LDO, 3.3 mA on the DC/DC converter. Each is nominal, least, most; a share of VDD and volts for the thresholds",
  "unlisted": [["0x12000000", "0x1A000000"], ["0x40000000", "0x40080000"], ["0xF0000C00", "0xF0001000"]],
  "blocks": {
   "ficr": {"svd": "FICR", "model": "BoardmanNrfFicr", "unlisted": {"0x130": 8, "0x134": 2}, "values": {"CODEPAGESIZE": 4096, "CODESIZE": 256, "DEVICEADDRTYPE": 1, "INFO.PART": 337984, "INFO.VARIANT": 1094796848, "INFO.PACKAGE": 8196, "INFO.RAM": 256, "INFO.FLASH": 1024,

@@ -12,10 +12,10 @@ from . import renode_trace as T
 from ..answer import first
 from ..app import mcp
 from .elf_info import read_elf
+from .firmware import _renode_port, pin_name
 
 LEVELS = {"noisy": -1, "debug": 0, "info": 1, "warning": 2, "error": 3}
 _LOGGED = re.compile(r"^(?:\[[\d:.]+\]\s+)?\[([A-Z]+)\] (.*?)(?: \((\d+)\))?$")         # (n): the n-th of the same in a row
-_PIN = re.compile(r"P([A-K])(\d{1,2})\Z")
 
 
 @contextlib.contextmanager
@@ -49,7 +49,8 @@ def _mine(id: str) -> R.Session:
 
 @mcp.tool()
 def list_renode_platforms(match: str | None = None) -> dict:
-    """The chips and boards Renode itself knows, for renode(open): cpus and boards by name, those with every word of match."""
+    """The chips and boards for renode(open), those with every word of match: cpus and boards by the names that Renode itself has, and
+    boardman's own chips, which have models of everything a Bluetooth program uses."""
     return R.platforms(match)
 
 
@@ -59,7 +60,8 @@ def renode_open(elf: str | None = None, platform: str | None = None, firmware: s
     """Load firmware (an ELF, best built with -g) on a simulated chip and leave it standing at its start. platform: a name
     from list(renode_platforms={}), or a .kicad_sch: that board's chip with its LEDs, buttons and the bus parts Renode
     models (firmware: its pin file). Several chips: machines={'a': {'elf': ..., 'platform': ...}, 'b': ...} joined by
-    links=[{'type': 'uart', 'ends': ['a.usart1', 'b.usart1']}] (also can, ethernet, ble, 802154). mips: million
+    links=[{'type': 'uart', 'ends': ['a.usart1', 'b.usart1']}] (also can, ethernet, 802154, and ble between the radios of two nRF chips,
+    ends ['a.radio', 'b.radio']). mips: million
     instructions per simulated second. Returns the id for the other kinds; close it when done (the server closes all
     when it stops)."""
     if machines is None:
@@ -259,12 +261,11 @@ def renode_input(id: str, uart: dict[str, str] | None = None, pins: dict[str, bo
         if pin in buttons:
             from .firmware import _ident
             s.cmd(f"sysbus.{buttons[pin]['port']}.{_ident(pin)} {'Press' if level else 'Release'}")
-        elif p := _PIN.match(str(pin)):
-            port = f"gpioPort{p[1]}"
-            D._known(s, m, port)
-            s.cmd(f"sysbus.{port} OnGPIO {int(p[2])} {'true' if level else 'false'}")
+        elif p := _renode_port(pin_name(str(pin)) or ""):
+            D._known(s, m, p[0])
+            s.cmd(f"sysbus.{p[0]} OnGPIO {p[1]} {'true' if level else 'false'}")
         else:
-            raise ValueError(f"pin {pin!r}: give one like 'PA3'" + (f", or a button: {', '.join(buttons)}" if buttons else ""))
+            raise ValueError(f"pin {pin!r}: give one like 'PA3' or 'P0.13'" + (f", or a button: {', '.join(buttons)}" if buttons else ""))
     for path, values in (set or {}).items():
         if not re.fullmatch(r"\w+(?:\.\w+)*", str(path)):
             raise ValueError(f"set {path!r}: a part's path, like 'i2c1.bme280'")

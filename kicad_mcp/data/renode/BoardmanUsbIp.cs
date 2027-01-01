@@ -21,7 +21,7 @@ namespace Antmicro.Renode.Peripherals.USB
 {
     public class BoardmanUsbIp : IPeripheral
     {
-        public BoardmanUsbIp(IMachine machine, BoardmanStm32Usb device)
+        public BoardmanUsbIp(IMachine machine, IBoardmanUsbDevice device)
         {
             this.device = device;
             timer = new LimitTimer(machine.ClockSource, TicksPerSecond, this, "usbip", 1, eventEnabled: true, enabled: false);
@@ -588,7 +588,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private const int ShortNotOk = 1, ZeroPacket = 0x40;                            // URB_* flags
         private const int Pipe = -32, Protocol = -71, Overflow = -75, ConnReset = -104, RemoteIo = -121, TimedOut = -110, ExDev = -18;    // Linux errno
 
-        private readonly BoardmanStm32Usb device;
+        private readonly IBoardmanUsbDevice device;
         private readonly LimitTimer timer;
         private readonly ConcurrentQueue<Urb> arrived = new ConcurrentQueue<Urb>();
         private readonly List<Urb> urbs = new List<Urb>();

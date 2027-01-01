@@ -35,9 +35,11 @@ import threading
 import time
 from pathlib import Path
 
+from . import own_chips
 from .backend import Backend, Snapshot
 from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty  # noqa: F401  (used from here too)
 from .fwsim import chip_for
+from .peers import Peer
 from .usb_overlay import Summary, output_report
 from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode, p_channel,
                        pin_name, read_firmware, renode_root)
@@ -252,11 +254,15 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
         if name.startswith("gpioPort"):
             ports[name] = d["addr"]
             gpio_layout = "f1" if "F1" in d["type"] else ("v2" if "STM32" in d["type"] else gpio_layout)
+    own = own_chips.index().get(ex["cpu"])
+    if own:
+        gpio_layout, ports = "told", {n: periph[n]["addr"] for n in own["ports"]}
     adcs = [n for n, d in periph.items() if d["type"].startswith("Analog.") and "ADC" in d["type"].upper()]
     adc = adcs[0] if adcs else None
     vref = _float(periph.get(adc, {}).get("props", {}).get("referenceVoltage"), 3.3) if adc else 3.3
-    board = board_plan(S, fw, ex["leds"], ex["buttons"], _renode_port, lambda pin: (
-        STM32_ADC_CH.get(pin) if ex["cpu"] in ADC_TABLE_CPUS else None) if adc else None, bool(adc))
+    adc, analog_pins = own_chips.adc(ex["cpu"]) or ((None, {}) if own else (adc, STM32_ADC_CH if ex["cpu"] in ADC_TABLE_CPUS else {}))
+    vref = own_chips.SUPPLY if own else vref
+    board = board_plan(S, fw, ex["leds"], ex["buttons"], _renode_port, lambda pin: analog_pins.get(pin) if adc else None, bool(adc))
 
     # pins that a simulated part drives (an interrupt line, a chip's output): their level is that part's, no pull's
     wired, of = {}, ""                  # (port, line) -> (the part, its output)
@@ -265,7 +271,7 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             of = m[1]
         elif "->" in line:
             out, _, to = line.partition("->")
-            wired.update({(m[0], int(m[1])): (of, out.strip()) for m in re.findall(r"(gpioPort\w)@(\d+)", to)})
+            wired.update({(m[0], int(m[1])): (of, out.strip()) for m in re.findall(r"(gpio\w+)@(\d+)", to)})
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
     not_simulated = [*ex["not_modelled"], *ex["clock"]]
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
@@ -273,8 +279,9 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
     return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0],
             "repl": ex["repl"], "driven": {d["pin"]: wired[_renode_port(d["pin"])] for d in board["digital"] if _renode_port(d["pin"]) in wired}, "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
-            "ports": ports, "adc": adc, "vref": vref,
-            "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
+            "ports": ports, "adc": adc, "vref": vref, "mips": own and own["mips"],
+            **({"io": own["io"]} if own else {}),
+            "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"] and not own},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
             # the pins and alternate functions on which a timer's channel comes out complementary (CHxN)
             "timer_n_af": sorted(f"{port}#{pin}@{int(af)}" for port in ports for pin, *afs in
@@ -414,19 +421,20 @@ class Bench:
     screens: dict = {}                      # what each display shows: set for the whole at once, never changed in place
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
-                 mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None, chips=None):
+                 mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None, chips=None, peer: str | dict | None = None):
         if not Path(elf).is_file():
             raise FileNotFoundError(f"No firmware ELF at {elf}")
         if not MIN_MIPS <= mips <= MAX_MIPS:
             raise ValueError(f"mips must be in [{MIN_MIPS}, {MAX_MIPS}]")
         self.schematic, self.elf, self.firmware, self.mcu = str(schematic), str(elf), firmware, mcu
-        self.pcb, self.chips = pcb, chips
+        self.pcb, self.chips, self.peer = pcb, chips, peer
         self.mips = float(mips)
         self._own_dir = not work_dir
         self.dir = Path(work_dir or tempfile.mkdtemp(prefix="boardman-bench-"))
         self.dir.mkdir(parents=True, exist_ok=True)
         try:
-            self.plan, self.backend = backend_for(self.schematic, self.elf, self.firmware, self.mcu, self.dir, self.mips, chips)
+            self.plan, self.backend = backend_for(self.schematic, self.elf, self.firmware, self.mcu, self.dir, self.mips, chips, peer)
+            self.mips = self.plan.get("mips") or self.mips
             self.plan["not_simulated"] += [why for why in self.backend.cannot.values() if why not in self.plan["not_simulated"]]
             self._planned = len(self.plan["not_simulated"])        # what comes after these was noticed while running
         except BaseException:
@@ -472,6 +480,7 @@ class Bench:
         self.usb_total = 0
         self.usb = Summary()
         self.usb_events: list = []      # the last of what the simulated USB host saw since the board started
+        self.beside = self.backend.peer.reader() if getattr(self.backend, "peer", None) else None       # what the second device saw
         self.last: dict = {"t": 0.0}
         self.regs: dict = {}
         self.t = 0.0
@@ -521,6 +530,9 @@ class Bench:
         self.usb_total += len(s.usb)
         self.usb_events += s.usb
         del self.usb_events[:-USB_EVENTS_KEEP]
+        if s.peer:
+            for e in self.beside.add(s.peer)["errors"]:
+                self.add_error(f"Peer: {e}")
         for e in s.errors + [f"USB: {e['why']}" for e in self.usb.add(s.usb)]:
             self.add_error(e)
         for n in s.notes + [f"USB: {w}" for w in self.usb.out["not_simulated"]]:
@@ -637,6 +649,11 @@ class Bench:
             s["usb"] = {**{k: u[k] for k in ("configured", "device")},
                         "interfaces": list(u["interfaces"]), "errors": list(u["errors"]),
                         "report": next(iter(u["reports"][-1:]), None)}
+        if self.beside:
+            u = self.beside.out
+            s["peer"] = {k: u[k] for k in ("device", "connected", "encrypted", "paired", "interval_ms", "battery", "ready", "reports_total", "text", "errors") if k in u}
+            if "reports" in u:
+                s["peer"]["report"] = next(iter(u["reports"][-1:]), None)
         s.update(running=self._running.is_set(), speed=self.speed, mips=self.mips, errors=list(self.errors),
                  uart_total=totals, closed=self._closed)
         return s
@@ -781,6 +798,13 @@ class Bench:
         with self._turn():
             self.backend.usb_report(report)
 
+    def peer_say(self, line: str):
+        """A line typed into the second device: peers.json says which ones it takes."""
+        if not isinstance(line, str) or not line.isprintable():
+            raise ValueError("one line of text for the second device")
+        with self._turn():
+            self.backend.peer_say(line)
+
     def usbip(self, port: int = 0) -> int:
         """Hand the USB device to a real Linux PC in place of the simulated host: a USB/IP server on this machine's
         127.0.0.1 only. Returns its port; there, `usbip attach -r 127.0.0.1 -b 1-1` (standard port 3240) plugs it in."""
@@ -878,22 +902,30 @@ class Bench:
         self._remove_dir()
 
 
-def backend_for(schematic: str, elf: str, firmware: str | None, mcu: str | None, folder: Path, mips: float, chips=None) -> tuple[dict, Backend]:
+def backend_for(schematic: str, elf: str, firmware: str | None, mcu: str | None, folder: Path, mips: float, chips=None, peer=None) -> tuple[dict, Backend]:
     """The plan of the board and the backend that has its chip, not started yet."""
     if any(chip_for(n) for n in _Sch(schematic, mcu).part_names):
         from .bench_worker import WorkerBackend, plan_worker
         if chips:
             raise ValueError("chips of your own run only beside a microcontroller that Renode has, not beside this one")
+        if peer:
+            raise ValueError("peer: this board's microcontroller has no simulated radio")
         plan = plan_worker(schematic, elf, firmware, mcu)
         return plan, WorkerBackend(plan, elf)
     plan = plan_bench(schematic, str(folder), firmware, mcu, chips)
-    return plan, RenodeBackend(plan, elf, folder, mips)
+    beside = Peer(peer) if peer else None
+    if beside:
+        if not own_chips.index().get(plan["cpu"], {}).get("radio"):
+            raise ValueError(f"peer: {plan['mcu_part']} has no simulated radio")
+        plan["peer"] = beside.entry.get("what") or f"{beside.elf.name} on an {beside.chip['chip']}"
+        plan["not_simulated"] += [f"Radio: {w}" for w in beside.entry.get("not_simulated", ())]
+    return plan, RenodeBackend(plan, elf, folder, mips, beside)
 
 
 def make_bench(schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
-               mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None, chips=None) -> Bench:
+               mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None, chips=None, peer: str | dict | None = None) -> Bench:
     """A running bench on the simulator that has the board's chip."""
-    return Bench(schematic, elf, firmware, pcb, mcu, mips, work_dir, chips)
+    return Bench(schematic, elf, firmware, pcb, mcu, mips, work_dir, chips, peer)
 
 
 def _truthy(v) -> bool:

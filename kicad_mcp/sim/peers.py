@@ -16,6 +16,7 @@ from .usb_overlay import KEEP, report_fields
 FOLDER = Path(__file__).parents[1] / "data" / "peers"
 MACHINE = "boardman_peer"               # its name in Renode, beside the board's
 AIR = "boardman_air"
+TEXT_KEEP = 64 * 1024           # characters of a second device's own serial text kept
 REASONS = {5: "the keys don't match: one side has forgotten the pairing", 6: "one side has no key", 8: "nothing heard for the supervision timeout", 19: "the other side ended it",
            22: "ended from this side", 34: "no answer in time", 59: "the connection values were not accepted", 61: "a packet's check value was wrong: the two sides encrypt differently", 62: "the connection never started: the first packets were not answered"}
 PAIRING = {1: "authentication failed", 2: "the key is missing", 4: "authentication is required", 5: "pairing isn't supported by the device", 6: "pairing isn't allowed", 7: "wrong parameters",
@@ -63,11 +64,28 @@ class Peer:
         """Monitor lines that type a line into it; board: the machine that the other commands are for."""
         return [f'mach set "{MACHINE}"', f'sysbus.{self.console} Type "{(line + chr(10)).encode().hex()}" {self.baud}', f"mach set {json.dumps(board)}"]
 
+    def reader(self):
+        """What takes its printed lines in (add) and has the summary of them (out)."""
+        return HidHost() if self.entry.get("reads") == "hid_host" else Printed()
+
     def result(self, out: Path) -> dict:
         text = {u: p.read_text(encoding="utf-8", errors="replace").replace("\r", "") for u in self.chip["uarts"] if (p := out / f"peer_{u}.txt").is_file() and p.stat().st_size}
         if self.entry.get("reads") == "hid_host":
-            return {**HidHost().add(text.get(self.console, "")), "not_simulated": self.entry["not_simulated"]}
+            host = HidHost()
+            host.add(text.get(self.console, ""))
+            return {**host.end(), "not_simulated": self.entry["not_simulated"]}
         return {"uart": text, "errors": []}
+
+
+class Printed:
+    """Any other second device: its serial text, the last of it."""
+
+    def __init__(self):
+        self.out: dict = {"text": "", "errors": []}
+
+    def add(self, text: str) -> dict:
+        self.out["text"] = (self.out["text"] + text)[-TEXT_KEEP:]
+        return self.out
 
 
 class HidHost:
@@ -76,14 +94,20 @@ class HidHost:
 
     def __init__(self):
         self.out = {"device": None, "connected": False, "encrypted": False, "paired": False, "interval_ms": None, "battery": None, "reports": [], "reports_total": 0,
-                    "sent": [], "log": [], "errors": []}
+                    "sent": [], "ready": False, "log": [], "errors": []}
+        self.outputs: list = []         # the IDs of the device's output reports
         self._map: list | None = None
+        self._outs: list = []
         self._last: dict = {}
 
     def add(self, text: str) -> dict:
         for line in text.splitlines():
             if m := re.fullmatch(r"(\d+) ([A-Z_]+) ?(.*)", line):
                 self._one(int(m[1]) / 1e6, m[2], m[3])
+        return self.out
+
+    def end(self) -> dict:
+        """The summary of a run that is over."""
         out = self.out
         if not out["device"] and not out["errors"]:
             out["errors"].append("the simulated computer heard no device that offers HID: nothing advertises the service 0x1812 so that it can be connected to")
@@ -106,6 +130,10 @@ class HidHost:
             out["device"] |= {"vid": v[1], "pid": v[2], "version": v[3]}
         elif word in ("CONNECTED", "INTERVAL"):
             out.update(connected=True, interval_ms=int(v[0]) / 1000)
+        elif word == "READY":
+            out["ready"] = True
+        elif word == "REPORT" and v[1] == "2":
+            self.outputs.append(int(v[0]))
         elif word == "ENCRYPTED":
             out["encrypted"] = True
         elif word == "PAIRED":
@@ -116,13 +144,15 @@ class HidHost:
             out["battery"] = int(v[0])
         elif word == "MAP":
             try:
-                self._map = hid_report.parse(bytes.fromhex(rest))["input"]
+                parsed = hid_report.parse(bytes.fromhex(rest))
+                self._map, self._outs = parsed["input"], parsed["output"]
             except ValueError as err:
                 out["errors"].append(f"{t:.3f} s: report map: {err}")
         elif word == "OUT":
             out["sent"].append({"t": t, "id": int(v[0]), "error": int(v[1])})
         elif word == "DISCONNECTED":
-            out.update(connected=False, encrypted=False)
+            out.update(connected=False, encrypted=False, ready=False)
+            self.outputs = []
             out["log"][-1]["what"] = why = f"disconnected: {REASONS.get(int(v[0]), 'reason ' + v[0])}"
             if int(v[0]) not in (19, 22):
                 out["errors"].append(f"{t:.3f} s: {why}")
@@ -134,6 +164,14 @@ class HidHost:
     def _report(self, t: float, rid: int, data: str) -> dict:
         r = {"t": round(t, 6), "id": rid, "data": data}
         if self._map:
-            numbered = any(f["report_id"] is not None for f in self._map)       # over the air a report comes without its ID
-            r["fields"] = report_fields(self._map, (bytes([rid]) if numbered else b"") + bytes.fromhex(data))
+            r["fields"] = report_fields(self._map, self.as_usb(r))
         return r
+
+    def output_bytes(self) -> int:
+        """Bytes of the device's first output report."""
+        return hid_report.report_bytes(self._outs, self.outputs[0]) or hid_report.report_bytes(self._outs) or 1
+
+    def as_usb(self, report: dict) -> bytes:
+        """The bytes as a USB host would have them: with the report's ID first if the device uses IDs, which over the air come apart."""
+        numbered = self._map and any(f["report_id"] is not None for f in self._map)
+        return (bytes([report["id"]]) if numbered else b"") + bytes.fromhex(report["data"])
