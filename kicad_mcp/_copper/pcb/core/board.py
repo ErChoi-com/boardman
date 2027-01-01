@@ -20,7 +20,7 @@ class Net:
         if self.via < self.drill + 2 * rules["annular"]:
             self.via = round(self.drill + 2 * rules["annular"], 4)
         self.dp_gap = d.get("dp_gap") or df.get("dp_gap") or 0.2
-        self.dp_width = d.get("dp_width") or df.get("dp_width") or self.width
+        self.dp_width = max(d.get("dp_width") or df.get("dp_width") or self.width, rules["track_width"])      # KiCad's own default is 0.2, whatever the board allows
         self.pads = []
         self.has_pour = False
         self.pour_layers = []

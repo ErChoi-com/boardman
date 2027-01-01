@@ -1,4 +1,4 @@
-"""What a track keeps from the openings in the solder mask: what KiCad asks for, and no more.
+"""What a board's own setup asks of a track, no more and no less: its gap to the openings in the solder mask, and its least width.
 
 Why: measured with KiCad's own check, copper of another net has to keep the mask's margin from a pad, and what the project adds to it. The router added
 half of the least web of mask as well, which KiCad asks for between two openings only."""
@@ -27,3 +27,15 @@ def test_a_pins_track_gets_out_where_the_solder_mask_between_the_pins_is_thinner
     assert not shut()
     path.with_suffix(".kicad_pro").write_text('{"board": {"design_settings": {"rules": {"solder_mask_to_copper_clearance": 0.13}}}}', encoding="utf-8")
     assert shut()                                           # this one KiCad does ask of copper
+
+
+def test_a_pairs_width_is_never_below_the_boards_least():
+    """KiCad gives every net class a pair width of 0.2 mm. On a board that allows no track under 0.254 mm the router refused to start, for that one line
+    of its setup: all 999 connections stayed open."""
+    from kicad_mcp._copper.pcb.guided import plan
+    pair = {"USB_P": {**RULE, "dp_width": 0.2, "dp_gap": 0.2}, "USB_N": {**RULE, "dp_width": 0.2, "dp_gap": 0.2}}
+    board = Board({"layers": ["T", "B"], "rules": {"clearance": 0.1, "track_width": 0.254}, "nets": pair,
+                   "outline": {"polys": [{"o": [[0, 0], [9, 0], [9, 9], [0, 9]]}]},
+                   "pads": [_pad(f"{r}{n[-1]}", n, x, 4 + k, 0.2) for k, n in enumerate(pair) for r, x in (("A", 1), ("B", 8))]})
+    got = plan.resolve(board, {"diff_pairs": [{"p": "USB_P", "n": "USB_N"}]})
+    assert {got.nets[n].width for n in pair} == {0.254}
