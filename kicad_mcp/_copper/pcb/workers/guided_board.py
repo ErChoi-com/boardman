@@ -187,20 +187,13 @@ def op(name):
 
 @op("ripup")
 def op_ripup(b, a, ctx):
-    """Delete routed copper (never locked items). mode: all | nets | none. nets: names, and rows of ``extract``'s tracks and vias for single pieces."""
+    """Delete routed copper (never locked items). mode: all | nets | none."""
     mode = a.get("mode", "none")
-    nets = {n for n in a.get("nets") or [] if isinstance(n, str)}
-    lays = {l: i for i, (l, _n) in enumerate(cu_layers(b))}
-    single = {tuple(r[:6] if len(r) == 9 and isinstance(r[1], int) else r[:3]) for r in a.get("nets") or [] if not isinstance(r, str)}
-
-    def named(t) -> bool:
-        p, e = t.GetStart(), t.GetEnd()
-        return (t.GetNetname(), tomm(p.x), tomm(p.y)) in single if t.GetClass() == "PCB_VIA" else \
-            (t.GetNetname(), lays.get(t.GetLayer()), tomm(p.x), tomm(p.y), tomm(e.x), tomm(e.y)) in single
+    nets = set(a.get("nets") or [])
     removed = kept_locked = 0
     if mode in ("all", "nets"):
         for t in list(b.GetTracks()):
-            if mode == "nets" and t.GetNetname() not in nets and not (single and named(t)):
+            if mode == "nets" and t.GetNetname() not in nets:
                 continue
             if t.IsLocked():
                 kept_locked += 1

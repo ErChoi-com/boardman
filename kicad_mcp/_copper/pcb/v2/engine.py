@@ -375,7 +375,6 @@ class _Run:
         kept = getattr(self.x, "kept", None)
         if kept:            # on from a routed board: a supply pad still without its via chooses first, then the copper there was stands as far
             #                 as it may, and the stages after that lay what is open
-            _module("kept").put(ctx, kept)
             self.stage("power", lambda b: _module("power").run(ctx, b), total.sub(STAGE_SHARE["power"]), "legal")
             self.stage("kept", lambda b: _module("kept").lay(ctx, kept, b), total.sub(STAGE_SHARE["power"]), "legal")
         for name in () if kept else ("power",):

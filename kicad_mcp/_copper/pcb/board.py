@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -33,6 +34,10 @@ def _teardrops(pcb: Path) -> bool:
     return any(b"(enabled yes)" in part[:400] for part in pcb.read_bytes().split(b"(teardrops")[1:])
 
 
+LAST_CHECK_S = [0.0]                 # how long KiCad took over the last board it checked, its pours filled for it
+UNFILLED = 1.7                       # ... that is so many times what it takes where they are filled already
+
+
 def mark_filled(pcb: Path) -> None:
     """The pours in this file have just been filled by KiCad, nothing was changed since."""
     _FILLED[_state(Path(pcb), False)] = None
@@ -50,11 +55,13 @@ def report(pcb: Path, parity: bool = False) -> dict:
         fill = (key if not parity else _state(pcb, False)) not in _FILLED or _teardrops(pcb)
         with tempfile.TemporaryDirectory(prefix="kmcp-drc-") as tmp:
             rep = Path(tmp) / "drc.json"
+            begun = time.monotonic()
             r = env.run(["pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", *(["--refill-zones"] if fill else []), "-o", str(rep),
                          *(["--schematic-parity"] if parity else []), str(pcb)], timeout=600)
             if not rep.exists():
                 raise ToolError(f"kicad-cli pcb drc failed: {(r.stderr or r.stdout).strip()[-600:]}")
             _REPORTS[key] = rep.read_text(encoding="utf-8")
+            LAST_CHECK_S[:] = [(time.monotonic() - begun) * (1.0 if fill else UNFILLED)]
         while len(_REPORTS) > 8:
             _REPORTS.popitem(last=False)
     _REPORTS.move_to_end(key)
