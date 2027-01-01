@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import time
 
-from . import geom
+from . import geom, native
 from . import search as srch
 from . import window as wnd
 from .oracle import neck_split
@@ -485,8 +485,11 @@ def _tee_cells(win: Window, lays, soft: bool, segs, vias, out: dict) -> None:
                     out[s] = ("pt", q(x), q(y))
 
 
+HERE = ("pt",)               # an anchor: the middle of the cell itself. An island has hundreds of thousands of cells, and one of them is arrived at
+
+
 def _island_cells(win: Window, lays, soft: bool, islands, out: dict) -> None:
-    """Add the free cells well inside pour islands ``[(layer, points)]`` to ``out[state] = (0.0, ('pt', x, y))``:
+    """Add the free cells well inside pour islands ``[(layer, points)]`` to ``out[state] = (0.0, HERE)``:
     a track that ends there / a via there is joined to the island (the fill is the net's own copper)."""
     g = win.grid
     G = g.G
@@ -500,6 +503,12 @@ def _island_cells(win: Window, lays, soft: bool, islands, out: dict) -> None:
         xs = [x for x, _y in pts]
         ys = [y for _x, y in pts]
         if max(xs) < bx0 or min(xs) > bx1 or max(ys) < by0 or min(ys) > by1:
+            continue
+        if native.lib() is not None:
+            new = dict.fromkeys(native.inside(g, pts, m, arr, cmul, nid, win.lidx[l] * G), (0.0, HERE))
+            for s in new.keys() & out.keys():
+                del new[s]
+            out.update(new)
             continue
         inner = set(g.cells(g.poly_spans(pts)))
         if not inner:
@@ -516,8 +525,12 @@ def _island_cells(win: Window, lays, soft: bool, islands, out: dict) -> None:
             s = base + i
             o = arr[s]
             if not (o and o != nid) and s not in out and (cmul is None or cmul[s] >= 0):
-                x, y = g.xy(i)
-                out[s] = (0.0, ("pt", x, y))
+                out[s] = (0.0, HERE)
+
+
+def _spot(win: Window, state: int, anchor):
+    """An anchor with its place written out."""
+    return ("pt", *win.grid.xy(state % win.grid.G)) if anchor is HERE else anchor
 
 
 BRIDGE_POINTS = 400           # of a side at most, to find where the two come nearest
@@ -766,7 +779,7 @@ def emit(ctx: Ctx, conn: ConnV2, win: Window, path: list[int], width: float) -> 
     win.last_reject = None
     src, tgt = win.ends or ({}, {})
     tw, thin = max(conn.width, width), ([], [])
-    for which, anchor in ((0, src.get(path[0])), (-1, tgt.get(path[-1]))):
+    for which, anchor in ((0, _spot(win, path[0], src.get(path[0]))), (-1, _spot(win, path[-1], tgt.get(path[-1])))):
         if anchor is None:
             continue
         lay = runs[which][0]
@@ -897,9 +910,10 @@ def _stitch(ctx: Ctx, conn: ConnV2, win: Window, sources: dict, sanc: dict, tgt:
         if anc is None or anc[0] != "pt" or i not in by2d:
             continue
         x, y = g.xy(i)
-        if abs(anc[1] - x) > 1e-6 or abs(anc[2] - y) > 1e-6:
+        here = lambda a: a is HERE or abs(a[1] - x) <= 1e-6 and abs(a[2] - y) <= 1e-6      # noqa: E731, B023
+        if not here(anc):
             continue                        # a pad's stub cell, not copper under the point itself
-        if any(t // G != s // G and abs(tgt[t][1] - x) <= 1e-6 and abs(tgt[t][2] - y) <= 1e-6 for t in by2d[i]):
+        if any(t // G != s // G and here(tgt[t]) for t in by2d[i]):
             cands.add(i)
     # not in a pad of the net, as everywhere else: the middle of one is the deepest place of all, and an open hole there drains its solder
     for s in ctx.board.pad_shapes if cands else ():

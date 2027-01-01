@@ -349,8 +349,8 @@ class _Kept(OrderedDict):
 
 def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, use_vias, grow_max, regs, nc, late) -> _Still:
     board, orc, net = ctx.board, ctx.oracle, conn.net
-    nid = orc.net_id(net)
-    near = {l: orc.near_still(l, box, grow_max) for l in looked}
+    nid, drawn = orc.net_id(net), native.lib() is not None      # drawn: by astar.c, all but the hardened soft shapes
+    near = {l: orc.near_hard(l, box, grow_max) if drawn else orc.near_still(l, box, grow_max) for l in looked}
     softs = {l: [s for s in orc.near_soft(l, box, hw + p) if not late or s.tag[1] in orc.uneven] for l in lays}
     g = Grid((gx0, gy0, box[2], box[3]), p, len(lays))
     G, W, H = g.G, g.W, g.H
@@ -359,6 +359,10 @@ def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, us
     # ── base map: on the board ───────────────────────
     base = _NEG * G
     for o, holes in board.outline:
+        if drawn:
+            for pts, value in ((o, 0), *((h, -1) for h in holes)):
+                native.area(g, pts, value, base)
+            continue
         for iy, i0, i1 in g.poly_spans(o):
             a = iy * W + i0
             base[a:a + i1 - i0 + 1] = _ZERO * (i1 - i0 + 1)
@@ -375,10 +379,18 @@ def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, us
     SV = array("i", base) if use_vias else array("i", [-1]) * G
 
     # ── static shapes ─────────────────────────────────────────────────────
-    spc = {}
+    spc, n_drawn = {}, 0
     need = orc.need
     neg_row = _NEG * W
-    cmul = None
+    cmul, in_pad = None, max(vr * VIA_IN_PAD, vdrill / 2 + HOLE_TO_PAD)
+    if drawn:
+        cmul = array("f", [1.0]) * (nl * G)
+        nid_, clr, raised = orc._args(net, cl)
+        partner, gap = orc._dp.get(nid_, (0, 0.0))
+        n_drawn = orc.statics().draw(g, lays, S, SV if use_vias else None, cmul, nid=nid_, ally=orc._ally.get(nid_, 0), partner=partner, raised=raised,
+                                     clr=clr, partner_gap=gap, min_clr=orc.min_clr, edge_clr=orc.edge_clr, hole_clr=orc.hole_clr, hole_to_hole=orc.h2h,
+                                     mask_web=orc.mask_web, all_layers=board.L, hw=hw, tol=TOL_MM, guard=GUARD_MM, vr=vr, vdrill=vdrill, in_pad=in_pad,
+                                     art=orc.mask_openings_hard, repel=PAD_REPEL)
     rep = array("f", [PAD_REPEL]) * W
     for li, l in enumerate(lays):
         b0 = li * G
@@ -402,7 +414,7 @@ def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, us
                     if iy < H - 2:
                         cmul[a + W:a + W + n] = rep[:n]
     if use_vias:
-        seen, in_pad = set(), max(vr * VIA_IN_PAD, vdrill / 2 + HOLE_TO_PAD)
+        seen = set()
         for l in looked:
             for s in near[l]:
                 n = need(net, vr, s, l, "via", vdrill, cl)
@@ -443,12 +455,15 @@ def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, us
         _plan_prices(g, lays, cmul, regs, nc, board.nets[net].pads if net in board.nets else ())
     out = _Still()
     out.grid, out.S, out.SV, out.cmul = g, S, SV, cmul
-    out.shapes = sum(len(v) for v in near.values())
+    out.shapes = n_drawn or sum(len(v) for v in near.values())
     return out
 
 
 def _heat(g, lays, box, points, p: float, compiled: bool):
     """The prices of the spots fought over (x, y, reach, mm[, layer]) as one number per state, or None where there are none."""
+    if compiled:
+        hist = array("f", bytes(4 * len(lays) * g.G)) if points else None
+        return hist if points and native.heat(points, box, g, lays, hist) else None
     here = []
     for pt in points:
         x, y, r = pt[:3]
@@ -458,11 +473,6 @@ def _heat(g, lays, box, points, p: float, compiled: bool):
     if not here:
         return None
     hist = array("f", [0.0]) * (len(lays) * g.G)
-    if compiled:
-        index = {l: i for i, l in enumerate(lays)}
-        native.heat(array("d", [v for x, y, r, c, lay in here for v in (x, y, r, c, -1 if lay is None else index.get(lay, len(lays)))]),
-                    g, len(lays), hist)
-        return hist
     for x, y, r, cost, lay in here:
         sp = list(g.capsule_spans(x, y, x, y, r))
         for li, l in enumerate(lays):
@@ -681,10 +691,15 @@ def _grown(g, rect):
     return rect[0] - d, rect[1] - d, rect[2] + d, rect[3] + d
 
 
-def _rect_spans(g, rect):
+def _rect_cells(g, rect):
+    """-> (first x, last x, first y, last y) of the cells in it."""
     x0, y0, x1, y1 = rect
-    i0, j0 = max(1, int(math.ceil(g.gx(x0) - 1e-9))), max(1, int(math.ceil(g.gy(y0) - 1e-9)))
-    i1, j1 = min(g.W - 2, int(math.floor(g.gx(x1) + 1e-9))), min(g.H - 2, int(math.floor(g.gy(y1) + 1e-9)))
+    return (max(1, int(math.ceil(g.gx(x0) - 1e-9))), min(g.W - 2, int(math.floor(g.gx(x1) + 1e-9))),
+            max(1, int(math.ceil(g.gy(y0) - 1e-9))), min(g.H - 2, int(math.floor(g.gy(y1) + 1e-9))))
+
+
+def _rect_spans(g, rect):
+    i0, i1, j0, j1 = _rect_cells(g, rect)
     if i0 <= i1:
         for iy in range(j0, j1 + 1):
             yield iy, i0, i1
@@ -721,7 +736,11 @@ def _plan_prices(g, lays, cmul, regs, nc, pads):
             b0 = li * G
             # a forbidden area of the plan is a rule of the oracle (centre lines may not touch it): one more ring
             # of cells, so that no diagonal step between two free cells clips a corner of the rectangle
-            for iy, i0, i1 in _rect_spans(g, _grown(g, r.rect) if r.forbid and r.idx < PLAN_FIRST_AUTO else r.rect):
+            rect = _grown(g, r.rect) if r.forbid and r.idx < PLAN_FIRST_AUTO else r.rect
+            if native.lib() is not None:
+                native.tint(cmul, b0, W, _rect_cells(g, rect), -1.0 if r.forbid else r.cost)
+                continue
+            for iy, i0, i1 in _rect_spans(g, rect):
                 a = b0 + iy * W
                 if r.forbid:
                     cmul[a + i0:a + i1 + 1] = array("f", [-1.0]) * (i1 - i0 + 1)

@@ -436,3 +436,22 @@ def test_a_no_tracks_frame_along_the_edge_leaves_the_middle_open(board):
     assert any(s.dist_pt(125, 101) < 0 for s in shut)
     r = route_board(board, plan={"global": {"time_budget_s": 10}})
     assert r["failed"] == [] and run_drc(board)["unconnected"] == 0
+
+
+def test_what_is_shut_in_for_good_is_not_searched_again_each_round(crowded, monkeypatch):
+    """A pad inside a wall that no track may cross: on a board with 62 such connections each round of the planning looked over the whole board for
+    each of them, and so most of its time went to those it could never lay."""
+    for ref, x in (("R9", 105), ("C9", 145)):
+        B.place_footprint(crowded, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, 125)
+    R.assign_net(crowded, "SHUT", ["R9.1", "C9.1"])
+    for box in ((102, 122, 108, 123), (102, 127, 108, 128), (102, 122, 103, 128), (107, 122, 108, 128)):
+        pcb_extra.add_keepout(crowded, [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]], layers=["F.Cu", "B.Cu"])
+    asked, real = [], together.rp.route
+    monkeypatch.setattr(together.rp, "route", lambda ctx, conn, *a, **k: asked.append((conn.net, k.get("lateral"))) or real(ctx, conn, *a, **k))
+
+    def do(ctx):
+        rounds = [n for _left, n, *_ in together.run(ctx, Budget(2_000_000)).data["tries"]]
+        return rounds, _open(ctx)
+    rounds, left = _at(crowded, monkeypatch, "together", do)
+    wide = [far for net, far in asked if net == "SHUT"]
+    assert left >= 1 and len(wide) < sum(rounds), (rounds, left, len(wide))       # (136 in 79 rounds before)

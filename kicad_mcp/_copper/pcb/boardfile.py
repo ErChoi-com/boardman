@@ -164,6 +164,8 @@ def commit_and_check(pr, scratch, tracks: list, vias: list, baseline_raw: list, 
     ops += [{"op": "commit", "tracks": tracks, "vias": vias}, {"op": "extract"}, {"op": "stats"}]
     res = run(sc_pcb, ops, save=True)
     cm, ex, st = res[n_pre], res[n_pre + 1], res[n_pre + 2]
+    if tracks or vias:          # (then the worker has filled it)
+        boardmod.mark_filled(sc_pcb)
     raw = violations(scratch) if drc else []
     return {"uuids": list(cm["track_uuids"]) + list(cm["via_uuids"]),
             "track_uuids": list(cm["track_uuids"]), "via_uuids": list(cm["via_uuids"]),

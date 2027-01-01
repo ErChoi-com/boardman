@@ -26,15 +26,31 @@ def _state(pcb: Path, parity: bool) -> str:
     return h.hexdigest()
 
 
+_FILLED: OrderedDict[str, None] = OrderedDict()       # boards whose pours are as KiCad fills them, in the same way
+
+
+def _teardrops(pcb: Path) -> bool:
+    return any(b"(enabled yes)" in part[:400] for part in pcb.read_bytes().split(b"(teardrops")[1:])
+
+
+def mark_filled(pcb: Path) -> None:
+    """The pours in this file have just been filled by KiCad, nothing was changed since."""
+    _FILLED[_state(Path(pcb), False)] = None
+    while len(_FILLED) > 64:
+        _FILLED.popitem(last=False)
+
+
 def report(pcb: Path, parity: bool = False) -> dict:
-    """KiCad's check of a board file, its pours filled for it (the file stays as it is). A board that was checked before, in this folder or
-    another, isn't checked again: on a large one that takes KiCad 5 to 10 seconds, and a run asks after the same board several times."""
+    """KiCad's check of a board file, its pours filled for it (the file stays as it is) unless they are known to be. A board that was checked before,
+    in this folder or another, isn't checked again: on a large one that takes KiCad 5 to 15 seconds, and a run asks after the same board several times."""
     pcb = Path(pcb)
     key = _state(pcb, parity)
     if key not in _REPORTS:
+        # (with teardrops on, filling for the check also makes them anew)
+        fill = (key if not parity else _state(pcb, False)) not in _FILLED or _teardrops(pcb)
         with tempfile.TemporaryDirectory(prefix="kmcp-drc-") as tmp:
             rep = Path(tmp) / "drc.json"
-            r = env.run(["pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
+            r = env.run(["pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", *(["--refill-zones"] if fill else []), "-o", str(rep),
                          *(["--schematic-parity"] if parity else []), str(pcb)], timeout=600)
             if not rep.exists():
                 raise ToolError(f"kicad-cli pcb drc failed: {(r.stderr or r.stdout).strip()[-600:]}")
@@ -46,11 +62,14 @@ def report(pcb: Path, parity: bool = False) -> dict:
 
 
 def filled(pcb: Path, fill) -> None:
-    """fill() fills the board's pours in its file. The check fills them for itself, so what it said of the board before holds after too."""
-    was = _REPORTS.get(_state(Path(pcb), False))
+    """fill() fills the board's pours in its file, if they aren't. The check fills them for itself, so what it said of the board before holds after too."""
+    was = _state(Path(pcb), False)
+    if was in _FILLED:
+        return
     fill()
-    if was is not None:
-        _REPORTS[_state(Path(pcb), False)] = was
+    mark_filled(pcb)
+    if was in _REPORTS:
+        _REPORTS[_state(Path(pcb), False)] = _REPORTS[was]
 
 
 def drc(pr, parity: bool = True, limit: int = 12) -> dict:

@@ -544,9 +544,9 @@ def _look(board_path: str, nets: list[str] | None, out: dict, but: set = frozens
     (The router itself asks whether a bridged mask opening is new, or one that was so before a track came: new_markers.)"""
     from .routing import _fill
     skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
-    d = _drc_json(board_path)
     boardmod.filled(Path(board_path), lambda: _fill(board_path))
     forget(board_path)
+    d = _drc_json(board_path)
     # a line that isn't whole yet is too short beside the rest of its bus: that is the open connection again, not an error of its own
     loose = {n for u in _still_open(d, None, set()) for n in u["nets"]}
     short = lambda v: v.get("type") in ("skew_out_of_range", "length_out_of_range") and loose & {  # noqa: E731

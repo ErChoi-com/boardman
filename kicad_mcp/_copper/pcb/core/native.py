@@ -42,6 +42,15 @@ class Drawn(C.Structure):
                 + [("n_cells", _i32), ("via_cells", _i32), ("out", _ptr), ("room", _i32)])
 
 
+class Standing(C.Structure):
+    """``still`` of astar.c, field by field."""
+    _fields_ = ([("n", _i32)] + [(n, _ptr) for n in ("shape", "fact", "points", "skip")] + [(n, _i32) for n in ("nid", "ally", "partner", "raised")]
+                + [(n, _f64) for n in ("clr", "partner_gap", "min_clr", "edge_clr", "hole_clr", "hole_to_hole", "mask_web", "x0", "y0", "step")]
+                + [("W", _i32), ("H", _i32), ("n_layers", _i32), ("layers", _ptr), ("all_layers", _i32)]
+                + [(n, _f64) for n in ("hw", "tol", "guard", "vr", "vdrill", "in_pad")] + [("vias", _i32), ("art", _i32)]
+                + [(n, _ptr) for n in ("occ", "vocc", "cmul")] + [("repel", _f64), ("rows", _ptr)])
+
+
 def _cache() -> Path:
     base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
     return Path(base or Path.home() / ".cache") / "boardman"
@@ -80,7 +89,14 @@ def lib():
     so.route_draw.argtypes, so.route_draw.restype = [C.POINTER(Drawn)], _i32
     so.route_on.argtypes, so.route_on.restype = [C.POINTER(Drawn)], _i32
     so.route_near.argtypes, so.route_near.restype = [C.POINTER(Drawn), _ptr, _ptr, _i32, _ptr], C.c_int
-    so.route_heat.argtypes, so.route_heat.restype = [_ptr, _i32, _f64, _f64, _f64, _i32, _i32, _i32, _ptr], C.c_int
+    so.route_still.argtypes, so.route_still.restype = [C.POINTER(Standing)], _i32
+    so.route_area.argtypes, so.route_area.restype = [_ptr, _i32, _f64, _f64, _f64, _i32, _i32, _i32, _ptr], C.c_int
+    so.route_inside.argtypes = [_ptr, _i32, _f64, _f64, _f64, _f64, _i32, _i32, _ptr, _ptr, _i32, _i32, _ptr]
+    so.route_inside.restype = _i32
+    so.route_legal.argtypes = [C.POINTER(Standing), C.POINTER(Drawn), _ptr, _i32, _i32, _ptr, _i32, _f64, _f64, _f64]
+    so.route_legal.restype = _i32
+    so.route_tint.argtypes, so.route_tint.restype = [_ptr, _i32, _i32, _i32, _i32, _i32, _f64], None
+    so.route_heat.argtypes, so.route_heat.restype = [_ptr, _i32, _ptr, _f64, _f64, _f64, _i32, _i32, _ptr, _i32, _ptr], _i32
     so.route_prices.argtypes = [_ptr, _ptr, _ptr, _i32, _i32, _f64, _f64, _f64, _i32, _i32, _ptr, _i32, _f64, _ptr]
     so.route_prices.restype = C.c_int
     return so
@@ -126,6 +142,91 @@ class Copper:
                      step=grid.step, W=grid.W, H=grid.H, n_layers=len(layers), layers=_at(keep[0]), rows=_at(keep[1]), **what), keep
 
 
+class Statics:
+    """What stands still on a board (Oracle's pads, holes, edges and areas) as flat numbers: a window's base map is drawn from it in one call."""
+    CLASSES = {"cu": 0, "hole": 1, "edge": 2, "kt": 3, "kv": 4}
+
+    def __init__(self, oracle, shapes):
+        self.shape, self.fact, self.points, self.art, every = array("d"), array("i"), array("d"), [], (1 << oracle.L) - 1
+        for k, s in enumerate(shapes):
+            poly, art = s.kind == "poly", id(s) in oracle._maskart
+            self.shape.extend((0.0,) * 7 if poly else s.g)
+            self.shape.extend((s.clr, oracle._override.get(id(s), -1.0), oracle._padmask.get(id(s), 0.0), oracle._hole_override.get(id(s.tag), -1.0),
+                               *s.bbox))
+            self.fact.extend((s.net, self.CLASSES[s.cls], every if s.cls == "edge" else sum(1 << lay for lay in set(s.layers)),
+                              bool(getattr(s.tag, "kind", None)) | hasattr(s.tag, "name") << 1 | art << 2 | poly << 3,
+                              len(self.points) // 2, len(s.g) if poly else 0))
+            if poly:
+                self.points.extend(v for at in s.g for v in at)
+            if art and s.tag:
+                self.art.append((k, s.tag))
+        self.n = len(shapes)
+
+    def draw(self, grid, layers, occ: array, vocc: array | None, cmul: array, **what) -> int:
+        """All of it into a window's maps; how many shapes that were."""
+        lays, rows, skip = array("i", layers), array("i", bytes(12 * grid.H)), None
+        if at := [k for k, nets in self.art if what["nid"] in nets]:
+            skip = bytearray(self.n)
+            for k in at:
+                skip[k] = 1
+            skip = (C.c_ubyte * self.n).from_buffer(skip)
+        n = lib().route_still(C.byref(Standing(
+            n=self.n, shape=_at(self.shape), fact=_at(self.fact), points=_at(self.points), skip=None if skip is None else C.addressof(skip),
+            x0=grid.x0, y0=grid.y0, step=grid.step, W=grid.W, H=grid.H, n_layers=len(lays), layers=_at(lays), vias=vocc is not None,
+            occ=_at(occ), vocc=_at(vocc), cmul=_at(cmul), rows=_at(rows), **what)))
+        if n < 0:
+            raise MemoryError("drawing the pads ran out of memory")
+        return n
+
+
+class Checks:
+    """One net's question to ``route_legal``: may a track or a via of it stand here? What it asks with changes seldom, the place each time."""
+    def __init__(self, statics: Statics, table: Copper, nid: int, **what):
+        skip = [k for k, nets in statics.art if nid in nets]
+        self.skip = (C.c_ubyte * statics.n)(*(k in skip for k in range(statics.n))) if skip else None
+        self.statics, self.table, self.version = statics, table, None
+        self.still = Standing(n=statics.n, shape=_at(statics.shape), fact=_at(statics.fact), points=_at(statics.points), nid=nid,
+                              skip=C.addressof(self.skip) if skip else None, **what)
+        self.drawn, self.at = Drawn(), (_f64 * 4)()
+        self.to, self.by, self.place, self.ask = C.byref(self.still), C.byref(self.drawn), C.addressof(self.at), lib().route_legal
+
+    def __call__(self, version: int, x1, y1, x2, y2, half: float, drill: float, layer: int, routed: int, ignore, most: float, fuzz: float, slack: float) -> int:
+        """0 = it may, 1 = something is in the way, 2 = too close to call. layer -1: a via. routed: 0 = no routed copper counts, 1 = its own net's, 2 = all.
+        most: no rule asks for a wider gap."""
+        s, t = self.still, self.table
+        if version != self.version:
+            d, self.version = self.drawn, version
+            d.n, d.id, d.net, d.layer, d.shape = len(t.id), _at(t.id), _at(t.net), _at(t.layer), _at(t.shape)
+        self.at[:] = x1, y1, x2, y2
+        if layer < 0:
+            s.vr, s.vdrill = half, drill
+        else:
+            s.hw = half
+        but = array("i", ignore) if ignore and routed else None
+        return self.ask(self.to, self.by, self.place, layer, routed, _at(but), len(but or ()), most, fuzz, slack)
+
+
+def area(grid, points, value: int, cells: array) -> None:
+    """Sets the cells whose centre is inside a polygon."""
+    flat = array("d", [v for at in points for v in at])
+    if lib().route_area(_at(flat), len(points), grid.x0, grid.y0, grid.step, grid.W, grid.H, value, _at(cells)):
+        raise MemoryError("drawing an area ran out of memory")
+
+
+def inside(grid, points, margin: float, occ: array, cost: array | None, net: int, base: int) -> array:
+    """The free cells of the layer that begins at base well inside a polygon."""
+    flat, out = array("d", [v for at in points for v in at]), array("i", bytes(4 * grid.G))
+    n = lib().route_inside(_at(flat), len(points), margin, grid.x0, grid.y0, grid.step, grid.W, grid.H, _at(occ), _at(cost), net, base, _at(out))
+    if n < 0:
+        raise MemoryError("looking into an area ran out of memory")
+    return out[:n]
+
+
+def tint(cost: array, base: int, width: int, rect, times: float) -> None:
+    """The cells of a rectangle (first x, last x, first y, last y) cost this many times as much; below 0: they are closed."""
+    lib().route_tint(_at(cost) + base * cost.itemsize, width, *rect, times)
+
+
 def prices(table: Copper, grid, layers, net: int, grow: float, out: array) -> None:
     """Raises the cells inside other nets' soft shapes to that shape's price."""
     if lib().route_prices(_at(table.net), _at(table.layer), _at(table.shape), len(table.id), net, grid.x0, grid.y0, grid.step, grid.W, grid.H,
@@ -167,10 +268,18 @@ def near(job: Drawn, levels, out: array) -> None:
         raise MemoryError("drawing the prices ran out of memory")
 
 
-def heat(points: array, grid, n_layers: int, out: array) -> None:
-    """Adds each point's price (x, y, reach, cost per cell, layer or -1) to the cells within its reach."""
-    if lib().route_heat(_at(points), len(points) // 5, grid.x0, grid.y0, grid.step, grid.W, grid.H, n_layers, _at(out)):
+_flat: list = [None, 0, None]       # the last points given to ``heat``, how many, and their numbers: a round's searches all ask with the same ones
+
+
+def heat(points, box, grid, layers, out: array) -> int:
+    """Adds the price (mm) of each point (x, y, reach, mm[, board layer]) that the box meets to the cells within its reach; how many points that were."""
+    if _flat[0] is not points or _flat[1] != len(points):
+        _flat[:] = points, len(points), array("d", [v for pt in points for v in (*pt[:4], -1 if len(pt) < 5 or pt[4] is None else pt[4])])
+    n = lib().route_heat(_at(_flat[2]), len(points), _at(at := array("d", box)), grid.x0, grid.y0, grid.step, grid.W, grid.H,
+                         _at(lays := array("i", layers)), len(lays), _at(out))
+    if n < 0:
         raise MemoryError("drawing the prices ran out of memory")
+    return n
 
 
 def rows(grid, shape, grow: float):

@@ -86,3 +86,23 @@ def test_only_stubs_that_join_nothing_are_removed(work):
         assert len(left) == (1 if c["bridge"] else 0), f"dangling copper left: {left}"
         assert n == c["junk"], f"removed {n} stubs, {c['junk']} were junk"
     P.postcondition(f, _case(work), holds=holds, seeds=range(6))
+
+
+def test_a_pour_filled_just_now_is_not_filled_again_for_the_check(board, monkeypatch):
+    """On a board of 590 connections KiCad's check took 14 s, 5 of them for pours it had filled a moment before, and a run asks many times."""
+    from pathlib import Path
+    from kicad_mcp._copper.pcb import board as checks
+    from kicad_mcp.pcb import board as B, routing as R
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 120)
+    R.assign_net(board, "GND", ["R1.1"])
+    R.add_zone(board, "GND", layer="F.Cu")
+    asked, real = [], checks.env.run
+    monkeypatch.setattr(checks.env, "run", lambda args, **k: asked.append("--refill-zones" in args) or real(args, **k))
+    checks._REPORTS.clear()
+    first = checks.report(Path(board))
+    checks.filled(Path(board), lambda: R._fill(board))
+    assert checks.report(Path(board)) == first and asked == [True]                  # what was said before the filling holds after it
+    checks._REPORTS.clear()
+    again = checks.report(Path(board))
+    assert asked == [True, False] and [v["type"] for v in again["violations"]] == [v["type"] for v in first["violations"]]
+    checks.filled(Path(board), lambda: 1 / 0)                                       # known to be filled

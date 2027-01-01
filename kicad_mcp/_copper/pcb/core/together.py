@@ -171,7 +171,7 @@ def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
 def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
     """The rounds of one try, how many; the state is then the best legal board they came by."""
     state, mem = ctx.state, rp.memory(ctx)
-    may, reach, heat, cold = set(signals), {}, {}, list(ctx.history.get("points") or ())
+    may, reach, heat, shut, cold = set(signals), {}, {}, {}, list(ctx.history.get("points") or ())
     x0, y0, x1, y1 = ctx.board.bbox
     spot, near, far, top = rp.SPOT * rp.lane(ctx), rp.via_worth(ctx), max(x1 - x0, y1 - y0), x1 - x0 + y1 - y0
     # how far a search looks to the side of the direct way: as far as a via is worth, and twice as far each time it finds none, up to the whole board
@@ -199,9 +199,14 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
                         continue                # what lay across it has gone somewhere else
                     rp.rip(ctx, i)
                     queue += [j for j in rp.cascade(ctx, [i], {}) if j not in queue]
-                while not rp.route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, near), over=True)["ok"] \
+                own = {p.id for p in state.pieces(net=mem.conn(ctx, i).net)}
+                if shut.get(i) == own:
+                    continue                    # what shuts it in stands fixed, and its net has nothing new it could reach
+                while not (got := rp.route(ctx, mem.conn(ctx, i), budget, soft_cost=cost, lateral=reach.setdefault(i, near), over=True))["ok"] \
                         and reach[i] < far and not budget.spent_out():
                     reach[i] *= 2               # the way round something fixed is further out
+                if not got["ok"] and (got.get("fail") or {}).get("code") not in ("limit", "budget"):
+                    shut[i] = own
             clashes = _clashes(ctx, signals)
             off = _too_many(clashes)
             still = len(missing()) + len(off), _cut_off(ctx)
