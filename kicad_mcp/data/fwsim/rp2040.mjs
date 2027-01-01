@@ -200,14 +200,34 @@ class Rp2040 {
     const { rp, clock } = this;
     for (const pio of rp.pio) {
       const alarms = [];
-      const later = (m, i, cycles) => alarms[i].schedule(cycles * ((m.clockDivInt || 65536) + m.clockDivFrac / 256) * 1e9 / rp.clkSys);
+      const cycle = m => ((m.clockDivInt || 65536) + m.clockDivFrac / 256) * 1e9 / rp.clkSys;
+      const later = (m, i, cycles) => alarms[i].schedule(cycles * cycle(m));
+      // `here: jmp x-- here` is passed in one go: counting holds what the counter really is until then
+      const counting = [];
+      const ahead = (m, i, cycles) => {
+        const op = pio.instructions[m.pc], reg = op >>> 13 ? null : { 2: 'x', 4: 'y' }[op >> 5 & 7];
+        if (!reg || (op & 31) !== m.pc || m.sidesetCount || m[reg] < 4) { later(m, i, cycles); return; }
+        const each = 1 + (op >> 8 & 31), from = m[reg];
+        counting[i] = { reg, from, at: clock.nanos + cycles * cycle(m), each: each * cycle(m) };
+        m[reg] = 0;
+        later(m, i, cycles + from * each);
+      };
+      const settle = () => counting.forEach((c, i) => {
+        if (!c) return;
+        const done = clock.nanos < c.at ? 0 : Math.min(c.from, Math.floor((clock.nanos - c.at) / c.each) + 1);
+        pio.machines[i][c.reg] = c.from - done;
+        alarms[i].schedule(Math.max(0, c.at + done * c.each - clock.nanos));
+        counting[i] = null;
+      });
+      rp.addClockListener(settle);
       pio.machines.forEach((m, i) => {
         alarms[i] = clock.createAlarm(() => {
+          counting[i] = null;
           if (!m.enabled || m.waiting) return;
           const before = m.cycles;
           m.step();
           pio.checkChangedPins();
-          if (!m.waiting) later(m, i, Math.max(1, m.cycles - before));
+          if (!m.waiting) ahead(m, i, Math.max(1, m.cycles - before));
         });
         const check = m.checkWait.bind(m);
         m.checkWait = () => {                   // a stalled machine goes on when its FIFO, pin or flag changes
@@ -220,6 +240,7 @@ class Rp2040 {
       pio.run = () => {};
       const write = pio.writeUint32.bind(pio);
       pio.writeUint32 = (offset, value) => {
+        if (offset < 0x10 || offset >= 0x48) settle();          // not for what goes into a FIFO
         const was = pio.machines.map(m => m.enabled);
         write(offset, value);
         pio.checkChangedPins();

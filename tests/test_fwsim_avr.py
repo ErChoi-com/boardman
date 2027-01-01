@@ -758,3 +758,63 @@ def test_a_simulator_that_dies_is_reported_and_leaves_nothing_behind():
         assert "not AVR" in str(e)
     else:
         raise AssertionError("ARM firmware was loaded into an AVR")
+
+
+def test_a_restart_takes_the_clock_of_the_new_programs_fuses(tmp_path):
+    """Catches: a rebuilt program with other fuses run at the old one's clock, with the old line about it."""
+    elf = tmp_path / "fw.elf"
+    shutil.copy(_code("plain", "int main(void){ for(;;); }"), elf)
+    b = B.make_bench(_board(), str(elf))
+    try:
+        assert b.plan["clock"] == {"osc_hz": 16e6, "ckdiv8": False}
+        shutil.copy(_code("fuses", "FUSES = {.low = 0x62, .high = 0xD9, .extended = 0xFF};\nint main(void){ DDRB = 1; for(;;) PINB = 1; }"), elf)
+        b.restart()
+        assert b.plan["clock"] == {"osc_hz": 8e6, "ckdiv8": True} and [n for n in b.plan["not_simulated"] if n.startswith("Clock: 1 MHz") and "fuses" in n], b.plan["not_simulated"]
+    finally:
+        b.close()
+
+
+# the AVR Instruction Set Manual (DS40002198): cycles on an AVRe core such as the ATmega328P's
+CYCLES = {"nop": 1, "add r16,r17": 1, "adiw r30,1": 2, "mul r16,r17": 2, "fmulsu r16,r17": 2, "sbi 0x1e,3": 2, "cbi 0x1e,3": 2, "in r16,0x1e": 1, "out 0x1e,r16": 1,
+          "sbic 0x1e,3\n nop": 2, "push r16\n pop r16": 4, "ld r16,X": 2, "ld r16,X+": 2, "ld r16,-X": 2, "st X,r16": 2, "ldd r16,Y+5": 2, "std Y+5,r16": 2, "lds r16,0x200": 2, "sts 0x200,r16": 2,
+          "lpm r16,Z": 3, "rjmp 1f\n 1:": 2, "jmp 1f\n 1:": 3, "call 2f\n rjmp 1f\n 2: ret\n 1:": 4 + 4 + 2, "rcall 2f\n rjmp 1f\n 2: ret\n 1:": 3 + 4 + 2, "clz\n brne 1f\n 1:": 3, "sez\n brne 1f\n 1:": 2,
+          "ldi r16,5\n sbrc r16,1\n jmp 0": 1 + 1 + 2}
+# instruction: (r16, r17 before), flags of SREG after (H 20, S 10, V 8, N 4, Z 2, C 1), from the manual's formulas
+FLAGS = {"add r16,r17": [(0x08, 0x08, 0x20), (0x01, 0x01, 0x00), (0x7f, 0x01, 0x2c), (0xff, 0x01, 0x23)],
+         "sub r16,r17": [(0x10, 0x01, 0x20), (0x11, 0x01, 0x00), (0x80, 0x01, 0x38), (0x00, 0x01, 0x35)],
+         "cpi r16,1": [(0x10, 0, 0x20), (0x11, 0, 0x00)], "neg r16": [(0x80, 0, 0x0d), (0x00, 0, 0x02), (0x01, 0, 0x35), (0x10, 0, 0x15)],
+         "fmulsu r16,r17": [(0x40, 0x40, 0x00), (0x00, 0x40, 0x02), (0xc0, 0x40, 0x01)], "sbiw r24,1": [(0, 0, 0x00)], "seh\n sbiw r24,1": [(0, 0, 0x20)]}
+
+
+def test_every_kind_of_instruction_takes_its_cycles_and_sets_its_flags():
+    """Catches: CBI in one cycle (avr8js 0.21.1: a pin pulled low in a loop came 62 ns early each time), the half carry of bit 0, NEG of -128 without its
+    overflow, FMULSU's zero flag the wrong way round, SBIW changing H."""
+    flags = [(i, a, b, want) for i, rows in FLAGS.items() for a, b, want in rows]
+    timed = "".join(f'asm volatile("ldi r26,0\\nldi r27,3\\nmovw r28,r26\\nmovw r30,r26\\nlds r24,0x84\\n{i}\\nlds r25,0x84\\nsub r25,r24\\nsts {0x120 + n},r25" ::: "r0","r1","r16","r17","r24","r25","r26","r27","r30","r31");'
+                    .replace("\n", "\\n") for n, i in enumerate(CYCLES))
+    flagged = "".join(f'asm volatile("ldi r16,{a}\\nldi r17,{b}\\nldi r24,9\\nldi r25,0\\nout 0x3f,r25\\n{i}\\nin r18,0x3f\\nsts {0x180 + n},r18" ::: "r0","r1","r16","r17","r18","r24","r25");'
+                      .replace("\n", "\\n") for n, (i, a, b, _) in enumerate(flags))
+    # the Y register is the compiler's frame pointer: saved around the lot
+    body = f'int main(void) {{ cli(); TCCR1B = 1; asm volatile("push r28\\npush r29"); {timed} asm volatile("pop r29\\npop r28\\nclr r1"); {flagged} asm volatile("clr r1"); for (;;); }}'
+    w = fwsim.Worker("atmega328p", _code("instructions", body), osc_hz=16e6, ckdiv8=False, avcc=5.0, aref=None, pulls={}, pins=["PB0"])
+    try:
+        w.run(0.001)
+        took = w.call({"op": "read", "addr": 0x120, "n": len(CYCLES)})["bytes"]
+        got = w.call({"op": "read", "addr": 0x180, "n": len(flags)})["bytes"]
+    finally:
+        w.close()
+    assert {i: t - 2 for i, t in zip(CYCLES, took)} == CYCLES
+    assert [(i, a, b, hex(g)) for (i, a, b, _), g in zip(flags, got)] == [(i, a, b, hex(w)) for i, a, b, w in flags]
+
+
+def test_a_timer_whose_top_is_within_one_instruction_still_matches():
+    """OCR1A = 0 in CTC mode matches at each count (ATmega328P datasheet 16.9.2), and grbl starts its stepper timer that way: its first interrupt sets the real
+    period. Catches: avr8js's compare of the counts before and after, which are the same here: no interrupt ever came, and grbl never stepped."""
+    body = """
+volatile uint16_t n;
+ISR(TIMER1_COMPA_vect) { OCR1A = 999; if (++n == 100) TIMSK1 = 0; PINB = 1; }
+int main(void) { DDRB = 1; TCCR1B = 1 << WGM12; OCR1A = 0; TCNT1 = 0; TIMSK1 = 1 << OCIE1A; TCCR1B |= 1; sei(); for (;;); }"""
+    text, notes, faults, s, regs = _run_code("top0", body, seconds=0.01)
+    at = [t for p, t, v in s["edges"] if p == "PB0" and v is not None]
+    gaps = [b - a for a, b in zip(at[3:], at[4:])]
+    assert len(at) in (100, 101) and all(abs(g - 1000 / 16e6) < 1e-6 for g in gaps), (len(at), gaps[:5])

@@ -585,3 +585,23 @@ def test_a_flash_without_its_boot_loader_is_refused():
     bad.write_bytes(data)
     with pytest.raises(Exception, match="second-stage boot loader"):
         fwsim.Worker("rp2040", str(bad), avcc=3.3, aref=None, pulls={}, pins=["GPIO0"])
+
+
+def test_the_frequency_counter_and_a_countdown_in_pio():
+    """Against the SDK's clocks and the program's own cycles. Catches: a measurement of a clock that never ends (hello_48MHz of pico-examples hung); a PIO countdown
+    that is passed in one go ending at another time, holding another count when it is stopped on the way, or not going on from it."""
+    cm = (FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "rp2040_counts.c")
+    w = fwsim.Worker("rp2040", _build("counts", {"CMakeLists.txt": cm, "rp2040_counts.c": FW / "rp2040_counts.c"}), avcc=3.3, aref=None, pulls={}, pins=["GPIO2"])
+    try:
+        s = w.run(0.05)
+    finally:
+        w.close()
+    text = bytes(s["uart"]["uart0"]).decode()
+    assert text.startswith("sys 125000 peri 125000 rtc 46\r\nsys 48000 usb 48000\r\nleft "), text
+    first, later = map(int, text.split("left ")[1].split())
+    at = [t for _, t, v in s["edges"] if v is not None]
+    highs = [b - a for a, b in zip(at, at[1:])][::2] if s["edges"][0][2] else [b - a for a, b in zip(at[1:], at[2:])][::2]
+    assert abs(highs[0] - 40001 / 24e6) < 1e-7, highs
+    assert first == later and abs((2999 - first) - 250e-6 * 24e6 / 4) < 20, text
+    stopped = highs[1] - 12001 / 24e6           # the second one stood still for the time between the two reads, and the print
+    assert 0.001 < stopped < 0.003, highs
