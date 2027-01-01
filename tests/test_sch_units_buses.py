@@ -12,6 +12,7 @@ control case (no bus) proves the test can tell.
 from __future__ import annotations
 
 import itertools
+import json
 import math
 from pathlib import Path
 
@@ -193,6 +194,28 @@ def test_bus_connects_members_across_sheets(work):
         assert erc <= {"pin_not_connected", "isolated_pin_label"}, erc      # NO_MEMBER is on one pin a sheet
 
     P.postcondition(f, _gen_hier_bus, holds, seeds=range(5))
+
+
+def test_a_list_of_bus_members_named_in_the_project_joins_them_across_sheets(work):
+    """KiCad 10 keeps such names in the .kicad_pro. Read without that file the members are other nets, and every change that is judged
+    by the project's nets is judged by wrong ones."""
+    from kicad_mcp.sch.project_nets import project_nets
+    sch = _fresh(work)
+    pro = Path(sch).with_suffix(".kicad_pro")
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    d.setdefault("schematic", {})["bus_aliases"] = {"PAIR": ["SDA", "SCL"]}
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    child = H.add_sheet(sch, "Sub", 152.4, 50.8, 30.48, 20.32)["file"]
+    pin = H.add_sheet_pin(sch, "Sub", "{PAIR}")
+    (lx, ly), (x, y), ends = pin["child_label_at"], pin["at"], []
+    for s, start, way in ((child, (lx, ly), 25.4), (sch, (x, y), -50.8)):
+        at = (start[0] + way, start[1] + 25.4)
+        M.add_bus(s, [list(start), [at[0], start[1]], list(at)])
+        ends.append([SC.add_symbol(s, "Device:R", 50.8 + 12.7 * i, 165.1)["ref"] + ".1" for i in (0, 1)])
+        M.add_bus_fanout(s, "{PAIR}", *at, members=["SDA", "SCL"], pins=ends[-1], label_bus=False)
+    want = {frozenset(pair) for pair in zip(*ends)}
+    assert want <= set(project_nets(sch).values())
+    assert want <= {frozenset(n["pins"]) for n in get_netlist(sch)["nets"]}
 
 
 # ----------------------------------------------------------------------------- hostile input
