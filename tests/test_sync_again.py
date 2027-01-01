@@ -127,3 +127,13 @@ def test_a_footprint_that_no_library_holds_stops_only_its_own_part(work):
     assert set(got["footprint_not_found"]) == {"R1", "R3"} and "stays" in got["footprint_not_found"]["R1"] and "not on the board" in got["footprint_not_found"]["R3"], got
     assert {f.GetReference(): str(f.GetFPID().GetLibItemName()) for f in load(pcb).GetFootprints()} == {
         "R1": "R_0805_2012Metric", "R2": "R_0402_1005Metric"}
+
+
+def test_pins_without_a_pad_are_told(work):
+    """A symbol with more pins than its footprint has pads (a maker's USB socket, S2 to S4): KiCad's check tells it, the update said nothing."""
+    p = create_project(str(work / "pads"), "g")
+    SC.add_symbol(p["schematic"], "Transistor_BJT:MMBT3904", 50.8, 50.8, ref="Q1", footprint="Resistor_SMD:R_0805_2012Metric")
+    SC.add_symbol(p["schematic"], "Device:R", 101.6, 50.8, ref="R1", footprint="Resistor_SMD:R_0805_2012Metric")
+    for n in (1, 2, 3):
+        SC.label_pin(p["schematic"], f"Q1.{n}", f"N{n}")
+    assert sync_pcb_from_schematic(p["schematic"])["pins_without_pad"] == {"Q1": ["3"]}

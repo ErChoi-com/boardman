@@ -549,3 +549,13 @@ def test_hostile_input_refused(work):
         return "accepted"
 
     P.postcondition(f, _gen_hostile, lambda k, out: out == "refused", seeds=range(40))
+
+
+def test_the_layer_is_known_by_other_programs_names():
+    """Files of 90 makers: what Eagle, Altium and DipTrace call their layers was "other", so a picture of the set had no copper or outline.
+    A name that only contains such a word stays unknown."""
+    told = {"neo.topsilkscreen.ger": "F.SilkS", "silkscreen_bottom.gbr": "B.SilkS", "solderpaste_top.gbr": "F.Paste", "Bot_Silk.gbr": "B.SilkS",
+            "aaduino-v2.toplayer.ger": "F.Cu", "x-CopperBottom.gbr": "B.Cu", "ifusb_l.boardoutline.ger": "Edge.Cuts", "b.soldermask_top.gbr": "F.Mask",
+            "laptop_paste.gbr": "other", "desktop.gbr": "other", "myoutlines.gbr": "other", "x-F_Cu.gbr": "F.Cu", "top_silk-B_Mask.gbr": "B.Mask"}
+    assert {n: G.guess_layer(n, None) for n in told} == told
+    assert G.guess_layer("neo.topsilkscreen.ger", "Copper,L1,Top,Signal") == "F.Cu"

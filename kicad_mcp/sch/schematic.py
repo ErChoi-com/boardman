@@ -14,6 +14,7 @@ from pathlib import Path
 from ..kicad import sexpr as S
 from . import text_size
 from ..kicad.files import read_text, write_text
+from ..calc.plane import on_segment
 from ..kicad.paths import lib_tables
 from ..answer import first
 from ..app import SYMBOL_DIR, check_not_open, mcp
@@ -990,6 +991,13 @@ def _drag(sch, before, ref: str, rigid_ok: bool, way: int) -> dict:
             if k not in delta:
                 continue
             ddx, ddy, newp = delta[k]
+            # a wire that others join along its middle (a dot, a label) stays as far as the joint nearest to the pin
+            mid = [q for q, on in at_pt.items() if q not in (ka, kb) and any(h != "no_connect" for *_, h in on) and on_segment(q, a, b, 1e-4)]
+            if mid:
+                j = min(mid, key=lambda q: abs(q[0] - k[0]) + abs(q[1] - k[1]))  # noqa: B023
+                edits[(bs, be)] = "\n\t".join(lines([list(other), list(j)]) + lines(_bent(j, newp, flat, way)))
+                rerouted += 1
+                continue
             ko = _pk(*other)
             others = sym_pins.get(ko, [])
             free = (ends.get(ko, 0) == 1 and all(pw for _, _, pw in others)

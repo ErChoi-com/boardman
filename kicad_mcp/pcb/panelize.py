@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 import pcbnew
@@ -130,6 +131,27 @@ def _draw_outline(board, poly):
             board.Add(s)
             n += 1
     return n
+
+
+def _keep_in(zone, cell) -> None:
+    """Cut a copied area's outline down to its own copy's part of the panel. Many boards have their pours drawn larger than the board: on a panel
+    one copy's ground lay over the next, and took it from that one's pads."""
+    o, c = zone.Outline().BBox(), cell.BBox()
+    if o.GetLeft() < c.GetLeft() or o.GetRight() > c.GetRight() or o.GetTop() < c.GetTop() or o.GetBottom() > c.GetBottom():
+        cut = pcbnew.SHAPE_POLY_SET(zone.Outline())
+        cut.BooleanIntersection(cell)
+        if cut.OutlineCount():          # in place: an outline made here and handed over is gone with the variable
+            zone.Outline().BooleanIntersection(cell)
+
+
+_NET_IN_RULE = re.compile(r"""((?:NetName\s*[=!]=\s*|inDiffPair\s*\(\s*)')([^']*)'""")
+
+
+def _rules_copy(src: Path, out: Path) -> None:
+    """The source's own rules (.kicad_dru), with the nets that they name as they are called on the panel."""
+    dru = src.with_suffix(".kicad_dru")
+    if dru.is_file():
+        write_text(out.with_suffix(".kicad_dru"), _NET_IN_RULE.sub(lambda m: f"{m[1]}Board_*-{m[2]}'" if m[2] else m[0], dru.read_text(encoding="utf-8")))
 
 
 def _project_copy(src: Path, out: Path, copies: int):
@@ -317,6 +339,7 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
                 n = _dup(z)
                 pb.Add(n)
                 n.Move(mv)
+                _keep_in(n, _rect(bx0 + c * dx - G // 2, by0 + r * dy - G // 2, bx0 + c * dx + bw + G // 2, by0 + r * dy + bh + G // 2))
                 if not z.GetIsRuleArea():
                     ni = net_for(k, z)
                     n.SetNet(ni) if ni is not None else n.SetNetCode(0)
@@ -503,6 +526,7 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
     out.parent.mkdir(parents=True, exist_ok=True)
     save_board(pb, out, skip_settings=True)  # skip settings: the source project must not be rewritten
     _project_copy(src, out, rows * cols)
+    _rules_copy(src, out)
     forget(str(out))
     has_zones = any(not z.GetIsRuleArea() for z in pb.Zones())
     if refill_zones and has_zones:

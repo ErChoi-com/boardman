@@ -129,6 +129,19 @@ def test_what_touches_a_moved_parts_pins_stays_connected(work):
     P.postcondition(run, gen, holds, seeds=range(8))
 
 
+def test_a_wire_that_others_join_stays_to_the_joint(work):
+    """One long wire from a chip's pin with parts hung on it by dots: drawn anew from its far end it left them behind, and the move was refused."""
+    sch = _sheet(work, [("R1", "Device:R", 101.6, 101.6), ("R2", "Device:R", 127, 80.01), ("R3", "Device:R", 152.4, 73.66)],
+                 [[[101.6, 97.79], [101.6, 50.8]], [[101.6, 76.2], [127, 76.2]], [[101.6, 69.85], [152.4, 69.85]]])
+    for y in (76.2, 69.85):
+        SC.add_junction(sch, 101.6, y)
+    before = _nets(sch)
+    assert frozenset(["R1.1", "R2.1", "R3.1"]) in before, before
+    for by in ((7.62, 5.08), (-12.7, 2.54)):
+        SC.move_schematic_symbol(sch, "R1", *by, relative=True)
+        assert _nets(sch) == before
+
+
 def test_a_move_that_would_join_two_nets_is_refused(work):
     """Put down on another net's wire ends, a part connected what it landed on. The sheet stays, and the answer names the pins."""
     import pytest

@@ -20,6 +20,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     beside the board), update values, fields, 'do not populate' / 'exclude from BOM' / 'exclude from position
     files' and footprints (a changed one keeps its place, side, angle and lock), and assign every pad its net.
     Symbols need a Footprint field (set it with add_symbol(footprint=...) or set_symbol_field).
+    pins_without_pad: pins of a symbol that its footprint has no pad for (the wrong footprint, or other numbers).
     A footprint that no library here holds stops only its own part: footprint_not_found names it.
     remove_extra=True deletes footprints whose symbol no longer exists (mounting holes etc. 'H*'
     and anything locked are kept). Run it again after a change of the schematic."""
@@ -135,6 +136,11 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
             elif ref in {c["ref"] for c in comps}:
                 pad.SetNetCode(0)
 
+    no_pad: dict = {}       # a pin of the symbol that the footprint has no pad for is joined to nothing on the board
+    for ref, pin in sorted(pad_net):
+        if ref in on_board and ref not in not_found and not on_board[ref].FindPadByNumber(pin):
+            no_pad.setdefault(ref, []).append(pin)
+
     removed = []
     if remove_extra:
         sch_refs = {c["ref"] for c in comps}
@@ -149,6 +155,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
             "removed": removed, "symbols_without_footprint": missing_fp,
             **({"footprint_not_found": {r: f"{w}{' The one on the board stays.' if r in on_board else ' It is not on the board.'}"
                                         for r, w in not_found.items()}} if not_found else {}),
+            **({"pins_without_pad": no_pad} if no_pad else {}),
             "nets": len(nets), "pads_assigned": assigned,
             "note": "New footprints are in a staging grid to the right of the board; move them into place."}
 

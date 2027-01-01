@@ -124,6 +124,29 @@ def test_panel_postcondition(work):
     P.postcondition(f, _gen_panel, holds, seeds=range(10))
 
 
+def test_a_pour_drawn_past_the_board_stays_on_its_own_copy(work):
+    """Makers draw their pours larger than the board. On a panel each copy's ground lay over its neighbours, and the one filled first took the
+    others' copper: pads that were joined on the board were open on the panel, and nothing said so."""
+    pcb = create_project(str(work / "big"), "src")["board"]
+    set_board_outline(pcb, 100, 100, 30, 20)
+    place_footprint(pcb, R0805, "R1", "1k", 102.5, 110)
+    place_footprint(pcb, R0805, "R2", "1k", 127.5, 110)
+    assign_net(pcb, "GND", ["R1.1", "R1.2", "R2.1", "R2.2"])
+    add_zone(pcb, "GND", "F.Cu", polygon_mm=[[85, 90], [145, 90], [145, 130], [85, 130]], fill=True)
+    Path(pcb).with_suffix(".kicad_dru").write_text("(version 1)\n(rule g (condition \"A.NetName == 'GND' && inDiffPair('/D')\") (constraint clearance (min 0.3mm)))\n",
+                                                   encoding="utf-8")
+    forget()
+    area = lambda f: [round(z.GetFilledArea() / 1e12, 1) for z in load(f).Zones()]  # noqa: E731
+    one = area(pcb)
+    out = str(work / "big.kicad_pcb")
+    M.panelize(pcb, out, rows=2, cols=2)
+    forget()
+    assert all(abs(a - one[0]) < 0.03 * one[0] for a in area(out)) and len(area(out)) == 4, (one, area(out))
+    assert run_drc(out)["unconnected"] == 0
+    rules = Path(out).with_suffix(".kicad_dru").read_text(encoding="utf-8")
+    assert "A.NetName == 'Board_*-GND'" in rules and "inDiffPair('Board_*-/D')" in rules, rules
+
+
 def test_parts_that_reach_onto_the_next_copy_are_told(work):
     """A maker's adapter has two connectors that stand out over its edge: in a panel they lay on the next board's parts, and over the
     mouse bites, and the answer said nothing. The spacing it gives must be enough, and the least in half millimetres that is."""
