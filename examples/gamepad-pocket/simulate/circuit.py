@@ -5,10 +5,14 @@ Nothing here was measured on a real board."""
 import math
 import os
 import re
-import subprocess
+import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "../../.."))
+from kicad_mcp.checks.simulate import _run_worker  # noqa: E402  (boardman's own way to ngspice, which needs its library only)
+
 NET = open(os.path.join(HERE, "../design/pocket.net"), encoding="utf-8").read()
 
 
@@ -21,28 +25,44 @@ def value(ref):
     raise KeyError(ref)
 
 
-def spice(body, tran, *measures):
-    """Run one circuit; each measure is 'name ... ' as ngspice's .meas takes it. Gives {name: value}."""
-    text = "gamepad\n" + body + f"\n.options method=gear reltol=1e-4\n.tran {tran}\n" + "\n".join(".meas tran " + m for m in measures) + "\n.end\n"
-    with tempfile.TemporaryDirectory() as d:
-        open(os.path.join(d, "a.cir"), "w").write(text)
-        out = subprocess.run(["ngspice", "-b", "a.cir"], cwd=d, capture_output=True, text=True).stdout
-    got = {m[1]: float(m[2]) for m in re.finditer(r"^(\w+)\s+=\s+([-+\d.eE]+)", out, re.M)}
-    lost = [m.split()[0] for m in measures if m.split()[0].lower() not in got]
-    if lost:
-        raise RuntimeError(f"no result for {lost}:\n{out[-1500:]}")
-    return got
+class Run:
+    """One run of ngspice: ask it for what a node or a source's current did, in seconds, volts and amperes."""
+    def __init__(self, body, tran):
+        with tempfile.TemporaryDirectory() as d:
+            got = _run_worker(["gamepad", *body.strip().splitlines(), ".options method=gear reltol=1e-4", ".end"], "tran " + tran, Path(d), 60)
+        self.v = {k.lower(): x["re"] for k, x in got["vectors"].items()}
+
+    def part(self, name, since=0.0):
+        return [(t, x) for t, x in zip(self.v["time"], self.v[name]) if t >= since]
+
+    def high(self, name, since=0.0):
+        return max(x for _, x in self.part(name, since))
+
+    def low(self, name, since=0.0):
+        return min(x for _, x in self.part(name, since))
+
+    def last(self, name):
+        return self.v[name][-1]
+
+    def mean(self, name, since):
+        p = self.part(name, since)
+        return sum((b[0] - a[0]) * (a[1] + b[1]) / 2 for a, b in zip(p, p[1:])) / (p[-1][0] - p[0][0])
+
+    def reaches(self, name, level):
+        """When it first rises through a level."""
+        p = self.part(name)
+        return next(a[0] + (b[0] - a[0]) * (level - a[1]) / (b[1] - a[1]) for a, b in zip(p, p[1:]) if a[1] < level <= b[1])
 
 
 def stick():
     """A 10 k track, the finger at its middle: 2.5 k feeds the capacitor. Jump of most of the range; when is the rest under one step of 4096?"""
-    r = spice(f"V1 a 0 PWL(0 0.4 1u 0.4 2u 1.4)\nR1 a b 2.5k\nC1 b 0 {value('C14')}", "0.1u 1m 0 0.1u", "t WHEN v(b)=1.39956 RISE=1")
-    return [("Stick filter: time until the last step of 4096 is right", r["t"] * 1e6 - 2, "µs", 0, 250)]
+    r = Run(f"V1 a 0 PWL(0 0.4 1u 0.4 2u 1.4)\nR1 a b 2.5k\nC1 b 0 {value('C14')}", "0.1u 1m 0 0.1u")
+    return [("Stick filter: time until the last step of 4096 is right", r.reaches("b", 1.39956) * 1e6 - 2, "µs", 0, 250)]
 
 
 def trigger():
-    r = spice(f"V1 a 0 PWL(0 0.4 1u 0.4 2u 1.4)\nR1 a b {value('R13')}\nC1 b 0 {value('C22')}", "0.1u 1m 0 0.1u", "t WHEN v(b)=1.39956 RISE=1")
-    return [("Trigger filter: the same", r["t"] * 1e6 - 2, "µs", 0, 250)]
+    r = Run(f"V1 a 0 PWL(0 0.4 1u 0.4 2u 1.4)\nR1 a b {value('R13')}\nC1 b 0 {value('C22')}", "0.1u 1m 0 0.1u")
+    return [("Trigger filter: the same", r.reaches("b", 1.39956) * 1e6 - 2, "µs", 0, 250)]
 
 
 def battery_reading():
@@ -59,20 +79,18 @@ DIODE = ".model sk d is=3u rs=0.15 n=1.05 cjo=60p bv=40\n"                      
 def rumble():
     """One motor at the cell's fullest, 20 kHz, the share that gives 3 V on average; then a standing start at full power."""
     share, gate = 3.0 / 4.2, f"Rg g 0 {value('R15')}\n"
-    run = spice(FET + DIODE + f"V1 s 0 4.2\n{MOTOR.format(1, 's', 'd', '0.9')}D1 d s sk\nM1 d g 0 0 fet w=1 l=1\n{gate}V2 g 0 PULSE(0 3.3 0 50n 50n {share * 50e-6} 50u)",
-                "50n 3m 2m 50n", "i AVG v(s) FROM=2m TO=3m", "m AVG i(L1) FROM=2m TO=3m", "peak MAX v(d) FROM=2m TO=3m")
-    start = spice(FET + DIODE + f"V1 s 0 4.2\n{MOTOR.format(1, 's', 'd', '0')}D1 d s sk\nM1 d g 0 0 fet w=1 l=1\n{gate}V2 g 0 PWL(0 0 1u 3.3)", "1u 2m", "m MAX i(L1)", "on FIND v(d) AT=1.9m")
-    return [("Rumble motor, steady", run["m"] * 1e3, "mA", 40, 100), ("Rumble motor held still at full power", start["m"] * 1e3, "mA", 80, 200),
-            ("The switch's voltage while it does that", start["on"] * 1e3, "mV", 0, 30), ("Highest voltage at the switch (it takes 30 V)", run["peak"], "V", 0, 10)]
+    run = Run(FET + DIODE + f"V1 s 0 4.2\n{MOTOR.format(1, 's', 'd', '0.9')}D1 d s sk\nM1 d g 0 0 fet w=1 l=1\n{gate}V2 g 0 PULSE(0 3.3 0 50n 50n {share * 50e-6} 50u)", "50n 3m 0 50n")
+    start = Run(FET + DIODE + f"V1 s 0 4.2\n{MOTOR.format(1, 's', 'd', '0')}D1 d s sk\nM1 d g 0 0 fet w=1 l=1\n{gate}V2 g 0 PWL(0 0 1u 3.3)", "1u 2m")
+    return [("Rumble motor, steady", run.mean("l1#branch", 2e-3) * 1e3, "mA", 40, 100), ("Rumble motor held still at full power", start.high("l1#branch") * 1e3, "mA", 80, 200),
+            ("The switch's voltage while it does that", start.last("d") * 1e3, "mV", 0, 30), ("Highest voltage at the switch (it takes 30 V)", run.high("d", 2e-3), "V", 0, 10)]
 
 
 def rail():
     """Both motors start at once on a nearly empty cell: does the 3.3 V supply hold? Cell 0.15 ohm + plug and tracks 0.1 (assumed), the
     reverse-polarity switch 0.06, the charger's switch 0.05 to 0.1 ohm; the regulator drops 0.25 V at 100 mA, so about 2.5 ohm when it runs out of room."""
     load = "".join(MOTOR.format(i, "s", f"d{i}", "0") + f"D{i} d{i} s sk\nM{i} d{i} g 0 0 fet w=1 l=1\n" for i in (1, 2))
-    r = spice(FET + DIODE + f"V1 c 0 3.4\nR9 c s 0.41\nC1 s 0 {value('C3') + value('C4')}\n{load}V2 g 0 PWL(0 0 1m 0 1.001m 3.3)\nB1 r 0 V=min(3.3, v(s))\nR8 r o 2.5\nC2 o 0 {value('C7')}\nI1 o 0 15m",
-              "2u 5m 0 2u", "s MIN v(s) FROM=0.5m TO=5m", "o MIN v(o) FROM=0.5m TO=5m")
-    return [("Lowest motor supply, both motors starting, cell at 3.4 V", r["s"], "V", 3.1, 3.5), ("Lowest 3.3 V supply then (the radio chip runs down to 1.7 V)", r["o"], "V", 2.8, 3.35)]
+    r = Run(FET + DIODE + f"V1 c 0 3.4\nR9 c s 0.41\nC1 s 0 {value('C3') + value('C4')}\n{load}V2 g 0 PWL(0 0 1m 0 1.001m 3.3)\nB1 r 0 V=min(3.3, v(s))\nR8 r o 2.5\nC2 o 0 {value('C7')}\nI1 o 0 15m", "2u 5m 0 2u")
+    return [("Lowest motor supply, both motors starting, cell at 3.4 V", r.low("s", 0.5e-3), "V", 3.1, 3.5), ("Lowest 3.3 V supply then (the radio chip runs down to 1.7 V)", r.low("o", 0.5e-3), "V", 2.8, 3.35)]
 
 
 def sensors():
@@ -84,9 +102,8 @@ def sensors():
 def plug_in():
     """A charged 1 m cable pushed in: 1 uH and 0.1 ohm (assumed). What the charger and the radio module's USB pin see, with the clamp D1."""
     clamp = ".model z d is=1n rs=0.13 bv=7.98 ibv=1m cjo=300p\n"
-    r = spice(clamp + f"V1 a 0 PWL(0 0 10n 5.25)\nL1 a b 1u\nR1 b in 0.1\nC1 in 0 {value('C1')} IC=0\nD1 0 in z\nR2 in u {value('R18')}\nC2 u 0 {value('C24')} IC=0\nR3 in 0 1k",
-              "10n 400u 0 10n UIC", "c MAX v(in)", "u MAX v(u)")
-    return [("Plugging in: highest at the charger (it takes 28 V)", r["c"], "V", 5, 12), ("Plugging in: highest at the radio module's USB pin (it takes 5.8 V)", r["u"], "V", 5, 5.8)]
+    r = Run(clamp + f"V1 a 0 PWL(0 0 10n 5.25)\nL1 a b 1u\nR1 b in 0.1\nC1 in 0 {value('C1')} IC=0\nD1 0 in z\nR2 in u {value('R18')}\nC2 u 0 {value('C24')} IC=0\nR3 in 0 1k", "10n 400u 0 10n uic")
+    return [("Plugging in: highest at the charger (it takes 28 V)", r.high("in"), "V", 5, 12), ("Plugging in: highest at the radio module's USB pin (it takes 5.8 V)", r.high("u"), "V", 5, 5.8)]
 
 
 def charger():
@@ -100,10 +117,10 @@ def backwards():
     """The cell plugged in the wrong way round, without and with the cable. The charger feeds 11 mA at most into a pin it takes for a
     shorted cell (below 1.8 V), so its switch to the cell can't open far. Q1: AO3401A, typical threshold 0.9 V."""
     body = ".model pf pmos level=1 vto=-0.9 kp=15 rd=0.02 rs=0.01\n.model bd d is=1n rs=0.05\nV1 c 0 -4.2\nM1 c 0 v v pf w=1 l=1\nD1 c v bd\n" + f"C1 v 0 {value('C2')} IC=0\nR1 v 0 2meg\n"
-    off = spice(body, "1u 20m UIC", "i FIND i(V1) AT=19m", "v FIND v(v) AT=19m")
-    on = spice(body + "B1 0 v I=min(0.011, max(0, (5-v(v))*1))\n", "1u 20m UIC", "i FIND i(V1) AT=19m", "v FIND v(v) AT=19m")
-    return [("Cell in backwards, no cable: current through it", abs(off["i"]) * 1e6, "µA", 0, 10), ("The same with the cable in", abs(on["i"]) * 1e3, "mA", 0, 12),
-            ("Voltage on the board's side then", on["v"], "V", 0, 1.8)]
+    off = Run(body, "1u 20m uic")
+    on = Run(body + "B1 0 v I=min(0.011, max(0, (5-v(v))*1))\n", "1u 20m uic")
+    return [("Cell in backwards, no cable: current through it", abs(off.last("v1#branch")) * 1e6, "µA", 0, 10), ("The same with the cable in", abs(on.last("v1#branch")) * 1e3, "mA", 0, 12),
+            ("Voltage on the board's side then", on.last("v"), "V", 0, 1.8)]
 
 
 def lights():

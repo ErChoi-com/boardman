@@ -1,5 +1,6 @@
 """The pocket gamepad's sources agree with each other: one pin table, one shape, one netlist, and the board made from them."""
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -57,13 +58,19 @@ def test_one_side_and_all_joined(board):
     assert board.GetConnectivity().GetUnconnectedCount(False) == 0
 
 
-@pytest.mark.skipif(not shutil.which("ngspice"), reason="needs ngspice")
 def test_the_circuits_figures_are_inside_their_limits():
-    run = subprocess.run([sys.executable, str(HERE / "simulate" / "circuit.py")], capture_output=True, text=True)
+    run = subprocess.run([sys.executable, str(HERE / "simulate" / "circuit.py")], capture_output=True, text=True, encoding="utf-8",
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     assert run.returncode == 0, run.stdout + run.stderr
 
 
-@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("gcc"), reason="needs gcc")
-def test_the_programs_logic():
-    run = subprocess.run(["sh", str(HERE / "firmware" / "test" / "run.sh")], capture_output=True, text=True)
+@pytest.mark.skipif(not any(map(shutil.which, ("cc", "gcc", "clang"))), reason="no C compiler")
+def test_the_programs_logic(tmp_path):
+    cc = next(c for c in ("cc", "gcc", "clang") if shutil.which(c))
+    extra = ["-mno-ms-bitfields"] if sys.platform == "win32" else ["-fsanitize=undefined"]      # Windows' gcc has no sanitizer
+    program = HERE / "firmware"
+    built = subprocess.run([cc, "-std=gnu11", "-O1", "-Wall", "-Wextra", *extra, "-o", str(tmp_path / "t.exe"), str(program / "test" / "test_logic.c"),
+                            str(program / "src" / "logic.c"), str(program / "src" / "report.c"), "-lm"], capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    run = subprocess.run([str(tmp_path / "t.exe")], capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
