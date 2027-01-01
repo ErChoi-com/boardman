@@ -364,16 +364,9 @@ def search_symbols(query: str, library: str | None = None, limit: int = 40) -> l
     files = [_lib_file(library, None)] if library else installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")
     hits = []
     for f in files:
-        text = _lib_text(str(f))
-        for m in _SYMBOL_NAME.finditer(text):
-            name = m.group(1)
-            head = text[m.start(): m.start() + 4000]
-            desc = re.search(r'\(property "Description" "([^"]*)"', head)
-            fp = re.search(r'\(property "Footprint" "([^"]*)"', head)
-            hay = f"{f.stem}:{name} {desc.group(1) if desc else ''}".lower()
+        for lib_id, desc, fp, hay in _said_of_symbols(f):
             if all(w in hay for w in words):
-                hits.append({"lib_id": f"{f.stem}:{name}", "description": desc.group(1) if desc else "",
-                             "footprint": fp.group(1) if fp else ""})
+                hits.append({"lib_id": lib_id, "description": desc, "footprint": fp})
     if not hits and words:
         near = near_symbols(query.split(":", 1)[-1].replace(" ", ""), library)
         raise ValueError(f"no symbol matches {query!r}"
@@ -415,10 +408,27 @@ def near_names(name: str, names, limit: int = 4) -> list[str]:
 _SYMBOL_NAME = re.compile(r'^\t\(symbol "([^"]+)"', re.M)
 
 
+def _said_of_symbols(lib: Path) -> tuple[tuple[str, str, str, str], ...]:
+    """(Lib:Name, description, default footprint, all of it to search in) of each symbol of a library, read again when its file
+    has changed: KiCad's own libraries are 200 files, and a design is a dozen searches."""
+    st = lib.stat()
+    return _read_symbols(lib, st.st_mtime_ns, st.st_size)
+
+
+@lru_cache(maxsize=1000)
+def _read_symbols(lib: Path, mtime_ns: int, size: int) -> tuple:
+    text, out = lib.read_text(encoding="utf-8"), []
+    for m in _SYMBOL_NAME.finditer(text):
+        head = text[m.start(): m.start() + 4000]
+        desc, fp = (found[1] if (found := re.search(rf'\(property "{p}" "([^"]*)"', head)) else "" for p in ("Description", "Footprint"))
+        lib_id = f"{lib.stem}:{m[1]}"
+        out.append((lib_id, desc, fp, f"{lib_id} {desc}".lower()))
+    return tuple(out)
+
+
 def near_symbols(name: str, library: str | None = None, limit: int = 4) -> list[str]:
     """'Lib:Name' of the installed symbols whose names are most like name, those in library first."""
-    ids = [f"{f.stem}:{n}" for f in installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")
-           for n in _SYMBOL_NAME.findall(_lib_text(str(f)))]
+    ids = [s[0] for f in installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol") for s in _said_of_symbols(f)]
     by_name = {}
     for i in ids:
         by_name.setdefault(i.split(":", 1)[1], []).append(i)
