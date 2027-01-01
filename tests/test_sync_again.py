@@ -20,6 +20,7 @@ from quality import properties as P
 from kicad_mcp.app import flip, iu, load, run_cli, save
 from kicad_mcp.design.project import create_project
 from kicad_mcp.design.sync import sync_pcb_from_schematic
+from kicad_mcp.pcb.routing import add_zone
 from kicad_mcp.sch import schematic as SC
 
 KINDS = {"R": ("Device:R", ["Resistor_SMD:R_0402_1005Metric", "Resistor_SMD:R_0603_1608Metric", "Resistor_SMD:R_0805_2012Metric"]),
@@ -157,8 +158,10 @@ def test_old_tracks_that_no_longer_fit_are_told(work):
         t.SetStart(u), t.SetEnd(v), t.SetWidth(iu(0.25)), t.SetLayer(pcbnew.F_Cu), t.SetNet(ends[0].GetNet())
         b.Add(t)
     save(b, pcb)
+    add_zone(pcb, "A", "F.Cu", polygon_mm=[[97, 93], [113, 93], [113, 103], [97, 103]])
     _draw(sch, {"R1": (part, [], ["NEW", "B"]), "R2": (part, [], ["NEW", "B"])})
     got = sync_pcb_from_schematic(sch, pcb)
-    assert "old_tracks_join" not in got and {t.GetNetname() for t in load(pcb).GetTracks()} == {"NEW"}, got
+    assert "old_tracks_join" not in got and {x.GetNetname() for x in [*load(pcb).GetTracks(), *load(pcb).Zones()]} == {"NEW"}, got      # (a pour on the old
+    # name lay over the net's own tracks as a stranger: 198 clearance errors on a keyboard)
     _draw(sch, {"R1": (part, [], ["A", "B"]), "R2": (part, [], ["B", "A"])})
     assert sync_pcb_from_schematic(sch, pcb)["old_tracks_join"] == [{"A": ["R1.1"], "B": ["R2.1"]}]

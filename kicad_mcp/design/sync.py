@@ -1,6 +1,7 @@
 """Headless 'Update PCB from Schematic': netlist -> footprints + pad nets."""
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import pcbnew
@@ -17,22 +18,23 @@ _NO_PAD = "pins_without_pad: the footprint has no pad of that number, so the pin
 
 
 def _joined_by_tracks(b) -> list:
-    """The pads that the board's tracks and vias join, a list for each piece of copper."""
+    """(the board's tracks and vias that are one piece of copper, the pads they join), for each piece."""
     b.BuildConnectivity()
     near = b.GetConnectivity()
     out, seen = [], set()
     for t in b.GetTracks():
         if t.m_Uuid.AsString() in seen:
             continue
-        pads, todo = {}, [t]
+        pads, mine, todo = {}, [], [t]
         while todo:
             x = todo.pop()
             if x.m_Uuid.AsString() in seen:
                 continue
             seen.add(x.m_Uuid.AsString())
+            mine.append(x)
             pads.update({(p.GetParentFootprint().GetReference(), p.GetNumber()): p for p in near.GetConnectedPads(x)})
             todo += [i for i in near.GetConnectedItems(x) if isinstance(i, pcbnew.PCB_TRACK)]
-        out.append(list(pads.values()))
+        out.append((mine, list(pads.values())))
     return out
 
 
@@ -148,10 +150,13 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
             pad_net[(ref, pin)] = n["name"]
     net_objs = {name: get_or_create_net(b, name) for name in {n["name"] for n in nets}}
     assigned = 0
+    went: dict = {}         # old net -> {new net: how many pads went there}
     for ref, fp in on_board.items():
         for pad in fp.Pads():
             name = pad_net.get((ref, pad.GetNumber()))
             if name:
+                if (old := pad.GetNetname()) and old not in net_objs:
+                    went.setdefault(old, Counter())[name] += 1
                 pad.SetNet(net_objs[name])
                 name_, type_ = pins[ref, pad.GetNumber()]   # as Update PCB writes them; auto_place tells supply pins by them
                 pad.SetPinFunction(name_)
@@ -159,6 +164,12 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
                 assigned += 1
             elif ref in {c["ref"] for c in comps}:
                 pad.SetNetCode(0)
+
+    # a net that has another name now takes its pours and its loose vias along, as KiCad's own update does
+    renamed = {old: new.most_common(1)[0][0] for old, new in went.items()}
+    moved_on = [x for x in [*b.Zones(), *(t for tracks, pads in joined for t in tracks if not pads)] if x.GetNetname() in renamed]
+    for x in moved_on:
+        x.SetNet(net_objs[renamed[x.GetNetname()]])
 
     no_pad: dict = {}       # a pin of the symbol that the footprint has no pad for is joined to nothing on the board
     for ref, pin in sorted(pad_net):
@@ -174,12 +185,15 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
                 removed.append(ref)
 
     apart = []      # what the old tracks now short
-    for pads in joined:
+    for tracks, pads in joined:
         by: dict = {}
         for p in pads:
             if p.GetNetname():
                 by.setdefault(p.GetNetname(), []).append(f"{p.GetParentFootprint().GetReference()}.{p.GetNumber()}")
-        if len(by) > 1:
+        if len(by) == 1:        # the copper goes along with its pads (KiCad does so itself on saving, but not for every track)
+            for t in tracks:
+                t.SetNet(net_objs[next(iter(by))])
+        elif by:
             apart.append({n: sorted(ps)[:3] for n, ps in sorted(by.items())})
 
     save(b, board_path)
