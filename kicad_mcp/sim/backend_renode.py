@@ -14,8 +14,9 @@ import threading
 import time
 from pathlib import Path
 
+from . import renode_chip
 from .backend import Backend, BackendError, Snapshot
-from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, nothing_at, renode_args, renode_exe, watch_owner
+from .firmware import BOARD_PY, LOADED, _mon_path, nothing_at, renode_args, renode_exe, watch_owner
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -31,7 +32,7 @@ TIMER_REGS = (("CR1", 0x00), ("CCMR1", 0x18), ("CCMR2", 0x1C), ("CCER", 0x20), (
               ("CCR1", 0x34), ("CCR2", 0x38), ("CCR3", 0x3C), ("CCR4", 0x40))
 # STM32's timers whose outputs a break register switches: nothing leaves the chip until BDTR.MOE is set (RM0091 17.4.18)
 MOE_TIMERS = ("timer1", "timer8", "timer15", "timer16", "timer17", "timer20")
-CCER, BDTR = 0x20, 0x44
+BDTR = 0x44
 MOE = 1 << 15 | 1 << 14         # set by the firmware, or with AOE by the timer itself at its next update
 MODES = {0: "in", 1: "out", 2: "af", 3: "analog"}
 RENODE_START_S = 90.0           # wall-clock allowance for Renode to start and load the machine
@@ -60,8 +61,14 @@ class Renode:
         self._home = Path(tempfile.mkdtemp(prefix=f"boardman-renode-{os.getpid()}-"))
         # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
+        try:
+            self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
+        except BaseException:
+            if self._log:
+                self._log.close()
+            shutil.rmtree(self._home, ignore_errors=True)
+            raise
         self._buf = b""
         self.wall_s = COMMAND_S
         self.logged: list = []          # the errors Renode logged
@@ -139,7 +146,7 @@ class Renode:
             out = out[:i] + out[i + len(line):]
         out = out.strip("\n")
         if check and MONITOR_ERROR.search(out):
-            raise RenodeError(f"{line!r}: {out.strip()}")
+            raise RenodeError(f"{line[:300]!r}: {out.strip()[-2000:]}")
         return out
 
     def py(self, code: str, limit: float | None = None) -> str:
@@ -197,7 +204,7 @@ for _u in _m.GetPeripheralsOfType[IUART]():
     _u.CharReceived += _uart_tap(_n)
 def _led_tap(name):
     def h(led, on):
-        _led_ev.append('%r %s %d' % (_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds, name, 1 if on else 0))
+        _led_ev.append('%r %s %d' % (_now(), name, 1 if on else 0))
     return h
 for _name, _path in LEDS:
     _m[_path].StateChanged += _led_tap(_name)
@@ -208,7 +215,6 @@ for _name, _path in LEDS:
 _f1_ports()
 def _was_reset(m):
     _odr.clear()
-    _kept.clear()
     _f1_ports()
     for again in list(_board.values()):
         again()
@@ -257,14 +263,6 @@ def _f1_read(p, name, offset, value, auto):
     now = _f1_inputs(_f1_cfg(p))
     return (int(value) & ~now) | (_odr.get(name, 0) & now)
 sys.tw_f1_write, sys.tw_f1_read = _f1_write, _f1_read
-_kept = {}          # Renode's timers don't keep BDTR (MOE) nor CCER's bits for CHxN: both are kept here, for two hooks each
-def _timer_write(name, offset, value):
-    if offset in KEPT:
-        _kept[name, offset] = int(value)
-    return value
-def _timer_read(name, offset, value):
-    return _kept.get((name, offset), 0) if offset in KEPT else value
-sys.tw_timer_write, sys.tw_timer_read = _timer_write, _timer_read
 def _free(port, n, ext, f1):
     _board[port, n] = lambda: _free(port, n, ext, f1)
     p = _m['sysbus.' + port]
@@ -344,6 +342,22 @@ def decode_pin(layout: str, regs: dict, line: int) -> dict:
     return {"mode": mode, "pull": pull, "level": level, "af": af if mode == "af" else None}
 
 
+def centred(regs: dict) -> bool:
+    """Whether a timer counts up and down (CR1.CMS): a period is then 2 ARR, not ARR + 1."""
+    return bool(_bits(regs["CR1"], 5, 2))
+
+
+def timer_hz(regs: dict, clock: float, pin_timer: str) -> float | None:
+    """The frequency of the output that a pin's `timer` names (timer3 ch2), from the timer's registers and the clock it counts at; None while
+    it has no period."""
+    arr = regs.get("ARR", 0)
+    if not arr:
+        return None
+    ch = int(m[1]) - 1 if (m := re.search(r"ch(\d)", pin_timer)) else None
+    toggles = ch is not None and _bits(regs["CCMR1"] if ch < 2 else regs["CCMR2"], 4 if ch % 2 == 0 else 12, 3) == 3
+    return clock / (regs["PSC"] + 1) / (2 * arr if centred(regs) else arr + 1) / (2 if toggles else 1)
+
+
 def timer_duty(regs: dict, ch: int, n: bool = False):
     """A timer channel's output duty 0..1 from its registers, or None while the channel is not driving. n: its complementary
     output, CHxN. regs has BDTR for a timer that drives nothing without its MOE bit."""
@@ -356,16 +370,18 @@ def timer_duty(regs: dict, ch: int, n: bool = False):
     ocm = _bits(ccmr, 4 if ch % 2 == 0 else 12, 3)
     arr = regs["ARR"]
     ccr = regs[f"CCR{ch + 1}"]
-    if ocm == 4:
+    if ocm == 3 and 0 < arr >= ccr:
+        duty = 0.5                      # toggled at each match: a square wave of half the rate (timer_hz)
+    elif ocm == 4:
         duty = 0.0
     elif ocm == 5:
         duty = 1.0
     elif ocm in (6, 7):
-        duty = min(1.0, ccr / (arr + 1)) if arr else 0.0
+        duty = min(1.0, ccr / (arr + 1 - centred(regs))) if arr else 0.0
         if ocm == 7:
             duty = 1.0 - duty
     else:
-        return None                     # frozen / toggle / match modes: no steady duty
+        return None                     # frozen / match modes: no steady duty
     if n and on:
         duty = 1.0 - duty               # with both outputs on, CHxN is CHx's opposite; alone it follows the reference
     if _bits(regs["CCER"], 4 * ch + (3 if n else 1), 1):
@@ -462,26 +478,25 @@ class RenodeBackend(Backend):
         r = self.renode
         r.cmd("logLevel 3")             # errors, and once the machine is there, accesses to what it hasn't got
         name = re.sub(r"\W", "_", Path(self.plan["schematic"]).stem) or "board"
-        for c in self.plan["includes"]:
-            r.cmd(f"include {_mon_path(c)}", RENODE_START_S)
+        for c in renode_chip.load_models(self.plan["includes"], renode_exe()):
+            r.cmd(c, RENODE_START_S)
         r.cmd(f'mach create "{name}"', RENODE_START_S)
         r.cmd(f"machine LoadPlatformDescription {_mon_path(self.plan['repl'])}", RENODE_START_S)
         r.cmd("logLevel 2 sysbus")
         r.cmd(f"sysbus LoadELF {_mon_path(self.elf)}", RENODE_START_S)
-        r.cmd(RESET_VECTORS)
+        r.cmd(LOADED)
+        if renode_chip.follows(self.plan["includes"]):
+            r.cmd("sysbus.clocks CyclesPerInstruction 0")       # the bench says how fast the processor computes
         r.cmd(f"cpu PerformanceInMips {int(self.mips)}")
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
         screens = [(d["ref"], d["path"]) for d in self.plan["screens"]]
-        setup.write_text(f"LEDS = {leds!r}\nSCREENS = {screens!r}\nNUMBERS = {tuple(NUMBER_TYPES)!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\n"
+        setup.write_text(f"LEDS = {leds!r}\nSCREENS = {screens!r}\nNUMBERS = {tuple(NUMBER_TYPES)!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\n"
                          f"TIMERS = {self._timers!r}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
-        for t in self._moe:
-            for when, what in (("BeforePeripheralWrite", "write"), ("AfterPeripheralRead", "read")):
-                r.cmd(f"sysbus SetHook{when} sysbus.{t} \"import sys; value = sys.tw_timer_{what}('{t}', offset, value)\"")
 
     # -- the board's side
     def set_inputs(self, pins, volts, driven=frozenset()):
@@ -730,8 +745,12 @@ class RenodeBackend(Backend):
         self._r.cmd(f"sysbus.{self.plan['usb']} SendReport \"{report}\"")
 
     def usbip(self, port):
+        try:
+            got = int(self._r.cmd(f"sysbus.{USBIP} Listen {int(port)}").strip().split()[-1], 0)
+        except RenodeError as e:
+            raise ValueError(f"the USB/IP server can't use port {port} (another program has it?), so the simulated host keeps the device: {str(e)[-200:]}") from None
         self._r.cmd(f"sysbus.{self.plan['usb']} Paused true")
-        return int(self._r.cmd(f"sysbus.{USBIP} Listen {int(port)}").strip().split()[-1], 0)
+        return got
 
     def usbip_status(self):
         return self._r.cmd(f"sysbus.{USBIP} Status").strip()

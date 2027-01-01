@@ -14,6 +14,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using Antmicro.Renode.Core;
+using Antmicro.Renode.Exceptions;
 using Antmicro.Renode.Logging;
 using Antmicro.Renode.Peripherals.Timers;
 
@@ -40,8 +41,16 @@ namespace Antmicro.Renode.Peripherals.USB
             {
                 return ((IPEndPoint)listener.LocalEndpoint).Port;
             }
-            listener = new TcpListener(IPAddress.Loopback, port);
-            listener.Start();
+            var opened = new TcpListener(IPAddress.Loopback, port);
+            try
+            {
+                opened.Start();
+            }
+            catch(SocketException e)        // a port in use; any other kind of exception would end Renode
+            {
+                throw new RecoverableException(e.Message);
+            }
+            listener = opened;
             timer.Enabled = true;
             new Thread(Serve) { IsBackground = true, Name = "usbip" }.Start();
             return ((IPEndPoint)listener.LocalEndpoint).Port;

@@ -48,7 +48,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 machine.TryGetLocalName(r.Peripheral, out var name);
                 blocks.Add(new { name, type = r.Peripheral.GetType().Name, at = at.Range.StartAddress, size = at.Range.Size, registers = Registers(r.Peripheral, (long)at.Range.StartAddress) });
             }
-            foreach(var p in machine.GetRegisteredPeripherals().Select(x => x.Peripheral).Distinct())
+            var all = machine.GetRegisteredPeripherals().Select(x => x.Peripheral).Distinct().ToArray();
+            choosers = all.Where(p => p is ILocalGPIOReceiver && p.GetType().Name.Contains("Syscfg")).SelectMany(p => Enumerable.Range(0, 16).Select(port =>
+                (((ILocalGPIOReceiver)p).GetLocalReceiver(port), (INumberedGPIOOutput)p))).ToDictionary(x => x.Item1, x => x.Item2);
+            foreach(var p in all)
             {
                 if(!machine.TryGetLocalName(p, out var name)) continue;
                 foreach(var line in Lines(p)) Follow(line, name, irqs, from, 0);
@@ -85,6 +88,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             foreach(var end in line.Endpoints)
             {
                 if(end.Receiver is IRQControllers.NVIC) Note(irqs, end.Number + 16, name);
+                else if(choosers.TryGetValue(end.Receiver, out var chooser))    // pin n of the port that is chosen goes on as line n
+                {
+                    if(depth < 3) Follow(chooser.Connections[end.Number], name, irqs, from, depth + 1);
+                }
                 else if(end.Receiver.GetType().Name.Contains("Combined"))
                 {
                     if(depth < 3) foreach(var next in Lines(end.Receiver)) Follow(next, name, irqs, from, depth + 1);
@@ -387,6 +394,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly List<string> events = new List<string>();
         private readonly Stack<ulong> active = new Stack<ulong>();
         private TranslationCPU cpu;
+        private Dictionary<IGPIOReceiver, INumberedGPIOOutput> choosers = new Dictionary<IGPIOReceiver, INumberedGPIOOutput>();
         private bool open, hooked;
         private int sp, fp, ra, most;
         private long lost;

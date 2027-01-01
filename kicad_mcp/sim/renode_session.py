@@ -16,10 +16,11 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from . import renode_chip
 from .backend_renode import RENODE_START_S, Renode, RenodeError
 from .cortex_fault import FAULT_REGISTERS, fault
 from .elf_info import ARM, Elf, read_elf
-from .firmware import RESET_VECTORS, _mon_path, export_renode
+from .firmware import LOADED, _mon_path, export_renode, renode_exe
 
 HELPERS = Path(__file__).parents[1] / "data" / "renode" / "debug.py"
 MOST_OPEN = 4                   # sessions at a time: each is a Renode of a few hundred MB
@@ -160,12 +161,14 @@ class Session:
     def _load(self, chips: dict, links: list, mips: float | None):
         self.cmd("logLevel 3")                  # first: a longer message of a lower level can hide the prompt
         self.execfile(HELPERS)
+        boards = {name: export_renode(m["platform"], str(self.dir / name), m.get("firmware")) for name, (_, m) in chips.items()
+                  if str(m["platform"]).endswith(".kicad_sch")}
+        models = {Path(c).read_bytes(): c for b in boards.values() for c in b["includes"]}      # one that two boards have, once
+        for c in renode_chip.load_models([*models.values()], renode_exe()):
+            self.cmd(c, RENODE_START_S)
         for name, (elf, m) in chips.items():
-            board = None
-            if str(m["platform"]).endswith(".kicad_sch"):
-                board = export_renode(m["platform"], str(self.dir / name), m.get("firmware"))
-                for c in board["includes"]:
-                    self.cmd(f"include {_mon_path(c)}", RENODE_START_S)
+            board = boards.get(name)
+            if board:
                 file = Path(board["repl"])
             else:
                 file = platform_file(m["platform"])
@@ -177,7 +180,7 @@ class Session:
             if not cpus:
                 raise ValueError(f"{m['platform']} has no processor")
             if cpus[0][0] == "cpu":
-                self.cmd(RESET_VECTORS)
+                self.cmd(LOADED)
             if mips is not None:
                 for c in cpus:
                     self.cmd(f"{c[0]} PerformanceInMips {int(mips) or 1}")

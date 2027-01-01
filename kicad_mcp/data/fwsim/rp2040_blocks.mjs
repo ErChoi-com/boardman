@@ -12,6 +12,7 @@ export function completeBlocks(rp, clock, note) {
   resets(rp, note);
   pads(rp);
   adcClock(rp);
+  frequencyCounter(rp, clock);
   systick(rp);
   oscillators(rp, note);
   rp.pio.forEach(joinedFifos);
@@ -78,6 +79,35 @@ function adcClock(rp) {
   adc.conversionNanos = () => ADC_CLOCKS * 1e9 / hz();
   const wait = adc.multiShotAlarm.schedule.bind(adc.multiShotAlarm);
   adc.multiShotAlarm.schedule = nanos => wait(nanos * 48e6 / hz());        // rp2040js counts it in cycles of 48 MHz
+}
+
+// The counter that measures a clock (RP2040 datasheet 2.15.4): one interval of about 1 us x 2^INTERVAL, then DONE and the kHz in 1/32. What
+// comes in at a pin counts as no clock.
+function frequencyCounter(rp, clock) {
+  const c = rp.peripherals[CLOCKS], read = c.readUint32.bind(c), write = c.writeUint32.bind(c);
+  const set = { 0x80: 0, 0x84: 0, 0x88: 0x1ffffff, 0x8c: 1, 0x90: 8, 0x94: 0 };
+  const from = (list, ctrl, div, on = true) => (on ? list[ctrl >> 5 & 7] ?? 0 : 0) / ((div >>> 8 & 3) || 4);
+  const hz = () => {
+    const sys = rp.pllSys.frequency, usb = rp.pllUsb.frequency, { roscFreq: ring, xoscFreq: crystal } = rp, aux = [usb, sys, ring, crystal];
+    return [0, sys, usb, ring, ring, crystal, 0, 0, c.refFreq, rp.clkSys, c.periFreq, from(aux, c.usbCtrl, c.usbDiv), from(aux, c.adcCtrl, c.adcDiv),
+      (aux[c.rtcCtrl >> 5 & 7] ?? 0) / ((c.rtcDiv >>> 8 || 65536) + (c.rtcDiv & 255) / 256)][set[0x94]] ?? 0;
+  };
+  let status = 0, result = 0;
+  const done = clock.createAlarm(() => {
+    const khz = hz() / 1e3;
+    result = Math.round(khz * 32);
+    const slow = khz < set[0x84], fast = khz > set[0x88];
+    status = 0x10 | (khz ? slow ? 1 << 20 : fast ? 1 << 24 : 1 : 1 << 28) | (slow || fast ? 1 << 16 : 0);
+  });
+  c.readUint32 = at => (at in set ? set[at] : at === 0x98 ? status : at === 0x9c ? result : read(at));
+  c.writeUint32 = (at, value) => {
+    if (!(at in set)) { write(at, value); return; }
+    set[at] = value >>> 0;
+    if (at !== 0x94) return;
+    done.cancel();
+    status = value ? 0x100 : 0;
+    if (value) done.schedule(980 * 2 ** (set[0x90] & 15));
+  };
 }
 
 // CSR.CLKSOURCE 0: the watchdog's tick, 1 MHz as the SDK sets it

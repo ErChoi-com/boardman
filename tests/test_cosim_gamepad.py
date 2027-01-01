@@ -133,9 +133,9 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
             for k in range(c["start"] + 1, c["start"] + 5):
                 began = s.t
                 r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], edge)} if k == c["start"] + 1 else None)
-                # ngspice drops a breakpoint that lies close behind one of the wave's: now and then a slice ends with the
-                # next time point, a few us late (part of the wave's period), and says so; the slice after it is on the grid
-                assert -1e-9 <= s.t - k * g <= min(0.5 / c["freq"], g / 50), f"slice ended at {s.t}, not on the grid at {k * g}"
+                # of two breakpoints closer than 5e-5 of the largest step ngspice keeps the first: a slice may end on an edge of the
+                # wave just before the grid (30 ns of 5 ms), and says so; the slice after it is on the grid
+                assert -6e-5 * g / 10 <= s.t - k * g <= min(0.5 / c["freq"], g / 50), f"slice ended at {s.t}, not on the grid at {k * g}"
                 mean, want = r["v(a)"]["mean"], 3.3 * (high(s.t) - high(began)) / (s.t - began)
                 assert abs(mean - want) <= off or k < c["start"] + settled, f"slice {k}: mean {mean:.5f} V, the wave's is {want:.5f} V"
             r = s.step((c["start"] + 5) * g, pulses={"vp": (1.2, 1.2, 1e3, 1.0, 1e-9)})

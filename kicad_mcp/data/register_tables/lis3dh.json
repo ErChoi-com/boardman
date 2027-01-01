@@ -1,12 +1,27 @@
 {
  "part": "LIS3DH",
- "note": "ST LIS3DH (DocID17530 Rev 2), SPI: command byte = RW (bit 7) | MS (bit 6) | address (bits 5:0). The model always steps to the next register in a multi-byte transfer, as with MS = 1; with MS = 0 the part would stay on one register. Output registers (OUT_*) are not fed and read 0.",
+ "note": "ST LIS3DH (DocID17530 Rev 2), SPI: command byte = RW (bit 7) | MS (bit 6) | address (bits 5:0); MS = 1 steps from register to register. OUT_* hold AccelerationX/Y/Z (in g) left-justified: 12 bits with HR, 8 with LPen, else 10; 1, 2, 4 or 12 mg a digit of 12 bits for FS = 2, 4, 8, 16 g, as Linux's driver (st_accel_core.c) has them too. New data stand ready whenever ODR is not 0. BOOT clears itself.",
  "datasheet": "https://www.st.com/resource/en/datasheet/lis3dh.pdf",
  "bus": "spi",
  "spi_read_bit": 128,
  "spi_addr_mask": 63,
  "auto_increment": true,
  "byte_order": "little",
+ "spi_increment_bit": 64,
+ "lacks": {"INT1|INT2|INT": "Its interrupt output isn't simulated.", "ADC1|ADC2|ADC3": "Its ADC inputs aren't simulated.", "": "Clicks, the FIFO, the high-pass filter and self-test aren't simulated; a new reading is always ready at once."},
+ "properties": {
+  "AccelerationX": 0.0,
+  "AccelerationY": 0.0,
+  "AccelerationZ": 1.0
+ },
+ "terms": {
+  "CUT": "4 if CTRL_REG1 >> 3 & 1 else 0 if CTRL_REG4 >> 3 & 1 else 2",
+  "MG": "12 if (CTRL_REG4 >> 4 & 3) == 3 else 1 << (CTRL_REG4 >> 4 & 3)",
+  "RAW_X": "(clamp(round(AccelerationX * 1000 / (MG << CUT)), -(2048 >> CUT), 2047 >> CUT) << (4 + CUT)) & 0xFFFF if CTRL_REG1 >> 4 and CTRL_REG1 >> 0 & 1 else 0",
+  "RAW_Y": "(clamp(round(AccelerationY * 1000 / (MG << CUT)), -(2048 >> CUT), 2047 >> CUT) << (4 + CUT)) & 0xFFFF if CTRL_REG1 >> 4 and CTRL_REG1 >> 1 & 1 else 0",
+  "RAW_Z": "(clamp(round(AccelerationZ * 1000 / (MG << CUT)), -(2048 >> CUT), 2047 >> CUT) << (4 + CUT)) & 0xFFFF if CTRL_REG1 >> 4 and CTRL_REG1 >> 2 & 1 else 0",
+  "BIG": "CTRL_REG4 >> 6 & 1"
+ },
  "registers": [
   {
    "name": "STATUS_REG_AUX",
@@ -348,7 +363,7 @@
      "name": "BOOT",
      "lsb": 7,
      "width": 1,
-     "access": "rw"
+     "access": "w"
     },
     {
      "name": "FIFO_EN",
@@ -1095,6 +1110,43 @@
      "access": "rw"
     }
    ]
+  }
+ ],
+ "hooks": [
+  {
+   "kind": "formula",
+   "register": "STATUS_REG",
+   "value": "(CTRL_REG1 & 7) | (8 if (CTRL_REG1 & 7) == 7 else 0) if CTRL_REG1 >> 4 else 0"
+  },
+  {
+   "kind": "formula",
+   "register": "OUT_X_L",
+   "value": "RAW_X >> (8 if BIG else 0)"
+  },
+  {
+   "kind": "formula",
+   "register": "OUT_X_H",
+   "value": "RAW_X >> (0 if BIG else 8)"
+  },
+  {
+   "kind": "formula",
+   "register": "OUT_Y_L",
+   "value": "RAW_Y >> (8 if BIG else 0)"
+  },
+  {
+   "kind": "formula",
+   "register": "OUT_Y_H",
+   "value": "RAW_Y >> (0 if BIG else 8)"
+  },
+  {
+   "kind": "formula",
+   "register": "OUT_Z_L",
+   "value": "RAW_Z >> (8 if BIG else 0)"
+  },
+  {
+   "kind": "formula",
+   "register": "OUT_Z_H",
+   "value": "RAW_Z >> (0 if BIG else 8)"
   }
  ]
 }

@@ -44,7 +44,7 @@ class OutsideSource(Source):
         self.new.append(Event(GIVEN, place, self.run.bench.t, say, value=None if isinstance(value, dict) else value, gives=(place, f"put:{place}")))
 
     def _loads(self) -> dict:
-        return {ref: d["drive"] for ref, d in self.run.bench.last.get("loads", {}).items()}
+        return {ref: -d["drive"] if d.get("reversed") else d["drive"] for ref, d in self.run.bench.last.get("loads", {}).items()}
 
     def take(self):
         b, out = self.run.bench, Batch(self.new)
@@ -65,7 +65,7 @@ class OutsideSource(Source):
         for ref, drive in loads.items():
             if abs(drive - self.loads.get(ref, 0)) > 0.01:
                 pin = b.last["loads"][ref]["pin"]
-                out.events.append(Event(SHOWN, f"part:{ref}", None, f"{ref} is driven at {drive:.0%}", value=drive, needs=(f"pin:{pin}", *self._drivers(pin)), gives=(f"part:{ref}",)))
+                out.events.append(Event(SHOWN, f"part:{ref}", None, f"{ref} is driven at {abs(drive):.0%}{' backwards' if drive < 0 else ''}", value=drive, needs=(f"pin:{pin}", *self._drivers(pin)), gives=(f"part:{ref}",)))
         self.loads = loads
         text, self.uart = b.uart_since(self.uart)
         for uart, new in text.items():

@@ -1,0 +1,167 @@
+{
+ "source": "RCC fields: ST's register data (embassy-rs/stm32-data-generated e299a0e), compared field by field; its text: RM0008 chapter 7. Internal triggers: Linux drivers/iio/trigger/stm32-timer-trigger.c. The device's number: RM0008 31.6.1; DMA requests: ST's DMA tables in the same data, as controller:channel from 0:request",
+ "tags": [
+  [
+   "0xE0042000",
+   4,
+   "DBGMCU_IDCODE",
+   [
+    [
+     "STM32F10[1-3].[46]",
+     "0x10006412"
+    ],
+    [
+     "STM32F10[1-3].[8B]",
+     "0x20036410"
+    ],
+    [
+     "STM32F10[1-3].[CDE]",
+     "0x10036414"
+    ],
+    ["", "0x10036430"]
+   ]
+  ],
+  [
+   "0x1FFFF7E0",
+   4,
+   "flash size, KB",
+   "{flash_kb}"
+  ]
+ ],
+ "recipe": "adc_stm32f103",
+ "pages": [
+  [
+   "STM32F10[1-3].[468B]",
+   1024
+  ],
+  ["", 2048]
+ ],
+ "clocks": {
+  "hse_usual": 8000000,
+  "apb2_from": "0x40010000",
+  "HSI": 8000000,
+  "SW": {"at": [4, 0, 2]},
+  "SYSCLK": {"by": "SW", "of": ["HSI", "HSE", "PLL"]},
+  "PLLSRC": {"at": [4, 16, 2]},
+  "PLLIN": {"by": "PLLSRC", "of": ["HSI/2", "HSE", "HSI/2", "HSE/2"]},
+  "PLLMUL": {"at": [4, 18, 4], "values": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16]},
+  "PLL": "PLLIN*PLLMUL",
+  "HPRE": {"at": [4, 4, 4], "values": [1, 1, 1, 1, 1, 1, 1, 1, 2, 4, 8, 16, 64, 128, 256, 512]},
+  "HCLK": "SYSCLK/HPRE",
+  "PPRE1": {"at": [4, 8, 3], "values": [1, 1, 1, 1, 2, 4, 8, 16]},
+  "TWICE1": {"at": [4, 8, 3], "values": [1, 1, 1, 1, 2, 2, 2, 2]},
+  "PPRE2": {"at": [4, 11, 3], "values": [1, 1, 1, 1, 2, 4, 8, 16]},
+  "TWICE2": {"at": [4, 11, 3], "values": [1, 1, 1, 1, 2, 2, 2, 2]},
+  "TIMER1": "HCLK/PPRE1*TWICE1",
+  "TIMER2": "HCLK/PPRE2*TWICE2"
+ },
+ "main_output": "1 8",
+ "triggers": {
+  "timer1": "5 2 3 4",
+  "timer2": "1 8 3 4",
+  "timer3": "1 2 5 4",
+  "timer4": "1 2 3 8",
+  "timer5": "2 3 4 8",
+  "timer8": "1 2 4 5",
+  "timer9": "2 3 - -",
+  "timer12": "4 5 - -"
+ },
+ "cycles_per_instruction": 1.25,
+ "add": "stm32f103.repl",
+ "dma_requests": {
+  "adc1": {
+   "ADC": "dma1:0"
+  },
+  "adc3": {
+   "ADC": "dma2:4"
+  },
+  "i2c1": {
+   "RX": "dma1:6",
+   "TX": "dma1:5"
+  },
+  "i2c2": {
+   "RX": "dma1:4",
+   "TX": "dma1:3"
+  },
+  "spi1": {
+   "RX": "dma1:1",
+   "TX": "dma1:2"
+  },
+  "spi2": {
+   "RX": "dma1:3",
+   "TX": "dma1:4"
+  },
+  "spi3": {
+   "RX": "dma2:0",
+   "TX": "dma2:1"
+  },
+  "timer1": {
+   "CH1": "dma1:1",
+   "CH2": "dma1:2",
+   "CH3": "dma1:5",
+   "CH4": "dma1:3",
+   "COM": "dma1:3",
+   "TRIG": "dma1:3",
+   "UP": "dma1:4"
+  },
+  "timer2": {
+   "CH1": "dma1:4",
+   "CH2": "dma1:6",
+   "CH3": "dma1:0",
+   "CH4": "dma1:6",
+   "UP": "dma1:1"
+  },
+  "timer3": {
+   "CH1": "dma1:5",
+   "CH3": "dma1:1",
+   "CH4": "dma1:2",
+   "TRIG": "dma1:5",
+   "UP": "dma1:2"
+  },
+  "timer4": {
+   "CH1": "dma1:0",
+   "CH2": "dma1:3",
+   "CH3": "dma1:4",
+   "UP": "dma1:6"
+  },
+  "timer5": {
+   "CH1": "dma2:4",
+   "CH2": "dma2:3",
+   "CH3": "dma2:1",
+   "CH4": "dma2:0",
+   "TRIG": "dma2:0",
+   "UP": "dma2:1"
+  },
+  "timer6": {
+   "UP": "dma2:2"
+  },
+  "timer7": {
+   "UP": "dma2:3"
+  },
+  "timer8": {
+   "CH1": "dma2:2",
+   "CH2": "dma2:4",
+   "CH3": "dma2:0",
+   "CH4": "dma2:1",
+   "COM": "dma2:1",
+   "TRIG": "dma2:1",
+   "UP": "dma2:0"
+  },
+  "uart4": {
+   "RX": "dma2:2",
+   "TX": "dma2:4"
+  },
+  "usart1": {
+   "RX": "dma1:4",
+   "TX": "dma1:3"
+  },
+  "usart2": {
+   "RX": "dma1:5",
+   "TX": "dma1:6"
+  },
+  "usart3": {
+   "RX": "dma1:2",
+   "TX": "dma1:1"
+  }
+ }
+}

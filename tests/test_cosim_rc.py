@@ -6,6 +6,8 @@ Needs Renode, ngspice, kicad-cli and arm-none-eabi-gcc.
 from __future__ import annotations
 
 import json
+import math
+import random
 import struct
 import shutil
 import subprocess
@@ -13,8 +15,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 import kicad_mcp  # noqa: F401
 from kicad_mcp.sim import cosim as C
+from kicad_mcp.sim.cosim_spice import Stepper
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.design.project import create_project
 
@@ -23,7 +28,6 @@ HERE = Path(__file__).resolve().parent
 
 def _ideal(duty: float, volts: float, tau: float, period: float) -> tuple:
     """(min, max) of an RC filter's output under a PWM once settled."""
-    import math
     a, b = math.exp(-duty * period / tau), math.exp(-(1 - duty) * period / tau)
     top = volts * (1 - a) / (1 - a * b)
     return top * b, top
@@ -45,6 +49,40 @@ def _board(d: Path) -> str:
         SC.label_pin(sch, f"{ref}.1", a)
         (SC.connect_power if b == "GND" else SC.label_pin)(sch, f"{ref}.2", b)
     return sch
+
+
+def _filtered(tau: float, v: float, t0: float, t1: float, shape: tuple) -> tuple[float, float]:
+    """(the output at t1, its mean since t0) of an RC filter behind a PULSE source, each edge a step in its middle: the exact solution."""
+    lo, hi, delay, rise, fall, high, period = shape
+    first = max(0, math.floor((t0 - delay) / period) - 1)
+    steps = [e for k in range(first, math.floor((t1 - delay) / period) + 1) for b in (delay + k * period,) for e in ((b + rise / 2, hi), (b + rise + high + fall / 2, lo))]
+    level, area, t = next((x for at, x in reversed(steps) if at <= t0), lo), 0.0, t0
+    for at, then in [e for e in steps if t0 < e[0] < t1] + [(t1, None)]:
+        k = math.exp(-(at - t) / tau)
+        area += level * (at - t) + (v - level) * tau * (1 - k)
+        v, t, level = level + (v - level) * k, at, level if then is None else then
+    return v, area / (t1 - t0)
+
+
+@pytest.mark.parametrize("near", [False, True])
+def test_a_pwm_that_changes_while_it_runs_is_simulated_exactly(near):
+    """An RC filter behind a pin whose frequency (50 Hz to 100 kHz) and duty change in most slices, against the exact solution; near: edges that fall within
+    some ns of a slice's end. Catches: the new shape's edges passed over until the old one's next corner (means 290 mV off), and a slice that ends late."""
+    rng, slice_s, tau = random.Random(7), 1e-3, 1e-4
+    with Stepper(["V1 a 0 pulse(0 0 0 1u 1u 1 2)", "R1 a b 1k", "C1 b 0 100n", "RL b 0 1e12"], ["v(b)"], tstop=1, tmax=slice_s / 200, grid=slice_s) as st:
+        shape, v = None, 0.0
+        for i in range(150):
+            new = {}
+            if shape is None or rng.random() < 0.6:
+                hz = rng.choice((200, 250, 500)) if near else math.exp(rng.uniform(math.log(50), math.log(100e3)))
+                duty = min(0.99, (rng.choice((1, 2, 3)) * slice_s + rng.uniform(-4, 4) * st.gap) * hz) if near else rng.uniform(0.05, 0.95)
+                new = {"V1": (0, 3.3, hz, duty, 1e-8)}
+                edge = min(max(1e-8, st.gap), 1 / hz / 20)
+                shape = (0, 3.3, st.edge_start, edge, edge, duty / hz - edge, 1 / hz)
+            before, got = st.t, st.step((i + 1) * slice_s, pulses=new)["v(b)"]
+            end, mean = _filtered(tau, v, before, st.t, shape)
+            assert abs(st.t - (i + 1) * slice_s) < 1e-9 and abs(got["mean"] - mean) < 1e-3 and abs(got["last"] - end) < 2e-3, (i, shape, got, end, mean, st.t)
+            v = got["last"]
 
 
 def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():

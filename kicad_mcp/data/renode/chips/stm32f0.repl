@@ -1,0 +1,14 @@
+// What boardman puts beside Renode's stm32f0.repl and the files that use it (sim/renode_chip.py).
+// Renode's RCC keeps nothing but the switches of its oscillators, so a program that reads its clock settings back finds 0.
+rcc: Miscellaneous.BoardmanReadyRcc @ sysbus 0x40021000
+    resets: "0x0=0x83;0x14=0x14;0x20=0x18"
+    follows: "0x0:0>1;0x0:16>17;0x0:24>25;0x20:0>1;0x24:0>1;0x34:0>1;0x34:16>17"
+    switches: "0x4:0:2>2"
+    zeros: "0x8=0x00BF0000"
+    resetFlags: "0x24:27:26:28:29:24"
+    nvic: nvic
+
+flashControl: MTD.BoardmanFlashF1 @ sysbus 0x40022000
+    flash: flash
+    pageSize: {page}
+    IRQ -> nvic@3

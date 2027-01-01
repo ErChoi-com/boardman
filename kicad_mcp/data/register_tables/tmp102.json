@@ -140,5 +140,6 @@
    "shift": 4,
    "default": 25.0
   }
- ]
+ ],
+ "lacks": {"ALERT": "Its ALERT output isn't simulated.", "": "The alert bit, the 13-bit mode (EM = 1) and the time a conversion takes aren't simulated."}
 }

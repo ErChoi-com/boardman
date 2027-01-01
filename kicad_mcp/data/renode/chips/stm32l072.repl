@@ -1,0 +1,4 @@
+// What boardman puts in place of a block of Renode's stm32l072.repl, which has the F1's kind of ADC there: other registers than the L0's.
+adc1: Analog.BoardmanAdc @ sysbus 0x40012400
+    recipe: "{recipe}"
+    IRQ -> nvic@12

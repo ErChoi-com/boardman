@@ -328,7 +328,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             double g = 0;
             double c = 0;
-            if(bv > 0 && at < -bv + 3 * nvt)
+            if(bv > 0 && at < -bv + nvt * Math.Log(ibv / isat))    // from where the breakdown's current is the leakage's, so that there is no step
             {
                 double z = Math.Exp(Math.Min(-(at + bv) / nvt, 60.0));
                 c = -ibv * z;
@@ -996,6 +996,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     {
                         ratio = Math.Max(ratio, turn / (3 * unit));
                         if(turn > unit) most = Math.Max(most, turn / unit);
+                    else if(2 * turn < Math.Abs(_d1[i])) most = Math.Max(most, Math.Abs(_d1[i]) / unit);      // adrift, as with every switch off
                     }
                     continue;
                 }

@@ -996,14 +996,16 @@ def test_nearest_passes_over_a_class_shown_not_to_model_this_blocks_registers():
     does not count; a class replaces the name match only with fewer shown gaps here and more offsets shown read
     than shown missing (an unprobed class is not clean). Catches: the copied class that silently ignores the port select and the
     mask; a barely similar class with no measurement beating a close one with one measured gap."""
+    def fields(*offsets, bits=(0, 1, 2)):
+        return frozenset((o, b, 1) for o in offsets for b in bits)
     g0 = K(chip="g0", type="I.STM32F4_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}))
     wba = K(chip="wba", type="I.STM32WBA_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "SECCFGR#"}))
-    regs, offs = frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}), frozenset({0x0C, 0x60, 0x80})
+    regs, offs = frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}), fields(0x0C, 0x60, 0x80)
     probe = {"g0": {"exti": {"type": "I.STM32F4_EXTI", "probed": [0, 0x0C, 0x60, 0x80], "unhandled": [0x60, 0x80]}},
              "wba": {"exti": {"type": "I.STM32WBA_EXTI", "probed": [0, 0x0C, 0x60, 0x80], "unhandled": []}}}
     with C.patched(M, PROBE=probe):
         assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is wba
-        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", frozenset({0x0C}))[0] is g0
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", fields(0x0C))[0] is g0
         assert M.nearest([g0, wba], "EXTI", regs, "EXTI")[0] is g0
         g0_only = {"other": probe["g0"], "wba": probe["wba"]}
     with C.patched(M, PROBE=g0_only):
@@ -1020,6 +1022,14 @@ def test_nearest_passes_over_a_class_shown_not_to_model_this_blocks_registers():
     narrow = dict(narrow, wba={"exti": dict(probe["wba"]["exti"], probed=[0x90], unhandled=[0x90])})
     with C.patched(M, PROBE=narrow):     # WBA shown to read nothing here: net 0, no better than g0's 0
         assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
+    h7 = K(chip="h7", type="I.H7_ADC", stem="ADC", regs=frozenset({"ISR", "CR", "SQR#", "PCSEL"}), shape=fields(0x0C, 0x60, 0x80, bits=(8, 9)))
+    l5 = K(chip="l5", type="I.L5_ADC", stem="ADC", regs=frozenset({"ISR", "CR", "SQR#", "AWD2CR"}), shape=fields(0x0C, 0x60, 0x80))
+    answers = {"h7": {"adc1": {"type": "I.H7_ADC", "probed": [0, 0x0C, 0x60, 0x80], "unhandled": []}},
+               "l5": {"adc1": {"type": "I.L5_ADC", "probed": [0x0C, 0x60, 0x80, 0x84], "unhandled": [0x84]}}}
+    with C.patched(M, PROBE=answers):    # an L4's ADC has one register more than the L5's; the H7's has other registers at these offsets
+        for theirs, want in ((h7, l5), (dict(h7, shape=l5["shape"]), None)):
+            got = M.nearest([theirs, l5], "ADC", l5["regs"], "ADC1", l5["shape"] | fields(0x84))[0]
+            assert got is (want or theirs)
 
 
 def _routing_chip(select_in, sel_type, exti_type="I.STM32F4_EXTI", values=None):
@@ -1200,6 +1210,21 @@ def test_learn_keeps_a_link_to_one_of_a_blocks_inputs(work):
     b = next(k for k in known if k["renode_name"] == "gpioPortB")
     assert b["links"] == [("[0-15]", "SYSCFG", list(range(16)))], b["links"]
     assert next(k for k in known if k["renode_name"] == "syscfg")["port_inputs"]
+
+
+def test_an_example_with_another_layout_than_its_class_teaches_nothing(work):
+    """Renode's STM32L552 file gives the L5's I2C the F1's class, which has another register layout (no TIMINGR): a chip with the L5's I2C took that
+    class, and no part on its bus answered. The same for a USART with ICR and an SPI with TXDR on the old classes."""
+    def chip(name, blocks):
+        svd = _write(work, f"{name}.svd", C.svd_text(name.upper(), [{"name": n, "base": 0x40000000 + 0x400 * i, "regs": [C.reg(r, 4 * j, ["F"]) for j, r in enumerate(regs)]}
+                                                                    for i, (n, _, regs) in enumerate(blocks)]))
+        return _write(work, f"{name}.repl", "\n".join(f"{n.lower()}: {c} @ sysbus 0x{0x40000000 + 0x400 * i:08X}\n" for i, (n, c, _) in enumerate(blocks))), svd
+    new = ("I2C1", ("CR1", "CR2", "TIMINGR", "ISR")), ("USART1", ("CR1", "BRR", "ISR", "ICR")), ("SPI1", ("CR1", "CFG1", "SR", "TXDR"))
+    old = "I2C.STM32F1_I2C", "UART.STM32_UART", "SPI.STM32SPI"
+    wrong = chip("wrong", [(n, c, regs) for (n, regs), c in zip(new, old)])
+    right = chip("right", [(n, "I.New", regs[1:]) for n, regs in new] + [("I2C9", old[0], ("CR1", "CR2", "CCR"))])
+    known = M.learn([wrong, right])
+    assert [(k["svd_name"], k["type"]) for k in known] == [("I2C1", "I.New"), ("USART1", "I.New"), ("SPI1", "I.New"), ("I2C9", old[0])]
 
 
 def test_the_block_holding_the_port_select_takes_a_port_select_class(work):

@@ -77,7 +77,7 @@ Interrupts (2026-12-22, same pair set, fresh inputs, 738 shipped blocks): the ri
 nothing gives a line (`reports/irq_wiring.md`).
 STM32L151, G0, G4, L4, H5 and U5, one chip each: ADC1 (with its DMA), and the timer, USART and button interrupts pass
 firmware tests written from ST's manuals; on H5 and U5 so does a USART by DMA (`reports/newer_stm32.md`, with what is
-not modelled and what does not work, such as U5's I2C). `adc/build.py` is a step of its own: without it a
+not modelled and what does not work). `adc/build.py` is a step of its own: without it a
 generated model has the ADC class Renode's own files suggest.
 Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
@@ -86,7 +86,7 @@ Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `repor
 - It runs in Renode by hand (`mach create`, `machine LoadPlatformDescription @<chip>.repl`, `sysbus LoadELF ...`). boardman's `create(firmware=...)`,
   `run_firmware` and the bench know only the chips that Renode ships, and refuse a board with another.
 - `LOADS` means that Renode takes the file, no more. `newchip.json` has for each chip what was `left_out` and, first in `notes`, what is there and can't
-  work: a block on a Renode class of another register layout (an STM32U5's I2C, where no part answers), SysTick without this chip's clock (Renode
+  work: a block on a Renode class of another register layout (an I2C with TIMINGR on the F1's class: no part answers), SysTick without this chip's clock (Renode
   then counts at 419 MHz, so HAL_Delay is far too short), timers at the 10 MHz of the chip they were taken from.
 - Not checked, and in no note: a timer's width and the number of interrupt priority bits. They are the SVD's or the nearest shipped chip's, and
   both can be wrong: an STM32F373's TIM2 came out 16 bits wide (the manual: 32), with 3 priority bits (ST's header: 4).

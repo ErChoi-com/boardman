@@ -314,7 +314,7 @@ export class BakedBlock
         }
         let g = 0;
         let c = 0;
-        if(bv > 0 && at < -bv + 3 * nvt)
+        if(bv > 0 && at < -bv + nvt * Math.log(ibv / isat))    // from where the breakdown's current is the leakage's, so that there is no step
         {
             let z = Math.exp(Math.min(-(at + bv) / nvt, 60.0));
             c = -ibv * z;
@@ -982,6 +982,7 @@ export class BakedBlock
                 {
                     ratio = Math.max(ratio, turn / (3 * unit));
                     if(turn > unit) most = Math.max(most, turn / unit);
+                else if(2 * turn < Math.abs(_d1[i])) most = Math.max(most, Math.abs(_d1[i]) / unit);      // adrift, as with every switch off
                 }
                 continue;
             }

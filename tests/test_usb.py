@@ -24,9 +24,9 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp.sim import usb_overlay as U
+from kicad_mcp.sim import renode_chip, usb_overlay as U
 from kicad_mcp.sim.backend_renode import Renode, _mon_path
-from kicad_mcp.sim.firmware import export_renode, run_firmware
+from kicad_mcp.sim.firmware import export_renode, renode_cpus, renode_exe, run_firmware
 from quality import properties as P
 
 HERE = Path(__file__).resolve().parent
@@ -122,6 +122,27 @@ def test_a_repeated_usage_keeps_all_its_values():
     assert list(U.report_fields(fields, bytes([4, 5, 0])).values()) == [[4, 5, 0]]
 
 
+@pytest.mark.parametrize("items, want", [
+    ("0509 1901 2903 0905 1508 2501 7501 9504", ["Button 1", "Button 2", "Button 3", "Button 5"]),
+    ("0501 0930 1931 2932 1935 2935 7508 9504", ["X", "Y", "Z", "Rz"]),
+    ("0501 0b02000900 0930 1b0a000900 2b0b000900 7508 9504", ["Button 2", "X", "Button 10", "Button 11"]),
+])
+def test_usages_are_named_in_the_order_of_their_items(items, want):
+    """HID 1.11 6.2.2.8: usages and ranges go to the fields in the order they are written, and one of four bytes has its own page. Catches: a range put
+    after every single usage, the second range lost, and a four-byte usage read as a number on the page in force."""
+    fields = U.hid_report.parse(bytes.fromhex(f"1500 26ff00 {items} 8102".replace(" ", "")))["input"]
+    assert [f["name"] for f in fields] == want
+
+
+def test_a_maximum_of_one_byte_is_read_as_linux_reads_it():
+    """0x25 0xFF is 255 where the minimum isn't negative, whatever the field's size. Catches: 65535 for a field of 16 bits."""
+    for size in (8, 16):
+        f, = U.hid_report.parse(bytes([0x05, 1, 0x09, 0x30, 0x15, 0, 0x25, 0xFF, 0x75, size, 0x95, 1, 0x81, 2]))["input"]
+        assert (f["min"], f["max"]) == (0, 255)
+    f, = U.hid_report.parse(bytes.fromhex("05010930158125 7f7508950181 02".replace(" ", "")))["input"]
+    assert (f["min"], f["max"]) == (-127, 127)
+
+
 def test_a_limit_of_the_host_is_not_a_fault_of_the_device():
     """Catches: right firmware given errors for what only the simulator lacks, or the lack not said at all."""
     s = U.Summary()
@@ -149,11 +170,11 @@ class Machine:
     def __init__(self, folder: Path, elf: Path | None):
         o = U.overlay("stm32f072", {}, [U.DM, U.DP])
         repl = folder / "usb.repl"
-        repl.write_text("\n".join(['using "platforms/cpus/stm32f072.repl"', "", *o["lines"],
-                                   "nvic:", "    systickFrequency: 48000000", ""]), encoding="utf-8")
+        models, _ = renode_chip.write("stm32f072", folder, "STM32F072CBT6", {}, renode_cpus)
+        repl.write_text("\n".join(['using "./stm32f072.repl"', "", *o["lines"], ""]), encoding="utf-8")
         self.r = Renode(log=folder / "renode.log")
-        for c in o["includes"]:
-            self.r.cmd(f"include {_mon_path(c)}", 60)
+        for c in renode_chip.load_models(models + o["includes"], renode_exe()):
+            self.r.cmd(c, 60)
         self.r.cmd('mach create "usb"')
         self.r.cmd(f"machine LoadPlatformDescription {_mon_path(repl)}", 60)
         if elf:
@@ -620,6 +641,26 @@ def _cdc() -> Machine:
     atexit.register(m.r.close)
     m.enumeration = m.run(0.2)
     return m
+
+
+@pytest.mark.parametrize("length", [16, 20])
+def test_a_report_longer_than_its_packets_is_one_report(length):
+    """usb_long_report.c sends each report in packets of 8 bytes. Catches: every packet taken for a report (the descriptor says 16 or 20 bytes, so all
+    were "the wrong length"), and a report that ends with a full packet never told."""
+    d = _folder("long")
+    (d / "fw.ld").write_text("""MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 16K RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 4K }
+_estack = 0x20001000; SECTIONS { .text : { KEEP(*(.isr_vector)) *(.text*) *(.rodata*) } > FLASH .bss (NOLOAD) : { *(.bss*) *(.data*) } > RAM }
+""", encoding="utf-8")
+    subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m0", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", f"-DLEN={length}", "-T", str(d / "fw.ld"),
+                    str(HERE / "firmware" / "usb_long_report.c"), "-lgcc", "-o", str(d / "fw.elf")], check=True, capture_output=True, timeout=60)
+    m = Machine(d, d / "fw.elf")
+    try:
+        m.run(0.2)
+    finally:
+        m.r.close()
+    got = [e["data"] for e in m.events if e["event"] == "report"]
+    assert len(got) > 5 and [e for e in m.events if e["event"] in ("error", "limit")] == [], m.events[:20]
+    assert got == [bytes((n + i) % 256 for i in range(length)).hex() for n in range(len(got))]
 
 
 def test_libopencm3_cdc_enumerates_echoes_and_survives_a_suspend():

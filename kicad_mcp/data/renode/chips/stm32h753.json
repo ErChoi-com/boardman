@@ -1,0 +1,14 @@
+{
+ "source": "Internal triggers: Linux drivers/iio/trigger/stm32-timer-trigger.c. Its RCC is Renode's, which sets the timers' clocks itself",
+ "main_output": "1 8 15 16 17",
+ "triggers": {
+  "timer1": "15 2 3 4",
+  "timer2": "1 8 3 4",
+  "timer3": "1 2 15 4",
+  "timer4": "1 2 3 8",
+  "timer5": "1 8 3 4",
+  "timer8": "1 2 4 5",
+  "timer12": "4 5 - -",
+  "timer15": "1 3 - -"
+ }
+}

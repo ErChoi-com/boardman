@@ -35,11 +35,12 @@ Tables are read from `kicad_mcp/data/register_tables/` (which parts: `list(renod
 with its datasheet link on the manufacturer's own site and, per register, the datasheet `page` it was
 read from, or `no_pages` saying why none can be cited), then the project's `register_tables/` folder next to the root schematic, then
 the tools' `register_tables` argument (a `.json` file or folder, or a list of them); a later table for
-the same part replaces an earlier one. A generated model has registers only: no interrupt or
-alert outputs, no conversion timing, no values computed from other registers (INA219 current and
-power), no saturation at the end of a range (a TMP102 set to 128 C reads -128 C, not 127.9375 C), and
-one auto-increment rule (TCA9555 register pairs, the LIS3DH's MS bit and the MCP9808's alert flags are
-not modelled); each table's `note` says which. `tests/test_datasheet_models.py` checks every shipped
+the same part replaces an earlier one. A register can read a value worked out from
+others and from what you set on the part: a hook of kind `formula`, as the INA219's current is its shunt voltage
+times its calibration. `properties` names what can be set (the LIS3DH's acceleration in g, the levels outside a
+TCA9555), `terms` what several formulas share. A generated model has no interrupt or alert outputs and no
+conversion timing. What a table leaves out that you would miss stands under `lacks`, by the pin it belongs to, and
+`not_modelled` says it on a board where that pin is connected. `tests/test_datasheet_models.py` checks every shipped
 model in Renode against its datasheet (reset values, read-only registers, encodings, pointer), citing
 the page of each expected value.
 
