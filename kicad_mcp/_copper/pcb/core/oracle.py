@@ -31,7 +31,7 @@ kicad-cli 10.0 DRC, see docs/internal/ROUTER_V2_DESIGN.md Appendix A2 and bench/
                 not enter or touch them (reported as rule 'keepout', static). Every stage that asks this oracle
                 honours the plan that way, whatever its own search looked at.
     mask        graphics on the mask layers (hard for every net; stricter than KiCad);
-                foreign pads on outer layers: pad mask margin + half the minimum web (no tolerance)
+                foreign pads on outer layers: pad mask margin + the project's gap from mask to copper (no tolerance)
 
 Tolerance: KiCad flags clearance / hole / edge only when the gap is more than 0.5 um short, so
 those three rules are judged with ``tol`` (types.TOL_MM); mask and keep-out rules with none.
@@ -98,6 +98,7 @@ class Oracle:
         ov = overrides or {}
         self.mask_margin = float(ov.get("mask_margin") or 0.0)
         self.mask_web = float(ov.get("mask_web") or 0.0)
+        self.mask_gap = float(ov.get("mask_gap") or 0.0)
         self.mask_openings_hard = True      # graphics on the mask layers block every net (a part's own: all but the nets of its pads)
         self.net_clr = {}                   # net name -> clearance raised by the plan (set_clearance)
         self.checks = 0                     # seg_ok / via_ok / blockers calls (budget: 1 unit per 8)
@@ -122,7 +123,7 @@ class Oracle:
                 mg = fpm.get(pad.ref)
             if mg is None:
                 mg = self.mask_margin
-            mneed = (mg + self.mask_web / 2) if overrides is not None else 0.0
+            mneed = (mg + self.mask_gap) if overrides is not None else 0.0         # the web is asked between two openings, not of copper
             if lc:
                 self._hole_override[id(pad)] = float(lc)
             for shs in pad.shapes.values():
