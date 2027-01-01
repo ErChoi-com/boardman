@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import own_chips
+from . import chip_platforms
 from .backend import Backend, BackendError, Snapshot
 from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, nothing_at, renode_args, renode_exe, watch_owner
 from .peers import MACHINE, Peer
@@ -391,7 +391,7 @@ def elf_machine(path) -> int | None:
 
 
 class RenodeBackend(Backend):
-    """An STM32, or a chip of own_chips, in a Renode process of its own. The pins of an STM32 are read from its registers (gpio_layout v2 or f1); a chip of ours
+    """An STM32, or a chip of chip_platforms, in a Renode process of its own. The pins of an STM32 are read from its registers (gpio_layout v2 or f1); a chip of ours
     tells them itself, pulls and PWM included, as they are at the pin (gpio_layout told).
 
     plan: bench.plan_bench's. folder: where the log and the start-up script go. mips: instructions per virtual microsecond."""
@@ -482,7 +482,7 @@ class RenodeBackend(Backend):
         name = re.sub(r"\W", "_", Path(self.plan["schematic"]).stem) or "board"
         for c in self.plan["includes"]:
             r.cmd(f"include {_mon_path(c)}", RENODE_START_S)
-        for line in [*self.peer.load(self.dir, _mon_path, RESET_VECTORS), *own_chips.together([self.plan["cpu"], self.peer.cpu])] if self.peer else ():
+        for line in [*self.peer.load(self.dir, _mon_path, RESET_VECTORS), *chip_platforms.together([self.plan["cpu"], self.peer.cpu])] if self.peer else ():
             r.cmd(line, RENODE_START_S)
         self._machine, self._peer_at = name, 0
         r.cmd(f'mach create "{name}"', RENODE_START_S)
@@ -490,7 +490,7 @@ class RenodeBackend(Backend):
         r.cmd("logLevel 2 sysbus")
         r.cmd(f"sysbus LoadELF {_mon_path(self.elf)}", RENODE_START_S)
         r.cmd(RESET_VECTORS)
-        for line in own_chips.ready(self.plan["cpu"], bool(self.plan["usb"]) and not self.peer):
+        for line in chip_platforms.ready(self.plan["cpu"], bool(self.plan["usb"]) and not self.peer):
             r.cmd(line)
         if self.peer:
             r.cmd(self.peer.connect(self.plan["cpu"]))
@@ -678,7 +678,7 @@ class RenodeBackend(Backend):
         return None
 
     def cable(self, plugged):
-        line = own_chips.cable(self.plan["cpu"], plugged) if self.plan["usb"] else None
+        line = chip_platforms.cable(self.plan["cpu"], plugged) if self.plan["usb"] else None
         if not line:
             return super().cable(plugged)
         self._r.cmd(line)

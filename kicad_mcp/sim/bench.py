@@ -35,7 +35,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import own_chips
+from . import chip_platforms
 from .backend import Backend, Snapshot
 from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty  # noqa: F401  (used from here too)
 from .fwsim import chip_for
@@ -255,14 +255,14 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
         if name.startswith("gpioPort"):
             ports[name] = d["addr"]
             gpio_layout = "f1" if "F1" in d["type"] else ("v2" if "STM32" in d["type"] else gpio_layout)
-    own = own_chips.index().get(ex["cpu"])
+    own = chip_platforms.index().get(ex["cpu"])
     if own:
         gpio_layout, ports = "told", {n: periph[n]["addr"] for n in own["ports"]}
     adcs = [n for n, d in periph.items() if d["type"].startswith("Analog.") and "ADC" in d["type"].upper()]
     adc = adcs[0] if adcs else None
     vref = _float(periph.get(adc, {}).get("props", {}).get("referenceVoltage"), 3.3) if adc else 3.3
-    adc, analog_pins = own_chips.adc(ex["cpu"]) or ((None, {}) if own else (adc, STM32_ADC_CH if ex["cpu"] in ADC_TABLE_CPUS else {}))
-    vref = own_chips.SUPPLY if own else vref
+    adc, analog_pins = chip_platforms.adc(ex["cpu"]) or ((None, {}) if own else (adc, STM32_ADC_CH if ex["cpu"] in ADC_TABLE_CPUS else {}))
+    vref = chip_platforms.SUPPLY if own else vref
     board = board_plan(S, fw, ex["leds"], ex["buttons"], _renode_port, lambda pin: analog_pins.get(pin) if adc else None, bool(adc))
 
     # pins that a simulated part drives (an interrupt line, a chip's output): their level is that part's, no pull's
@@ -923,7 +923,7 @@ def backend_for(schematic: str, elf: str, firmware: str | None, mcu: str | None,
     plan = plan_bench(schematic, str(folder), firmware, mcu, chips)
     beside = Peer(peer) if peer else None
     if beside:
-        if not own_chips.index().get(plan["cpu"], {}).get("radio"):
+        if not chip_platforms.index().get(plan["cpu"], {}).get("radio"):
             raise ValueError(f"peer: {plan['mcu_part']} has no simulated radio")
         plan["peer"] = beside.entry.get("what") or f"{beside.elf.name} on an {beside.chip['chip']}"
         plan["not_simulated"] += [f"Radio: {w}" for w in beside.entry.get("not_simulated", ())]

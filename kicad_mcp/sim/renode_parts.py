@@ -320,7 +320,7 @@ def _mcu_roles(schematic: str, S, fw: dict | None) -> dict:
 def _wires(S) -> str | None:
     """The class that stands for a bus's wires, for an MCU whose serial blocks go to any pin: parts are found there by the pins the firmware chooses."""
     from .firmware import renode_cpu
-    from .own_chips import index
+    from .chip_platforms import index
     return next((w for n in S.part_names if (w := index().get(renode_cpu(n), {}).get("wires"))), None)
 
 
@@ -345,7 +345,7 @@ def _kind(inst: str) -> str:
 
 def controllers(cpu: str | None) -> dict | None:
     """{controller: 'i2c', 'spi' or 'i2c spi' (one that the firmware can use as either)} of a CPU file, or None."""
-    from .own_chips import index
+    from .chip_platforms import index
     return (index().get(cpu) or {}).get("buses") or catalogue()["cpus"].get(cpu)
 
 

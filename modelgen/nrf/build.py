@@ -4,7 +4,7 @@
 
 <mdk folder>: bsp/stable/mdk of NordicSemiconductor/nrfx, which has every chip's SVD. The JSON holds what the models run on: each block's layout, read by layout.py,
 and the recipe's own figures. In the .repl, {data} stands for that file's path; boardman fills it in.
-chips/index.json tells boardman what it has to know of each chip to put it on a board: kicad_mcp/sim/own_chips.py reads it.
+chips/index.json tells boardman what it has to know of each chip to put it on a board: kicad_mcp/sim/chip_platforms.py reads it.
 """
 import copy
 import json

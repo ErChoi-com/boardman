@@ -1,4 +1,4 @@
-"""USB for the STM32F042 / F072 and the chips of own_chips that have it: the lines that add boardman's USB device and host to a
+"""USB for the STM32F042 / F072 and the chips of chip_platforms that have it: the lines that add boardman's USB device and host to a
 board's Renode machine, and what the host saw, read back.
 
 Renode's STM32F0 files only tag the USB peripheral. The overlay puts BoardmanStm32Usb.cs in its
@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import hid_report, own_chips
+from . import hid_report, chip_platforms
 
 HOST = "usbHost"
 USBIP = "usbIp"                 # the USB/IP server that can take the host's place (bench.Bench.usbip)
@@ -49,8 +49,8 @@ hsi48: Miscellaneous.BoardmanStm32F0Hsi48 @ sysbus
 def overlay(cpu: str, fw_pins: dict, wired, usb_pins=()) -> dict | None:
     """{lines, includes} for a board whose MCU's USB is in use, else None. fw_pins: the pin file's
     pins; without one, D- and D+ both going somewhere (`wired`, pin names) counts as in use.
-    A chip of own_chips brings its USB device with it, on pins of their own: usb_pins, those of them that go somewhere."""
-    if device := next(iter(own_chips.index().get(cpu, {}).get("usb", ())), None):
+    A chip of chip_platforms brings its USB device with it, on pins of their own: usb_pins, those of them that go somewhere."""
+    if device := next(iter(chip_platforms.index().get(cpu, {}).get("usb", ())), None):
         if not {"D+", "D-"} <= set(usb_pins):
             return None
         return {"lines": (_HOST % {"device": device}).split("\n"), "includes": [(MODELS / s).resolve().as_posix() for s in SOURCES[-2:]]}

@@ -1,7 +1,7 @@
 """A second device beside the board, in the same simulation and on the same air: a simulated computer for a Bluetooth gamepad, or a second board's firmware.
 
 data/peers/peers.json has an entry for each that comes with boardman: its program, its chip, the lines it takes on its serial port and how its output is read.
-Any other program for a chip with a radio (own_chips) can stand there too: {"elf": ..., "chip": "nRF52840"}; its serial output is given as it is.
+Any other program for a chip with a radio (chip_platforms) can stand there too: {"elf": ..., "chip": "nRF52840"}; its serial output is given as it is.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import re
 from functools import cache
 from pathlib import Path
 
-from . import hid_report, own_chips
+from . import hid_report, chip_platforms
 from .usb_overlay import KEEP, report_fields
 
 FOLDER = Path(__file__).parents[1] / "data" / "peers"
@@ -39,10 +39,10 @@ class Peer:
             raise ValueError("peer: a name of boardman's own, or {'elf': its program, 'chip': 'nRF52840'}")
         if not Path(what["elf"]).is_file():
             raise FileNotFoundError(f"peer: no program at {what['elf']}")
-        self.elf, self.cpu = Path(what["elf"]), own_chips.cpu_for(what["chip"])
-        if not self.cpu or not own_chips.index()[self.cpu]["radio"]:
-            raise ValueError(f"peer: {what['chip']} has no simulated radio; these have: {', '.join(c['chip'] for c in own_chips.index().values() if c['radio'])}")
-        self.chip, self.entry = own_chips.index()[self.cpu], entry
+        self.elf, self.cpu = Path(what["elf"]), chip_platforms.cpu_for(what["chip"])
+        if not self.cpu or not chip_platforms.index()[self.cpu]["radio"]:
+            raise ValueError(f"peer: {what['chip']} has no simulated radio; these have: {', '.join(c['chip'] for c in chip_platforms.index().values() if c['radio'])}")
+        self.chip, self.entry = chip_platforms.index()[self.cpu], entry
         self.console = self.chip["uarts"][0]
         self.baud = entry.get("baud", 115200)
 
@@ -52,13 +52,13 @@ class Peer:
             (out / f"peer_{u}.txt").unlink(missing_ok=True)
         folder = out / "peer"
         folder.mkdir(exist_ok=True)
-        return [f'emulation {own_chips.AIR} "{AIR}"', f'mach create "{MACHINE}"', f"machine LoadPlatformDescription {mon_path(own_chips.write(self.cpu, folder))}",
-                f"sysbus LoadELF {mon_path(self.elf)}", reset_vectors, *own_chips.ready(self.cpu), self.connect(self.cpu),
+        return [f'emulation {chip_platforms.AIR} "{AIR}"', f'mach create "{MACHINE}"', f"machine LoadPlatformDescription {mon_path(chip_platforms.write(self.cpu, folder))}",
+                f"sysbus LoadELF {mon_path(self.elf)}", reset_vectors, *chip_platforms.ready(self.cpu), self.connect(self.cpu),
                 *(f"sysbus.{u} CreateFileBackend {mon_path(out / f'peer_{u}.txt')} true" for u in self.chip["uarts"])]
 
     @staticmethod
     def connect(cpu: str) -> str:
-        return f"connector Connect sysbus.{own_chips.index()[cpu]['radio'][0]} {AIR}"
+        return f"connector Connect sysbus.{chip_platforms.index()[cpu]['radio'][0]} {AIR}"
 
     def say(self, line: str, board: str) -> list[str]:
         """Monitor lines that type a line into it; board: the machine that the other commands are for."""

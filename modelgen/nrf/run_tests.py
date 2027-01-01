@@ -4,6 +4,7 @@
 
 on=renode: the same firmware on the platform file that Renode itself ships, for the chips it has.
 step_us: the time step between chips (Renode's quantum); the results must not depend on it.
+faults: as the only name, each fault of faults.json is put in by itself, and its test has to fail. The exit code is 1 if a test fails, or doesn't notice its fault.
 plant: a fault put into the C# of one file before it is loaded, to see whether the tests notice.
 Needs RENODE (the folder), arm-none-eabi-gcc. Several names run side by side.
 """
@@ -269,11 +270,29 @@ def on_air(exp, heard):
     return bad, ok
 
 
+def faults(work, opts):
+    """Each planted fault, one at a time: the ones that no test noticed."""
+    listed = json.loads((HERE / "faults.json").read_text(encoding="utf-8"))
+
+    def one(f):
+        own = work / f"fault{listed.index(f)}"
+        own.mkdir(exist_ok=True)
+        return run(f["test"], work=own, plant=f"{f['file']}:{f['old']}=>{f['new']}", **opts)
+    with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        got = list(pool.map(one, listed))
+    for f, r in zip(listed, got):
+        stopped = [n for n in r["notes"] if n.startswith("Renode stopped")]
+        print(f"{f['test']:12} {'not run: ' + stopped[0] if stopped else str(len(r['bad'])) + ' failed' if r['bad'] else 'NOT NOTICED'}  {f['what']}")
+    return sum(not r["bad"] or any(n.startswith("Renode stopped") for n in r["notes"]) for r in got)
+
+
 def main(argv):
     opts = dict(a.split("=", 1) for a in argv[1:] if re.match(r"^(chip|on|step_us|work|plant)=", a))
     names = [a for a in argv[1:] if re.fullmatch(r"\w+", a)] or sorted(p.stem for p in TESTS.glob("*.c"))
     work = Path(opts.pop("work", None) or tempfile.mkdtemp(prefix="nrf_tests_"))
     work.mkdir(parents=True, exist_ok=True)
+    if names == ["faults"]:
+        return int(faults(work, opts) > 0)
     total = [0, 0, 0]
     with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         for r in pool.map(lambda n: run(n, work=work, **opts), names):
@@ -283,7 +302,7 @@ def main(argv):
                 print("\n".join("    " + b for b in r["bad"]))
                 print("\n".join("    log: " + b[:220] for b in r["log"]))
     print(f"{total[0]} passed, {total[1]} failed, {total[2]} not known")
-    return 0
+    return int(total[1] > 0)
 
 
 if __name__ == "__main__":
