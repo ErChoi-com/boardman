@@ -1716,6 +1716,13 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             DeviceAddress = deviceAddress;
         }
 
+        // words that Nordic's start-up code reads and the manual doesn't list: the recipe has them by address
+        public override uint ReadDoubleWord(long offset)
+        {
+            var hidden = regs.Options["unlisted"]?["0x" + offset.ToString("X")];
+            return hidden != null ? (uint)hidden : base.ReadDoubleWord(offset);
+        }
+
         public override void WriteDoubleWord(long offset, uint value)
         {
             this.Log(LogLevel.Warning, "FICR can't be written");
