@@ -174,7 +174,7 @@ def _few(schematic_path: str, analysis: str, params: dict, timeout: float) -> di
                          + (", 'source': 'V1'}" if "source" in need else ", 'input': 'IN'}" if "input" in need else "}"))
     with tempfile.TemporaryDirectory(prefix="kicad_sim_") as tmp:
         skipped: list[str] = []
-        net = _netlist(schematic_path, Path(tmp), skipped)
+        net = _netlist(schematic_path, skipped)
         have = _vectors(net)
         node = {k: _wanted([str(params[k])], have)[str(params[k])] for k in need - {"source"}}
         if analysis == "tf":
@@ -222,7 +222,7 @@ def run(schematic_path: str, analysis: str, params: dict, cmd: str, probes: list
         raise ValueError(f"vary of {analysis} needs measure: the figures to compare, like ['{'bandwidth' if analysis == 'ac' else 'max'}(OUT)']")
     with tempfile.TemporaryDirectory(prefix="kicad_sim_") as tmp:
         skipped: list[str] = []
-        net = _netlist(schematic_path, Path(tmp), skipped)
+        net = _netlist(schematic_path, skipped)
         have = _vectors(net)
         if analysis == "op":
             asked = [str(p) for p in probes] if probes else [k.upper() if not k.startswith("I(") else k for k in have if not re.search(r"net-_", k)]

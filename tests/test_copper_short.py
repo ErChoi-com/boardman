@@ -83,7 +83,7 @@ def test_a_long_track_comes_out_at_its_ipc_figure_and_never_below_it_by_wide_end
 def _sheet(neck, L, wide, amps, p=0.05, far=15.0):
     """The hottest point of a neck L mm long, rim to rim between two wide tracks with round ends, solved in two
     dimensions: current and heat in the copper plane, each losing to the board what IPC-2221 implies. Half, by symmetry."""
-    from kicad_mcp.checks.copper_check import _pcg
+    from kicad_mcp.checks.copper_check import _sheet_by_sheet
     gap = wide + L
     x, y = np.meshgrid((np.arange(round((2 * far + gap) / p)) + .5) * p - far, (np.arange(round(wide / 2 / p)) + .5) * p)
 
@@ -99,7 +99,7 @@ def _sheet(neck, L, wide, amps, p=0.05, far=15.0):
 
     def solve(g, own, rhs):
         d = np.bincount(ia, minlength=n) * g + np.bincount(ib, minlength=n) * g + own
-        return _pcg(d, ia, ib, np.full(len(ia), g), rhs[:, None])[:, 0]
+        return _sheet_by_sheet(d, ia, ib, np.full(len(ia), g), rhs[:, None])[:, 0]
     s, k = T_MM * 1e-3 / RHO, K_CU * T_MM * 1e-3
     first, last = ids[:, 0], ids[:, -1]
     out, into = np.zeros(n), np.zeros(n)
@@ -130,7 +130,7 @@ def _board_3d(neck, L, wide, amps, k_xy=0.8, k_z=0.3, air=10.0):
     """The hottest point of a neck L mm long that ends at a pin with nothing beyond, fed by a wide track, on 1.6 mm FR-4 in
     still air with no other copper: the whole board solved in three dimensions, half by symmetry. k_xy and k_z are FR-4's
     W/(m K) along and through it, air what a face loses to the room in W/(m2 K); IPC-2221 isn't in it."""
-    from kicad_mcp.checks.copper_check import _pcg
+    from kicad_mcp.checks.copper_check import _sheet_by_sheet
 
     def out_to(far, step, most=3.0):
         at = [0.0]
@@ -159,7 +159,7 @@ def _board_3d(neck, L, wide, amps, k_xy=0.8, k_z=0.3, air=10.0):
         d[at[:, :, face].ravel()] += air * area.ravel()
     q = np.zeros(at.shape)
     q[:, :, 0] = np.where(cu, (amps / 2 / np.where(half > 0, half, 1)[:, None] / t) ** 2 * RHO * t * area, 0.0)
-    T = _pcg(d, ia, ib, g, q.reshape(-1, 1)).reshape(at.shape)[:, :, 0]
+    T = _sheet_by_sheet(d, ia, ib, g, q.reshape(-1, 1)).reshape(at.shape)[:, :, 0]
     return T[(x > 0) & (x < L * 1e-3)].max()
 
 
@@ -278,9 +278,9 @@ def test_each_supplys_current_goes_back_to_its_own_connector(work):
     assert _ap(_worst(res, "track_current", "GND")["value"], 3.0)
 
 
-def test_the_solver_for_large_boards_gives_what_solving_directly_gives(monkeypatch):
-    """Over 2,500 nodes the network is solved step by step with a coarse copy to help. Copper is uneven: plane cells beside
-    thin tracks, parts of the net joined by the feed alone, single nodes. Same volts as numpy's direct solution."""
+def test_the_solver_gives_what_solving_the_whole_at_once_gives():
+    """The network is solved group by group. Copper is uneven: plane cells beside thin tracks, parts of the net joined by the
+    feed alone, two tracks between the same two points, single nodes. Same volts as numpy's solution of the whole matrix."""
     from kicad_mcp.checks import copper_check as K
 
     def gen(rng):
@@ -306,11 +306,18 @@ def test_the_solver_for_large_boards_gives_what_solving_directly_gives(monkeypat
                 last = n
         lone = N.node()
         N.add(ref, lone, 0.1)
+        N.add(lone, ref, 0.3)
+        N.add(cells[0][0], cells[0][1], 2e-3)
         cols = [{last: -1.0, lone: 2.0}, {cells[1][1]: 1.0}]
-        want = K._solve(N, [ref], cols)[1]
-        monkeypatch.setattr(K, "DENSE_MAX", 0)
-        got = K._solve(N, [ref], cols)[1]
-        monkeypatch.undo()
+        row, got, *_ = K._solve(N, [ref], cols)
+        G, amps = np.zeros((len(row) + 1,) * 2), np.zeros((len(row) + 1, len(cols)))       # the last row: the reference
+        for u, v, ohm, _ in N.res:
+            i, j = row.get(u, -1), row.get(v, -1)
+            G[[i, j, i, j], [i, j, j, i]] += np.array([1, 1, -1, -1]) / ohm
+        for k, col in enumerate(cols):
+            for node, a in col.items():
+                amps[row[node], k] = a
+        want = np.linalg.solve(G[:-1, :-1], amps[:-1])
         assert np.abs(got - want).max() <= 1e-7 * np.abs(want).max(), np.abs(got - want).max()
     P.for_all(gen, check, seeds=range(25))
 

@@ -566,7 +566,7 @@ def export_fabrication(board_path: str, format: str, output: str | None = None, 
         ext = {"zip": ".zip", "tgz": ".tgz", "none": None}.get(comp, ".zip")
     if fmt == "ipc2581" and opts.get("compress") is True:
         ext = ".zip"
-    board = read_board(str(src)) if any(spec.get(k, ("", ""))[1] == "layers" for k in opts) else None
+    board = load(str(src)) if any(spec.get(k, ("", ""))[1] == "layers" for k in opts) else None
     ctx = {"board": board, "src": src}
     args = _build(spec, opts, ctx)
     if variant is not None:
@@ -649,7 +649,7 @@ def export_board_plot(board_path: str, format: str = "pdf", layers: list[str] | 
     if md not in ("single", "separate", "multipage") or (md == "multipage" and fmt != "pdf"):
         raise ValueError("mode must be single or separate (or multipage for pdf)")
     src = _input(board_path, ".kicad_pcb")
-    board = read_board(str(src))
+    board = load(str(src))
     if layers is None:
         cu = [board.GetStandardLayerName(l) for l in board.GetEnabledLayers().CuStack()]
         layers = cu + ["F.Silkscreen", "B.Silkscreen", "Edge.Cuts"]

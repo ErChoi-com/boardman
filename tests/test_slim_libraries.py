@@ -11,10 +11,12 @@ import re
 from pathlib import Path
 
 from kicad_mcp import app
+from kicad_mcp.kicad import lib_config as L
+from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.pcb import board as B
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.checks.cli_tools import run_drc, run_erc
-from kicad_mcp.kicad.lib_config import slim_config_home, used_nicknames
+from kicad_mcp.kicad.lib_config import slim_config_home, used_parts
 
 
 def _said(rep: dict) -> list:
@@ -43,11 +45,50 @@ def test_the_reports_are_the_same(project, board, monkeypatch):
 
 def test_only_checks_get_the_short_list_and_only_what_is_used(board):
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 110)
-    assert "Resistor_SMD" in used_nicknames(Path(board))
+    assert "Resistor_SMD" in used_parts(Path(board))
     assert app.cli_env(["pcb", "export", "gerbers", board]) is None
     home = Path(app.cli_env(["pcb", "drc", board])["KICAD_CONFIG_HOME"])
     table = (home / app.KICAD_CONFIG.name / "fp-lib-table").read_text(encoding="utf-8")
     assert '"Resistor_SMD"' in table and "Package_SO" not in table
+
+
+def test_a_small_copy_holds_what_is_used_and_what_that_is_made_from(work):
+    """A symbol derived from another is nothing without it. A library laid out another way, or a name with a quote in it, is
+    left whole: a part that is there must not be told missing."""
+    lib = work / "L.kicad_sym"
+    one = '\t(symbol "{0}"\n\t\t{1}\n\t\t(symbol "{0}_1_1"\n\t\t\t(pin)\n\t\t)\n\t)\n'
+    text = '(kicad_symbol_lib\n\t(version 1)\n' + "".join(one.format(n, x) for n, x in (
+        ("Base", "(pin_names)"), ("Other", "(pin_names)"), ("Kid", '(extends "Base")'), ("Kid2", '(extends "Other")'))) + ")\n"
+    lib.write_bytes(text.encode())
+    some = L._symbols(lib, {"Kid", "Nowhere"}).decode()
+    assert re.findall(r'^\t\(symbol "(.*)"', some, re.M) == ["Kid", "Base"]
+    assert S.block_end(some, 0) == len(some) - 1 and some.startswith(text[:text.index("\t(symbol")])
+    lib.write_bytes(text.replace("\n", "\r\n").encode())
+    assert L._symbols(lib, {"Kid"}) is None
+    row = f'(lib (name "L")(type "KiCad")(uri "{lib.as_posix()}")(options "")(descr ""))'
+    assert L._files_read(row, {"Kid"}, {}) == (lib,) and L._files_read(row, {'3\\"'}, {}) == ()
+
+
+def test_a_library_that_changed_is_copied_again(board, work, monkeypatch):
+    """Fails if a footprint edited in a library of the global table is compared with its copy from before."""
+    cfg, lib = work / "cfg" / "10.0", work / "Mine.pretty"
+    cfg.mkdir(parents=True)
+    lib.mkdir()
+    (lib / "R.kicad_mod").write_text("(footprint one)", encoding="utf-8")
+    (lib / "Unused.kicad_mod").write_text("(footprint two)", encoding="utf-8")
+    for name in ("fp-lib-table", "sym-lib-table"):
+        (cfg / name).write_text(f'({name.replace("-", "_")}\n  (lib (name "Mine")(type "KiCad")(uri "${{HERE}}/Mine.pretty")(options "")(descr ""))\n)\n',
+                                encoding="utf-8")
+    monkeypatch.setenv("HERE", str(work))
+    Path(board).write_text(Path(board).read_text(encoding="utf-8") + '\n"Mine:R"', encoding="utf-8")
+
+    def copied():
+        home = slim_config_home(Path(board), cfg, {})
+        uri = re.search(r'uri "([^"]+)"', (home / "10.0" / "fp-lib-table").read_text(encoding="utf-8"))[1]
+        return {f.name: f.read_text(encoding="utf-8") for f in Path(uri).iterdir()}
+    assert copied() == {"R.kicad_mod": "(footprint one)"}
+    (lib / "R.kicad_mod").write_text("(footprint three)", encoding="utf-8")
+    assert copied() == {"R.kicad_mod": "(footprint three)"}
 
 
 def test_a_table_it_cannot_follow_means_the_users_own_settings(board, work):
@@ -77,6 +118,6 @@ def test_a_sheet_that_lies_elsewhere_is_followed_and_an_old_copy_is_not(project,
     old = root.parent / ".checkpoints" / "1"
     old.mkdir(parents=True)
     (old / root.name).write_text('(kicad_sch (lib_id "LibOld:z"))', encoding="utf-8")
-    got = used_nicknames(root)
-    assert {"LibA", "LibB"} <= got and "LibOld" not in got
-    assert {"LibA", "LibB"} <= used_nicknames(root.with_suffix(".kicad_pcb"))
+    got = used_parts(root)
+    assert {"LibA", "LibB"} <= got.keys() and "LibOld" not in got
+    assert {"LibA", "LibB"} <= used_parts(root.with_suffix(".kicad_pcb")).keys()

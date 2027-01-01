@@ -28,12 +28,10 @@ that a refill would change: the copper checked is not the copper that would be m
 """
 from __future__ import annotations
 
+import json
 import math
-import os
-import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -43,6 +41,7 @@ from ..calc import calculators as CA
 from ..app import find_net, load, mcp
 from ..calc.copper_heat import MOST_OVER, rises
 from .verdict import verdict
+from ..pcb import outlines
 
 DT_DEFAULT = 10.0            # degC rise the copper may take from its own current (IPC-2221)
 DT_MAX = 100.0
@@ -52,13 +51,9 @@ ZONE_MAX_CELLS = 60_000      # raster cells per net, all zone layers together
 ZONE_PITCH_MIN_MM = 0.1      # finest raster pitch
 PAD_GRID_MM = 5.0        # cell of the grid that finds the pads a via may sit in (a search aid, not a limit)
 SLIT_MM = 1e-4               # intervals of a scanline closer than this are one (KiCad's zero-width fracture slits)
-PROJECT_FILES = (".kicad_pro", ".kicad_dru")   # copied beside the board for the refill
 FILL_TOL = 0.01              # a zone whose filled area a refill changes by more than this is stale
 FILL_TIMEOUT_S = 600          # longest wait for the refill of the stale-fill check; past it, freshness is not known
-DENSE_MAX = 2500             # nodes solved directly; above, conjugate gradients
-CG_TOL = 1e-10               # relative residual
-CG_MAX_ITERS = 50_000
-COARSE_CELLS, COARSE_MAX = 40, 1000    # cells to a patch, patches at most, in the solver's coarse copy
+BLOCK = 32                   # nodes that the solver takes out of a network at a time, at the least
 PASSIVE_PREFIXES = ("R", "C", "L", "FB", "F", "D", "TP", "H", "MH", "JP", "NT", "Y", "X")
 COPPER_KEYS = ("temp_rise_c", "drop_max", "feeds")
 NOT_CHECKED = ["how warm a pour gets: its current is followed and its voltage drop counted, but a narrow way through it is not "
@@ -105,23 +100,6 @@ def _seg_dist(p, a, b):
     L2 = dx * dx + dy * dy
     t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
     return math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy), t
-
-
-def _rings(polyset) -> list[np.ndarray]:
-    out = []
-    for i in range(polyset.OutlineCount()):
-        chains = [polyset.COutline(i)] + [polyset.CHole(i, h) for h in range(polyset.HoleCount(i))]
-        for ch in chains:
-            n = ch.PointCount()
-            if n >= 3:
-                out.append(np.array([[ch.CPoint(k).x, ch.CPoint(k).y] for k in range(n)], dtype=float) / 1e6)
-    return out
-
-
-def _edges(rings) -> np.ndarray:
-    """(E, 4) x1 y1 x2 y2 of every ring edge, in mm."""
-    es = [np.hstack([r, np.roll(r, -1, axis=0)]) for r in rings]
-    return np.vstack(es) if es else np.zeros((0, 4))
 
 
 def _crossings(E: np.ndarray, c: float, axis: int) -> np.ndarray:
@@ -429,10 +407,11 @@ class _Copper:
                 if name not in self.t or not z.HasFilledPolysForLayer(lid):
                     continue
                 ps = z.GetFilledPolysList(lid)
-                rings = _rings(ps)
+                outs = [pcbnew.SHAPE_POLY_SET(ps.COutline(i)) for i in range(ps.OutlineCount())]
+                own = [outlines.rings(o) for o in outs]
+                rings = outlines.rings(ps) if any(ps.HoleCount(i) for i in range(len(outs))) else [r for o in own for r in o]
                 if rings:
-                    outs = [pcbnew.SHAPE_POLY_SET(ps.COutline(i)) for i in range(ps.OutlineCount())]
-                    layers.setdefault(name, []).append((z, _edges(rings), ps.Area() / 1e12, outs))
+                    layers.setdefault(name, []).append((z, outlines.edges(rings), ps.Area() / 1e12, [(o, outlines.nm(r)) for o, r in zip(outs, own)]))
         if not layers:
             return
         area = sum(zz[2] for zs in layers.values() for zz in zs)
@@ -460,7 +439,7 @@ class _Copper:
             for r, c_ in zip(rr.tolist(), cc.tolist()):
                 ids[r, c_] = N.node()
             rs = self.rho / (self.t[name] * 1e-3)       # ohm per square
-            outs = [(z, o, o.BBox()) for z, _, _, os_ in zs for o in os_]
+            outs = [(z, o, o.BBox(), edges) for z, _, _, os_ in zs for o, edges in os_]
             grid = {"layer": name, "ids": ids, "xc": xc, "yc": yc, "p": p, "rs": rs, "outs": outs,
                     "onode": {}, "ocells": {}}
             self.N.cells.append(grid)
@@ -486,7 +465,8 @@ class _Copper:
                     continue
                 poly = pad.GetEffectivePolygon(lid, pcbnew.ERROR_INSIDE)
                 pbb = pad.GetBoundingBox()
-                touched = [k for k, (_, o, bb) in enumerate(outs) if bb.Intersects(pbb) and poly.Collide(o, 0)]
+                shape = outlines.nm(outlines.rings(poly))
+                touched = [k for k, (_, o, bb, edges) in enumerate(outs) if bb.Intersects(pbb) and outlines.touch(poly, o, shape, edges)]
                 if not touched:
                     continue
                 zone = outs[touched[0]][0]
@@ -525,7 +505,7 @@ class _Copper:
             return k
         for i in range(len(outs)):
             for j in range(i + 1, len(outs)):
-                if outs[i][0] is not outs[j][0] and outs[i][2].Intersects(outs[j][2]) and outs[i][1].Collide(outs[j][1], 0):
+                if outs[i][0] is not outs[j][0] and outs[i][2].Intersects(outs[j][2]) and outlines.touch(outs[i][1], outs[j][1], outs[i][3], outs[j][3]):
                     canon[cf(j)] = cf(i)
         grid["canon"] = [cf(k) for k in range(len(outs))]
         root = _components(mask, hlink, vlink)
@@ -560,7 +540,7 @@ class _Copper:
     def _outline_at(self, grid, xy):
         """The (merged) outline of the fill that holds the point, or None."""
         P = pcbnew.VECTOR2I(round(xy[0] * 1e6), round(xy[1] * 1e6))
-        for k, (_, o, bb) in enumerate(grid["outs"]):
+        for k, (_, o, bb, _) in enumerate(grid["outs"]):
             if bb.Contains(P) and o.Contains(P):
                 return grid["canon"][k]
         return None
@@ -720,165 +700,116 @@ def _pad_edge(pad, c, d, p) -> float:
 
 # ----------------------------------------------------------------------------- solving
 def _solve(N: _Net, ref_nodes: list, columns: list[dict]):
-    """columns: [{node: amps in}]. Returns (node -> row index, V (rows x cols, volts against the
-    reference), reached set of roots) or raises."""
-    find = N.find
-    root_ref = {find(n) for n in ref_nodes}
-    if len(root_ref) > 1:
-        for n in ref_nodes[1:]:
-            N.tie(ref_nodes[0], n)
-    ref = find(ref_nodes[0])
-    adj: dict = {}
-    edges = []
-    for u, v, r, idx in N.res:
-        a, c = find(u), find(v)
-        if a == c:
-            continue
-        edges.append((a, c, 1.0 / r))
-        adj.setdefault(a, []).append(c)
-        adj.setdefault(c, []).append(a)
-    seen, todo = {ref}, [ref]
-    while todo:
-        for m in adj.get(todo.pop(), ()):
-            if m not in seen:
-                seen.add(m)
-                todo.append(m)
-    order = sorted(seen - {ref})
-    row = {n: i for i, n in enumerate(order)}
-    n = len(order)
-    k = len(columns)
-    B = np.zeros((n, k))
+    """columns: [{node: amps in}]. Returns (node -> row index, V (rows x cols, volts against the reference), reached set of
+    roots, the reference's root)."""
+    for n in ref_nodes[1:]:
+        N.tie(ref_nodes[0], n)
+    ref = N.find(ref_nodes[0])
+    root = np.array([0, *N.parent.values()])        # of every node: the nodes are numbered from 1 on
+    while (up := root[root]).tolist() != root.tolist():
+        root = up
+    u, v, ohm = (np.array([r[k] for r in N.res], dtype=t) for k, t in ((0, np.int64), (1, np.int64), (2, float)))
+    ia, ib = root[u], root[v]
+    far = ia != ib
+    ia, ib, g = ia[far], ib[far], 1.0 / ohm[far]
+    reached = np.zeros(len(root), bool)
+    for _ in _walk(*_neighbours(len(root), ia, ib), ref, reached):
+        pass
+    nodes = np.flatnonzero(reached).tolist()
+    row = {n: i for i, n in enumerate(n for n in nodes if n != ref)}
+    B = np.zeros((len(row), len(columns)))
     for j, col in enumerate(columns):
         for nd, amps in col.items():
-            r = find(nd)
-            if r in row:
+            if (r := N.find(nd)) in row:
                 B[row[r], j] += amps
-    if n == 0:
-        return row, np.zeros((0, k)), seen, ref
-    ia, ib, g = [], [], []
-    diag = np.zeros(n)
-    for a, c, gg in edges:
-        if a not in seen:
-            continue
-        if a != ref:
-            diag[row[a]] += gg
-        if c != ref:
-            diag[row[c]] += gg
-        if a != ref and c != ref:
-            ia.append(row[a])
-            ib.append(row[c])
-            g.append(gg)
-    ia, ib, g = np.array(ia, dtype=np.int64), np.array(ib, dtype=np.int64), np.array(g)
-    if n <= DENSE_MAX:
-        G = np.diag(diag)
-        np.add.at(G, (ia, ib), -g)
-        np.add.at(G, (ib, ia), -g)
-        return row, np.linalg.solve(G, B), seen, ref
-    return row, _pcg(diag, ia, ib, g, B), seen, ref
+    if not row:
+        return row, B, set(nodes), ref
+    place = np.full(len(root), -1)
+    place[list(row)] = np.arange(len(row))
+    ia, ib = place[ia], place[ib]
+    diag = sum(np.bincount(i[i >= 0], g[i >= 0], len(row)) for i in (ia, ib))
+    both = (ia >= 0) & (ib >= 0)
+    return row, _sheet_by_sheet(diag, ia[both], ib[both], g[both], B), set(nodes), ref
 
 
-def _pcg(diag, ia, ib, g, B):
-    """Conjugate gradients on the network's matrix. Each step is corrected cell by cell and, for the slow part, on a
-    coarse copy: patches of COARSE_CELLS cells taken as one node each, solved directly."""
+def _sheet_by_sheet(diag, ia, ib, g, B):
+    """Solves the network for every column of B. The nodes are ordered by their steps from one far end, so that each group of them
+    touches only the one before and the one after it; then one group after another is solved for the next (block elimination).
+    Copper is flat: its groups are about as large as a pour is wide, and the work grows with their cubes, not with the whole's."""
     n = len(diag)
-    rows = np.concatenate([np.arange(n), ia, ib])
-    by_row = np.argsort(rows, kind="stable")
-    at = np.concatenate([np.arange(n), ib, ia])[by_row]
-    val = np.concatenate([diag, -g, -g])[by_row][:, None]
-    starts = np.flatnonzero(np.diff(rows[by_row], prepend=-1))
+    groups, some = [], []
+    for step in _steps(n, ia, ib):
+        some.append(step)
+        if sum(map(len, some)) >= BLOCK:
+            groups.append(np.concatenate(some))
+            some = []
+    if some:
+        groups.append(np.concatenate(some))
+    of, at = np.empty(n, dtype=np.int64), np.empty(n, dtype=np.int64)      # each node's group, and its place in it
+    for i, nodes in enumerate(groups):
+        of[nodes], at[nodes] = i, np.arange(len(nodes))
+    turn = of[ia] > of[ib]
+    a, b = np.where(turn, ib, ia), np.where(turn, ia, ib)
+    order = np.argsort(of[a], kind="stable")
+    a, b, g = a[order], b[order], g[order]
+    ends = np.searchsorted(of[a], np.arange(len(groups) + 1))
+    left, rhs, kept = np.zeros((len(groups[0]),) * 2), B[groups[0]], []
+    for i, nodes in enumerate(groups):
+        pa, pb, ge = (x[ends[i]:ends[i + 1]] for x in (at[a], at[b], g))
+        on = of[b[ends[i]:ends[i + 1]]] > i
+        left[np.diag_indices(len(nodes))] += diag[nodes]
+        for u, v in ((pa, pb), (pb, pa)):
+            np.subtract.at(left, (u[~on], v[~on]), ge[~on])
+        pa, pb, ge = pa[on], pb[on], ge[on][:, None]
+        m = len(groups[i + 1]) if i + 1 < len(groups) else 0
+        to_next = np.zeros((len(nodes), m))
+        np.add.at(to_next, (pa, pb), ge[:, 0])
+        got = np.linalg.solve(left, np.hstack([to_next, rhs]))
+        kept.append((got[:, :m], got[:, m:]))
+        if m:
+            left, rhs = np.zeros((m, m)), B[groups[i + 1]]
+            np.subtract.at(left, pb, ge * got[pa, :m])
+            np.add.at(rhs, pb, ge * got[pa, m:])
+    X, x = np.empty_like(B), np.zeros((0, B.shape[1]))
+    for nodes, (by_next, own) in zip(reversed(groups), reversed(kept)):
+        X[nodes] = x = own + by_next @ x
+    return X
 
-    def A(X):
-        return np.add.reduceat(val * X[at], starts, axis=0)
-    patch = _patches(n, ia, ib)
-    m = int(patch.max()) + 1
-    coarse = np.bincount(patch[rows[by_row]] * m + patch[at], weights=val[:, 0], minlength=m * m).reshape(m, m)
-    coarse = np.linalg.inv((coarse + coarse.T) / 2)
-    by_patch = np.argsort(patch, kind="stable")
-    p_starts = np.flatnonzero(np.diff(patch[by_patch], prepend=-1))
 
-    def M(R):
-        return R / diag[:, None] + (coarse @ np.add.reduceat(R[by_patch], p_starts, axis=0))[patch]
-    X = np.zeros_like(B)
-    R = B.copy()
-    P_ = Z = M(R)
-    rz = (R * Z).sum(0)
-    bn = np.maximum(np.linalg.norm(B, axis=0), 1e-30)
-    for _ in range(CG_MAX_ITERS):
-        AP = A(P_)
-        den = (P_ * AP).sum(0)
-        alpha = np.where(den != 0, rz / np.where(den != 0, den, 1), 0)
-        X += alpha * P_
-        R -= alpha * AP
-        if (np.linalg.norm(R, axis=0) <= CG_TOL * bn).all():
-            return X
-        Z = M(R)
-        rz2 = (R * Z).sum(0)
-        beta = np.where(rz != 0, rz2 / np.where(rz != 0, rz, 1), 0)
-        P_ = Z + beta * P_
-        rz = rz2
-    raise RuntimeError(f"the copper solve did not converge in {CG_MAX_ITERS} iterations")
+def _neighbours(n: int, ia, ib) -> tuple:
+    """(where each of n nodes' neighbours begin, all the neighbours in a row)"""
+    near = np.concatenate([ib, ia])[np.argsort(np.concatenate([ia, ib]), kind="stable")]
+    return np.concatenate([[0], np.cumsum(np.bincount(ia, minlength=n) + np.bincount(ib, minlength=n))]), near
 
 
-def _patches(n: int, ia, ib) -> np.ndarray:
-    """A patch number (0, 1, ... with none left out) for each node: grown along the resistors from evenly spread nodes."""
-    patch = np.full(n, -1)
-    seeds = np.arange(0, n, max(COARSE_CELLS, -(-n // COARSE_MAX)))
-    patch[seeds] = np.arange(len(seeds))
-    while True:
-        a, b = patch[ia], patch[ib]
-        to, back = (a < 0) & (b >= 0), (b < 0) & (a >= 0)
-        if not to.any() and not back.any():
-            break
-        patch[ia[to]] = b[to]
-        patch[ib[back]] = a[back]
-    patch[patch < 0] = len(seeds)       # joined to the rest by the reference alone
-    return np.unique(patch, return_inverse=True)[1]
+def _walk(first, near, node: int, seen):
+    """The nodes joined to this one, as sets of equal distance from it. seen: marked as it goes, and not entered again."""
+    step = np.array([node])
+    while len(step):
+        seen[step] = True
+        yield step
+        at, count = first[step], first[step + 1] - first[step]
+        to = near[np.repeat(at - np.cumsum(count) + count, count) + np.arange(count.sum())]
+        step = np.unique(to[~seen[to]])
+
+
+def _steps(n: int, ia, ib):
+    """Every node, in sets that touch only the one before and the one after: each piece of the network from one end to the other."""
+    joined, seen = _neighbours(n, ia, ib), np.zeros(n, bool)
+    while not seen.all():
+        *_, last = _walk(*joined, int(np.argmin(seen)), seen.copy())
+        yield from _walk(*joined, last[0], seen)        # from an end rather than the middle: the sets are smaller
 
 
 # ----------------------------------------------------------------------------- the check
-def _stale_zones(pcb: Path) -> list[dict]:
-    """Zones whose fill a refill would change (refilled on a copy, in a child process)."""
-    b0 = load(str(pcb))
-    zones = [z for z in b0.Zones() if not z.GetIsRuleArea()]
-    if not zones:
-        return []
-
-    def areas(b):
-        """{key: (area mm2, zone)}. A zone is known by what a refill leaves alone (net, layer, outline):
-        old boards give every zone the same UUID, and a saved copy may issue new ones."""
-        out, seen = {}, {}
-        for z in b.Zones():
-            if z.GetIsRuleArea():
-                continue
-            bb, o = z.GetBoundingBox(), z.Outline()
-            shape = (z.GetNetname(), bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight(), o.TotalVertices())
-            for lid in z.GetLayerSet().CuStack():
-                k = shape + (lid,)
-                seen[k] = seen.get(k, -1) + 1
-                a = z.GetFilledPolysList(lid).Area() / 1e12 if z.HasFilledPolysForLayer(lid) else 0.0
-                out[k + (seen[k],)] = (a, z)
-        return out
-    before = areas(b0)
-    with tempfile.TemporaryDirectory(prefix="kicad_cu_") as tmp:
-        cp = Path(tmp) / pcb.name
-        shutil.copy2(pcb, cp)
-        for ext in PROJECT_FILES:        # net class clearances and custom rules shape the fill
-            side = pcb.with_suffix(ext)
-            if side.is_file():
-                shutil.copy2(side, cp.with_suffix(ext))
-        worker = Path(__file__).parents[1] / "kicad" / "_fill_worker.py"
-        r = subprocess.run([sys.executable, str(worker), str(cp)], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S, env={**os.environ})
-        if r.returncode != 0:
-            raise RuntimeError(f"refill for the stale-fill check failed: {r.stderr or r.stdout}")
-        after = areas(pcbnew.LoadBoard(str(cp)))
-    out = []
-    for k, (a0, z) in before.items():
-        a1 = after[k][0] if k in after else 0.0
-        if abs(a1 - a0) > FILL_TOL * max(a0, a1, 1e-9):
-            out.append({"net": z.GetNetname(), "zone": z.GetZoneName() or z.m_Uuid.AsString()[:8],
-                        "layer": pcbnew.BOARD.GetStandardLayerName(k[-2]), "filled_mm2": round(a0, 3), "refilled_mm2": round(a1, 3)})
-    return out
+def stale_zones(pcb: Path) -> list[dict]:
+    """Zones whose fill a refill would change, found out in a child process."""
+    worker = Path(__file__).parents[1] / "kicad" / "_stale_worker.py"
+    r = subprocess.run([sys.executable, str(worker), str(pcb), str(FILL_TOL)], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S)
+    if r.returncode != 0:
+        raise RuntimeError(f"refill for the stale-fill check failed: {r.stderr or r.stdout}")
+    return json.loads(r.stdout)
 
 
 def _is_passive(ref: str) -> bool:
@@ -886,7 +817,8 @@ def _is_passive(ref: str) -> bool:
     return head in PASSIVE_PREFIXES
 
 
-def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
+def check_copper_board(sch: Path, pcb: Path, it: dict, stale=stale_zones) -> dict:
+    """stale: what gives the board's stale zones; check_board has them looked for while it does its other checks."""
     from . import stress as ST
     from ..calc.calculators import board_stackup
     from .design_check import _Board
@@ -901,18 +833,18 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
     load_parts = b.it.get("load_parts", {})
     findings, needs, warnings = [], [], [{"check": "load", "why": w} for w in b.not_drawn]
 
+    board = load(str(pcb))
     try:
-        stale = _stale_zones(pcb)
+        out_of_date = stale(pcb)
     except subprocess.TimeoutExpired:
-        stale = []
+        out_of_date = []
         needs.append({"check": "zone_fill", "net": "", "power_path": False,
                       "why": f"the refill to check fill freshness took over {FILL_TIMEOUT_S:g} s: not known whether the "
                              f"saved fills are current (refill the zones, then check)"})
-    for z in stale:
+    for z in out_of_date:
         findings.append({"check": "zone_fill", "net": z["net"], "item": f"zone {z['zone']} {z['layer']}",
                          "value": z["filled_mm2"], "limit": z["refilled_mm2"], "unit": "mm2", "ok": False,
                          "formula": "filled area now vs after a refill: refill the zones before trusting the copper"})
-    board = load(str(pcb))
     stack = board_stackup(str(pcb))
     warnings += [{"check": "stackup", "why": x} for x in
                  dict.fromkeys(x for layer in stack for x in layer.get("assumed", ()) if "epsilon_r" not in x)]
@@ -1343,7 +1275,8 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         k = (e["check"], e["net"])
         if not e["ok"]:
             findings.append(_fmt(e))
-        if k not in worst or e["value"] / e["limit"] > worst[k]["value"] / worst[k]["limit"]:
+        # the first of equals: several tracks in a row carry the same current, give or take the last digits
+        if k not in worst or e["value"] / e["limit"] > (1 + 1e-6) * worst[k]["value"] / worst[k]["limit"]:
             worst[k] = e
     for e in worst.values():
         if e["ok"]:

@@ -632,8 +632,6 @@ def set_symbol_pin_type(schematic_path: str, symbol: str, pin: str, electrical_t
             raise KeyError(f"No symbol {name!r} in {lf.name}")
         check_not_open(lf)
         write_text(lf, lt2)
-        from . import schematic as sc
-        sc._lib_text.cache_clear()
         lib_done = str(lf)
     sch.text = text
     sch.save()
@@ -698,7 +696,6 @@ def update_symbol_from_library(schematic_path: str, lib_id: str | None = None) -
         todo = [lib_id]
     else:
         todo = embedded
-    sc._lib_text.cache_clear()
     fresh, unchanged, missing = {}, [], []
     for lid in todo:
         if ":" not in lid:

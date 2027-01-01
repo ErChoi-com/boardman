@@ -80,13 +80,6 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, se
         extra += ["--refill-zones", "--save-board"]  # keep --schematic-parity
     said = cli("pcb", "drc", "--format", "json", "--severity-all", "--units", "mm", *extra, "-o", str(out), board_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
-
-    def brief(v):
-        items = v.get("items", [])
-        return {"type": v.get("type"), "severity": v.get("severity"), "description": v.get("description"),
-                **_items(items),
-                "at_mm": [items[0]["pos"]["x"], items[0]["pos"]["y"]] if items and "pos" in items[0] else None}
-
     viol = rep.get("violations", [])
     rows = sorted(picked(viol, severity, types), key=lambda iv: iv[1].get("severity") != "error")
     unc = rep.get("unconnected_items", [])
@@ -104,6 +97,13 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, se
             **({"ignored_by_project": off} if off else {}),
             **({} if blind or types is not None and not {v.get("type") for v in parity} & set(types) else {"parity_details": first([brief(v) for v in parity], max_items)}),
             "report": str(out)}
+
+
+def brief(v: dict) -> dict:
+    """One violation in a line."""
+    items = v.get("items", [])
+    return {"type": v.get("type"), "severity": v.get("severity"), "description": v.get("description"), **_items(items),
+            "at_mm": [items[0]["pos"]["x"], items[0]["pos"]["y"]] if items and "pos" in items[0] else None}
 
 
 def picked(violations: list, severity: str = "all", types: list[str] | None = None) -> list[tuple]:

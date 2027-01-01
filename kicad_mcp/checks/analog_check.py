@@ -686,16 +686,17 @@ class Circuit:
                 out.append((name, v * (1 - tl), v * (1 + tl), v))
         return out
 
-    def run(self, copies: list[list], cmd: str, temp: float, work: Path, timeout: float) -> dict:
+    def run(self, copies: list[list], cmd: str, temp: float, work: Path, timeout: float, outs: list | None = None) -> dict:
         """One ngspice run of several renamed copies (each a list of element line-lists, values
-        already set)."""
+        already set). outs: the nodes wanted of each copy, for an ac run; None: every curve there is."""
         from .design_check import _copy
         lines = [ln for ln in self.once if not ln.strip().lower().startswith(".title")]
         lines = [".title analog-check"] + lines + [f".options temp={temp:g} tnom={_TNOM:g}"]
         for i, elems in enumerate(copies):
             for e in elems:
                 lines += _copy(e, i)
-        return SIM._run_worker(lines + [".end"], cmd, work, timeout)
+        keep = outs and {"keep": ["frequency", *{f"{n}__{i}" for i, nodes in enumerate(outs) for o in nodes for n in (o, o.lstrip("/"))}]}
+        return SIM._run_worker(lines + [".end"], cmd, work, timeout, keep)
 
 
 _CONNECTOR_REF = re.compile(r"(J|P|TP|H|MH|FID|CN)\d", re.I)
@@ -980,7 +981,7 @@ def _run_copies(c: Circuit, copies, metric_fn, jobs, index, cmd, temp, work, tim
     out = []
     for at in range(0, len(copies), _MAX_COPIES):
         part = copies[at:at + _MAX_COPIES]
-        res = c.run(part, cmd, temp, work, timeout)
+        res = c.run(part, cmd, temp, work, timeout, [jobs[name][2] for name, _ in index[at:at + _MAX_COPIES]])
         vecs = res["vectors"]
         low = _low(vecs)
         xs = next((v["re"] for k, v in vecs.items() if k.lower() == scale_key), None)
@@ -1028,7 +1029,7 @@ def _ac(c: Circuit, an: dict, findings: list, needs: list, temps: list, work: Pa
         per_t[T] = _corners(c, jobs, metric, cmd, T, work, timeout, "frequency")
     # the nominal curve at 25 °C, for plots
     base = [_set(e, {p: nom for p, _, _, nom in ps}) for e, ps, _ in jobs.values()]
-    res = c.run(base, cmd, _TNOM, work, timeout)
+    res = c.run(base, cmd, _TNOM, work, timeout, [outs for _, _, outs in jobs.values()])
     low = _low(res["vectors"])
     fs = next((v["re"] for k, v in res["vectors"].items() if k.lower() == "frequency"), [])
     for i, (name, (_, _, outs)) in enumerate(jobs.items()):
@@ -1198,7 +1199,7 @@ def _noise(c: Circuit, an: dict, findings: list, needs: list, temps: list, work:
             for r, m in srcs:
                 tag = f"VM_{re.sub(r'[^A-Za-z0-9_]', '_', r)}"
                 copies.append([[e[0] + " AC 1"] if e[0].split()[0] == tag else e for e in base])
-            ac = c.run(copies, f"ac dec {_PTS_DEC} {f0:.6g} {f1:.6g}", T, work, timeout)
+            ac = c.run(copies, f"ac dec {_PTS_DEC} {f0:.6g} {f1:.6g}", T, work, timeout, [outs] * len(copies))
             low = _low(ac["vectors"])
             fs = next((v["re"] for k, v in ac["vectors"].items() if k.lower() == "frequency"), [])
             lost = False

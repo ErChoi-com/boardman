@@ -1,10 +1,11 @@
 """The schematic's netlist, as kicad-cli exports it: the one place that reads it.
 
 read() gives it as KiCad lists it, for the board and the schematic tools. parts_and_nets() is the same netlist
-keyed by reference and net name, with each pin's name, type and net, for the checks and the simulation."""
+keyed by reference and net name, with each pin's name, type and net, for the checks and the simulation. KiCad is asked once
+for each: a check of the whole board wants the same netlist some ten times."""
 from __future__ import annotations
 
-import copy
+import pickle
 import re
 import tempfile
 from pathlib import Path
@@ -16,15 +17,42 @@ from .sheets import MADE_FROM, project_root, tree
 
 _STD_FIELDS = {"Reference", "Value", "Footprint", "Datasheet", "Description"}
 FLAGS = {"exclude_from_bom", "exclude_from_pos_files", "dnp"}      # what read() tells of a part under "flags", where set
-_CACHE: dict = {}
+_SIM_LIBRARY = re.compile(r'\(property "Sim\.Library" "([^"]+)"')
+_CACHE: dict = {}           # what was asked -> (the state of every file it came from, the answer)
 
 
-def _export(schematic_path: str) -> list:
-    """The netlist of the whole project (a sub-sheet alone has no complete one), parsed."""
-    with tempfile.TemporaryDirectory(prefix="kicad_net_") as tmp:
-        out = Path(tmp) / "net.net"
-        cli("sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(out), str(project_root(schematic_path)))
-        return S.parse(out.read_text(encoding="utf-8"))
+def _kept(what, schematic_path, get):
+    """get(the project's root sheet), or what it gave before: while none of the project's sheets has changed since, nor its
+    settings (a text variable can stand in any field), nor a file of models that a part names."""
+    root = Path(project_root(schematic_path))
+    if not root.exists():
+        raise FileNotFoundError(f"No schematic at {schematic_path}")
+    try:
+        files = {s["file"] for s in tree(root)}
+    except ValueError:   # a hand-written sheet with no uuid: every sheet file beside the root instead
+        files = set(root.parent.glob("*.kicad_sch"))
+    files |= {root.parent / name for f in files if f.exists() for name in _SIM_LIBRARY.findall(f.read_text(encoding="utf-8", errors="replace"))}
+    state = (root, sorted((str(f), (st := f.stat()).st_mtime_ns, st.st_size) for f in {*files, root.with_suffix(".kicad_pro")} if f.exists()))
+    if _CACHE.get(what, ("",))[0] != state:
+        _CACHE.pop(what, None)
+        _CACHE[what] = state, get(root)
+    return _CACHE[what][1]
+
+
+def exported(schematic_path: str, form: str) -> str:
+    """The netlist of the whole project (a sub-sheet alone has no complete one) in one of kicad-cli's formats."""
+    def get(root):
+        with tempfile.TemporaryDirectory(prefix="kicad_net_") as tmp:
+            out = Path(tmp) / "net.net"
+            cli("sch", "export", "netlist", "--format", form, "-o", str(out), str(root))
+            return out.read_text(encoding="utf-8", errors="replace")
+    return _kept(form, schematic_path, get)
+
+
+def _own(make, schematic_path: str):
+    """make(the netlist, parsed), each caller with a copy of its own: a check that adds or edits a part must not change the
+    next check's board."""
+    return pickle.loads(_kept(make.__name__, schematic_path, lambda root: pickle.dumps(make(S.parse(exported(root, "kicadsexpr"))))))
 
 
 def _text(node, *path: str, missing=""):
@@ -54,7 +82,10 @@ def _properties(comp) -> dict[str, str]:
 
 def read(schematic_path: str) -> tuple[list[dict], list[dict]]:
     """(components, nets [{name, nodes: [(ref, pin)], pins: {(ref, pin): (its function, its type)}}]) in KiCad's order."""
-    nl = _export(schematic_path)
+    return _own(_as_listed, schematic_path)
+
+
+def _as_listed(nl) -> tuple[list[dict], list[dict]]:
     comps = []
     for c in S.walk(S.first(nl, "components"), "comp"):
         prop = _properties(c)
@@ -80,8 +111,7 @@ def _drawn_longer(nl) -> dict[str, str]:
             if (made := _fields(p).get(MADE_FROM))}
 
 
-def _parts_and_nets(schematic_path: str) -> tuple[dict, dict]:
-    nl = _export(schematic_path)
+def _by_name(nl) -> tuple[dict, dict]:
     longer = _drawn_longer(nl)
     parts, nets = {}, {}
     for c in S.walk(S.first(nl, "components"), "comp"):
@@ -108,24 +138,9 @@ def _parts_and_nets(schematic_path: str) -> tuple[dict, dict]:
     return parts, nets
 
 
-def parts_and_nets(schematic_path: str, fresh: bool = False) -> tuple[dict, dict]:
-    """Parts {ref: {lib, value, footprint, fields, description (the symbol's), dnp, pins, pinfn}} and nets {name: [(ref, pin, type)]}.
-    Kept until a sheet file of the project changes, or read anew with fresh. Each caller gets its own copy: a
-    check that adds or edits a part must not change the next check's board."""
-    if fresh:
-        return _parts_and_nets(schematic_path)
-    root = Path(project_root(schematic_path))
-    if not root.exists():
-        raise FileNotFoundError(f"No schematic at {schematic_path}")
-    try:
-        files = {s["file"] for s in tree(root)}
-    except ValueError:   # a hand-written sheet with no uuid: every sheet file beside the root instead
-        files = set(root.parent.glob("*.kicad_sch"))
-    key = (str(root), tuple(sorted({(str(f), f.stat().st_mtime_ns if f.exists() else 0) for f in files})))
-    if key not in _CACHE:
-        _CACHE.clear()
-        _CACHE[key] = _parts_and_nets(str(root))
-    return copy.deepcopy(_CACHE[key])
+def parts_and_nets(schematic_path: str) -> tuple[dict, dict]:
+    """Parts {ref: {lib, value, footprint, fields, description (the symbol's), dnp, pins, pinfn}} and nets {name: [(ref, pin, type)]}."""
+    return _own(_by_name, schematic_path)
 
 
 def pin_alternates(schematic_path: str, lib_id: str) -> dict[str, set[str]]:

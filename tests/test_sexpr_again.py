@@ -12,7 +12,7 @@ from kicad_mcp.kicad import sexpr as S
 
 TEXT = ('(kicad_sch\n\t(version 20250114)\n\t(paper "A4")\n\t(lib_symbols\n\t\t(symbol "a:(b" (pin "x)y"))\n\t)\n'
         '\t(symbol (at 1 2) (property "V" "say \\"(\\" now"))\n\t(wire (pts (xy 0 0) (xy 1 1)))\n\t(symbol (at 3 4))\n)\n')
-LONG = TEXT.replace("(wire", "(text " + '"' + "z" * 30000 + '")\n\t(wire')       # past the size read item by item
+LONG = TEXT.replace("(wire", "(text " + '"' + "z" * 30000 + '")\n\t(wire')       # with a long item
 
 
 def test_the_tree_is_the_same_and_keeps_quoted_and_bare_apart():

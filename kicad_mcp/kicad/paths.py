@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
@@ -132,10 +133,35 @@ def expand_uri(uri: str, project_dir: Path | None = None, kinds=("fp", "sym"), e
 def lib_table(path: Path, project_dir: Path | None = None, kind: str = "fp", environ: bool = True) -> dict[str, Path]:
     """{nickname: library path} of one fp-lib-table (kind 'fp') or sym-lib-table ('sym'); {} when the file
     is missing. One (lib ...) entry per line, as KiCad writes them."""
-    if not path.exists():
+    return {name: expand_uri(uri, project_dir, (kind,), environ) for name, uri in _listed(path).items()}
+
+
+def stamp(f: str | Path) -> tuple:
+    """Another one each time the file is written. Its time alone isn't: Windows' clock stands still for 15 ms at a time, but what we
+    write is a new file put in the old one's place (files.write_bytes)."""
+    st = os.stat(f)
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
+def _listed(table: Path) -> dict[str, str]:
+    """{nickname: uri as written} of a library table."""
+    try:
+        return _read_table(table, stamp(table))
+    except OSError:
         return {}
-    return {name: expand_uri(uri, project_dir, (kind,), environ) for name, uri in
-            re.findall(r'\(lib\s+\(name\s+"([^"]+)"\).*?\(uri\s+"([^"]+)"\)', path.read_text(encoding="utf-8"))}
+
+
+@lru_cache(maxsize=32)
+def _read_table(table: Path, _stamp: tuple) -> dict[str, str]:
+    return dict(re.findall(r'\(lib\s+\(name\s+"([^"]+)"\).*?\(uri\s+"([^"]+)"\)', table.read_text(encoding="utf-8")))
+
+
+def listed_lib(lib: str, kind: str = "fp", project_dir: Path | None = None, environ: bool = True) -> Path | None:
+    """Where the library tables say that lib is (lib_tables for one library)."""
+    for folder in (project_dir, KICAD_CONFIG):
+        if folder and (uri := _listed(Path(folder) / f"{kind}-lib-table").get(lib)):
+            return expand_uri(uri, project_dir, (kind,), environ)
+    return None
 
 
 def lib_tables(kind: str = "fp", project_dir: Path | None = None, environ: bool = True) -> dict[str, Path]:
@@ -152,9 +178,9 @@ def resolve_fp_lib(lib: str, project_dir: Path | None = None) -> Path:
     p = Path(lib)
     if p.suffix == ".pretty" and p.exists():
         return p
-    tables = lib_tables("fp", project_dir)
-    if lib in tables and tables[lib].exists():
-        return tables[lib]
+    at = listed_lib(lib, "fp", project_dir)
+    if at and at.exists():
+        return at
     cand = FOOTPRINT_DIR / f"{lib}.pretty"
     if cand.exists():
         return cand

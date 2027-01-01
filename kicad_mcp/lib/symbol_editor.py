@@ -17,7 +17,6 @@ import re
 from pathlib import Path
 
 from . import _libedit as LE
-from ..sch import schematic as SC
 from ..sch import sch_project_more as SPM
 from ..app import mcp
 from ._libedit import QStr, Sym
@@ -105,7 +104,6 @@ def _edit(library: str, symbol: str, project: str | None, fn):
     new_block, result = fn(text[s:e])
     if new_block != text[s:e]:
         LE.write(path, text[:s] + new_block + text[e:])
-        SC._lib_text.cache_clear()
     return result
 
 
@@ -891,5 +889,4 @@ def sym_derive(library: str, parent: str, name: str, fields: dict | None = None,
     root = text.index("(kicad_symbol_lib")
     text = LE.insert_child(text, root, node, anchor=pidx + 1)
     LE.write(path, text)
-    SC._lib_text.cache_clear()
     return {"symbol": new, "extends": parent}

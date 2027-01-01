@@ -18,11 +18,14 @@ kicad_mcp/
   several.py           one call of a family with several things in it: in turn, and all or nothing where files change
   recipes.py           MCP prompts: the tool chains for common edits, with the checks between them
   kicad/               KiCad itself: where it is, running kicad-cli, reading and splicing its files
-    cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started
+    cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started; a DRC or ERC is asked once for
+                         each state of the design's files
     workers.py           jobs side by side, each in a Python process of its own: a search's candidates, a schematic's sheets
-    lib_config.py        a settings folder with only the libraries a design uses, so that DRC and ERC start faster
+    lib_config.py        a settings folder with only the libraries a design uses, and in each only the parts it uses, so that DRC
+                         and ERC start faster; the state of the files that they read
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
+    _stale_worker.py     finds the zones whose fill is out of date, as a child process
     sexpr.py             small s-expression reader/splicer
     given.py             what a caller gave, checked: numbers and texts, with the errors that name them (stdlib only)
     older.py             files that KiCad 5, 6 and 7 wrote, given as KiCad 10 would write them; the first edit brings the whole project forward
@@ -151,6 +154,7 @@ kicad_mcp/
     place_board.py       what a caller sees of it: placement_guide, place_board, placement_trouble
     judgement.py         what the placer finds weak in a layout: parts short of room, lines that cross, chips apart
     cut_off.py           which pads of a poured net are cut off from the rest of it, and where
+    outlines.py          the edges of polygons as arrays, and whether two polygons touch
     picture.py           a flat picture of a layout to look at (render_board)
     placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where
