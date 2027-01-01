@@ -22,9 +22,20 @@ A register table is JSON written from a part's datasheet:
             byte_order (big|little), auto_increment (bool), spi_read_bit, spi_addr_mask, spi_cs,
             unmapped_read, hooks: [{kind: value_source, register, property (a C# property name: A-Z first,
             then letters, digits, _; not a name the generated class uses, RESERVED, nor its class name),
-            counts_per_unit, shift, default, constant: bits below shift that always read 1 beside the value}],
+            counts_per_unit, shift, default, constant: bits below shift that always read 1 beside the value},
+            {kind: formula, register, value: an expression (below)}],
+            properties ({name: its value at the start}: what a user sets on the part, for the formulas),
+            terms ({name: expression}: what several formulas have in common),
+            spi_increment_bit (the command byte's bit that has the part step on from register to register; where a table names one,
+            a transfer without it stays on its register),
+            lacks ({the part's pins, as a pattern, or "": a sentence}: what the model leaves out that a user of it would miss; told with
+            every run on a board where one of these pins goes somewhere, "" on any),
             reset_bits (on a register: a mask; writing 1 to one of these puts every register back to its reset
             value, so the bit itself reads as its reset value again)
+    A formula gives what a register reads from the others and from properties that a user sets: CURRENT = SHUNT_VOLTAGE * CALIBRATION / 4096.
+    In it: whole numbers, the names of registers (their value as it stands, unsigned), of terms and of properties (numbers with a
+    fraction), + - * / // % << >> & | ^ ~, comparisons, and, or, not, `a if c else b`, and the functions round(x), s(x, bits) (the low
+    bits as two's complement), clamp(x, low, high), abs(x). Its value is cut to a whole number, and that to the register's width.
     fields: lsb and width inside the register (lsb + width <= width_bits), no two overlapping.
 Output: <part>_stub.py (mmio, Python.PythonPeripheral) or <Part>Stub.cs (i2c/spi, compiled by Renode at
         load with `include @<Part>Stub.cs`), plus a <part>.repl snippet.
@@ -33,6 +44,7 @@ data/register_tables/), and by modelgen/gen/stub.py, the command-line wrapper:
   python -I modelgen/gen/stub.py table.json outdir [mmio_base | i2c/spi parent]
 Verified in Renode by modelgen/run/stub/verify.py.
 """
+import ast
 import json
 import math
 import os
@@ -66,6 +78,7 @@ DEFAULTS = {
     "mmio_size": 0x100,
 }
 DEFAULT_PARENT = {"i2c": "i2c1", "spi": "spi1"}  # controller name in most shipped platforms
+FORMULA_CALLS = {"round": 1, "s": 2, "clamp": 3, "abs": 1}
 HOOK_DEFAULTS = {"counts_per_unit": 1.0, "shift": 0, "default": 0.0, "constant": 0}
 STRAP_LEVELS = ("GND", "VCC", "SDA", "SCL")
 MAX_I2C_ADDR = 0x7F                             # 7-bit addressing
@@ -197,23 +210,151 @@ def load(path):
         r["reset_bits"] = _int(r.get("reset_bits", 0), r["name"] + ": reset_bits", 0, (1 << r["width_bits"]) - 1)
     t["registers"].sort(key=lambda r: r["offset"])
     regs = {r["name"]: r for r in t["registers"]}
-    props = set()
+    props = _check_properties(t, regs)
     for h in _objects(t.setdefault("hooks", []), "hooks"):
+        if h.get("kind") == "formula":
+            if h.get("register") not in regs:
+                raise ValueError("bad hook %r: a formula is for a register of the table" % h)
+            h["code"], h["reads"] = formula_cs(h.get("value"), regs, t["properties"], h["register"], t["terms"])
+            continue
         for k, v in HOOK_DEFAULTS.items():
             h.setdefault(k, v)
         if h.get("kind") != "value_source" or h.get("register") not in regs:
-            raise ValueError("bad hook %r: want kind value_source on a register of the table" % h)
+            raise ValueError("bad hook %r: want kind value_source or formula on a register of the table" % h)
         p = h.get("property")
-        if not isinstance(p, str) or not PROPERTY.fullmatch(p) or p in RESERVED or p == class_name(t) or p in props:
-            raise ValueError("hook property %r: want a new C# property name (A-Z first, then letters, digits, _), not "
-                             "another hook's, the class name %s or a name the generated class already uses "
-                             "(renode_stub.RESERVED)" % (p, class_name(t)))
+        _check_property(p, t, props)
         props.add(p)
         _finite(h["counts_per_unit"], p + ": counts_per_unit")
         _finite(h["default"], p + ": default")
         h["shift"] = _int(h["shift"], p + ": shift", 0, regs[h["register"]]["width_bits"] - 1)
         h["constant"] = _int(h["constant"], p + ": constant (bits below shift)", 0, (1 << h["shift"]) - 1)
+    if len({h["register"] for h in t["hooks"]}) < len(t["hooks"]):
+        raise ValueError("two hooks for one register")
+    _no_circles(t)
+    lacks = t.get("lacks", {})
+    if not isinstance(lacks, dict) or not all(isinstance(x, str) for x in lacks.values()):
+        raise ValueError("lacks must be {pins: what isn't simulated}")
     return t
+
+
+def _check_property(p, t, taken):
+    if not isinstance(p, str) or not PROPERTY.fullmatch(p) or p in RESERVED or p == class_name(t) or p in taken:
+        raise ValueError("hook property %r: want a new C# property name (A-Z first, then letters, digits, _), not "
+                         "another hook's, the class name %s or a name the generated class already uses "
+                         "(renode_stub.RESERVED)" % (p, class_name(t)))
+
+
+def _check_properties(t, regs):
+    """The table's properties and terms, checked; the properties' names."""
+    for key in ("properties", "terms"):
+        if not isinstance(t.setdefault(key, {}), dict):
+            raise ValueError("%s must be an object" % key)
+    known = set()
+    for p, v in t["properties"].items():
+        _check_property(p, t, known | set(regs))
+        _finite(v, p)
+        known.add(p)
+    for name in t["terms"]:
+        if not NAME.fullmatch(name) or name in regs or name in known:
+            raise ValueError("term %r: want a name of its own of letters, digits and _" % name)
+    return known
+
+
+def formula_cs(text, regs, properties, what, terms=None):
+    """(C# for a formula's value as a long, the registers it reads)."""
+    terms = terms or {}
+    bad = lambda why: ValueError("%s: formula %r: %s" % (what, text, why))
+    reads, open_terms = set(), []
+
+    def parsed(x):
+        try:
+            return ast.parse(x.strip(), mode="eval").body
+        except (SyntaxError, ValueError, AttributeError):
+            raise bad("%r is not an expression" % (x,)) from None
+    plain = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}
+    whole = {ast.LShift: "<<", ast.RShift: ">>", ast.BitAnd: "&", ast.BitOr: "|", ast.BitXor: "^", ast.FloorDiv: "/", ast.Mod: "%"}
+    compare = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq: "==", ast.NotEq: "!="}
+
+    def go(n):                          # -> (C#, "long" | "double" | "bool")
+        if isinstance(n, ast.Constant) and type(n.value) is int and abs(n.value) < 1 << 62:
+            return "%dL" % n.value, "long"
+        if isinstance(n, ast.Constant) and type(n.value) is float and math.isfinite(n.value):
+            return repr(n.value), "double"
+        if isinstance(n, ast.Name) and n.id in regs:
+            reads.add(n.id)
+            return "(long)Current(Find(0x%X))" % regs[n.id]["offset"], "long"
+        if isinstance(n, ast.Name) and n.id in properties:
+            return n.id, "double"
+        if isinstance(n, ast.Name) and n.id in terms:
+            if n.id in open_terms:
+                raise bad("the term %s comes back to itself" % n.id)
+            open_terms.append(n.id)
+            got = go(parsed(terms[n.id]))
+            open_terms.pop()
+            return got
+        if isinstance(n, ast.Name):
+            raise bad("%s is no register, property or term of the table" % n.id)
+        if isinstance(n, ast.BinOp):
+            (a, x), (b, y) = number(n.left), number(n.right)
+            if type(n.op) in plain:
+                return "(%s %s %s)" % (a, plain[type(n.op)], b), "double" if "double" in (x, y) else "long"
+            if isinstance(n.op, ast.Div):
+                return "((double)%s / %s)" % (a, b), "double"
+            if type(n.op) in whole:
+                if "double" in (x, y):
+                    raise bad("%s takes whole numbers: round() the others" % ast.unparse(n))
+                shift = type(n.op) in (ast.LShift, ast.RShift)
+                return "(%s %s %s)" % (a, whole[type(n.op)], "(int)(%s)" % b if shift else b), "long"
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+            return "(!%s)" % truth(n.operand), "bool"
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.Invert)):
+            a, x = number(n.operand)
+            if isinstance(n.op, ast.Invert) and x == "double":
+                raise bad("~ takes a whole number")
+            return "(%s%s)" % ("-" if isinstance(n.op, ast.USub) else "~", a), x
+        if isinstance(n, ast.BoolOp):
+            return "(%s)" % ((" && " if isinstance(n.op, ast.And) else " || ").join(map(truth, n.values))), "bool"
+        if isinstance(n, ast.Compare) and len(n.ops) == 1 and type(n.ops[0]) in compare:
+            return "(%s %s %s)" % (number(n.left)[0], compare[type(n.ops[0])], number(n.comparators[0])[0]), "bool"
+        if isinstance(n, ast.IfExp):
+            (a, x), (b, y) = number(n.body), number(n.orelse)
+            kind = "double" if "double" in (x, y) else "long"
+            return "(%s ? (%s)%s : (%s)%s)" % (truth(n.test), kind, a, kind, b), kind
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and not n.keywords and FORMULA_CALLS.get(n.func.id) == len(n.args):
+            f, args = n.func.id, [number(a) for a in n.args]
+            if f == "round":
+                return "(long)Math.Round((double)%s, MidpointRounding.AwayFromZero)" % args[0][0], "long"
+            if f == "abs":
+                return "Math.Abs(%s)" % args[0][0], args[0][1]
+            if f == "s":
+                if "double" in (args[0][1], args[1][1]):
+                    raise bad("s() takes whole numbers")
+                return "((%s << (int)(64L - %s)) >> (int)(64L - %s))" % (args[0][0], args[1][0], args[1][0]), "long"
+            kind = "double" if "double" in [k for _, k in args] else "long"
+            return "Math.Max((%s)%s, Math.Min((%s)%s, (%s)%s))" % (kind, args[1][0], kind, args[2][0], kind, args[0][0]), kind
+        raise bad("%s can't stand in one" % ast.unparse(n))
+
+    def number(n):
+        code, kind = go(n)
+        return ("(%s ? 1L : 0L)" % code, "long") if kind == "bool" else (code, kind)
+
+    def truth(n):
+        code, kind = go(n)
+        return code if kind == "bool" else "(%s != 0)" % code
+    return "(long)(%s)" % number(parsed(text))[0], reads
+
+
+def _no_circles(t):
+    """Formulas read registers that may have formulas of their own, but never come back to where they started."""
+    of = {h["register"]: h["reads"] for h in t["hooks"] if h["kind"] == "formula"}
+
+    def follow(name, seen):
+        if name in seen:
+            raise ValueError("formulas go round in a circle: %s" % " -> ".join([*seen, name]))
+        for n in sorted(of.get(name, ())):
+            follow(n, [*seen, name])
+    for name in of:
+        follow(name, [])
 
 
 def _check_bus(t):
@@ -227,6 +368,9 @@ def _check_bus(t):
         if rbit & amask:
             raise ValueError("spi_read_bit 0x%X overlaps spi_addr_mask 0x%X" % (rbit, amask))
         t["spi_read_bit"], t["spi_addr_mask"] = rbit, amask
+        t["spi_increment_bit"] = _int(t.get("spi_increment_bit", 0), "spi_increment_bit", 0, BYTE_MASK)
+        if t["spi_increment_bit"] & (rbit | amask):
+            raise ValueError("spi_increment_bit 0x%X overlaps the read bit or the address" % t["spi_increment_bit"])
         if "spi_cs" in t:
             t["spi_cs"] = _int(t["spi_cs"], "spi_cs", 0)
     t["mmio_size"] = _int(t["mmio_size"], "mmio_size", 1)
@@ -338,6 +482,7 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
         private const bool AutoIncrement = %(autoinc)s;
         private const byte SpiReadBit = 0x%(rbit)X;
         private const byte SpiAddrMask = 0x%(amask)X;
+        private const byte SpiIncrementBit = 0x%(inc)X;
         private const byte UnmappedRead = 0x%(unm)X;
         private const int BitsPerByte = %(bpb)d;
 
@@ -378,7 +523,7 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
         private void EndTransaction()
         {
             if(byteIndex != 0 && writing) { this.Log(LogLevel.Warning, "partial register write discarded at 0x{0:X}", pointer); }
-            byteIndex = 0; pending = 0; addressed = false; writing = false; command = false;
+            byteIndex = 0; pending = 0; addressed = false; writing = false; command = false; wasRead = false;
         }
 
         private Reg Find(long offset) { return regs.FirstOrDefault(r => r.Offset == offset); }
@@ -388,7 +533,7 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
         private void Advance()
         {
             byteIndex = 0; pending = 0;
-            if(!AutoIncrement) { return; }
+            if(!AutoIncrement || stay) { return; }
             var next = regs.FirstOrDefault(r => r.Offset > pointer);
             pointer = (next ?? regs[0]).Offset;
         }
@@ -397,7 +542,7 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
         {
             var r = Find(pointer);
             if(r == null) { this.Log(LogLevel.Warning, "read of unmapped register 0x{0:X}", pointer); return UnmappedRead; }
-            writing = false;
+            writing = false; wasRead = true;
             if(byteIndex == 0)
             {
                 latched = Current(r) & r.ReadMask;
@@ -429,7 +574,7 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
         private long pointer;
         private int byteIndex;
         private ulong pending, latched;
-        private bool addressed, writing, command, spiRead;
+        private bool addressed, writing, command, spiRead, wasRead, stay;
     }
 }
 '''
@@ -437,6 +582,8 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
 I2C_API = r'''        // first written byte of a transaction selects the register; further bytes write it
         public void Write(byte[] data)
         {
+            // written to after it was read from: between the two there was another START, and the register comes first again
+            if(wasRead) { EndTransaction(); }
             foreach(var b in data)
             {
                 if(!addressed) { pointer = b; byteIndex = 0; pending = 0; addressed = true; continue; }
@@ -457,6 +604,7 @@ SPI_API = r'''        // first byte of a transfer is the command: address | read
             if(!command)
             {
                 command = true; spiRead = (data & SpiReadBit) != 0; pointer = data & SpiAddrMask; byteIndex = 0; pending = 0;
+                stay = SpiIncrementBit != 0 && (data & SpiIncrementBit) == 0;
                 return 0;
             }
             if(spiRead) { return ReadByte(); }
@@ -467,6 +615,8 @@ SPI_API = r'''        // first byte of a transfer is the command: address | read
 
 # a value_source hook: a settable property, and the register's read taken from it
 HOOK_PROP = "        // %s raw = round(%s * %s) << %d%s\n        public double %s { get; set; } = %r;\n"
+FORMULA_PROP = "        public double %s { get; set; } = %r;\n"
+FORMULA_INIT = "            Find(0x%X).Source = () => (ulong)%s & 0x%XUL;\n"
 HOOK_INIT = "            Find(0x%X).Source = () => (ulong)(((long)Math.Round(%s * %r)) << %d) & 0x%XUL%s;\n"
 IFACE = {"i2c": "II2CPeripheral", "spi": "ISPIPeripheral"}  # the Renode interface per serial bus
 
@@ -484,7 +634,7 @@ def _identifiers(code):
 # Every name the generated C# uses, from the templates themselves and what they are filled with: a hook
 # property named like one does not compile (CS0102 a second BigEndian, CS0176 Math.Round on a property
 # named Math), so load refuses it. Computed, so a name added to a template is reserved with it.
-RESERVED = frozenset(_identifiers("\n".join([CS, I2C_API, SPI_API, HOOK_PROP, HOOK_INIT] + list(IFACE.values())
+RESERVED = frozenset(_identifiers("\n".join([CS, I2C_API, SPI_API, HOOK_PROP, HOOK_INIT, FORMULA_PROP, FORMULA_INIT, "MidpointRounding AwayFromZero Abs Max Min"] + list(IFACE.values())
                                             + list(NAMESPACE.values()) + [_cs_mask(a) for a in MASKS])))
 
 
@@ -497,7 +647,13 @@ def gen_cs(t, cls):
            + (", ResetBits = 0x%X" % r["reset_bits"] if r["reset_bits"] else "")) for r in t["registers"])
     byname = {r["name"]: r for r in t["registers"]}
     props, hookinit = [], []
+    for p, v in t["properties"].items():
+        props.append(FORMULA_PROP % (p, float(v)))
     for h in t["hooks"]:
+        if h["kind"] == "formula":
+            r = byname[h["register"]]
+            hookinit.append(FORMULA_INIT % (r["offset"], h["code"], (1 << r["width_bits"]) - 1))
+            continue
         r, p = byname[h["register"]], ident(h["property"])
         wmask = (1 << r["width_bits"]) - 1
         always = " | 0x%XUL" % h["constant"] if h["constant"] else ""
@@ -507,7 +663,7 @@ def gen_cs(t, cls):
         "header": _header(t, "//"), "cls": cls, "ns": NAMESPACE[bus],
         "iface": IFACE[bus],
         "big": str(t["byte_order"] == "big").lower(), "autoinc": str(bool(t["auto_increment"])).lower(),
-        "rbit": t["spi_read_bit"], "amask": t["spi_addr_mask"], "unm": t["unmapped_read"] & BYTE_MASK, "bpb": BITS_PER_BYTE,
+        "rbit": t["spi_read_bit"], "amask": t["spi_addr_mask"], "inc": t.get("spi_increment_bit", 0), "unm": t["unmapped_read"] & BYTE_MASK, "bpb": BITS_PER_BYTE,
         "regs": regs, "props": "".join(props), "hookinit": "".join(hookinit),
         "busapi": I2C_API if bus == "i2c" else SPI_API, "maskfields": ", ".join(_cs_mask(a) for a in MASKS),
         "writemasks": " | ".join("r." + _cs_mask(a) for a in WRITE_MASKS),

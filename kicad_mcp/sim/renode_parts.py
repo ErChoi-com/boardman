@@ -69,6 +69,8 @@ MIN_TOKEN_LEN = 4                 # a class token shorter than this is too gener
 MIN_ORDER_SUFFIX = 2              # chars after a part number read as an ordering code, not a variant letter
 MAX_I2C_ADDR = 0x7F               # 7-bit addressing
 BITS_PER_BYTE = 8
+# capacities in part numbers that aren't their digits in Mbit (a power of two, maybe with a 0 or a 5 behind it)
+DENSITY_CODES = {"MX25R": {"512": 0.5}, "GD25LQ": {"255": 256, "05": 0.5, "256": 256}, "P25Q": {"05": 0.5}}
 UNIT_SCALE = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
 MPN_KEYS = ("MPN", "PARTNUMBER", "MFRPN", "MFGPN")          # normalised field-name fragments
 ADDR_KEYS = ("I2CADDR", "I2CADDRESS", "ADDR", "ADDRESS")     # normalised field names
@@ -141,10 +143,15 @@ def _split(name: str):
     return s, seps
 
 
+def _family(token: str) -> bool:
+    """A token that names memories of every size, whose part numbers go on with the size: MX25R3235F."""
+    return any(any(p == MEM_PARAM and need for p, need in ctor) for c in _tokens().get(token, ()) for ctor in catalogue()["classes"][c].get("ctors") or ())
+
+
 def _lead(name: str, rules) -> list:
     """[(token, rule)] of the longest tokens (rules: (token, rule) pairs) the name starts with that also
     end where the name may: at its end or a separator ('exact'), there or before an ordering code
-    ('part', see the module doc), or anywhere ('code': the token is an ordering-code prefix). A
+    ('part', see the module doc), or anywhere ('code': the token is an ordering-code prefix; 'family': a memory's). A
     shorter token never wins over a longer one the name starts with: LM75BD is not LM75 + ordering
     code BD when an LM75B is known."""
     s, seps = _split(name)
@@ -159,13 +166,13 @@ def _lead(name: str, rules) -> list:
     rest = s[end:]
     # one letter and ST's "TR" (tape and reel) is a variant letter with its packing: LIS3DHHTR is a LIS3DHH, not a LIS3DH
     code = len(rest) >= MIN_ORDER_SUFFIX and rest[0].isalpha() and not re.fullmatch("[A-Z]TR", rest)
-    ok = {"code": True, "exact": not rest or end in seps, "part": not rest or end in seps or code}
+    ok = {"code": True, "exact": not rest or end in seps, "part": not rest or end in seps or code, "family": True}
     return sorted((tok, rule) for tok, rule in ends[end] if ok[rule])
 
 
 def match_name(name: str) -> str | None:
     """The Renode class token this part name is (see the module doc), or None."""
-    hit = _lead(name, [(t, "part") for t in _tokens()])
+    hit = _lead(name, [(t, "family" if _family(t) else "part") for t in _tokens()])
     return hit[0][0] if hit else None
 
 
@@ -399,17 +406,33 @@ def _field(info: dict, keys) -> str | None:
     return None
 
 
+def _written_addr(text: str, c: dict):
+    """(address, None) or (None, why) of an address field. Without 0x, "48" can be 0x48 or 48 = 0x30: the one that the part can have
+    is meant, and where that settles nothing, the field has to say it."""
+    try:
+        both = {int(text, 0)} if re.match(r"0[xob]", text, re.I) else {int(text, 16), *([int(text)] if text.isdecimal() else [])}
+    except ValueError:
+        return None, f"I2C address field {text!r} is not a number"
+    both = {a for a in both if 0 <= a <= MAX_I2C_ADDR}
+    if not both:
+        return None, f"I2C address field {text} is not a 7-bit address"
+    if len(both) > 1:
+        can = {c["i2c_base"]} if "i2c_base" in c else set()
+        for st in [*c.get("straps", []), *([{"add": {i: v["add"] for i, v in enumerate(c[VARIANTS])}}] if VARIANTS in c else [])]:
+            can = {a + n for a in can for n in {0, *st["add"].values()}}
+        both = both & can or both
+    if len(both) > 1:
+        return None, f"I2C address field {text!r} can be 0x{text} or {int(text)} (0x{int(text):X}): write it with 0x"
+    return both.pop(), None
+
+
 def _i2c_addr(S, ref: str, cls: str, bus_nets: dict, many: bool, spec: dict | None = None):
     """(address, None) or (None, why). spec: a register table's (_table_spec) in place of cls's."""
     info = S.parts[ref]
     f = None if many else _field(info, ADDR_KEYS)
-    if f is not None:
-        try:
-            a = int(f, 0)
-        except ValueError:
-            return None, f"I2C address field {f!r} is not a number"
-        return (a, None) if 0 <= a <= MAX_I2C_ADDR else (None, f"I2C address field {f} is not a 7-bit address")
     c = catalogue()["classes"][cls] if spec is None else spec
+    if f is not None:
+        return _written_addr(f, c)
     if "i2c_base" not in c:
         return None, f"I2C address of {cls} unknown: add an I2C_ADDR field"
     addr = c["i2c_base"]
@@ -434,7 +457,7 @@ def _i2c_addr(S, ref: str, cls: str, bus_nets: dict, many: bool, spec: dict | No
     return addr, None
 
 
-def _mbit_in_name(name: str, tok: str) -> int | None:
+def _mbit_in_name(name: str, tok: str) -> float | None:
     """Density in Mbit the part number gives after the family token (MX25R3235F -> 32, MT25QL01G -> 1024), or None."""
     s, _ = _split(name)
     pat = "".join("[A-Z0-9]" if c == "x" else re.escape(c) for c in tok)
@@ -442,6 +465,9 @@ def _mbit_in_name(name: str, tok: str) -> int | None:
     if not m:
         return None
     digits = m.group(1)
+    for code, mbit in DENSITY_CODES.get(tok, {}).items():
+        if digits.startswith(code):
+            return mbit
     if digits[0] == "0" and m.group(2):         # 01G, 02G: gigabits
         return int(digits) * 1024 or None
     for n in range(len(digits), 0, -1):
@@ -479,7 +505,7 @@ def _params(S, ref: str, cls: str, tok: str, name: str):
                 size = _size_bytes(f) if f else None
                 if size is None and f is None:
                     mb = next((m for m in (_mbit_in_name(n, tok) for n in part_names(info)) if m), None)
-                    size = mb * UNIT_SCALE["M"] // BITS_PER_BYTE if mb else None
+                    size = int(mb * UNIT_SCALE["M"]) // BITS_PER_BYTE if mb else None
                 if not size:
                     why = f"{cls} needs {MEM_PARAM}: memory size unknown (add a Size field, e.g. 128Mbit)"
                     break
@@ -716,6 +742,12 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
            for d in attached]
     differs = [f"{d['ref']}: {why}" for d in attached for cls, pat, why in DIFFERS
                if d["cls"] == cls and any(pat.match(_split(n)[0]) for n in part_names(S.parts[d["ref"]]))]
+    # of a model made from a register table: what it leaves out, in the table's own words
+    for d in attached:
+        t = next((e["table"] for e in tables.values() if e["path"] == d.get("table")), None)
+        used = [x.get("name", "") for n, x in S.parts[d["ref"]].get("pins", {}).items() if S.wired(x.get("net", "").lstrip("/"), n)]
+        if left := " ".join(why for pins, why in (t or {}).get("lacks", {}).items() if not pins or any(re.fullmatch(pins, n, re.I) for n in used)):
+            differs.append(f"{d['ref']} ({t['part']}, simulated from its register table): {left}")
     return {"attached": out, "not_modelled": not_modelled, "differs": differs, "lines": lines, "gpio": gpio}
 
 

@@ -1,6 +1,6 @@
 {
  "part": "TCA9555",
- "note": "TI TCA9555 (SCPS200E, Apr 2019). Input ports read the pins (x at reset); with no pins modelled they read 0. The part's auto-increment toggles within a register pair (1 -> 0); this model steps to the next register.",
+ "note": "TI TCA9555 (SCPS200E, Apr 2019). Port0 and Port1: the levels the outside puts on the sixteen pins, a bit each; a pin left alone is pulled up inside the part and reads 1. A pin that is an output reads back its output register. The part's auto-increment toggles within a register pair (1 -> 0); this model steps to the next register.",
  "datasheet": "https://www.ti.com/lit/ds/symlink/tca9555.pdf",
  "bus": "i2c",
  "i2c_address": "0x20",
@@ -29,6 +29,11 @@
  ],
  "byte_order": "big",
  "auto_increment": true,
+ "lacks": {"INT": "Its interrupt output isn't simulated.", "": "What its pins drive on the board isn't shown; a transfer of more than two bytes goes on to the next register pair, where the part stays on its pair."},
+ "properties": {
+  "Port0": 255,
+  "Port1": 255
+ },
  "registers": [
   {
    "name": "INPUT_PORT_0",
@@ -93,6 +98,18 @@
    "reset": "0xFF",
    "access": "rw",
    "page": 24
+  }
+ ],
+ "hooks": [
+  {
+   "kind": "formula",
+   "register": "INPUT_PORT_0",
+   "value": "(OUTPUT_PORT_0 & ~CONFIGURATION_PORT_0 | round(Port0) & CONFIGURATION_PORT_0) ^ POLARITY_INVERSION_PORT_0"
+  },
+  {
+   "kind": "formula",
+   "register": "INPUT_PORT_1",
+   "value": "(OUTPUT_PORT_1 & ~CONFIGURATION_PORT_1 | round(Port1) & CONFIGURATION_PORT_1) ^ POLARITY_INVERSION_PORT_1"
   }
  ]
 }
