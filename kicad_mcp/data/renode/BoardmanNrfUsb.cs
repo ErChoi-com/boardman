@@ -145,7 +145,8 @@ namespace Antmicro.Renode.Peripherals.USB
         }
 
         // ------------------------------------------------------------------ the bus
-        public bool Attached => regs.Reg("ENABLE").Value != 0 && regs.Reg("USBPULLUP").Value != 0;
+        // the pull-up hangs on the regulator that the cable feeds
+        public bool Attached => chip.Vbus && regs.Reg("ENABLE").Value != 0 && regs.Reg("USBPULLUP").Value != 0;
         public event Action RemoteWakeup;
 
         public void HostConnect()

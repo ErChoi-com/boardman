@@ -56,6 +56,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public const ulong Tick16M = 62500;
 
         public object Pins;                        // NrfPins
+        public bool Vbus;                          // the USB cable's 5 V is there
 
         public static NrfChip Of(IMachine machine, string data)
         {
@@ -1425,7 +1426,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 return;
             }
-            vbus = on;
+            vbus = chip.Vbus = on;
             vbusReady = false;
             regs.Event(on ? "USBDETECTED" : "USBREMOVED");
             if(on)

@@ -573,6 +573,7 @@ class Cosim:
         c.rail("+5V", since=0.01)       # min / max / mean of a rail's voltage
 
     The circuit can be restarted (new seed, new part values) while the firmware keeps running."""
+    over_air = False                # whether reports come from a second device that the board has a radio link to
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, seed: int | None = None,
                  override: dict | None = None, standins: dict | None = None, slice_s: float | None = None,
