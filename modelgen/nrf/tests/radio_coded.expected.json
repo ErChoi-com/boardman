@@ -1,0 +1,32 @@
+{
+ "chip": "nRF52840",
+ "manual": "nRF52840 PS v1.11 (docs.nordicsemi.com/r/bundle/ps_nrf52840), pages radio, ccm, aar, ppi",
+ "about": "Coded PHY, only what the manual and the specification settle. bytes: access address, PDU and CRC before coding; CI and TERM fields left out.",
+ "results": {
+  "S8_TIME": {"expect": {"min": 14576, "max": 14672}, "source": "912 us on the air (Core 6.2 Vol 6 Part C 2.3, 2.4), from START at READY to PHYEND; 5 us allowed for delays the manual does not give"},
+  "S8_PHYEND": {"expect": 1, "source": "PS radio.html, EVENTS_PHYEND; SHORTS bit 20"},
+  "S2_TIME": {"expect": {"min": 8144, "max": 8240}, "source": "510 us on the air (Core 6.2 Vol 6 Part C 2.3, 2.4), from START at READY to PHYEND; 5 us allowed for delays the manual does not give"},
+  "S2_PHYEND": {"expect": 1, "source": "same"},
+  "RX8_STATUS": {"expect": 1, "source": "PS radio.html, MODE: both long-range modes receive both rates"},
+  "RX8_RAM": {"expect": 1703219709, "source": "the reference PDU"},
+  "RX8_RATE": {"expect": 0, "source": "PS radio.html, PDUSTAT.CISTAT: 0 for 125 kbit/s, 1 for 500 kbit/s; found from the packet's CI"},
+  "RX2_STATUS": {"expect": 1, "source": "PS radio.html, MODE: both long-range modes receive both rates"},
+  "RX2_RAM": {"expect": 1703219709, "source": "the reference PDU"},
+  "RX2_RATE": {"expect": 1, "source": "PS radio.html, PDUSTAT.CISTAT: 0 for 125 kbit/s, 1 for 500 kbit/s; found from the packet's CI"},
+  "RX8_IN_500K_STATUS": {"expect": 1, "source": "PS radio.html, MODE: both long-range modes receive both rates"},
+  "RX8_IN_500K_RATE": {"expect": 0, "source": "PS radio.html, PDUSTAT.CISTAT: 0 for 125 kbit/s, 1 for 500 kbit/s; found from the packet's CI"}
+ },
+ "send": [
+  {"after": {"heard": 2, "us": 1000}, "mhz": 2402, "mode": "ble_lr125k", "bytes": "d6be898e8dd115ed788e6c7e"},
+  {"after": {"heard": 3, "us": 1000}, "mhz": 2402, "mode": "ble_lr500k", "bytes": "d6be898e8dd115ed788e6c7e"},
+  {"after": {"heard": 4, "us": 1000}, "mhz": 2402, "mode": "ble_lr125k", "bytes": "d6be898e8dd115ed788e6c7e"}
+ ],
+ "heard": [
+  {"mhz": 2402, "mode": "ble_lr125k", "bytes": "d6be898e8dd115ed788e6c7e", "source": "Core 6.2 Vol 6 Part C 2.1 reference packet (whitened here for channel 37)"},
+  {"mhz": 2402, "mode": "ble_lr500k", "bytes": "d6be898e8dd115ed788e6c7e", "source": "same at S=2"},
+  {"mhz": 2402, "mode": "ble_1m", "bytes": "d6be898e8fd356030d57", "source": "marker of ours: case 1"},
+  {"mhz": 2402, "mode": "ble_1m", "bytes": "d6be898e8fd35543d055", "source": "marker of ours: case 2"},
+  {"mhz": 2402, "mode": "ble_1m", "bytes": "d6be898e8fd354836454", "source": "marker of ours: case 3"}
+ ],
+ "heard_nothing_else": true
+}

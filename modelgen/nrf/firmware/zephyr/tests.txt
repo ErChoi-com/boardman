@@ -1,0 +1,83 @@
+# Zephyr v4.5.1's own test programs for nrf52840dk/nrf52840: name, then the wires it needs ("-": none).
+# keyboard: somebody has to type on the console. All print to UART0 at 115200 baud and end with PROJECT EXECUTION ...
+drivers.counter.nrf_rtc                          -
+drivers.counter.basic_api                        -
+drivers.counter.basic_api.nrf_zli                -
+drivers.pwm                                      -
+drivers.adc                                      -
+drivers.adc.error_cases                          -
+drivers.adc.accuracy.ref_volt                    known-voltage-on-P0.03
+drivers.spi.loopback                             P1.13-P1.14
+drivers.spi.nrf_pm_runtime                       P1.13-P1.14
+drivers.spi.spi_mode0                            P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+drivers.spi.spi_mode1                            P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+drivers.spi.spi_mode2                            P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+drivers.spi.spi_mode3                            P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+drivers.spi.spi_8MHz                             P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+drivers.spi.pm_runtime                           P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+drivers.spi.direct_xfer                          P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+drivers.spi.spi_error_cases                      P1.01-P1.02 P1.03-P1.04 P1.07-P1.08 P1.10-P1.11
+boards.nrf.i2c.i2c_slave                         P1.01-P1.02 P1.03-P1.04
+boards.nrf.i2c.i2c_slave.twi                     P1.01-P1.02 P1.03-P1.04
+boards.nrf.i2c.i2c_slave.fast                    P1.01-P1.02 P1.03-P1.04
+drivers.uart.async_rx                            -
+drivers.uart.async_api                           P1.01-P1.02
+drivers.uart.async_api.nrf_uart                  P1.01-P1.02
+drivers.uart.basic_api                           keyboard
+drivers.uart.basic_api.poll                      keyboard
+drivers.uart.uart_mix_poll                       P1.01-P1.02 P1.03-P1.04
+drivers.uart.uart_mix_poll_fifo                  P1.01-P1.02 P1.03-P1.04
+drivers.uart.uart_mix_poll_async_api             P1.01-P1.02 P1.03-P1.04
+drivers.uart.uart_mix_poll_with_ppi              P1.01-P1.02 P1.03-P1.04
+drivers.uart.uart_mix_poll_async_api_with_ppi    P1.01-P1.02 P1.03-P1.04
+drivers.uart.pm                                  P1.01-P1.02
+drivers.uart.pm.int_driven                       P1.01-P1.02
+drivers.uart.pm.async                            P1.01-P1.02
+drivers.flash.common.soc_flash_nrf               -
+drivers.flash.common.test_storage_partition      -
+drivers.flash.common.nrf_qspi_nor                MX25R64-on-QSPI
+drivers.watchdog                                 -
+drivers.watchdog.counter_watchdog                -
+drivers.entropy                                  -
+drivers.timer.nrf_rtc_timer                      -
+drivers.timer.nrf_rtc_timer_no_zli               -
+drivers.gpio.get_direction                       -
+drivers.gpio.1pin                                -
+drivers.gpio.2pin_arduino                        P1.01-P1.02
+drivers.gpio.nrf_sense_edge                      P1.01-P1.02
+drivers.gpio.gpio_nrf                            -
+drivers.gpio.hogs                                -
+drivers.clock.clock_control_onoff                -
+drivers.clock.clock_control_nrf5                 -
+drivers.clock.clock_control_nrf52_lfclk_rc       -
+drivers.clock.nrf52_clock_calibration            -
+drivers.clock.nrf_lf_clock_start_xtal_stable     -
+drivers.clock.nrf_lf_clock_start_xtal_no_wait    -
+drivers.clock.nrf52_lf_clock_start_rc_stable     -
+drivers.clock.nrf_lf_clock_start_synth_stable    -
+drivers.clock.nrf_onoff_and_bt                   -
+drivers.pinctrl.nrf                              -
+drivers.retained_mem.api.gpregret                -
+drivers.hwinfo.api                               -
+drivers.sensor.temp_sensor                       -
+drivers.usb.udc                                  -
+drivers.i2s.gpio_loopback                        P1.01-P1.02
+drivers.i2s.speed.gpio_loopback                  P1.01-P1.02
+boards.nrf.gppi                                  -
+drivers.sensor.qdec                              P1.01-P1.02 P1.03-P1.04
+kernel.timer                                     -
+kernel.timer.timer                               -
+kernel.timer.timer_observer                      -
+kernel.timer.error_case                          -
+kernel.timer.starve                              -
+kernel.timer.timeout_churn                       -
+kernel.tickless.concept                          -
+kernel.context                                   -
+kernel.common                                    -
+settings.functional.nvs.dk                       -
+settings.nvs                                     -
+settings.zms                                     -
+crypto.psa.with_entropy_driver                   -
+crypto.secp256r1.mbedtls                         -
+crypto.secp256r1.p256-m_raw                      -
+bluetooth.bt_crypto.psa                          -
