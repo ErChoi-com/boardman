@@ -481,3 +481,33 @@ def test_a_named_part_is_held_as_its_kind_asks():
     bd = BC.Board(_snap([plug, clamp, cap]))
     most = {c.of[0].split(".")[0].split("#")[0]: c.upper for c in BC.named(bd)}
     assert most["C1"] <= bd.fig["decap_max_mm"] + 1 < most["D1"] <= bd.fig["related_max_mm"]
+
+
+def test_in_the_last_step_no_wire_outweighs_a_limit():
+    """Catches: a load capacitor left 0.07 mm too far from its crystal for the wires of the bigger part that stands between."""
+    from kicad_mcp.pcb.arrange.layout import Layout
+    from kicad_mcp.pcb.arrange.nudge import nudge
+    far = [Body(f"far{k}", (-1, -1, 1, 1), [(f"n{k}", 0, 0)], at=(38, 4 + 4 * k, 0, 0)) for k in range(8)]
+    chip, cap = Body("chip", (-1, -1, 1, 1), [("a", 0, 0)], at=(5, 18, 0, 0)), Body("cap", (-1, -.5, 1, .5), [("a", 0, 0)], turns=(0,))
+    big = Body("big", (-2, -2, 2, 2), [(f"n{k}", 0, 0) for k in range(8)], turns=(0,))
+    pb = Problem((0, 0, 40, 36), [chip, cap, big, *far], [Rule(("chip", 0), ("cap", 0), upper=2.0)])
+    here = [(5, 18, 0, 0), (7.07, 18, 0, 0), (10.07, 18, 0, 0), *(b.at for b in far)]
+    assert 0 < Layout(pb, here).rank()[1] < .1
+    assert Layout(pb, nudge(pb, here)).rank()[1] == 0
+
+
+def test_a_border_out_of_reach_is_left_out_and_changes_nothing():
+    """Catches: places near a notch taken for free, or a body in the middle of the board refused, by the short cut that skips the edges it can't reach."""
+    from kicad_mcp.pcb.arrange.layout import EPS, Layout, _meets, _within
+    border = [(0, 0), (40, 0), (40, 20), (30, 20), (30, 30), (40, 30), (40, 40), (0, 40)]
+    for inside in (None, (10, 10, 20, 20), (26, 16, 36, 26), (31, 21, 39, 29)):
+        b = Body("b", (-1.5, -1, 1.5, 1), [("n", 0, 0)], turns=(0,), inside=inside)
+        lay = Layout(Problem((0, 0, 40, 40), [b], border=border, inset=.5), [None])
+        (xs, ys, free), = lay._grid(0, 0, 0)
+        want = np.ones(free.shape, bool)
+        for cx in (-1.5, 1.5):
+            for cy in (-1, 1):
+                want &= _within(border, xs + cx, (ys + cy)[:, None])
+        for p, q in zip(border, [*border[1:], border[0]]):
+            want &= ~_meets(p, q, xs, ys, (-1.5, -1, 1.5, 1), .5 - EPS)
+        assert free.size and (free == want).all()

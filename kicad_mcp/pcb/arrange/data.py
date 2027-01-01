@@ -6,10 +6,10 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-# Where bodies still miss more than a step of the grid in all after the first half of the tries, they stand in each other's way. Then that half is done from the
-# best few of the eight starts, and the second is gone on with, each time cooled down twice as slowly as the last, until they have room: on a drone's 36 x 36 mm
-# that leaves a third of the mm missed; a board with room for its parts takes no longer than before.
-FEW, LONGER = 3, (1, 2, 4)
+# Where a round of the search still leaves rules missed, bodies stand in each other's way. Then the next best of the eight starts gets such a round too, and the
+# better of them goes through further ones, until all are kept: on a drone's 36 x 36 mm that leaves a fifth of the mm missed. A board with room for its parts is
+# done after the first.
+STARTS, ROUNDS = 2, 3
 
 # Where every body stands: [(x, y, turn, side) of each body's origin, or None], in the order of Problem.bodies. All three steps take and give this.
 Places = list
@@ -142,13 +142,19 @@ def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int 
     pb.grids = grids
     down = [set_down(pb, at) for at in ([[places.get(b.name) for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
     rank, half = lambda at: Layout(pb, at).near_rank(), math.ceil(effort * len(to) / 2)  # noqa: E731
-    down.sort(key=rank)
-    clear, best = lambda at: rank(at)[:2] == (0, 0), redo(pb, down[0], seed, half)  # noqa: E731
-    if not clear(best):
-        best = min([best, *(redo(pb, at, seed, half) for at in down[1:FEW])], key=rank)
-    roomy = grow(pb, best)
-    for longer in LONGER:
-        best = redo(roomy, best, seed, half * longer)
-        if clear(best):
+    kept = lambda at: Layout(pb, at).rank()[1] == 0  # noqa: E731
+
+    def better(at, k):
+        """With room round what many wires cross; then what its rules still miss is mended on a finer grid."""
+        return nudge(pb, redo(grow(pb, at), at, seed + k, half))
+    best = None
+    for at in sorted(down, key=rank)[:STARTS]:
+        at = better(redo(pb, at, seed, half), 0)
+        best = min(best or at, at, key=rank)
+        if kept(best):
             break
-    return Layout(pb, nudge(pb, best)).answer()       # the one it was given: only by that can two answers be compared
+    for k in range(1, ROUNDS):
+        if kept(best):
+            break
+        best = min(best, better(best, k), key=rank)
+    return Layout(pb, best).answer()       # the one it was given: only by that can two answers be compared

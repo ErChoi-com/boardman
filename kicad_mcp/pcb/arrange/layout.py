@@ -93,7 +93,8 @@ class Layout:
                     self.solid[side, i] = box
         for k in {k for i in places for k in self.nets_of[i]}:
             w = _tree(np.array([self.pins[j][p] for j, p in self.nets[k] if self.at[j]]))
-            self.wires[self.rows[k]] = np.pad(w, ((0, len(self.nets[k]) - 1 - len(w)), (0, 0)))
+            row = self.wires[self.rows[k]]
+            row[:len(w)], row[len(w):] = w, 0
             self.long[k] = _long(w) * float(self.heavy[k])
 
     def boxes(self, i, at) -> dict:
@@ -241,7 +242,7 @@ class Layout:
         box = np.array(moved(self.box[i][2 * t + s].T, x, y))
         more = np.zeros(len(x))
         if self.pb.crossing and len(ties.first):
-            w, every = 2 * t + s, np.arange(len(x))
+            w = 2 * t + s
             d, ends = (x + ties.x[w].T) ** 2 + (y + ties.y[w].T) ** 2, []
             for a, b in zip(ties.first, [*ties.first[1:], len(d)]):
                 k = a + d[a:b].argmin(0)
@@ -347,11 +348,17 @@ class Layout:
                           for k in (0, 1))
                 free = np.ones((len(ys), len(xs)), bool)
                 inset = pb.inset - EPS if axis is None else -EPS        # what stands on a line at the border reaches over it, but no foot stands in a notch there
-                for box in () if not pb.border else rim if axis is None else feet:
+                for box in () if not pb.border or not free.size else rim if axis is None else feet:
+                    reached = xs[0] + box[0], ys[0] + box[1], xs[-1] + box[2], ys[-1] + box[3]
+                    near = [e for e in zip(pb.border, [*pb.border[1:], pb.border[0]])
+                            if gap(reached, (min(e[0][0], e[1][0]), min(e[0][1], e[1][1]), max(e[0][0], e[1][0]), max(e[0][1], e[1][1]))) < max(inset, 0) + 2 * EPS]
+                    if not near:        # so far from the border that the whole of it is within or none is
+                        free &= _within(pb.border, xs[:1] + box[0], (ys[:1] + box[1])[:, None])
+                        continue
                     for cx in box[::2]:
                         for cy in box[1::2]:
                             free &= _within(pb.border, xs + cx, (ys + cy)[:, None])
-                    for p, q in zip(pb.border, [*pb.border[1:], pb.border[0]]):         # a notch between its corners, or a border too near
+                    for p, q in near:         # a notch between its corners, or a border too near
                         free &= ~_meets(p, q, xs, ys, box, inset)
                 for on, box in pb.shut:
                     if on in (None, side):
