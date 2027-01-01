@@ -252,6 +252,7 @@ def test_a_plane_is_cut_only_when_nothing_else_is_a_way_and_a_supplys_before_gro
     r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 10}})
     assert not r["failed"] and list(r["crosses_planes"]) == ["In2.Cu"], r
     assert list(r["crosses_planes"]["In2.Cu"]) == ["S"] and r["checkpoint"]
+    assert r["crosses_planes"]["In2.Cu"]["S"] < 5           # under the wall and up again, not the whole way
     assert r["percent"] == 100 and r["added"]["tracks"] >= 3 and r["nets"]["S"][0] > 25 and "[S]" not in str(r["drc"]), r
     with open(board, "wb") as f:
         f.write(was)

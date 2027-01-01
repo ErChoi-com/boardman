@@ -713,11 +713,15 @@ def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str]
     copper round what is left gives way again; only then ground's, which carries every signal's return. The answer names
     what crosses which (crosses_planes)."""
     from .._copper.pcb.guided import session
+    from .._copper.pcb.v2.engine import PLANE_COST
     b = load(board_path)
     planes, g = _plane_layers(b), dict((plan or {}).get("global") or {})
     signal = g.get("layers") or [b.GetLayerName(x) for x in b.GetEnabledLayers().CuStack() if b.GetLayerName(x) not in planes]
     supply = [n for n, ground in planes.items() if not ground and n not in signal]
-    ways = [{**g, "layers": [*signal, *supply], "plane_rescue": False}] if supply else []
+    # a supply's plane is for what has no other way, and for as little of it as will do: a board with sixty tracks across it kept five supply pads
+    # cut off from what was left of it
+    dear = {**dict.fromkeys(supply, PLANE_COST), **(g.get("layer_cost") or {})}
+    ways = [{**g, "layers": [*signal, *supply], "layer_cost": dear, "plane_rescue": False}] if supply else []
     opens, errors = _look(board_path, nets, out)
     got, rounds = {}, list(out.get("gave_way") or [])
     for way in [*ways, g]:
