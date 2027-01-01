@@ -7,9 +7,10 @@ pin, a GPIO level) and carry on from where it stopped. libngspice can do that in
 - each input from the other side is a PULSE (a level, a ramp, a PWM) or PWL (a switch's bounce)
   source in the netlist, reshaped between slices with `alter @v[pulse] = [...]`, so no Python runs at
   ngspice's time points and a PWM's edges are simulated, not averaged. ngspice only puts time steps on
-  a PULSE or PWL source's corners as it reaches them, one corner ahead, so with `grid` a source no one
-  changes puts breakpoints at every slice's end and `gap` after it, a flat source keeps its corners on
-  those, and a changed source starts its edges `gap` after the slice's end;
+  a PULSE or PWL source's corners as it reaches them, one corner ahead, and a source changed in between gets none
+  before the old shape's next has passed. So step() works out every corner that the slice has and hands them to ngspice
+  before it goes on (ngSpice_SetBkpt). With `grid` a source no one changes puts breakpoints at every slice's end and
+  `gap` after it, and a changed source starts its edges `gap` after the slice's end;
 - EXTERNAL voltage sources (`V1 n 0 dc 0 external`, answered through GetVSRCData) are still supported
   for a value that must follow the orchestrator at every time point; note that ngspice adds the dc
   value to the callback's (keep it 0), and that one Python call per source per time point is slow;
@@ -137,6 +138,8 @@ def _worker() -> int:
     ng.ngGet_Vec_Info.argtypes = [C.c_char_p]
     ng.ngGet_Vec_Info.restype = C.POINTER(VecInfo)
     ng.ngSpice_CurPlot.restype = C.c_char_p
+    ng.ngSpice_SetBkpt.argtypes = [C.c_double]
+    ng.ngSpice_SetBkpt.restype = C.c_bool
     ng.ngSpice_AllVecs.argtypes = [C.c_char_p]
     ng.ngSpice_AllVecs.restype = C.POINTER(C.c_char_p)
     ng.ngSpice_Init(*cbs[:6], None)
@@ -203,6 +206,8 @@ def _worker() -> int:
             cmd(f"tran {tstep!r} {tstop!r} 0 {tmax!r}")
             started = True
         else:
+            for t in req.get("corners") or []:
+                ng.ngSpice_SetBkpt(t)
             cmd("resume")
         if state["exit"] is not None:
             fail("ngspice stopped")
@@ -301,11 +306,10 @@ class Stepper:
 
     netlist: SPICE lines (no analysis, no .end needed). Sources the other side drives are EXTERNAL
     voltage sources in it. save: vectors to report each slice (v(node), i(vsource)). tstop: the
-    longest run, MOST_STEPS * tmax at most. tmax: the largest time step (set it from the fastest edge: a PWM's period / 200).
-    waves: the PULSE sources that may become a PWM (default: all); each costs a source more."""
+    longest run, MOST_STEPS * tmax at most. tmax: the largest time step (set it from the fastest edge: a PWM's period / 200)."""
 
     def __init__(self, netlist: list[str], save: list[str], tstop: float, tmax: float, tstep: float | None = None,
-                 lib: str | None = None, grid: float | None = None, waves=None):
+                 lib: str | None = None, grid: float | None = None):
         self.tstop = tstop = min(float(tstop), MOST_STEPS * tmax)
         lib = lib or ngspice_lib()
         body = [ln for ln in netlist if ln.strip().lower() != ".end"]
@@ -313,18 +317,14 @@ class Stepper:
         self.tstep_max = tmax
         # ngspice skips a breakpoint closer than tmax * 5e-5 to the one before (after the first resume)
         self.gap = max(1e-9, tmax * 2e-4)
+        self.shapes: dict = {}      # PULSE source -> its shape now: v1 v2 td tr tf pw per
+        self.points_of: dict = {}   # PWL source -> the times of its corners
         body += [f"Vgrid_time grid_time 0 pwl(0 0 {tstop!r} {tstop!r})", "Rgrid_time grid_time 0 1meg"]
         if self.grid:
             # a source nobody changes, whose edges put ngspice breakpoints at every slice's end and `gap`
             # after it: a slice stops exactly on the grid, and a changed source whose first edge is at
             # that second breakpoint gets ngspice's chain of breakpoints over all its later edges
             body += [f"Vgrid_mark grid_mark 0 pulse({' '.join(map(repr, self.flat(0.0)))})", "Rgrid_mark grid_mark 0 1meg"]
-            # and one for each PULSE source's own edges, see step()
-            self.marked = {m[1].lower() for ln in body if (m := re.match(r"(v\w+)\s+\S+\s+\S+\s+pulse\(", ln, re.I))} - {"vgrid_mark"}
-            if waves is not None:
-                self.marked &= {w.lower() for w in waves}
-            for n in sorted(self.marked):
-                body += [f"Vedge_{n} edge_{n} 0 pulse({' '.join(map(repr, self.flat(0.0)))})", f"Redge_{n} edge_{n} 0 1meg"]
         if not body or not body[0].startswith("*"):
             body.insert(0, "* boardman co-simulation")
         body += [f".save v(grid_time) {' '.join(save)}", ".end"]
@@ -417,6 +417,7 @@ class Stepper:
                 if not all(math.isfinite(x) for x in shape) or min(shape[3:]) <= 0:
                     raise ValueError(f"{name}: bad pulse shape {shape}")
                 alter.append(f"alter @{name.lower()}[pulse] = [ {' '.join(repr(x) for x in shape)} ]")
+                self.shapes[name.lower()] = shape
                 continue
             lo, hi, freq, duty, edge = spec
             nums = [float(x) for x in (lo, hi, freq, duty, edge)]
@@ -438,18 +439,7 @@ class Stepper:
                 # then steps straight over the edges until the step collapses
                 shape = [lo, hi, self.edge_start, edge, edge, max(duty * period - edge, edge / 2), period]
             alter.append(f"alter @{name.lower()}[pulse] = [ {' '.join(repr(x) for x in shape)} ]")
-            if self.grid and name.lower() in self.marked:
-                # ngspice asks a PULSE source for its next corner only once the last one has passed: a time step that
-                # lands on an edge's start a rounding error early loses the edge's end, and the edge is drawn out over
-                # the next step. So a flat source has corners at both edges' ends, its others halfway between the
-                # edges: it asks for each end long before the edge starts
-                if duty <= 0 or duty >= 1:
-                    mark = self.flat(0.0)
-                else:
-                    high = shape[5]
-                    low = period - high - 2 * edge
-                    mark = [0.0, 0.0, self.edge_start - low / 2, low / 2 + edge, high / 2 + edge, high / 2, period]
-                alter.append(f"alter @vedge_{name.lower()}[pulse] = [ {' '.join(repr(x) for x in mark)} ]")
+            self.shapes[name.lower()] = shape
         for name, points in (pwl or {}).items():
             if not re.fullmatch(r"[a-z0-9_]+", name.lower()):
                 raise ValueError(f"bad source name {name!r}")
@@ -463,17 +453,30 @@ class Stepper:
                 last = t
             pts += [last + 1000.0, pts[-1]]
             alter.append(f"alter @{name.lower()}[pwl] = [ {' '.join(repr(x) for x in pts)} ]")
-        req = {"op": "step", "until": until, "set": drive or {}, "alter": alter}
+            self.points_of[name.lower()] = pts[:-2:2]
+        req = {"op": "step", "until": until, "set": drive or {}, "alter": alter, "corners": self._corners(until)}
         if self.grid:
             k = round(until / self.grid)
             if abs(k * self.grid - until) > self.grid * 1e-6:
                 raise ValueError(f"until={until} is not on the {self.grid} s grid")
-            req["stop"] = k * self.grid - 1e-10     # stop on the grid's breakpoint, not the point after it
+            # stop on the grid's breakpoint, not the point after it: of two closer than tmax * 5e-5 ngspice keeps the earlier, so a
+            # corner just before the slice's end takes its place
+            req["stop"] = k * self.grid - max(1e-10, self.tstep_max * 6e-5)
         self._send(req)
         r = self._recv(STEP_WALL_S)
         self._slice_points = max(self._slice_points, int(r["points"]) - self.points)
         self.t, self.points, self.kept = float(r["t"]), int(r["points"]), int(r["kept"])
         return {k: (None if v is None else dict(zip(("last", "min", "max", "mean"), v))) for k, v in r["vec"].items()}
+
+    def _corners(self, until: float) -> list[float]:
+        """When the PWMs and the PWL sources bend between now and `until`."""
+        out = {t for times in self.points_of.values() for t in times if self.t < t < until}
+        for lo, hi, delay, rise, fall, high, period in self.shapes.values():
+            if lo == hi:
+                continue
+            starts = range(max(0, math.floor((self.t - delay) / period)), math.floor((until - delay) / period) + 1)
+            out |= {t for k in starts for c in (0.0, rise, rise + high, rise + high + fall) if self.t < (t := delay + k * period + c) < until}
+        return sorted(out)
 
     def close(self):
         if self.p.poll() is None:

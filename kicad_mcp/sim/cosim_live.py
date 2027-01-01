@@ -58,7 +58,7 @@ def ranges(board, plan: dict, pins: dict, hz_now) -> dict:
             continue
         r: dict = {"states": [0.0, 1.0]}
         now = q.get("hz") or (hz_now(q) if q.get("mode") == "af" else None)
-        if now or pin in timed and any(ld["pin"] == pin for ld in plan.get("loads", [])):
+        if now or pin in timed and any(by["pin"] == pin for ld in plan.get("loads", []) for by in ld["by"]):
             r["pwm"] = [float(now)] if now else list(PWM_HZ)
         out[b["drv"]] = r
     return out
@@ -69,9 +69,9 @@ def pin_levels(board, want: dict) -> dict:
     return {k: (v[0][1] if k in board.pwl else v[1] if v[0] == "level" else 0.0) for k, v in want.items()}
 
 
-def spice_rows(lines: list, watch: list, pwl: set, probe: Probe, waves: set, stop=lambda: False) -> tuple[list, float]:
+def spice_rows(lines: list, watch: list, pwl: set, probe: Probe, stop=lambda: False) -> tuple[list, float]:
     """The same inputs through ngspice: rows as the solver's runner gives them, and the wall seconds."""
-    t0, st = time.monotonic(), Stepper(lines, watch, tstop=1e4, tmax=probe.slice_s / 10, grid=probe.slice_s, waves=waves)
+    t0, st = time.monotonic(), Stepper(lines, watch, tstop=1e4, tmax=probe.slice_s / 10, grid=probe.slice_s)
     rows, level = [], {n: 0.0 for n in pwl}
     todo: dict = {n: (v,) for n, v in probe.start.items()}
     changes = sorted(probe.changes, key=lambda c: c[0])
@@ -99,18 +99,18 @@ def spice_rows(lines: list, watch: list, pwl: set, probe: Probe, waves: set, sto
 class Checked:
     """A baked model held against ngspice, in the background: `error` fills in when it is done."""
 
-    def __init__(self, baked: Baked, lines: list, pwl: set, runs: list, file: Path, waves: set):
+    def __init__(self, baked: Baked, lines: list, pwl: set, runs: list, file: Path):
         self.baked, self.file, self.error, self.failed = baked, file, None, None
         self._stop = False
-        self._thread = threading.Thread(target=self._run, args=(lines, pwl, runs, waves), name="baked-check", daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(lines, pwl, runs), name="baked-check", daemon=True)
         self._thread.start()
 
-    def _run(self, lines, pwl, runs, waves):
+    def _run(self, lines, pwl, runs):
         worst, far = {"v": (0.0, "", 0), "i": (0.0, "", 0)}, {"v": (0.0, "", 0), "i": (0.0, "", 0)}
         slices, wall = 0, 0.0
         try:
             for probe, rows in runs:
-                exact, took = spice_rows(lines, self.baked.watch, pwl, probe, waves, lambda: self._stop)
+                exact, took = spice_rows(lines, self.baked.watch, pwl, probe, lambda: self._stop)
                 if self._stop:
                     return
                 slices, wall = slices + len(exact), wall + took
@@ -153,7 +153,6 @@ class Live:
         lines = bd.netlist()
         names = {w.lower() for ln in lines[1:] for w in ln.split()}
         self.watch = sorted(v for v in bd.save if not v.startswith("v(") or v[2:-1].lower() in names)      # a net no part is on has no volts
-        self.waves = {b["drv"] for b in bd.pins.values()}
         cosim._mcu_outputs()
         start = pin_levels(bd, cosim._want)
         self.can = ranges(bd, cosim.plan, cosim.bench.last.get("pins", {}), lambda q: cosim._pwm_hz(q.get("timer")))
@@ -186,7 +185,7 @@ class Live:
                 if not r["started"] or r["failed"]:
                     raise NotBaked("the circuit", "the baked model stops on inputs it was not tried on")
                 runs.append((p, r["rows"]))
-            self.checked = Checked(self.baked, lines, set(bd.pwl), runs, self.file, self.waves)
+            self.checked = Checked(self.baked, lines, set(bd.pwl), runs, self.file)
         self.ready_s = time.monotonic() - t0
         self.ix = {n: i for i, n in enumerate(self.baked.inputs)}
         try:

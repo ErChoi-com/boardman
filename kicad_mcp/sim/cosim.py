@@ -34,7 +34,8 @@ from pathlib import Path
 from . import bench as B
 from ..checks.check_voltages import _rail_volts
 from .cosim_spice import SpiceError, Stepper
-from .firmware import p_channel
+from .firmware import _ground as is_ground, p_channel
+from ..calc import regulator_name
 from ..checks import simulate as SIM
 from ..sch.netlist import parts_and_nets
 
@@ -81,7 +82,6 @@ RIPPLE_MOVES = 15               # slices of them it has to move in: a level that
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
 PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
-GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
 
 NOT_MODELLED = [
     "USB on a chip usb_overlay.py doesn't cover: no enumeration, polling or trip over the wire. The report "
@@ -115,7 +115,7 @@ def _node(net: str) -> str:
     """A net's node in ngspice, which takes neither + nor - in a name and doesn't tell upper from lower case: a name that
     loses something gets a sum of the whole one, so SENSE+ and SENSE- stay two nodes."""
     n = net.lstrip("/")
-    if n.upper() in GROUND:
+    if is_ground(n):
         return "0"
     return "n_" + re.sub(r"[^A-Za-z0-9]", "_", n).lower() + ("" if re.fullmatch("[A-Z0-9_]+", n) else f"_{zlib.crc32(n.encode()):08x}")
 
@@ -163,6 +163,9 @@ class Board:
         self.rng = random.Random(seed) if seed is not None else None
         self.parts, nets = parts_and_nets(self.schematic)
         self.override = dict(override or {})
+        for given, known, what in ((self.override, self.parts, "part"), (standins or {}, STANDINS, "stand-in figure")):
+            if wrong := sorted(set(given) - set(known)):
+                raise KeyError(f"no {what} {', '.join(map(repr, wrong))}; there are {', '.join(sorted(known))}")
         self.intent = intent if intent is not None else _intent(self.schematic)
         self.standins = {}
         figures = {k: v[:3] for k, v in STANDINS.items()}
@@ -453,10 +456,18 @@ class Board:
         part = (self.intent.get("parts") or {}).get(ref, {})
         vset = self.rails.get(vo.lstrip("/"))
         if vset is None:
-            point = re.search(r"(\d{1,2}\.\d+)\D*$", value)          # AMS1117-5.0
-            m = re.search(r"(\d)(\d)(\d)?(?=\D*$)|P(\d)(\d)", value)
-            vset = (float(point.group(1)) if point else None) or _rail_volts(vo.rsplit("/", 1)[-1]) or (
-                float(f"{m.group(1)}.{m.group(2)}") if m and m.group(1) else 3.3)
+            fields = p.get("fields") or {}
+            vset, where = regulator_name.volts(value, str(p.get("lib") or "").split(":")[-1], fields.get("Description") or p.get("description") or "")
+            named = _rail_volts(vo.rsplit("/", 1)[-1])
+            if named is not None and (vset is None or "number" in where):       # the net says it plainly, the number in a code
+                vset, where = named, f"its output net's name {vo}"
+            if vset is None:
+                vset = 3.3
+                self.unsure.append((ref, "nothing says its output voltage (no intent, a net like +5V or a fixed part's number): taken as 3.3 V"))
+            elif vset <= 0:
+                return self.skipped.append((ref, f"a regulator for {vset:g} V by {where}: only positive ones are simulated"))
+            elif "number" in where:
+                self.unsure.append((ref, f"{vset:g} V, read from {where}"))
         vdo = float(part.get("vdo", 0.25))
         imax = float(part.get("i_max", 0.2))
         S = self.standins
@@ -659,6 +670,7 @@ class Cosim:
         self._want.update({k: [(0.0, v)] for k, v in self.board.sources.items() if k in self.board.pwl})
         self._sent: dict = {}
         self._levels: dict = {}         # pin -> last level handed to Renode
+        self._supply_told = ""          # what was said of the MCU's supply already
         self._ripple: dict = {}         # analog pin -> [last volts, direction, turns in each of the last slices]
 
     def _say_left_out(self):
@@ -683,8 +695,7 @@ class Cosim:
     def _start_spice(self):
         tmax = self.slice / 10
         lines = self.board.netlist()
-        self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice,
-                             waves={b["drv"] for b in self.board.pins.values()} | {level for _, level in self.board.instruments.values()})
+        self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice)
 
     # -- inputs
     def stick(self, net: str, fraction: float):
@@ -800,7 +811,7 @@ class Cosim:
         if not regs:
             return 20e3
         clock = self.timer_clock or regs.get("HZ") or _repl_clock(self.plan) or 8e6
-        return clock / ((regs.get("PSC", 0) + 1) * (regs.get("ARR", 0) + 1))
+        return B.timer_hz(regs, clock, timer) or 20e3
 
     def _inputs_to_renode(self, vec: dict):
         """Pin voltages at the slice's end, read the way the chip reads them."""
@@ -862,8 +873,7 @@ class Cosim:
                     self._sent[k] = v
             vec = self.spice.step(until, pulses=pulses, pwl=pwl)
             self.t = self.spice.t
-            if not self.trace:
-                self._check_supply(vec)
+            self._check_supply(vec)
             self._watch_ripple(vec)
             self._inputs_to_renode(vec)
             self.bench.run(self.t - was)        # what the circuit really ran: a slice of it can end late
@@ -903,13 +913,23 @@ class Cosim:
                                 f"firmware, so an ADC reading is any point of the ripple: give slice_s about {period / 10:.1g}.")
 
     def _check_supply(self, vec: dict):
-        """After the first slice: a rail with no source in the circuit would run the firmware on made-up voltages."""
-        bd = self.board
-        v = (vec.get(f"v({bd.vdd})") or {}).get("last") if bd.vdd else None
+        """A rail with no source in the circuit would run the firmware on made-up voltages (after the first slice), and one that breaks
+        down later stops a real chip, which the simulated one doesn't notice. Each is said once."""
+        bd, row = self.board, vec.get(f"v({self.board.vdd})") if self.board.vdd else None
+        if not row or self._supply_told == "off":
+            return
         want = bd.nominal(self.plan.get("vcc"))
-        if v is not None and not 0.5 * want <= v <= 1.5 * want:
-            self.bench.add_error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {v:.3g} V, not near {want:g} V: nothing "
-                              f"modelled in the circuit supplies it. Don't trust this run's voltages or readings.")
+        if not self.trace:
+            if not 0.5 * want <= row["last"] <= 1.5 * want:
+                self._supply_told = "off"
+                self.bench.add_error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {row['last']:.3g} V, not near {want:g} V: nothing "
+                                  f"modelled in the circuit supplies it. Don't trust this run's voltages or readings.")
+            return
+        for way, bad, v in (("low", row["min"] < 0.5 * want, row["min"]), ("high", row["max"] > 1.5 * want, row["max"])):
+            if bad and way not in self._supply_told:
+                self._supply_told += way
+                self.bench.add_error(f"Co-simulation: the MCU's rail {bd.vdd_net} went to {v:.3g} V at {self.t:.6g} s, where it should have {want:g} V. "
+                                     "A real chip would " + ("reset there" if way == "low" else "be damaged") + "; the simulated one runs on.")
 
     def _read_usb(self):
         n, self._usb_cursor = self.bench.usb_total - self._usb_cursor, self.bench.usb_total
@@ -976,26 +996,26 @@ def measure_slices(schematic: str, elf: str, firmware: str | None = None, slices
             ref = button or next((b["ref"] for b in c.plan.get("buttons", [])), None)
             c.run(0.02)
             row: dict = {"slice_ms": sl * 1e3}
-            if stick_net:
-                before = c.reports[-1][1] if c.reports else None
-                c.stick(stick_net, 0.8)
+
+            def answered(before) -> float | None:
+                """Milliseconds until the report changes; None for firmware that reports nothing in 50 ms."""
                 t0 = c.t
                 while c.t - t0 < 0.05:
                     c.run(sl)
                     if c.reports and c.reports[-1][1] != before:
-                        break
-                row["stick_to_report_ms"] = round((c.t - t0) * 1e3, 2)
+                        return round((c.t - t0) * 1e3, 2)
+                row["why_no_latency"] = "the firmware's reports never changed" if c.reports else "the firmware sent no report"
+                return None
+            if stick_net:
+                before = c.reports[-1][1] if c.reports else None
+                c.stick(stick_net, 0.8)
+                row["stick_to_report_ms"] = answered(before)
                 c.stick(stick_net, 0.5)
                 c.run(0.01)
             if ref:
                 before = c.reports[-1][1] if c.reports else None
                 c.press(ref)
-                t0 = c.t
-                while c.t - t0 < 0.05:
-                    c.run(sl)
-                    if c.reports and c.reports[-1][1] != before:
-                        break
-                row["button_to_report_ms"] = round((c.t - t0) * 1e3, 2)
+                row["button_to_report_ms"] = answered(before)
                 c.press(ref, False)
                 c.run(0.012)
             w = time.time()
