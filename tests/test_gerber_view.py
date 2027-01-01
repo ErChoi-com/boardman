@@ -79,7 +79,7 @@ def _make_board(seed: int, d: Path) -> dict:
         add_via(b, vx, vy, "N1", size_mm=drill + 0.6, drill_mm=drill)
         vias.append((vx, vy, drill))
     add_track(b, [[vias[0][0], vias[0][1]], [vias[0][0] + 3, vias[0][1] - 3]], 0.25, layer="F.Cu", net="N1")
-    holes = [[ix0 + iw - 2, iy0 + ih - 2]][: rng.randint(0, 1)]
+    holes = [[ix0 + iw - 2, iy0 + ih - 2]][: max(rng.randint(0, 1), seed % 2)]      # no seed in use drew one by luck
     if holes:
         add_mounting_holes(b, holes)
     forget()
@@ -178,6 +178,7 @@ def test_drill_file_holds_every_hole(work):
     def holds(seed, got):
         want = _holes(_board(seed, work)["board"])
         assert got == want, f"drill files {got}, board {want}"
+        assert seed % 2 == 0 or any(not plated for _, plated in got), "a board with a mounting hole"
 
     P.postcondition(f, lambda rng: rng.choice(list(BOARD_SEEDS)), holds, seeds=BOARD_SEEDS)
 
@@ -447,6 +448,7 @@ def test_arcs_quadrant_modes(work):
     p.write_text(full, encoding="ascii")
     e = G.gerber_info(str(p))["files"][0]
     assert _close(e["path_ext"], [-5, -5, 5, 5], 0.01), e["path_ext"]
+    assert _close(e["ext"], [-5.05, -5.05, 5.05, 5.05], 0.01), e["ext"]       # of what is drawn, 0.1 mm wide
     q74 = HEAD + "D10*\nG74*\nX5000000Y0D02*\nG03*\nX0Y5000000I5000000J0D01*\nM02*\n"
     p.write_text(q74, encoding="ascii")
     e = G.gerber_info(str(p))["files"][0]

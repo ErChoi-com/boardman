@@ -389,6 +389,9 @@ def _check_3d(fmt: str, path: Path, facts: dict, board_only: bool, project_name:
             assert abs(x0 - facts["x0"]) < 1 and abs((x1 - x0) - w) < 1, ((x0, x1), facts)
             assert abs(-y1 - facts["y0"]) < 1 and abs((y1 - y0) - h) < 1, ((y0, y1), facts)
             assert abs((z1 - z0) - t) < ttol, ((z0, z1), t)
+            from kicad_mcp.output.exports import inspect_3d
+            told = inspect_3d(str(path), fmt)
+            assert told["triangles"] == tri and all(abs(a - b) < 0.001 for a, b in zip(told["size_mm"], (x1 - x0, y1 - y0, z1 - z0))), told
     elif fmt == "ply":
         nv, nf, pts = _ply(path)
         assert nv > 0 and nf > 0
@@ -1061,3 +1064,13 @@ def test_hostile_options_are_refused_not_crashed(work):
         except ValueError:
             pass
     assert _sources(d) == before
+
+
+def test_a_binary_stl_is_measured_by_its_corners(work):
+    """KiCad writes its STL as text; other programs write the binary kind. Catches: a triangle's normal read as a corner."""
+    from kicad_mcp.output.exports import inspect_3d
+    corners = [((0, 0, 0), (30, 0, 0), (30, 20, 0)), ((0, 0, 1.6), (30, 20, 1.6), (0, 20, 1.6))]
+    f = Path(work) / "b.stl"
+    f.write_bytes(b"\0" * 80 + struct.pack("<I", 2) + b"".join(struct.pack("<12fH", 0, 0, 99, *sum(t, ()), 0) for t in corners))
+    got = inspect_3d(str(f), "stl")
+    assert got["ok"] and got["triangles"] == 2 and all(abs(a - b) < 1e-4 for a, b in zip(got["size_mm"], (30, 20, 1.6))), got

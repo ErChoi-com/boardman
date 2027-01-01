@@ -731,3 +731,19 @@ def test_a_connector_that_takes_a_lower_rail_out_again_is_still_the_way_in(work)
                                          feeds={"+5V": "J1", "+3V3": "U1"}, rails={"+5V": 5, "+3V3": 3.3}))
     worst = _worst(res, "track_current", "GND")
     assert worst["value"] >= 2.0 - 1e-6 and not worst["ok"] and not res["needs"], (worst, res["needs"])
+
+
+def test_a_neck_finer_than_the_raster_has_the_width_the_zone_allows():
+    """Two cells of one pour with nothing between them on the raster, 1 mm apart, in a zone of 0.25 mm least width: 4 squares of copper, not 1."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    c = object.__new__(_C()._Copper)
+    c.N, c.necks = SimpleNamespace(res=[]), 0
+    c._outline_at = lambda grid, xy: 0
+    mask = np.array([[True, False, True]])
+    grid = {"ids": np.array([[7, 0, 9]]), "xc": np.array([10.0, 10.5, 11.0]), "yc": np.array([5.0]), "rs": 0.0005,
+            "outs": [(SimpleNamespace(GetMinThickness=lambda: 250_000), None, None)]}
+    c._outlines(grid, mask, mask[:, :-1] & mask[:, 1:], np.zeros((0, 3), dtype=bool))
+    (a, b, ohm, _), = c.N.res
+    assert {a, b} == {7, 9} and abs(ohm - 0.0005 * 1.0 / 0.25) < 1e-9 and c.necks == 1, c.N.res
