@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from dataclasses import replace
 from pathlib import Path
@@ -30,6 +31,7 @@ from .sim import TEST_PREFIX, TESTS, ChipSim, tests_of
 WAVES = "waves"
 STAGES = ("test", LAYOUT, "chip", FPGA)
 SECONDS = 300.0             # wall seconds for all of a chip's tests
+TRACE_WAKES, TRACE_S = 20, 20.0     # seeds and seconds tried for a waveform of a failure that hangs on how its registers wake up
 WAKES = (1, 2, 3)           # the random states that the registers wake up in, by their seeds: a real chip's are different each time
 PIN_TYPES = {"output": "output", "input": "input", "inout": "bidirectional"}
 MAX_TEXT = 2000
@@ -81,14 +83,26 @@ def run_tests(desc: Description) -> list[dict]:
             waves = desc.folder / WAVES / f"{name}.vcd"
             waves.parent.mkdir(exist_ok=True)
             traced = traced or build(desc, trace=True)
-            try:
-                with ChipSim(traced, trace=waves, seed=seed) as chip:
-                    _call(test, chip)
-            except Exception:
-                pass                        # the same failure again: this run is for the file
+            shown = {"waves": str(waves)} if _fails_again(traced, test, waves, seed) else {}
             other = "" if seed == WAKES[0] else "only when its registers wake up with other values, so something needs a reset: "
-            out.append({"test": name, "passed": False, "why": other + _why(e), "waves": str(waves)})
+            out.append({"test": name, "passed": False, "why": other + _why(e), **shown})
     return out
+
+
+def _fails_again(traced: Built, test, waves: Path, seed: int) -> bool:
+    """Whether waves now shows a failure of this test. Built for a waveform, the registers wake up in another order, so a failure that hangs on
+    what they hold may take another seed."""
+    until = time.monotonic() + TRACE_S
+    for s in (seed, *range(WAKES[-1] + 1, TRACE_WAKES)):
+        try:
+            with ChipSim(traced, trace=waves, seed=s) as chip:
+                _call(test, chip)
+        except Exception:
+            return True
+        if time.monotonic() > until:
+            break
+    waves.unlink(missing_ok=True)
+    return False
 
 
 def symbol_pins(built: Built) -> list[dict]:
