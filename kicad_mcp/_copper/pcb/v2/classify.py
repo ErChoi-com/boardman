@@ -22,6 +22,7 @@ import re
 
 from ..guided import plan as P
 from .planx import ROLE_ORDER, ROLES
+from ..core import pieces, way
 from ..core.types import Budget, ConnV2, Ctx, StageReport, Terminal, q
 
 POWER_WIDTH_FACTOR = 2.0      # power width = class width x this ...
@@ -322,7 +323,7 @@ def net_table(board, cfg, x=None) -> dict[str, dict]:
         out[n] = {"role": r[n], "why": why[n], "kind": net_kind(board, n), "analog": is_analog(board, n),
                   "width": w[n][0], "neck": w[n][1], "pin_neck": _pin_neck(cfg, x, n),
                   "clearance": nc.clearance if nc is not None else net.clearance,
-                  "via": (nc.via, nc.drill) if nc is not None else (net.via, net.drill),
+                  "via": (nc.via, nc.drill) if nc is not None else (net.via, net.drill), "pin_via": nc.pin_via if nc is not None else None,
                   "skip": skip, "unskipped": bool(nc is not None and not nc.skip and nc.explicit and not net.has_pour
                                                  and P._GROUND.match(n))}
     return out
@@ -586,7 +587,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
             # placed at the nearest pad of another cluster
             tb = Terminal(x=q(b.x), y=q(b.y), layers=()) if open_b else _terminal(b)
             c = ConnV2(idx=len(conns), net=name, a=_terminal(a), b=tb, est=round(est, 6), role=t["role"],
-                       width=t["width"], neck=t["neck"], clearance=t["clearance"], via=tuple(t["via"]),
+                       width=t["width"], neck=t["neck"], clearance=t["clearance"], via=tuple(t["via"]), pin_via=t["pin_via"],
                        tree_target=tree_target, pin_neck=t["pin_neck"])
             conns.append(c)
             if forced:
@@ -648,6 +649,24 @@ def auto_report(table: dict, bus_list: list, decaps: list) -> dict:
     }
 
 
+LAST_VIA = 30.0         # mm of track a via is worth on a net that was to have none
+
+
+def _let_through(ctx: Ctx) -> None:
+    """A crystal's nets are to stay on their side of the board (plan.default_plan). Where one can't, its pads on two sides or one of them a ball in
+    the middle of a chip, which shows on the board as it is without any of this run's tracks, it may have vias, as few as will do."""
+    for c in ctx.conns:
+        nc = ctx.cfg.nets.get(c.net)
+        if not getattr(nc, "vias_if_needed", False) or nc.max_vias != 0 or pieces.is_open(c.b):
+            continue
+        mark = ctx.state.begin()
+        ok = way.route_conn(ctx, c, Budget(400_000)).get("ok")
+        ctx.state.rollback(mark)
+        ctx.state.set_status(c.idx, "todo")
+        if not ok:
+            nc.max_vias, nc.via_cost = None, max(nc.via_cost or 0.0, LAST_VIA)
+
+
 def run(ctx: Ctx, budget: Budget) -> StageReport:
     """Fills ctx.conns, ctx.x.auto and ctx.history['classify'] = {nets, buses, decaps, skipped}."""
     board, cfg, x = ctx.board, ctx.cfg, ctx.x
@@ -672,6 +691,9 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
         for n, t in table.items():
             if t["clearance"] > board.nets[n].clearance + 1e-9:
                 ctx.oracle.set_clearance(n, t["clearance"])
+        way.fit_vias(ctx)
+        if ctx.state is not None:
+            _let_through(ctx)
     count = {}
     for c in conns:
         count[c.role] = count.get(c.role, 0) + 1

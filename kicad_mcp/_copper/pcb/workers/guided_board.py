@@ -338,7 +338,7 @@ def op_extract(b, a, ctx):
     """Everything the pure-Python router needs, in one compact dict."""
     lays = cu_layers(b)
     lidx = {lid: i for i, (lid, _n) in enumerate(lays)}
-    out = {"layers": [n for _l, n in lays], "rules": _rules(b), "nets": _netclasses(b)}
+    out = {"layers": [n for _l, n in lays], "called_power": [n for l, n in lays if b.GetLayerType(l) == P.LT_POWER], "rules": _rules(b), "nets": _netclasses(b)}
 
     # outline
     ol = {"closed": False, "polys": []}
@@ -392,6 +392,7 @@ def op_extract(b, a, ctx):
                     "side": "bottom" if fp.IsFlipped() else "top", "locked": bool(fp.IsLocked()),
                     "bbox": [tomm(bb.GetLeft()), tomm(bb.GetTop()), tomm(bb.GetRight()), tomm(bb.GetBottom())],
                     "fpid": fp.GetFPIDAsString(), "pads": len(fp.Pads())})
+        pasted = [(l, d.GetBoundingBox()) for l in (P.F_Paste, P.B_Paste) for d in [*fp.Pads(), *fp.GraphicalItems()] if d.IsOnLayer(l)]
         for pad in fp.Pads():
             kind = kinds.get(pad.GetAttribute(), "smd")
             ls = pad.GetLayerSet()
@@ -399,6 +400,8 @@ def op_extract(b, a, ctx):
             pp = pad.GetPosition()
             d = {"ref": ref, "num": pad.GetNumber(), "net": pad.GetNetname() if pad.GetNetCode() > 0 else "",
                  "x": tomm(pp.x), "y": tomm(pp.y), "kind": kind, "layers": on}
+            if kind == "smd" and not any(ls.Contains(P.F_Cu if l == P.F_Paste else P.B_Cu) and box.Intersects(pad.GetBoundingBox()) for l, box in pasted):
+                d["bare"] = True                    # no paste on it, its own or a part's: nothing is soldered there
             if on and kind != "npth":
                 shapes = []
                 for l, _n in lays:

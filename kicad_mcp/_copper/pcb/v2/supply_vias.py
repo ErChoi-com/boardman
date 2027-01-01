@@ -115,7 +115,7 @@ class SupplyVias(Others):
     def via(self, ctx: Ctx, pad) -> tuple:
         from . import power
         net = ctx.board.net_by_id[pad.net].name
-        return (net, *power._net_info(ctx, net)["via"], power._layer_of(pad))
+        return (net, *power.via_of(ctx, pad), power._layer_of(pad))
 
     def put(self, ctx: Ctx, pad, **how):
         from . import power
@@ -125,7 +125,15 @@ class SupplyVias(Others):
         from . import power
         power._gc(ctx)
 
+    def _pad(self, ctx: Ctx, conn):
+        return next((p for p in ctx.board.pads if p.name == conn.a.pad and abs(p.x - conn.a.x) + abs(p.y - conn.a.y) < 1e-3), None)
+
+    def served(self, ctx: Ctx, conn) -> bool:
+        from . import power
+        pad = self._pad(ctx, conn)
+        return pad is not None and power.pad_key(ctx.board, pad) in self.book(ctx)
+
     def without(self, ctx: Ctx, conn):
         from . import power
-        pad = next((p for p in ctx.board.pads if p.name == conn.a.pad and abs(p.x - conn.a.x) + abs(p.y - conn.a.y) < 1e-3), None)
+        pad = self._pad(ctx, conn)
         return pad if pad is not None and power.needs_dogbone(ctx.board, pad) and power.pad_key(ctx.board, pad) not in self.book(ctx) else None

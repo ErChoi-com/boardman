@@ -843,7 +843,7 @@ def resolve(board, cfg, x, proj: ProjectRules | None = None) -> Constraints:
     # ── pairs ─────────────────────────────────────────────────────────────
     df = proj.classes.get("Default") or {}
     dfr = board.rules.get("default") or {}
-    df_dims = (dfr.get("dp_width"), dfr.get("dp_gap"))       # the Default class's pair, as the board carries it
+    df_dims = (dfr.get("dp_width") and max(dfr["dp_width"], board.rules["track_width"]), dfr.get("dp_gap"))       # the Default class's pair, as the board carries it
     plan_pairs = cp.get("pairs") or {}
     cand = []                        # (p, n, source)
     if cp.get("pairs_given"):

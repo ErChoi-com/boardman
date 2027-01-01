@@ -436,3 +436,105 @@ def test_a_no_tracks_frame_along_the_edge_leaves_the_middle_open(board):
     assert any(s.dist_pt(125, 101) < 0 for s in shut)
     r = route_board(board, plan={"global": {"time_budget_s": 10}})
     assert r["failed"] == [] and run_drc(board)["unconnected"] == 0
+
+
+def test_what_is_shut_in_for_good_is_not_searched_again_each_round(crowded, monkeypatch):
+    """A pad inside a wall that no track may cross: on a board with 62 such connections each round of the planning looked over the whole board for
+    each of them, and so most of its time went to those it could never lay."""
+    for ref, x in (("R9", 105), ("C9", 145)):
+        B.place_footprint(crowded, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, 125)
+    R.assign_net(crowded, "SHUT", ["R9.1", "C9.1"])
+    for box in ((102, 122, 108, 123), (102, 127, 108, 128), (102, 122, 103, 128), (107, 122, 108, 128)):
+        pcb_extra.add_keepout(crowded, [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]], layers=["F.Cu", "B.Cu"])
+    asked, real = [], together.rp.route
+    monkeypatch.setattr(together.rp, "route", lambda ctx, conn, *a, **k: asked.append((conn.net, k.get("lateral"))) or real(ctx, conn, *a, **k))
+
+    def do(ctx):
+        rounds = [n for _left, n, *_ in together.run(ctx, Budget(2_000_000)).data["tries"]]
+        return rounds, _open(ctx)
+    rounds, left = _at(crowded, monkeypatch, "together", do)
+    wide = [far for net, far in asked if net == "SHUT"]
+    assert left >= 1 and len(wide) < sum(rounds), (rounds, left, len(wide))       # (136 in 79 rounds before)
+
+
+def test_a_supply_pad_far_from_its_pour_finds_its_way_among_the_tracks(crowded):
+    """Its way is a track like any other, and it came after all others: when 745 connections had been planned together, 40 pads of four supplies
+    found the chip's surroundings full."""
+    for ref, x, y in (("R8", 111, 108), ("R9", 138, 108)):
+        B.place_footprint(crowded, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, y, rotation_deg=90)
+    for k, ref in enumerate(("C8", "C9")):
+        B.place_footprint(crowded, "Resistor_SMD:R_0402_1005Metric", ref, "1k", 120 + 4 * k, 136)
+    R.assign_net(crowded, "+5V", ["R8.1", "R9.1", "C8.1", "C9.1"])
+    R.add_zone(crowded, "+5V", layer="F.Cu", polygon_mm=[[118, 134.5], [126, 134.5], [126, 137.5], [118, 137.5]])
+    out = route_board(crowded, plan=PLAN)
+    assert not out["failed"] and not run_drc(crowded)["unconnected"], out["failed"]
+
+
+def test_the_tries_before_a_plane_is_crossed_leave_time_to_cross_it(crowded, monkeypatch):
+    """On a board of 745 connections they took all of the half hour and left 53 open. 16 of those went across its supply plane within a second, once
+    that was tried."""
+    from kicad_mcp.pcb import guided_route
+    left = {}
+    for step in ("_give_way", "_across_planes"):
+        monkeypatch.setattr(guided_route, step, lambda *a, step=step, **k: left.setdefault(step, Budget.stop_at - time.monotonic()) and {"unrouted_after": 1})
+    monkeypatch.setattr(guided_route, "_kept_whole", lambda b, plan: plan)
+    monkeypatch.setattr(guided_route, "_plane_layers", lambda b: {"In1.Cu": True, "In2.Cu": False})
+    start = Path(crowded).read_bytes()
+    route_board(crowded, plan=PLAN, time_limit_s=10_000)
+    assert 4_000 < left["_give_way"] <= 5_000 < 9_000 < left["_across_planes"]
+    left.clear()                                            # ground's alone: nothing goes on over it in rounds, one run is enough
+    Path(crowded).write_bytes(start)
+    monkeypatch.setattr(guided_route, "_plane_layers", lambda b: {"In1.Cu": True})
+    route_board(crowded, plan=PLAN, time_limit_s=10_000)
+    assert left["_give_way"] > 9_000
+
+
+def test_time_that_crossing_a_plane_left_over_goes_to_more_rounds(crowded, monkeypatch):
+    """A board of 450 connections with planes of ground only was cut short at four open, came back with six minutes of its half hour unused, and had
+    been finished by three more rounds the time before."""
+    from kicad_mcp.pcb import guided_route
+    steps = []
+
+    def step(name, *a, **k):
+        steps.append(name)
+        return {"unrouted_after": 1, "gave_way": [{"open_before": len(steps)}], **({"cut_short": True} if steps == ["tries"] else {})}     # its share is over
+    monkeypatch.setattr(guided_route, "_give_way", lambda *a, **k: step("tries"))
+    monkeypatch.setattr(guided_route, "_across_planes", lambda *a, **k: {"unrouted_after": 1} if steps.append("planes") is None else {})
+    monkeypatch.setattr(guided_route, "_back_from_planes", lambda *a, **k: False)
+    monkeypatch.setattr(guided_route, "_kept_whole", lambda b, plan: plan)
+    got = route_board(crowded, plan=PLAN, time_limit_s=10_000)
+    assert steps == ["tries", "planes", "tries"]
+    assert [r["open_before"] for r in got["gave_way"]] == [1, 3]
+
+
+def test_no_round_begins_that_the_clock_would_cut_off(crowded, monkeypatch):
+    """One of them went from three open to eighty, was taken back, and had the board of 450 connections come back a minute after its half hour."""
+    from kicad_mcp.pcb import guided_route
+    asked = []
+    monkeypatch.setattr(guided_route, "_movable", lambda *a: asked.append("moved") or [])
+    monkeypatch.setattr(guided_route, "_spots", lambda *a: asked.append("taken up") or [])
+    monkeypatch.setattr(guided_route, "_look", lambda *a, **k: ([{"nets": ["A"]}], 0))
+    out = {"unrouted_after": 1, "total": 9}
+    monkeypatch.setattr(guided_route, "_LASTED", {"moved": 100.0, "taken up": 300.0})
+    monkeypatch.setattr(Budget, "stop_at", time.monotonic() + 200)
+    assert guided_route._give_way(str(crowded), set(), PLAN, None, out) == {"cut_short": True} and "taken up" not in asked
+    monkeypatch.setattr(Budget, "stop_at", time.monotonic() + 50)
+    asked.clear()
+    assert guided_route._give_way(str(crowded), set(), PLAN, None, out) == {"cut_short": True} and asked == ["moved"]
+
+
+def test_what_is_kept_back_to_clean_up_grows_with_the_board(crowded, monkeypatch):
+    """KiCad's check took a second when the board was bare and sixteen when it was full, and the cleaning up takes as many checks either way: with what
+    was kept back for it measured at the start, a run of half an hour came back up to five minutes late."""
+    from kicad_mcp._copper.pcb import board as boardmod
+    from kicad_mcp.pcb import guided_route
+    now = time.monotonic()
+    monkeypatch.setattr(guided_route, "_CLOCK", [now + 5_000, now + 10_000])
+    monkeypatch.setattr(Budget, "stop_at", now + 10_000)
+    guided_route._look(crowded, None, {})
+    first = Budget.stop_at
+    assert boardmod.LAST_CHECK_S[0] > 0 and first == now + 10_000 - guided_route.FINISH * boardmod.LAST_CHECK_S[0]
+    for took, stop in ((100, 8_400), (1, 8_400), (1_000, 5_000)):           # it only ever comes nearer, and half of the time is the search's
+        monkeypatch.setattr(boardmod, "LAST_CHECK_S", [took])
+        guided_route._look(crowded, None, {})
+        assert Budget.stop_at == now + stop

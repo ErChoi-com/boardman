@@ -31,7 +31,7 @@ kicad-cli 10.0 DRC, see docs/internal/ROUTER_V2_DESIGN.md Appendix A2 and bench/
                 not enter or touch them (reported as rule 'keepout', static). Every stage that asks this oracle
                 honours the plan that way, whatever its own search looked at.
     mask        graphics on the mask layers (hard for every net; stricter than KiCad);
-                foreign pads on outer layers: pad mask margin + half the minimum web (no tolerance)
+                foreign pads on outer layers: pad mask margin + the project's gap from mask to copper (no tolerance)
 
 Tolerance: KiCad flags clearance / hole / edge only when the gap is more than 0.5 um short, so
 those three rules are judged with ``tol`` (types.TOL_MM); mask and keep-out rules with none.
@@ -98,6 +98,7 @@ class Oracle:
         ov = overrides or {}
         self.mask_margin = float(ov.get("mask_margin") or 0.0)
         self.mask_web = float(ov.get("mask_web") or 0.0)
+        self.mask_gap = float(ov.get("mask_gap") or 0.0)
         self.mask_openings_hard = True      # graphics on the mask layers block every net (a part's own: all but the nets of its pads)
         self.net_clr = {}                   # net name -> clearance raised by the plan (set_clearance)
         self.checks = 0                     # seg_ok / via_ok / blockers calls (budget: 1 unit per 8)
@@ -122,7 +123,7 @@ class Oracle:
                 mg = fpm.get(pad.ref)
             if mg is None:
                 mg = self.mask_margin
-            mneed = (mg + self.mask_web / 2) if overrides is not None else 0.0
+            mneed = (mg + self.mask_gap) if overrides is not None else 0.0         # the web is asked between two openings, not of copper
             if lc:
                 self._hole_override[id(pad)] = float(lc)
             for shs in pad.shapes.values():
@@ -173,6 +174,7 @@ class Oracle:
         self._pieces = {}                   # piece id -> (Piece, [Shape])
         self.blind = False                  # while true a check looks past other nets' routed copper (together.py: tracks may lie over each other)
         self.table = native.Copper(9)        # the same copper as flat numbers, for the windows' maps (window.build)
+        self._statics = None                # what stands still, in the same way (statics)
         self._still = 0                     # bumps when anything but routed copper changes: the soft shapes, the plan's areas
         self._softs_near = {}               # what _soft_ids has answered since then
         self._soft = ShapeIndex()
@@ -180,6 +182,7 @@ class Oracle:
         self._soft_seq = 0
         self.prices = native.Copper(8)      # the soft shapes that aren't hardened, as flat numbers like table ...
         self.uneven = set()                 # ... and the ids of those that are no straight box and so not in it
+        self._asked = {}                    # the questions _quick has asked, by net and clearance
         self._ally = {}                     # net id -> net id whose copper is not looked at (set_ally)
         self._hard = ShapeIndex()           # hardened soft shapes
         clrs = [board.default_clr, self.min_clr] + [n.clearance for n in board.nets.values()] \
@@ -426,7 +429,10 @@ class Oracle:
         return (n.id if n else 0), clr, clr > cls
 
     def _scan_seg(self, layer, x1, y1, x2, y2, hw, nid, clr, raised, ignore, first):
-        """Violations of one segment: [(margin, dist, need, rule, shape, dyn)], margin = dist - need < -tol."""
+        """Violations of one segment: [(margin, dist, need, rule, shape, dyn)], margin = dist - need < -tol. first: only whether there is one."""
+        got = self._quick(x1, y1, x2, y2, hw, 0.0, layer, 0 if self.blind else 2, nid, clr, raised, ignore)
+        if got == 0 or got == 1 and first:
+            return [True] * got
         out = []
         bb = (x1 if x1 < x2 else x2, y1 if y1 < y2 else y2, x1 if x1 > x2 else x2, y1 if y1 > y2 else y2)
         grow = hw + max(self._reach, clr)       # (more than any rule where the caller asks for a gap)
@@ -454,7 +460,24 @@ class Oracle:
                         return out
         return out
 
+    def _quick(self, x1, y1, x2, y2, half, drill, layer, routed, nid, clr, raised, ignore) -> int:
+        """Whether anything is in the way, by astar.c, which sees all shapes in less time than it takes here to look at one: 0 = nothing, 1 = something,
+        2 = not known (no compiler, hardened shapes, or a matter of a nanometre)."""
+        if self._hard.b or native.lib() is None:
+            return 2
+        key = nid, clr, raised, self._ally.get(nid, 0), self.mask_openings_hard
+        ask = self._asked.get(key)
+        if ask is None:
+            partner, gap = self._dp.get(nid, (0, 0.0))
+            ask = self._asked[key] = native.Checks(
+                self.statics(), self.table, nid, clr=clr, raised=raised, ally=key[3], art=key[4], partner=partner, partner_gap=gap, min_clr=self.min_clr,
+                edge_clr=self.edge_clr, hole_clr=self.hole_clr, hole_to_hole=self.h2h, mask_web=self.mask_web, all_layers=self.b.L)
+        return ask(self._version, x1, y1, x2, y2, half, drill, layer, routed, ignore, max(self._reach, clr), FUZZ, self.tol)
+
     def _scan_via(self, x, y, hw, drill, nid, clr, raised, ignore, first):
+        got = self._quick(x, y, x, y, hw, drill, -1, 1 if self.blind else 2, nid, clr, raised, ignore)
+        if got == 0 or got == 1 and first:
+            return [True] * got
         out = []
         bb = (x, y, x, y)
         grow = hw + max(self._reach, clr)       # (more than any rule where the caller asks for a gap)
@@ -539,6 +562,12 @@ class Oracle:
         if self.plan_on and self.plan_hit(net, layer, x1, y1, x2, y2) is not None:
             return False
         return self.inside(x1, y1) and self.inside(x2, y2)
+
+    @staticmethod
+    def takes_vias(s) -> bool:
+        """Whether a via of a pad's net may stand in the pad: a big one that no solder comes on, as an electrode or the land of a test needle."""
+        x0, y0, x1, y1 = s.bbox
+        return getattr(s.tag, "bare", False) and (x1 - x0) * (y1 - y0) >= EXPOSED_MM2
 
     def _in_own_pad(self, x, y, drill, nid):
         """The pad of the via's own net that its hole would come into, if there is one: open, it draws the pad's solder off, and beside a
@@ -726,9 +755,17 @@ class Oracle:
         """``near`` without the routed copper."""
         out = list(self._static.near(layer, bbox, grow))
         out += self._edge.near(0, bbox, grow)
-        if self._hard.b:
-            out += sorted(self._hard.near(layer, bbox, grow), key=lambda s: s.tag[1])
-        return out
+        return out + self.near_hard(layer, bbox, grow)
+
+    def statics(self) -> native.Statics:
+        """All that ``near_still`` names but the hardened soft shapes, as flat numbers."""
+        if self._statics is None:
+            self._statics = native.Statics(self, [*self.b.shapes, *self._edges])
+        return self._statics
+
+    def near_hard(self, layer: int, bbox, grow: float) -> list:
+        """The soft shapes that were hardened."""
+        return sorted(self._hard.near(layer, bbox, grow), key=lambda s: s.tag[1]) if self._hard.b else []
 
     def soft_ids(self, layers, bbox, grow: float, drawn: bool) -> tuple:
         """(soft id, hardened) of the soft shapes near ``bbox``: with the plan's areas all that can change in a window but the

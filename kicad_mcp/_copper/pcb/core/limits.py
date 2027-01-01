@@ -5,7 +5,7 @@ from __future__ import annotations
 
 class NetCfg:
     __slots__ = ("name", "rank", "priority", "skip", "skip_reason", "width", "clearance", "via", "drill",
-                 "neck_widths", "pin_neck", "layers_ok", "layer_cost", "layer_dir", "via_cost", "max_vias", "max_length",
+                 "neck_widths", "pin_neck", "pin_via", "layers_ok", "layer_cost", "layer_dir", "via_cost", "max_vias", "vias_if_needed", "max_length",
                  "keep_short", "avoid", "corridor", "dp_partner", "dp_role", "dp_gap", "moves_key", "explicit")
 
 
