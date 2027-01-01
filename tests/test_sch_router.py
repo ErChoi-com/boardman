@@ -394,3 +394,14 @@ def test_the_capacitor_is_served_wherever_the_tree_starts(work):
             assert out["wired"] + out["labelled"] == out["connections"], (down, order, out)
             assert _groups(sch) == {frozenset(order), WALL}, (down, order, _groups(sch))
             assert _wired_together(sch, "C1.1", "R1.1"), (down, order, out)
+
+
+def test_a_round_symbol_is_kept_clear_all_round(work):
+    """The box that wires go round is the circle's, on its four sides and however the part is turned."""
+    sch = create_project(str(Path(work) / "round"), "r")["schematic"]
+    for i, turn in enumerate((0, 90, 180)):
+        SC.add_symbol(sch, "Simulation_SPICE:VDC", 63.5 + 50.8 * i, 76.2, ref=f"V{i + 1}", rotation_deg=turn)
+    for i in range(3):
+        x = 63.5 + 50.8 * i
+        for got, want in zip(R.symbol_boxes(sch)[f"V{i + 1}"], (x - 2.54, 73.66, x + 2.54, 78.74)):
+            assert abs(got - want) < 0.3, (i, got, want)        # the line's own width
