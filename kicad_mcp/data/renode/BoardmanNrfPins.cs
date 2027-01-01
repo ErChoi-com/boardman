@@ -66,7 +66,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 return;
             }
             var output = Output(pin);
-            var now = output ?? outside[pin] ?? port.Pull(pin % 32) ?? false;
+            var now = output ?? outside[pin] ?? Across(pin, Output) ?? port.Pull(pin % 32) ?? Across(pin, p => ports[p / 32]?.Pull(p % 32)) ?? false;
+            var said = output ?? outside[pin] ?? port.Pull(pin % 32);
+            var tell = wires[pin] != null && said != told[pin];
+            told[pin] = said;
             if(output != null)
             {
                 port.Show(pin % 32, output.Value);
@@ -74,6 +77,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             if(now == level[pin])
             {
                 port.Sense();
+                if(tell)
+                {
+                    Pass(pin);
+                }
                 return;
             }
             level[pin] = now;
@@ -81,7 +88,47 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             port.Sense();
             Changed?.Invoke(pin, now);
             busy[pin] = false;
+            if(tell)
+            {
+                Pass(pin);
+            }
         }
+
+        // ------------------------------------------------------------------ wires from one pin of the chip to another, as on a test bench
+        public void Wire(int a, int b)
+        {
+            (wires[a] ??= new List<int>()).Add(b);
+            (wires[b] ??= new List<int>()).Add(a);
+            Settle(a);
+            Settle(b);
+        }
+
+        public bool Wired(int a, int b) => a >= 0 && b >= 0 && (a == b || (wires[a]?.Contains(b) ?? false));
+
+        private bool? Across(int pin, Func<int, bool?> what)
+        {
+            bool? v = null;
+            foreach(var p in wires[pin] ?? none)
+            {
+                v = what(p) ?? v;
+            }
+            return v;
+        }
+
+        private void Pass(int pin)
+        {
+            foreach(var p in wires[pin])
+            {
+                Settle(p);
+            }
+        }
+
+        // a character that a UART has sent on a pin; whoever listens on a pin with the same signal takes it
+        public Action<int, byte, double> Character;
+
+        private static readonly List<int> none = new List<int>();
+        private readonly List<int>[] wires = new List<int>[Count];
+        private readonly bool?[] told = new bool?[Count];
 
         // what the chip itself puts on the pin; null: nothing
         public bool? Output(int pin)
@@ -100,7 +147,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public bool? OutsideLevel(int pin) => outside[pin];
 
         // a PSEL register: -1 when not connected
-        public static int Number(NrfReg psel) => (psel.Value & 0x80000000) != 0 ? -1 : (int)(psel.Value & 0x3F);
+        public static int Number(NrfReg psel) => (psel.Value & 0x80000000) != 0 ? -1 : (int)(psel.Value & 0x7F);
 
         public event Action<int, bool> Changed;
         public Action<int> Detected;            // DETECT of this port rose
@@ -858,6 +905,9 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             base.OnGPIO(number, value);
             pins.Outside(first + number, value);
         }
+
+        // a wire between two pins of the chip: gpio0 Wire 33 34 joins P1.01 and P1.02
+        public void Wire(int a, int b) => pins.Wire(a, b);
 
         // nothing outside drives the pin any more
         public void Float(int number)

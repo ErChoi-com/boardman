@@ -174,12 +174,12 @@ def check(svd, folder, common, cc="arm-none-eabi-gcc"):
     from pathlib import Path
     part = Path(folder).name
     header = next(p for p in (Path(folder) / f"{part}.h", Path(folder) / f"{part}_application.h") if p.is_file())
-    text = header.read_text(encoding="utf-8", errors="replace")
+    text = "".join(p.read_text(encoding="utf-8", errors="replace") for p in [header, *Path(folder).glob("*_global.h"), *Path(folder).glob("*_types.h")])
     types = dict(re.findall(r"#define\s+NRF_(\w+?)(?:_[NS]+)?\s+\(\(NRF_(\w+)_Type\s*\*\)", text))
-    masks = "".join(p.read_text(encoding="utf-8", errors="replace") for p in Path(folder).glob("*_bitfields.h"))
+    masks = text + "".join(p.read_text(encoding="utf-8", errors="replace") for p in Path(folder).glob("*_bitfields.h"))
     asked, seen, n = [], set(), 0
     for name, _, _, regs in peripherals(svd):
-        kind = types.get(name)
+        kind = types.get(re.sub(r"^GLOBAL_|_N?S$", "", name))
         if kind is None or kind in seen:
             continue
         seen.add(kind)
@@ -209,7 +209,7 @@ def check(svd, folder, common, cc="arm-none-eabi-gcc"):
         src = os.path.join(t, "check.c")
         Path(src).write_text("\n".join(lines), encoding="utf-8")
         cmsis = [a for d in common.split(os.pathsep) for a in ("-I", d)]
-        run = subprocess.run([cc, "-mcpu=cortex-m4", "-mthumb", "-fsyntax-only", "-w", "-fmax-errors=0", "-I", str(folder), *cmsis, src],
+        run = subprocess.run([cc, "-mcpu=" + ("cortex-m33" if "core_cm33.h" in text else "cortex-m4"), "-mthumb", "-fsyntax-only", "-w", "-fmax-errors=0", "-I", str(folder), *cmsis, src],
                              capture_output=True, text=True)
     wrong = {int(m[1]): m[2] for m in re.finditer(r"check\.c:(\d+):\d+: error: ([^\n]*)", run.stderr)}
     if run.returncode and not wrong:

@@ -508,6 +508,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 return there.Transmit(b);
             }
             var pin = NrfPins.Number(regs.Reg("PSEL.MISO"));
+            if(NrfPins.Of(chip).Wired(NrfPins.Number(regs.Reg("PSEL.MOSI")), pin))
+            {
+                return b;
+            }
             return (byte)(pin >= 0 && NrfPins.Of(chip).Level(pin) ? 0xFF : 0);
         }
 
@@ -893,6 +897,8 @@ namespace Antmicro.Renode.Peripherals.UART
                 old = new NrfRegs(machine, this, data, $"UART{number}", new[] { IRQ }, false);
             }
             chip.Put(dma.Base, this);
+            pins = NrfPins.Of(chip);
+            pins.Character += Hear;
             foreach(var r in new[] { dma, old }.Where(x => x != null))
             {
                 r.Reg("ERRORSRC").OnWrite = (was, v) => r.Reg("ERRORSRC").Value = was & ~v;
@@ -949,7 +955,7 @@ namespace Antmicro.Renode.Peripherals.UART
                     }
                     Later(CharTime, () =>
                     {
-                        TransmitCharacter((byte)v);
+                        Say((byte)v);
                         old.Event("TXDRDY");
                     });
                 };
@@ -973,7 +979,7 @@ namespace Antmicro.Renode.Peripherals.UART
         {
             Later(CharTime, () =>
             {
-                TransmitCharacter(machine.SystemBus.ReadByte(tx.At + (ulong)sent));
+                Say(machine.SystemBus.ReadByte(tx.At + (ulong)sent));
                 sent++;
                 dma.Event("TXDRDY");
                 if(sent == tx.Count || stopSending)
@@ -996,6 +1002,28 @@ namespace Antmicro.Renode.Peripherals.UART
             {
                 stopSending = false;
                 dma.Event("TXSTOPPED");
+            }
+        }
+
+        private void Say(byte b)
+        {
+            TransmitCharacter(b);
+            pins.Character?.Invoke(NrfPins.Number(On.Reg("PSEL.TXD")), b, Baud);
+        }
+
+        private void Hear(int pin, byte b, double baud)
+        {
+            if(pins.Wired(pin, NrfPins.Number(On.Reg("PSEL.RXD"))))
+            {
+                if(Math.Abs(baud / Baud - 1) < 0.05)
+                {
+                    Received(b);
+                }
+                else if(listening)
+                {
+                    On.Field("ERRORSRC", "FRAMING").Value = 1;
+                    On.Event("ERROR");
+                }
             }
         }
 
@@ -1222,6 +1250,7 @@ namespace Antmicro.Renode.Peripherals.UART
         private uint enable;
         private ulong lastArrival;
         private readonly Queue<byte> fifo = new Queue<byte>();
+        private readonly NrfPins pins;
         private readonly NrfRegs dma, old;
         private readonly NrfChip chip;
         private new readonly IMachine machine;
