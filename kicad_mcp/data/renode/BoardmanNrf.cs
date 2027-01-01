@@ -48,7 +48,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public ulong At;
         public long Order;
         public Action Run;
-        public bool Off;
     }
 
     public sealed class NrfChip
@@ -112,7 +111,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var e = new NrfEvent { At = when, Order = ++count, Run = run };
             lock(queue)
             {
-                queue.Enqueue(e, (when, e.Order));
+                queue.Add(e);
             }
             if(!running)
             {
@@ -126,6 +125,17 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             return At(Now + ps, run);
         }
 
+        public void Cancel(NrfEvent e)
+        {
+            if(e != null)
+            {
+                lock(queue)
+                {
+                    queue.Remove(e);
+                }
+            }
+        }
+
         // at the next edge of the 16 MHz clock: how long a link takes from event to task
         public ulong NextEdge => (Now / Tick16M + 1) * Tick16M;
 
@@ -134,10 +144,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             NrfEvent head;
             lock(queue)
             {
-                while(queue.TryPeek(out head, out _) && head.Off)
-                {
-                    queue.Dequeue();
-                }
+                head = queue.Min;
             }
             if(head == null)
             {
@@ -173,17 +180,15 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     NrfEvent e;
                     lock(queue)
                     {
-                        if(!queue.TryPeek(out e, out _) || (e.At > limit && !e.Off))
+                        e = queue.Min;
+                        if(e == null || e.At > limit)
                         {
                             break;
                         }
-                        queue.Dequeue();
+                        queue.Remove(e);
                     }
-                    if(!e.Off)
-                    {
-                        current = Math.Max(current, e.At);
-                        e.Run();
-                    }
+                    current = Math.Max(current, e.At);
+                    e.Run();
                 }
             }
             finally
@@ -227,6 +232,25 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public string ResetCause;               // why the next reset happens; null: firmware asked for it
         public Action WakeUp;
 
+        public event Action<bool> Slept;        // the processor goes to sleep (true) or wakes
+        public bool Asleep { get; private set; }
+
+        public void WatchSleep()
+        {
+            if(!watched)
+            {
+                watched = true;
+                foreach(var cpu in Machine.SystemBus.GetCPUs().OfType<TranslationCPU>())
+                {
+                    cpu.AddHookAtWfiStateChange(asleep =>
+                    {
+                        Asleep = asleep;
+                        Slept?.Invoke(asleep);
+                    });
+                }
+            }
+        }
+
         public bool LowClock
         {
             get => lowClock;
@@ -237,12 +261,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
-        private bool lowClock;
+        private bool lowClock, watched;
         private bool running;
         private ulong current, armed;
         private long count;
         private readonly ClockEntry entry;
-        private readonly PriorityQueue<NrfEvent, (ulong, long)> queue = new PriorityQueue<NrfEvent, (ulong, long)>();
+        private readonly SortedSet<NrfEvent> queue = new SortedSet<NrfEvent>(Comparer<NrfEvent>.Create((a, b) => a.At != b.At ? a.At.CompareTo(b.At) : a.Order.CompareTo(b.Order)));
         private readonly Dictionary<uint, INrfTasks> blocks = new Dictionary<uint, INrfTasks>();
         private static readonly Dictionary<string, JObject> files = new Dictionary<string, JObject>();
         private static readonly ConditionalWeakTable<IMachine, NrfChip> chips = new ConditionalWeakTable<IMachine, NrfChip>();
@@ -289,6 +313,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public string Name;
         public uint Offset;
         public bool Flag;
+        public ulong Since;                     // when it was set
         public NrfReg Publish;
         public List<(int Bit, NrfTask Task)> Shorts = new List<(int, NrfTask)>();
         public (int Group, uint Bit)[] Interrupts;
@@ -429,9 +454,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         // An event happens. flag: its register shows it; link: PPI sees it (RTC decides both by its own enables).
         public void Event(NrfEventReg e, bool flag = true, bool link = true)
         {
-            if(flag)
+            if(flag && !e.Flag)
             {
                 e.Flag = true;
+                e.Since = Chip.Now;
             }
             if(shorts != null && shorts.Value != 0)
             {
@@ -457,7 +483,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     Chip.Link?.Event(Base + e.Offset);
                 }
             }
-            Update();
+            if(flag && e.Interrupts.Any(i => (enables[i.Group] & i.Bit) != 0))
+            {
+                At(Chip.Now + Seen, Update);
+            }
         }
 
         public void Do(NrfTask t)
@@ -523,7 +552,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 case NrfReg r:
                     return !r.CanRead ? 0 : r.OnRead != null ? r.OnRead() : r.Value;
                 case NrfEventReg e:
-                    return e.Flag ? 1u : 0u;
+                    return e.Flag && Chip.Now >= e.Since + Seen ? 1u : 0u;
                 case Inten i:
                     return enables[i.Group];
                 case NrfTask _:
@@ -639,6 +668,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public readonly Dictionary<string, NrfTask> Tasks = new Dictionary<string, NrfTask>();
         public readonly Dictionary<string, NrfEventReg> Events = new Dictionary<string, NrfEventReg>();
         public readonly Dictionary<string, NrfReg> Regs = new Dictionary<string, NrfReg>();
+
+        // The processor sees an event, or gets its interrupt, two edges of the 16 MHz bus clock after it happened. What the event does over a link takes one, so a
+        // handler that reads a captured time finds it there.
+        private const ulong Seen = 2 * NrfChip.Tick16M;
 
         private int epoch;
         private readonly uint[] enables;
@@ -870,11 +903,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private void Plan()
         {
-            if(plan != null)
-            {
-                plan.Off = true;
-                plan = null;
-            }
+            chip.Cancel(plan);
+            plan = null;
             if(!running || mode.Value != 0)
             {
                 return;
@@ -939,6 +969,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             evten.OnWrite = (_, __) => Plan();
             regs.EnablesChanged = Plan;
             regs.Reg("COUNTER").OnRead = () => Counter;
+            var prescaler = regs.Reg("PRESCALER");
+            prescaler.OnWrite = (old, _) =>
+            {
+                if(running)
+                {
+                    prescaler.Value = old;          // no effect while it runs
+                }
+            };
             regs.On("START", () => Later(() =>
             {
                 if(!running)
@@ -946,6 +984,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     running = true;
                     period = regs.Reg("PRESCALER").Value + 1;
                     zero = Edge(chip.Now) - 1;
+                    if(period == 1)
+                    {
+                        Hit();
+                    }
                 }
             }));
             regs.On("STOP", () => Later(() =>
@@ -1012,11 +1054,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private void Plan()
         {
-            if(plan != null)
-            {
-                plan.Off = true;
-                plan = null;
-            }
+            chip.Cancel(plan);
+            plan = null;
             if(!running)
             {
                 return;
@@ -1037,24 +1076,27 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             plan = regs.At(TimeOf(zero + (steps + best) * period), () =>
             {
                 plan = null;
-                var now = Counter;
-                if(Wanted("TICK"))
-                {
-                    Tell("TICK");
-                }
-                if(now == 0)
-                {
-                    Tell("OVRFLW");
-                }
-                for(var i = 0; i < n; i++)
-                {
-                    if(cc[i].Value == now && !(tooLate[i] > Edge(chip.Now)))
-                    {
-                        Tell($"COMPARE{i}");
-                    }
-                }
+                Hit();
                 Plan();
             });
+        }
+
+        // the counter has just gone up
+        private void Hit()
+        {
+            var now = Counter;
+            Tell("TICK");
+            if(now == 0)
+            {
+                Tell("OVRFLW");
+            }
+            for(var i = 0; i < n; i++)
+            {
+                if(cc[i].Value == now && !(tooLate[i] > Edge(chip.Now)))
+                {
+                    Tell($"COMPARE{i}");
+                }
+            }
         }
 
         private bool Wanted(string ev) => Routed(ev) || regs.Enabled(ev);
@@ -1096,7 +1138,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 regs.Reg("HFCLKRUN").Value = 1;
                 var mine = ++hf;
-                regs.After(chip.Crystal ? NrfChip.Us : regs.OptionPs("hfxo_us", 360), () =>
+                regs.After(chip.Crystal ? NrfChip.Us : regs.OptionPs("hfxo_power_up_us", 104) + regs.Field("HFXODEBOUNCE", "HFXODEBOUNCE").Value * 16 * NrfChip.Us, () =>
                 {
                     if(mine == hf)
                     {
@@ -1196,7 +1238,34 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     regs.NotModelled("the power-fail warning (POFCON)");
                 }
             };
-            resetCause = "";
+            for(var i = 0; regs.Has($"RAM{i}.POWER"); i++)
+            {
+                var ram = regs.Reg($"RAM{i}.POWER");
+                regs.Reg($"RAM{i}.POWERSET").OnWrite = (_, v) => ram.Value |= v;
+                regs.Reg($"RAM{i}.POWERCLR").OnWrite = (_, v) => ram.Value &= ~v;
+            }
+        }
+
+        public override uint ReadDoubleWord(long offset)
+        {
+            WatchSleep();
+            return base.ReadDoubleWord(offset);
+        }
+
+        public override void WriteDoubleWord(long offset, uint value)
+        {
+            WatchSleep();
+            base.WriteDoubleWord(offset, value);
+        }
+
+        private void WatchSleep()
+        {
+            if(!watching)
+            {
+                watching = true;
+                chip.WatchSleep();
+                chip.Slept += asleep => regs.Event(asleep ? "SLEEPENTER" : "SLEEPEXIT");
+            }
         }
 
         public override void Reset()
@@ -1298,9 +1367,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public bool HighVoltage { get; set; }            // supplied through VDDH
         public bool IsOff => off;
 
-        private bool vbus, vbusReady, off, started;
+        private bool vbus, vbusReady, off, watching, started = true;
         private int hf, lf, ct;
-        private string resetCause;
         private readonly NrfReg hfStat, lfStat;
         private readonly IMachine machine;
     }
@@ -1508,8 +1576,38 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private void Load()
         {
+            if(!Counts && !watching)
+            {
+                watching = true;
+                chip.WatchSleep();
+                chip.Slept += asleep =>
+                {
+                    if(!running || Counts)
+                    {
+                        return;
+                    }
+                    if(asleep)
+                    {
+                        left = deadline > chip.Now ? deadline - chip.Now : 0;
+                        run++;
+                    }
+                    else
+                    {
+                        Wait(left);
+                    }
+                };
+            }
+            Wait((ulong)(((double)regs.Reg("CRV").Value + 1) / 32768 * 1e12));
+        }
+
+        // CONFIG.SLEEP: it goes on while the processor sleeps
+        private bool Counts => regs.Field("CONFIG", "SLEEP").On;
+
+        private void Wait(ulong ps)
+        {
             var mine = ++run;
-            regs.After((ulong)(((double)regs.Reg("CRV").Value + 1) / 32768 * 1e12), () =>
+            deadline = chip.Now + ps;
+            regs.After(ps, () =>
             {
                 if(mine != run)
                 {
@@ -1545,7 +1643,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             base.Reset();
         }
 
-        private bool running, biting;
+        private bool running, biting, watching;
+        private ulong deadline, left;
         private uint status;
         private int run;
         private readonly IMachine machine;

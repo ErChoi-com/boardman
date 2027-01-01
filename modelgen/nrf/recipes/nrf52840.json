@@ -13,7 +13,7 @@
   "ficr": {"svd": "FICR", "model": "BoardmanNrfFicr", "values": {"CODEPAGESIZE": 4096, "CODESIZE": 256, "DEVICEADDRTYPE": 1, "INFO.PART": 337984, "INFO.VARIANT": 1094791985, "INFO.PACKAGE": 8196, "INFO.RAM": 256, "INFO.FLASH": 1024,
     "DEVICEID0": 305419896, "DEVICEID1": 2596069104, "ER0": 286331153, "ER1": 572662306, "ER2": 858993459, "ER3": 1145324612, "IR0": 1431655765, "IR1": 1717986918, "IR2": 2004318071, "IR3": 2290649224},
     "from": {"TEMP.": "TEMP."}, "source": "PS 4.4 FICR; the roots and the ID are made up, each real chip has its own"},
-  "clock": {"svd": ["CLOCK", "POWER"], "model": "BoardmanNrfClockPower", "hfxo_us": 360, "lfxo_us": 250000, "lfrc_us": 600, "cal_us": 16000,
+  "clock": {"svd": ["CLOCK", "POWER"], "model": "BoardmanNrfClockPower", "hfxo_power_up_us": 104, "lfxo_us": 250000, "lfrc_us": 600, "cal_us": 16000,
     "source": "PS 5.4.4: crystal start-up 50 to 210 us by crystal plus 16 x 16 us debounce at reset settings; LFXO 0.25 s typical; LFRC 0.6 ms"},
   "radio": {"svd": "RADIO", "model": "BoardmanNrfRadio",
     "delays_us": {

@@ -85,6 +85,29 @@ def steps(exp, seconds):
     return out
 
 
+def renode(resc, work):
+    """Renode on a script, and what it printed. Its input stays open: at the end of it Renode's console reads on for ever and fills the memory."""
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out:
+        p = subprocess.Popen([str(Path(os.environ["RENODE"]) / "renode"), "--disable-gui", "--plain", "--console", str(resc)], stdin=subprocess.PIPE, stdout=out,
+                             stderr=subprocess.STDOUT, text=True, cwd=work)
+        try:
+            p.stdin.write("quit\n")             # after a script that failed
+            p.stdin.flush()
+            p.wait(float(os.environ.get("RUN_TIMEOUT", 300)))
+            late = ""
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            late = "\n[ERROR] the run took too long"
+        finally:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+        out.seek(0)
+        return out.read() + late
+
+
 def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, extra=()):
     work = Path(work)
     tag = f"{name}.{on}.{step_us}" + (f".{abs(hash(plant)) % 99999}" if plant else "")
@@ -112,11 +135,7 @@ def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, e
     lines.append("quit")
     resc = work / f"{tag}.resc"
     resc.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    try:
-        out = subprocess.run([str(Path(os.environ["RENODE"]) / "renode"), "--disable-gui", "--plain", "--console", str(resc)], capture_output=True, input="quit\n",
-                             text=True, timeout=float(os.environ.get("RUN_TIMEOUT", 300)), cwd=work).stdout
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode(errors="replace") + "\n[ERROR] the run took too long"
+    out = renode(resc, work)
     (work / f"{tag}.log").write_text(out, encoding="utf-8")
     got = [int(v, 16) for v in re.findall(r"^(0x[0-9A-Fa-f]{8})\s*$", out, re.M)][-len(names):]
     bad, good, open_, notes = [], 0, 0, []
