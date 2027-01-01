@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -83,6 +84,15 @@ def run(*args: str, timeout: int | None = 300, utf8: bool = False) -> subprocess
         while len(_SAID) > KEPT:
             _SAID.popitem(last=False)
     return r
+
+
+def meanwhile(ask, *args, **kw) -> Future:
+    """ask(*args, **kw) in a thread, while the caller goes on: for KiCad's long runs, which are processes of their own.
+    ask must not touch pcbnew, which is not made for two threads."""
+    pool = ThreadPoolExecutor(1)
+    asked = pool.submit(ask, *args, **kw)
+    pool.shutdown(wait=False)
+    return asked
 
 
 def output(*args: str, timeout: int = 300) -> str:

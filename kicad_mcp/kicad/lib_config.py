@@ -155,6 +155,7 @@ def slim_config_home(design: Path, config: Path, dirs: dict[str, str]) -> Path |
         home = _made.get(key)
         if home and (home / config.name).is_dir():
             return home
+        _made.pop(key, None)
         home = Path(tempfile.mkdtemp(prefix="boardman-kicad-"))
         atexit.register(shutil.rmtree, home, ignore_errors=True)
         out = home / config.name
@@ -170,7 +171,6 @@ def slim_config_home(design: Path, config: Path, dirs: dict[str, str]) -> Path |
             (out / name).write_text(f"({name.replace('-', '_')}\n\t(version 7)\n" + "".join(
                 f"\t{_small(r, names, files, libs)}\n" for r, (names, files) in kept.items())
                                     + ")\n", encoding="utf-8")
-        _made[key] = home
-        return home
+        return _made.setdefault(key, home)      # two checks can start at once
     except (OSError, UnicodeDecodeError):
         return None

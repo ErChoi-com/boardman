@@ -53,13 +53,13 @@ import json
 import math
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..answer import elsewhere, near
 from . import check_voltages as CV
 from . import simulate as SIM
 from ..app import mcp
+from ..kicad.cli import meanwhile
 from ..sch.netlist import parts_and_nets
 from .verdict import NO_SUCH_THING, not_there, overall, unchecked, verdict
 
@@ -1603,14 +1603,13 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     no_board = f"no board with parts on it ({pcb.name})"
     checked = _state(sch, pcb, it)     # before the checks: a file saved while they run is another version
     has_parts = pcb.exists() and "(footprint " in pcb.read_text(encoding="utf-8", errors="replace")
-    with ThreadPoolExecutor(2) as meanwhile:       # KiCad's two long runs on the board, each in a process of its own
-        if has_parts and "pcb" not in skip:
-            drc = meanwhile.submit(run_drc, str(pcb), max_items=None)
-        if has_parts and "copper" not in skip:
-            stale = meanwhile.submit(stale_zones, pcb)
-        for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
-                         ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
-            section(name, fn)
+    if has_parts and "pcb" not in skip:
+        drc = meanwhile(run_drc, str(pcb), max_items=None)
+    if has_parts and "copper" not in skip:
+        stale = meanwhile(stale_zones, pcb)
+    for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
+                     ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
+        section(name, fn)
     # how a sheet looks does not say whether the board works: told apart, and no part of the whole's verdict
     looks = [f"drawing: {f}" for f in secs["drawing"]["failures"]] if secs["drawing"].pop("looks_only", False) else []
     counts = [n for n in _SECTIONS if n != "drawing" or not looks]

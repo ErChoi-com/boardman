@@ -25,6 +25,7 @@ from ..answer import first
 from ..app import FOOTPRINT_DIR, cli, forget, iu, load, mcp, mm, save
 from ..pcb.fabs import fab as fab_entry, fabs, order
 from ..checks.verdict import unchecked, verdict
+from ..kicad.cli import meanwhile
 from ..kicad.paths import lib_table
 
 DATA = Path(__file__).parents[1] / "data"
@@ -634,6 +635,7 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
                          "fix": "redraw each from its datasheet with create_footprint(..., datasheet=..., "
                                 "overwrite=True) and update it on the board, or waive=['unsourced']"})
     sch = Path(board_path).with_suffix(".kicad_sch")
+    checked = meanwhile(run_drc, board_path, max_items=None, refill_zones=False)
     erc = None
     if panel := not sch.exists() and _is_panel(b):
         gaps["erc"] = "a panel has no schematic of its own: check the single board with check_board"
@@ -654,7 +656,10 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
             blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {_told([d['description'] for d in errs], 3)}",
                              **_all([d['description'] for d in errs], 3), "fix": "fix the schematic, or waive=['erc']" + (
                                  "; two nets joined on purpose: exclude that message in KiCad's ERC" if any(map(joins_two_nets, errs)) else "")})
-    drc = run_drc(board_path, max_items=None, refill_zones=False)
+    from ..pcb.rules import fab_limits
+    limits, held_to = fab_limits(board_path, fab)
+    under = below_fab_limits(board_path, fab) if limits else []
+    drc = checked.result()
     errs = [d for d in drc["details"] if d.get("severity") == "error"]
     facts["drc"] = {"violations": drc["violations"], "errors": len(errs), "unconnected": drc["unconnected"],
                     "schematic_parity": drc["schematic_parity"]}
@@ -699,14 +704,12 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     if drc["unconnected"]:
         blockers.append({"code": "unrouted", "why": f"{drc['unconnected']} unrouted connection(s)",
                          "fix": "route_board, or waive=['unrouted']"})
-    from ..pcb.rules import fab_limits
-    limits, held_to = fab_limits(board_path, fab)
     if limits is None:
         gaps["fab_limits"] = held_to
     else:
         facts["fab_limits"] = {"held_to": held_to, "source": fab_entry(fab, board_path).get("source", "not given")}
         seen = {_key(d) for d in errs}  # a spot lowered to a warning is still hidden
-        hidden = [d for d in below_fab_limits(board_path, fab) if _key(d) not in seen]
+        hidden = [d for d in under if _key(d) not in seen]
         if hidden:
             blockers.append(_limits_blocker(_limit_spots(b, limits, hidden), fab, held_to))
     try:
