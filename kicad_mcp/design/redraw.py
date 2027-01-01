@@ -11,10 +11,15 @@ from ..app import check_not_open, mcp
 from ..kicad.files import write_bytes
 
 
+def _plain(name: str) -> str:
+    """A net's name with the slashes that KiCad writes as {slash}."""
+    return name.replace("{slash}", "/")
+
+
 def read_sheet(path: str, netlist: list | None = None) -> dict:
     """A sheet's connections as drawn: {"nets" {name: pins}, "power" {rail: pins}, "nc" pins, "ports" {name that goes to
     other sheets: [global or hierarchical, shape]}, "flags" pins whose net carries a PWR_FLAG, "named" [nets whose name is
-    drawn], "parts" how many}. netlist: the design's nets by KiCad's own reading (get_netlist), so that what is joined is
+    drawn], "rail_symbols" {rail: library id of its symbol}, "parts" how many}. netlist: the design's nets by KiCad's own reading (get_netlist), so that what is joined is
     what KiCad joins, however the wires and names lie on one another; read when not given."""
     from ..sch import hierarchy as H, schematic as SC
     from ..sch import sch_drawing_check as D
@@ -24,7 +29,7 @@ def read_sheet(path: str, netlist: list | None = None) -> dict:
         root = H.project_root(path)
         netlist = get_netlist(str(root) if Path(root).exists() else path)["nets"]
     s = SC.Sch(path)
-    here, rails, flagged = {}, set(), []
+    here, rails, flagged = {}, {}, []
     marks = {D._k(m[1], m[2]) for nc in S.find(s.tree, "no_connect") for m in [S.first(nc, "at")]}
     segs, labels = D._wires_and_labels(s.tree)
     pins, parts, _, full = D._connectivity(s, segs, labels)
@@ -32,7 +37,7 @@ def read_sheet(path: str, netlist: list | None = None) -> dict:
         if value is None:
             here[pin] = pt
         elif not value.upper().endswith("PWR_FLAG"):
-            rails.add(value)
+            rails[_plain(value)] = value
     for ref, pin, _, value, _, _ in pins:
         if value and value.upper().endswith("PWR_FLAG"):
             root = full.find(("P", pin))
@@ -40,19 +45,24 @@ def read_sheet(path: str, netlist: list | None = None) -> dict:
             flagged += near[:1]
     shape = {str(lb[1]): [h.removesuffix("_label"), str((S.first(lb, "shape") or ["", "bidirectional"])[1])]
              for h in ("global_label", "hierarchical_label") for lb in S.find(s.tree, h)}
-    known = {text for _, text, _, _ in labels}
-    out = {"nets": {}, "power": {}, "nc": [], "ports": {}, "flags": [], "named": [],
+    known = {_plain(text): text for _, text, _, _ in labels}
+    signs = {}
+    for _, _, t in s.placed():
+        if SC._is_power(s, t) and ":" in SC._lib_key(t):
+            signs.setdefault(str(SC._prop(t, "Value")), SC._lib_key(t))
+    out = {"nets": {}, "power": {}, "nc": [], "ports": {}, "flags": [], "named": [], "rail_symbols": signs,
            "parts": sum(1 for r in parts if not r.startswith("#"))}
     for n in netlist:
         ps = sorted(q for q in n["pins"] if q in here)
         if not ps:
             continue
-        name = n["name"].rsplit("/", 1)[-1].replace("{slash}", "/")
+        name = _plain(n["name"].rsplit("/", 1)[-1])
+        name = rails.get(name, known.get(name, name))
         if len(n["pins"]) == 1 and here[ps[0]] in marks:
             out["nc"].append(ps[0])
-        elif name in rails:
+        elif name in rails.values():
             out["power"].setdefault(name, []).extend(ps)
-        elif name in known:
+        elif name in known.values():
             out["nets"][name] = ps
             out["named"].append(name)
             if name in shape:

@@ -39,7 +39,10 @@ CLOSE = 4  # per step nearer to a reference or value than the style's text_gap
 SHORT_HOP = 12.7  # mm: with crossings=False, the longest wire that may still cross a power rail's wire
 SIGNAL_HOP = 10.16  # mm: and the longest that may cross any other wire
 MAX_EXPAND = 250_000
-_NAME_OK = re.compile(r"[^\s()\"{}\\]+")
+# what KiCad takes for a net's name: {...} only as the bar, the raised and the lowered letters of its markup, since a label with
+# others is a bus
+_WORD = r"(?:[~^_]\{(?:[^{}\"\s]|\{slash\})+\}|\{slash\}|[^\s\"{}])+"
+_NAME_OK = re.compile(rf"{_WORD}(?: {_WORD})*")
 
 
 def _c(v: float) -> int:
@@ -495,7 +498,7 @@ def _check_nets(nets) -> dict:
     seen: dict = {}
     for name, pins in nets.items():
         if not isinstance(name, str) or not _NAME_OK.fullmatch(name):
-            raise ValueError(f"Bad net name {name!r}: use letters, digits and _+-./ without spaces, quotes or brackets")
+            raise ValueError(f"Bad net name {name!r}: no quotes, no space at an end, and braces only as in ~{RESET} (others make a bus)")
         if not isinstance(pins, (list, tuple)) or not all(isinstance(p, str) and "." in p for p in pins):
             raise ValueError(f"Net {name}: pins must be a list like ['R1.1', 'U1.3']")
         if len(set(pins)) != len(pins):

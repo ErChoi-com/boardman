@@ -12,11 +12,21 @@ from ..app import cli
 from ..kicad import sexpr as S
 
 
+def _own_refs(text: str) -> str:
+    """The sheet's text without the names its parts have in each design that holds it. Read alone, a sheet taken over from another
+    project is given that project's names (R6 for what is R17 here); without them each part has the one written on it."""
+    for s, e in reversed(list(S.top_level_blocks(text, "symbol"))):
+        part = text[s:e]
+        for a, b in reversed(list(S.top_level_blocks(part, "instances"))):
+            text = text[:s + a].rstrip() + text[s + b:]
+    return text
+
+
 def kicad_nets(name: str, text: str) -> list[tuple[str, frozenset]]:
     """(name, {'REF.PIN'}) of each net of this one sheet, by kicad-cli."""
     with tempfile.TemporaryDirectory(prefix="kicad_net_") as tmp:
         sheet, out = Path(tmp) / name, Path(tmp) / "net.net"
-        sheet.write_text(text, encoding="utf-8")
+        sheet.write_text(_own_refs(text), encoding="utf-8")
         cli("sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(out), str(sheet))
         tree = S.parse(out.read_text(encoding="utf-8"))
     return [(str(S.first(n, "name")[1]), frozenset(f"{S.first(d, 'ref')[1]}.{S.first(d, 'pin')[1]}" for d in S.find(n, "node")))

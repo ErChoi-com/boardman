@@ -137,3 +137,28 @@ def test_pins_without_a_pad_are_told(work):
     for n in (1, 2, 3):
         SC.label_pin(p["schematic"], f"Q1.{n}", f"N{n}")
     assert sync_pcb_from_schematic(p["schematic"])["pins_without_pad"] == {"Q1": ["3"]}
+
+
+def test_old_tracks_that_no_longer_fit_are_told(work):
+    """A keyboard whose schematic had moved on from its board: the update made 106 shorts and said nothing. A net that only has
+    another name takes its tracks along, and is not told."""
+    p = create_project(str(work / "old"), "g")
+    sch, pcb = p["schematic"], p["board"]
+    part = "Resistor_SMD:R_0805_2012Metric"
+    _draw(sch, {"R1": (part, [], ["A", "B"]), "R2": (part, [], ["A", "B"])})
+    assert "old_tracks_join" not in sync_pcb_from_schematic(sch, pcb)
+    b = load(pcb)
+    for ref, x in (("R1", 100), ("R2", 110)):
+        next(f for f in b.GetFootprints() if f.GetReference() == ref).SetPosition(pcbnew.VECTOR2I(iu(x), iu(100)))
+    ends = [next(q for q in f.Pads() if q.GetNumber() == "1") for f in sorted(b.GetFootprints(), key=lambda f: f.GetReference())]
+    way = [ends[0].GetPosition(), pcbnew.VECTOR2I(iu(104), iu(95)), ends[1].GetPosition()]
+    for u, v in zip(way, way[1:]):
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(u), t.SetEnd(v), t.SetWidth(iu(0.25)), t.SetLayer(pcbnew.F_Cu), t.SetNet(ends[0].GetNet())
+        b.Add(t)
+    save(b, pcb)
+    _draw(sch, {"R1": (part, [], ["NEW", "B"]), "R2": (part, [], ["NEW", "B"])})
+    got = sync_pcb_from_schematic(sch, pcb)
+    assert "old_tracks_join" not in got and {t.GetNetname() for t in load(pcb).GetTracks()} == {"NEW"}, got
+    _draw(sch, {"R1": (part, [], ["A", "B"]), "R2": (part, [], ["B", "A"])})
+    assert sync_pcb_from_schematic(sch, pcb)["old_tracks_join"] == [{"A": ["R1.1"], "B": ["R2.1"]}]

@@ -453,7 +453,10 @@ def _symbol_block(sch: Sch, lib_id: str, x: float, y: float, ref: str, value: st
     """The sheet's text for a library symbol placed at (x, y)."""
     lib = sch.lib_symbol_tree(lib_id)
     is_power = S.first(lib, "power") is not None
-    lib_block = _resolve_symbol(lib_id, sch.path.parent)
+    try:
+        lib_block = _resolve_symbol(lib_id, sch.path.parent)
+    except (KeyError, ValueError, FileNotFoundError):       # a library that did not come with the project: the sheet has the drawing
+        lib_block = sch.lib_symbol_text(lib_id)
     spots = None if is_power else _field_spots(lib, unit, x, y, rotation_deg, mirror, ref, value)
     props = []
     for s, e in S.top_level_blocks(lib_block, "property"):

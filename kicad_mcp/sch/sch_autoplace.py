@@ -117,7 +117,21 @@ class _Part:
 
 
 # ----------------------------------------------------------------------------- validation
-def _check(schematic_path, nets, power, no_connect, anchors, seed):
+def _rail_symbol(sch, rail: str, own: dict) -> str:
+    """The library id of the power symbol to draw for a rail: KiCad's own of that name, else the one the sheet had for it (`own`)."""
+    lib_id = rail if ":" in rail else f"power:{rail}"
+    try:
+        blk = S.parse(SC._resolve_symbol(lib_id, sch.path.parent))
+    except Exception as e:
+        if rail in own:
+            return own[rail]
+        raise ValueError(f"{rail!r} is not a power symbol (looked for {lib_id})") from e
+    if S.first(blk, "power") is None:
+        raise ValueError(f"{lib_id} is not a power symbol")
+    return lib_id
+
+
+def _check(schematic_path, nets, power, no_connect, anchors, seed, own=()):
     path = Path(schematic_path) if isinstance(schematic_path, str) else None
     if path is None:
         raise ValueError("schematic_path must be a path to a .kicad_sch file")
@@ -156,13 +170,7 @@ def _check(schematic_path, nets, power, no_connect, anchors, seed):
             raise ValueError(f"Bad rail name {rail!r}")
         if not isinstance(pins, list) or not pins or not all(isinstance(p, str) and "." in p for p in pins):
             raise ValueError(f"power[{rail!r}] must be a non-empty list of pins")
-        lib_id = rail if ":" in rail else f"power:{rail}"
-        try:
-            blk = S.parse(SC._resolve_symbol(lib_id, path.parent))
-        except Exception as e:
-            raise ValueError(f"{rail!r} is not a power symbol (looked for {lib_id})") from e
-        if S.first(blk, "power") is None:
-            raise ValueError(f"{lib_id} is not a power symbol")
+        _rail_symbol(sch, rail, own or {})
     seen: dict = {}
     for where, groups in (("net", nets), ("rail", power)):
         for name, pins in groups.items():
@@ -616,20 +624,24 @@ def keep_longer(schematic_path) -> list[str]:
 
 
 def lay_out(schematic_path, nets, power=None, no_connect=None, anchors=None, seed=0, sp=None, ground_symbol=None,
-            names=(), lone=None, flags=()) -> dict:
+            names=(), lone=None, flags=(), rail_symbols=None) -> dict:
     """auto_layout_schematic at the spacing `sp` (default: the project's style). names: the nets whose name is drawn even
-    where a wire alone joins them; lone: {net: pin} names of nets with one pin; flags: pins whose nets get a PWR_FLAG."""
+    where a wire alone joins them; lone: {net: pin} names of nets with one pin; flags: pins whose nets get a PWR_FLAG;
+    rail_symbols: {rail: library id} of the sheet's own power symbols, for the rails KiCad's library has none for."""
     from .style import load as _style
     from .sch_power import _is_ground, drawn_symbol
     st = _style(schematic_path) if isinstance(schematic_path, str) and Path(schematic_path).exists() else _style()
     sp = sp or Spacing(**{k: st[k] for k, *_ in Spacing.FIELDS})
-    sch, nets, power, no_connect, anchors, parts = _check(schematic_path, nets, power, no_connect, anchors, seed)
+    sch, nets, power, no_connect, anchors, parts = _check(schematic_path, nets, power, no_connect, anchors, seed, rail_symbols)
     ports = {pin: (kind, name, shape) for kind, name, shape, pin in _port_labels(sch)}
     for name, pin in (lone or {}).items():
         ports.setdefault(pin, ("local", name, ""))
     signs = {}
     for rail in power:
-        lib_id = rail if ":" in rail else f"power:{rail}"
+        lib_id = _rail_symbol(sch, rail, rail_symbols or {})
+        if lib_id == (rail_symbols or {}).get(rail):
+            signs[rail] = (sch.lib_symbol_tree(lib_id), rail, _is_ground(lib_id), lib_id)
+            continue
         value = SC._prop(S.parse(SC._resolve_symbol(lib_id, sch.path.parent)), "Value") or lib_id.split(":")[1]
         lib_id = drawn_symbol(lib_id, value, ground_symbol, schematic_path)
         sch.ensure_lib_symbol(lib_id)

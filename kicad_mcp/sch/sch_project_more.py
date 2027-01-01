@@ -1536,8 +1536,8 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
     from . import sch_router as R
     _text(old, "old net name", 200)
     _text(new, "new net name", 200)
-    if not R._NAME_OK.fullmatch(new):
-        raise ValueError(f"Bad net name {new!r}: no spaces, quotes, braces, parentheses or backslashes")
+    if not R._NAME_OK.fullmatch(new) or " " in new:
+        raise ValueError(f"Bad net name {new!r}: no spaces or quotes, and braces only as in ~{{RESET}}")
     if not isinstance(merge, bool):
         raise TypeError("merge must be true or false")
     sch = _sch(schematic_path)

@@ -418,11 +418,11 @@ class Sheet:
         """`piece` with its root at the point `at` comes too near something of `base`."""
         return bool(self.closed(base, piece, (round(at[0] / G), round(at[1] / G), 1, 1), skip)[0, 0])
 
-    def clear(self, base: Drawing, pts, net, skip=()) -> bool:
-        """A wire through these corners keeps its gap from everything of `base` but the boxes `skip`."""
+    def kept_off(self, base: Drawing, net, skip=()) -> tuple[list, list]:
+        """The boxes of `base`, each with its gap round it, that a level wire of `net` may not enter, and those for an upright one."""
         P, K, N = base.arrays()
         if not len(P):
-            return True
+            return [], []
         own = (K % UPRIGHT == WIRE) & (N == hash(net))
         keep = np.ones(len(P), dtype=bool)
         body = np.zeros(len(P), dtype=bool)
@@ -430,13 +430,26 @@ class Sheet:
             keep[list(skip)] = False
             body = (K == BODY) & ~keep
             keep |= body
-        for a, b in zip(pts, pts[1:]):
-            g = self.gaps[WIRE if a[1] == b[1] else WIRE + UPRIGHT][K]
+        out = []
+        for kind in (WIRE, WIRE + UPRIGHT):
+            g = self.gaps[kind][K]
             gx, gy = (np.where(body, G * 0.4, np.where(own, G, g[:, i])) - 1e-6 for i in (0, 1))
-            l, r = min(a[0], b[0]), max(a[0], b[0])
-            t, o = min(a[1], b[1]), max(a[1], b[1])
-            if np.any(keep & (P[:, 0] - gx < r) & (P[:, 2] + gx > l) & (P[:, 1] - gy < o) & (P[:, 3] + gy > t)):
-                return False
+            out.append(np.stack([P[:, 0] - gx, P[:, 1] - gy, P[:, 2] + gx, P[:, 3] + gy], axis=1)[keep].tolist())
+        return tuple(out)
+
+    def clear(self, base: Drawing, pts, net, skip=()) -> bool:
+        """A wire through these corners keeps its gap from everything of `base` but the boxes `skip`."""
+        return self.passes(self.kept_off(base, net, skip), pts)
+
+    @staticmethod
+    def passes(off: tuple[list, list], pts) -> bool:
+        """A wire through these corners stays out of the boxes of `kept_off`."""
+        for a, b in zip(pts, pts[1:]):
+            l, r = (a[0], b[0]) if a[0] < b[0] else (b[0], a[0])
+            t, o = (a[1], b[1]) if a[1] < b[1] else (b[1], a[1])
+            for x0, y0, x1, y1 in off[a[1] != b[1]]:
+                if x0 < r and x1 > l and y0 < o and y1 > t:
+                    return False
         return True
 
     # ------------------------------------------------------------------ joining a piece to a point
@@ -458,9 +471,14 @@ class Sheet:
             shut = [no | hold(piece, frame) for no, (piece, *_) in zip(shut, pieces)]
         if all(no.all() for no in shut):
             return None
-        shut = [no.tolist() for no in shut]
+        # a piece that not even the last cell of a wire gets to, past its own boxes, is out of reach from everywhere
+        off = [self.kept_off(piece, net, root) for piece, _, _, root in pieces]
+        shut = [[[True] * w] * h if least and not self.passes(o, [(-a[0] * G, -a[1] * G), (0.0, 0.0)]) else no.tolist()
+                for no, o, (_, a, *_) in zip(shut, off, pieces)]
+        if all(all(map(all, no)) for no in shut):
+            return None
         cheap = min(p[2] for p in pieces)
-        heap, back, best, seen, n = [], {}, None, {}, 0
+        heap, bends, best, seen, n = [], {}, None, {}, 0     # bends: state -> (its last corner, that corner's own bends)
         for (p, o, _, c0), (cx, cy) in zip(starts, spots):
             run = [(cx - x0 + o[0] * k, cy - y0 + o[1] * k) for k in range(least + 1)]
             wall = walls[o[0] == 0]
@@ -468,7 +486,7 @@ class Sheet:
                 q = (*run[-1], o)
                 if c0 + least < seen.get(q, 1e9):
                     seen[q] = c0 + least
-                    back[q] = (cx - x0, cy - y0)
+                    bends[q] = ((cx - x0, cy - y0), None)
                     heapq.heappush(heap, (c0 + least, n, q))
                     n += 1
         while heap:
@@ -478,10 +496,10 @@ class Sheet:
             if c > seen[q]:
                 continue
             i, j, o = q
-            for (piece, arrive, c1, root), no in zip(pieces, shut):
+            for m, ((piece, arrive, c1, root), no) in enumerate(zip(pieces, shut)):
                 if arrive == o and not no[j][i] and (best is None or c + c1 < best[0]):
-                    pts = [(round((a + x0) * G, 4), round((b + y0) * G, 4)) for a, b in self.trail(back, q)]
-                    if self.clear(piece, [(u - pts[-1][0], v - pts[-1][1]) for u, v in pts], net, root):
+                    pts = [(round((a + x0) * G, 4), round((b + y0) * G, 4)) for a, b in self.trail(bends[q], (i, j))]
+                    if self.passes(off[m], [(u - pts[-1][0], v - pts[-1][1]) for u, v in pts]):
                         best = (c + c1, (piece, arrive, c1, root), pts)
             for t in ((o, 0), ((o[1], o[0]), TURN), ((-o[1], -o[0]), TURN)):
                 (dx, dy), extra = t
@@ -491,26 +509,20 @@ class Sheet:
                     k = (a, b, (dx, dy))
                     if c + 1 + extra < seen.get(k, 1e9):
                         seen[k] = c + 1 + extra
-                        back[k] = q
+                        bends[k] = ((i, j), bends[q]) if extra else bends[q]
                         heapq.heappush(heap, (c + 1 + extra, n, k))
                         n += 1
         return best
 
     @staticmethod
-    def trail(back, q) -> list:
-        """The corner cells of the way that ended in state q."""
-        way = [q[:2]]
-        while q in back:
-            q = back[q]
-            way.append(q[:2])
-        way.reverse()
-        full = [way[0]]
-        for a in way[1:]:       # the first run was taken in one step
-            (x, y), (dx, dy) = full[-1], ((a[0] > full[-1][0]) - (a[0] < full[-1][0]), (a[1] > full[-1][1]) - (a[1] < full[-1][1]))
-            while (x, y) != a:
-                x, y = x + dx, y + dy
-                full.append((x, y))
-        return R._compress(full) if len(full) > 1 else full
+    def trail(bend, end) -> list:
+        """The corner cells of a way that ended at a cell, from its bends."""
+        way = [end]
+        while bend:
+            at, bend = bend
+            if at != way[-1]:
+                way.append(at)
+        return way[::-1]
 
     def fasten(self, base: Drawing, starts, net, pieces, reach=REACH, least=None, hold=None):
         """join, then draw it. Returns (cost, new wires' boxes, where the piece's boxes start) or None."""
@@ -1333,6 +1345,9 @@ class Packing:
         self.hops = [(pins[a], drawn[pins[a]].pins[a], pins[b], drawn[pins[b]].pins[b]) for a, b in hops
                      if a in pins and b in pins and pins[a] != pins[b]]
         self.entries = entries
+        self.known: dict = {}
+        self.trees = [(None, [])] * len(self.links)
+        self.still = None, 0.0
         self.mid = {i: [(p[0], p[1]) for p in d.parts.values()] for i, d in drawn.items()}
 
     @staticmethod
@@ -1344,19 +1359,64 @@ class Packing:
             return False
         return (bx - ax) * o[0] + (by - ay) * o[1] < G or (ax - bx) * q[0] + (ay - by) * q[1] < G
 
-    def cost(self, at: dict) -> float:
-        total = 0.0
-        for link in self.links:
-            pts = {i: [(x + at[i][0], y + at[i][1], o) for x, y, o in ps] for i, ps in link.items() if i in at}
-            todo = list(pts)
-            done = todo[:1]
-            rest = todo[1:]
-            while rest:
-                hop = min((min(abs(a[0] - b[0]) + abs(a[1] - b[1]) + AWAY * self.astray(a, b) for a in pts[r] for b in pts[q]), r)
-                          for r in rest for q in done)
-                total += hop[0]
-                done.append(hop[1])
-                rest.remove(hop[1])
+    def far(self, n: int, r, q, u, v) -> float:
+        """The shortest wire of link n between block r put at u and block q at v. Kept: while one block looks for its place, the others stand."""
+        key = (n, r, q, u, v)
+        if (d := self.known.get(key)) is None:
+            link = self.links[n]
+            here = [(x + v[0], y + v[1], o) for x, y, o in link[q]]
+            d = self.known[key] = min(abs(a[0] - b[0]) + abs(a[1] - b[1]) + AWAY * self.astray(a, b)
+                                      for a in [(x + u[0], y + u[1], o) for x, y, o in link[r]] for b in here)
+        return d
+
+    def tree(self, n: int, blocks: list, at: dict, ties=None) -> list:
+        """The wires (length, block, block) that join the blocks of link n where they stand, each the shortest to what is joined
+        already. `ties`: the only wires to choose from, {block: [(length, other block)]}."""
+        ties = ties or {r: [(self.far(n, r, q, at[r], at[q]), q) for q in blocks if q != r] for r in blocks}
+        out, done, near = [], set(), blocks[0]
+        open_ = []
+        while True:
+            done.add(near)
+            for d, r in ties[near]:
+                if r not in done:
+                    heapq.heappush(open_, (d, r, near))
+            while open_ and open_[0][1] in done:
+                heapq.heappop(open_)
+            if not open_:
+                return out
+            d, near, q = heapq.heappop(open_)
+            out.append((d, near, q))
+
+    def span(self, n: int, at: dict, i=None) -> list:
+        """tree(), kept while nothing of it moves. With one block `i` on the move the wires between the others stay those of
+        their own tree, and only its own are new."""
+        blocks = [j for j in self.links[n] if j in at]
+        if i not in blocks:
+            i = None
+        others = [j for j in blocks if j != i]
+        if not others:
+            return []
+        here = (*others, *(at[j] for j in others))
+        if self.trees[n][0] != here:
+            self.trees[n] = here, self.tree(n, others, at)
+        rest = self.trees[n][1]
+        if i is None:
+            return rest
+        ties = {j: [(self.far(n, i, j, at[i], at[j]), i)] for j in others}
+        ties[i] = [(ties[j][0][0], j) for j in others]
+        for d, r, q in rest:
+            ties[r].append((d, q))
+            ties[q].append((d, r))
+        return self.tree(n, blocks, at, ties)
+
+    def cost(self, at: dict, i=None) -> float:
+        """How good the blocks' places are, the less the better. `i`: the block being moved about."""
+        if len(self.known) > 2_000_000:
+            self.known.clear()
+        others = [(j, p) for j, p in at.items() if j != i]
+        if self.still[0] != (i, others):        # the wires that block has no part in are reckoned once
+            self.still = (i, others), sum(w[0] for n, link in enumerate(self.links) if i not in link for w in self.span(n, at))
+        total = self.still[1] + sum(w[0] for n, link in enumerate(self.links) if i in link for w in self.span(n, at, i))
         fx, fy = self.flow or (0, 0)
         for a, p, b, q in self.hops:
             if a in at and b in at and self.flow and (
@@ -1443,7 +1503,7 @@ class Packing:
             for some in orders if orders[0] != orders[1] else orders[:1]:
                 at = dict(self.fixed)
                 for i in some:
-                    hit = min(((self.cost({**at, i: s}), s[1], s[0]) for s in self.spots(i, at, w, h)), default=None)
+                    hit = min(((self.cost({**at, i: s}, i), s[1], s[0]) for s in self.spots(i, at, w, h)), default=None)
                     if hit is None:
                         break
                     at[i] = (hit[2], hit[1])
@@ -1482,7 +1542,7 @@ class Packing:
                     return
                 now = self.cost(at)
                 was = at.pop(i)
-                hit = min(((self.cost({**at, i: s}), s[1], s[0]) for s in self.spots(i, at, w, h)), default=None)
+                hit = min(((self.cost({**at, i: s}, i), s[1], s[0]) for s in self.spots(i, at, w, h)), default=None)
                 at[i] = (hit[2], hit[1]) if hit and hit[0] < now - 0.5 else was
                 moved |= at[i] != was
             if not moved:

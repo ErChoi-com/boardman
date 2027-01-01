@@ -11,6 +11,30 @@ from ..sch import netlist as NL
 _FLAGS = {"exclude_from_bom": pcbnew.FP_EXCLUDE_FROM_BOM, "exclude_from_pos_files": pcbnew.FP_EXCLUDE_FROM_POS_FILES,
           "dnp": pcbnew.FP_DNP}      # what a part's netlist entry says of it -> the footprint's attribute
 
+_APART = ("old_tracks_join: nets that tracks drawn before now short, with pads at their ends. The schematic has parted them, or a replaced "
+          "footprint numbers its pads otherwise: take those tracks up, or put the old footprint back in the schematic.")
+_NO_PAD = "pins_without_pad: the footprint has no pad of that number, so the pin is joined to nothing: another footprint, or other pin numbers."
+
+
+def _joined_by_tracks(b) -> list:
+    """The pads that the board's tracks and vias join, a list for each piece of copper."""
+    b.BuildConnectivity()
+    near = b.GetConnectivity()
+    out, seen = [], set()
+    for t in b.GetTracks():
+        if t.m_Uuid.AsString() in seen:
+            continue
+        pads, todo = {}, [t]
+        while todo:
+            x = todo.pop()
+            if x.m_Uuid.AsString() in seen:
+                continue
+            seen.add(x.m_Uuid.AsString())
+            pads.update({(p.GetParentFootprint().GetReference(), p.GetNumber()): p for p in near.GetConnectedPads(x)})
+            todo += [i for i in near.GetConnectedItems(x) if isinstance(i, pcbnew.PCB_TRACK)]
+        out.append(list(pads.values()))
+    return out
+
 
 @mcp.tool()
 def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
@@ -20,10 +44,9 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     beside the board), update values, fields, 'do not populate' / 'exclude from BOM' / 'exclude from position
     files' and footprints (a changed one keeps its place, side, angle and lock), and assign every pad its net.
     Symbols need a Footprint field (set it with add_symbol(footprint=...) or set_symbol_field).
-    pins_without_pad: pins of a symbol that its footprint has no pad for (the wrong footprint, or other numbers).
-    A footprint that no library here holds stops only its own part: footprint_not_found names it.
     remove_extra=True deletes footprints whose symbol no longer exists (mounting holes etc. 'H*'
-    and anything locked are kept). Run it again after a change of the schematic."""
+    and anything locked are kept). Run it again after a change of the schematic.
+    It names old tracks that now short."""
     from ..sch.hierarchy import project_root
     board_path = board_path or str(project_root(schematic_path).with_suffix(".kicad_pcb"))
     comps, nets = NL.read(schematic_path)
@@ -117,6 +140,7 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         on_board[c["ref"]] = fp
 
     # nets
+    joined = _joined_by_tracks(b) if len(b.GetTracks()) else []
     pad_net, pins = {}, {}
     for n in nets:
         pins.update(n["pins"])
@@ -149,6 +173,15 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
                 b.Delete(fp)
                 removed.append(ref)
 
+    apart = []      # what the old tracks now short
+    for pads in joined:
+        by: dict = {}
+        for p in pads:
+            if p.GetNetname():
+                by.setdefault(p.GetNetname(), []).append(f"{p.GetParentFootprint().GetReference()}.{p.GetNumber()}")
+        if len(by) > 1:
+            apart.append({n: sorted(ps)[:3] for n, ps in sorted(by.items())})
+
     save(b, board_path)
     return {"board": board_path, "added": added, "replaced_footprint": replaced, "value_updated": updated,
             **({"flags_changed": flagged} if flagged else {}),
@@ -156,8 +189,10 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
             **({"footprint_not_found": {r: f"{w}{' The one on the board stays.' if r in on_board else ' It is not on the board.'}"
                                         for r, w in not_found.items()}} if not_found else {}),
             **({"pins_without_pad": no_pad} if no_pad else {}),
+            **({"old_tracks_join": apart} if apart else {}),
             "nets": len(nets), "pads_assigned": assigned,
-            "note": "New footprints are in a staging grid to the right of the board; move them into place."}
+            "note": " ".join(["New footprints are in a staging grid to the right of the board; move them into place.",
+                              *([_APART] if apart else []), *([_NO_PAD] if no_pad else [])])}
 
 
 @mcp.tool()

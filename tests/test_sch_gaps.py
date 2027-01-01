@@ -370,3 +370,51 @@ def test_a_supply_symbol_of_the_projects_own_is_one(work):
     redraw_schematic(sch)
     assert nets() == before
     assert check_voltages(sch)["nets"]["+3V3"] == 3.3
+
+
+def test_names_as_other_people_write_them_survive_a_redraw(work):
+    """Every SparkFun sheet was refused: a bar over a name (~{RESET}), a slash or a backslash in it, and a supply whose symbol
+    is the project's own, or KiCad's VCC with another name on it."""
+    sch = _new(work)
+    for i in range(1, 7):
+        SC.add_symbol(sch, "Device:R", 50.8 * i, 76.2, ref=f"R{i}", value="1k")
+    names = {"~{RESET}": "global", "R{slash}~{W}": "local", "IO2\\CLK(RMII)": "global", "MOTOR A": "hierarchical"}
+    for i, (name, kind) in enumerate(names.items(), 1):
+        for pin in (f"R{i}.1", f"R{i + 1}.2"):
+            SC.label_pin(sch, pin, name, kind=kind)
+    for pin in ("R5.1", "R6.2"):
+        SC.connect_power(sch, pin, "VCC")
+    SC.connect_power(sch, "R6.1", "+3V3")
+    SC.connect_power(sch, "R1.2", "+3V3")
+    s = SC.Sch(sch)
+    own = s.lib_symbol_text("power:+3V3").replace("power:+3V3", "Mine:3.3V").replace('"+3V3', '"3.3V')
+    s.text = s.text.replace(s.lib_symbol_text("power:+3V3"), own).replace('"power:+3V3"', '"Mine:3.3V"').replace('"+3V3"', '"3.3V"')
+    a, b = s.text.split("(sheet_instances") if "(sheet_instances" in s.text else (s.text, None)
+    a = a.replace('(property "Value" "VCC"', '(property "Value" "VIN_5V"')
+    s.text = a if b is None else a + "(sheet_instances" + b
+    s.save()
+    nets = {n["name"]: sorted(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert {"~{RESET}", "/R{slash}~{W}", "IO2\\CLK(RMII)", "/MOTOR A", "3.3V", "VIN_5V"} <= set(nets), nets
+    redraw_schematic(sch)
+    assert {n["name"]: sorted(n["pins"]) for n in get_netlist(sch)["nets"]} == nets
+
+
+def test_a_bus_is_no_net_name():
+    from kicad_mcp.sch.sch_router import _NAME_OK
+    assert all(map(_NAME_OK.fullmatch, ["~{RESET}", "FLASH_~{CS}", "I^{2}C", "A B", "R{slash}W", "D[0..7]", "IO1|IO2"]))
+    assert not any(map(_NAME_OK.fullmatch, ["", " A", "A ", "A  B", "USB{D+ D-}", "{LED}", "MEM{A}", 'A"B', "~{", "A\nB"]))
+
+
+def test_a_sheet_taken_over_from_another_project_is_read_by_its_own_names(work):
+    """A sheet copied from an older design keeps that design's part names beside its own. Read alone it got the old ones, and a
+    redraw that had drawn everything right was thrown away: "the drawing would part TP16.1 from R17.2"."""
+    sch = _new(work)
+    for i in (1, 2):
+        SC.add_symbol(sch, "Device:R", 50.8 * i, 76.2, ref=f"R{i}", value="1k")
+    SC.label_pin(sch, "R1.1", "BI"), SC.label_pin(sch, "R2.1", "BI")
+    s = SC.Sch(sch)
+    old = '(instances (project "older" (path "/aaaaaaaa-1111-4111-8111-111111111111" (reference "R6") (unit 1)))'
+    s.text = s.text.replace("(instances", old, 1)
+    s.save()
+    redraw_schematic(sch)
+    assert {"R1.1", "R2.1"} in [set(n["pins"]) for n in get_netlist(sch)["nets"]]

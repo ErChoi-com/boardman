@@ -13,8 +13,8 @@ from .sch_project_more import _Conn, _blocks, _cut_line, _is_power, _key, _on_se
 def _name_ok(name: str) -> str:
     from .sch_router import _NAME_OK
     _text(name, "net name", 200)
-    if not _NAME_OK.fullmatch(name) or "/" in name:
-        raise ValueError(f"Bad net name {name!r}: no spaces, slashes, quotes, braces, parentheses or backslashes")
+    if not _NAME_OK.fullmatch(name) or "/" in name or " " in name:
+        raise ValueError(f"Bad net name {name!r}: no spaces, slashes or quotes, and braces only as in ~{{RESET}}")
     return name
 
 
