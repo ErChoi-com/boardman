@@ -1111,3 +1111,16 @@ def test_every_reference_lies_inside_its_own_limits():
     """Catches: a slip of the pen in the table (limits of another row, min and max swapped)."""
     for p, typ, lo, hi, *_ in _D()._VREF:
         assert (lo is None and hi is None) or 0.9 * typ < lo < typ < hi < 1.1 * typ, p.pattern
+
+
+def test_a_net_behind_a_divider_is_told_at_the_rails_nominal_voltage(work):
+    """A rail given as 9 V, 5 to 12 V: the net behind two like resistors is at 4.5 V, and not at the 2.5 V of its lowest."""
+    sch = _new(work)
+    for ref, x in (("R1", 60), ("R2", 100)):
+        SC.add_symbol(sch, "Device:R", x, 60, ref=ref, value="10k", footprint=_RFP)
+    SC.connect_power(sch, "R1.1", "+9V")
+    SC.connect_power(sch, "R2.2", "GND")
+    for pin in ("R1.2", "R2.1"):
+        SC.label_pin(sch, pin, "HALF")
+    b = _D()._Board(sch, _D().load_intent({"rails": {"+9V": {"nom": 9, "min": 5, "max": 12}}}, sch))
+    assert b.volts("+9V") == (9, 5, 12) and all(abs(v - 4.5) < 0.01 for v in b.volts("HALF")), b.volts("HALF")

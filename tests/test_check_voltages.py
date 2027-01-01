@@ -785,3 +785,16 @@ def test_a_connector_is_not_judged_as_a_chip(work):
         SC.label_pin(sch, f"{ref}.8", "MID")
         out = M.check_voltages(sch, rails={"-5V": -5.0})
         assert [v["pin"] for v in out["violations"]] == [f"{ref}.8"] * fails, out["violations"]
+
+
+def test_a_rail_drawn_on_a_sheet_below_is_a_rail(work):
+    """Supply symbols that stand on the sub-sheets alone name their nets for the whole project."""
+    from kicad_mcp.sch.hierarchy import add_sheet
+    sch = _new(work)
+    child = add_sheet(sch, "Sub", x_mm=152.4, y_mm=50.8)["file"]
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1", value="1k")
+    SC.add_symbol(child, "Device:R", 50.8, 50.8, ref="R2", value="1k")
+    SC.connect_power(sch, "R1.1", "+5V")
+    SC.connect_power(child, "R2.1", "+3V3")
+    SC.connect_power(child, "R2.2", "GND")
+    assert M._power_names(sch) == M._power_names(child) == {"+5V", "+3V3", "GND"}
