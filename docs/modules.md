@@ -25,6 +25,7 @@ kicad_mcp/
                          and ERC start faster; the state of the files that they read
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
+    _stale_worker.py     finds the zones whose fill is out of date, as a child process
     sexpr.py             small s-expression reader/splicer
     given.py             what a caller gave, checked: numbers and texts, with the errors that name them (stdlib only)
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended

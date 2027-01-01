@@ -53,6 +53,7 @@ import json
 import math
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..answer import elsewhere, near
@@ -1553,15 +1554,15 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         return {"looks_only": bool(res["issues"]) and not any(i["kind"] in MISREAD for i in res["issues"])}
 
     def board(fails, warns):
-        if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
+        if not has_parts:
             return {"skipped": True, "why": no_board}
-        from .cli_tools import PARITY_KINDS, not_reported, run_drc
+        from .cli_tools import PARITY_KINDS, not_reported
         from ..pcb.edge_check import check_edge_connectors
         edge = check_edge_connectors(str(pcb))
         fails += edge["failures"]
         warns += edge["notes"]
         gaps = [f"edge connector {x}" for x in edge["not_checked"]]
-        rep = run_drc(str(pcb), max_items=None)
+        rep = drc.result()
         for v in rep["details"]:
             (fails if v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
@@ -1583,10 +1584,10 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         return {"gaps": gaps, "old_packages": old}
 
     def copper(fails, warns):
-        if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
+        if not has_parts:
             return {"skipped": True, "why": no_board}
         from .copper_check import check_copper_board
-        res = check_copper_board(sch, pcb, it)
+        res = check_copper_board(sch, pcb, it, lambda _: stale.result())
         for f in res["findings"]:
             if not f["ok"]:
                 fails.append(f"{f['check']}: {f['net']} {f['item']} {f['value']} {f['unit']}, limit {f['limit']} "
@@ -1596,12 +1597,20 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         warns += res["warnings"]
         return {"drops": res["drops"], **({} if res["findings"] else {"why": "no net with a known current: only stale fills were looked for"})}
 
+    from .cli_tools import run_drc
+    from .copper_check import stale_zones
     it_raw = raw_intent(it)
     no_board = f"no board with parts on it ({pcb.name})"
     checked = _state(sch, pcb, it)     # before the checks: a file saved while they run is another version
-    for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
-                     ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
-        section(name, fn)
+    has_parts = pcb.exists() and "(footprint " in pcb.read_text(encoding="utf-8", errors="replace")
+    with ThreadPoolExecutor(2) as meanwhile:       # KiCad's two long runs on the board, each in a process of its own
+        if has_parts and "pcb" not in skip:
+            drc = meanwhile.submit(run_drc, str(pcb), max_items=None)
+        if has_parts and "copper" not in skip:
+            stale = meanwhile.submit(stale_zones, pcb)
+        for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
+                         ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
+            section(name, fn)
     # how a sheet looks does not say whether the board works: told apart, and no part of the whole's verdict
     looks = [f"drawing: {f}" for f in secs["drawing"]["failures"]] if secs["drawing"].pop("looks_only", False) else []
     counts = [n for n in _SECTIONS if n != "drawing" or not looks]

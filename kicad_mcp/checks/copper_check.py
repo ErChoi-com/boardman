@@ -28,12 +28,10 @@ that a refill would change: the copper checked is not the copper that would be m
 """
 from __future__ import annotations
 
+import json
 import math
-import os
-import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -51,9 +49,8 @@ ZONE_MAX_CELLS = 60_000      # raster cells per net, all zone layers together
 ZONE_PITCH_MIN_MM = 0.1      # finest raster pitch
 PAD_GRID_MM = 5.0        # cell of the grid that finds the pads a via may sit in (a search aid, not a limit)
 SLIT_MM = 1e-4               # intervals of a scanline closer than this are one (KiCad's zero-width fracture slits)
-PROJECT_FILES = (".kicad_pro", ".kicad_dru")   # copied beside the board for the refill
-FILL_TOL = 0.01
-FILL_TIMEOUT_S = 600          # longest wait for the refill of the stale-fill check; past it, freshness is not known              # a zone whose filled area a refill changes by more than this is stale
+FILL_TOL = 0.01              # a zone whose filled area a refill changes by more than this is stale
+FILL_TIMEOUT_S = 600          # longest wait for the refill of the stale-fill check; past it, freshness is not known
 BLOCK = 32                   # nodes that the solver takes out of a network at a time, at the least
 PASSIVE_PREFIXES = ("R", "C", "L", "FB", "F", "D", "TP", "H", "MH", "JP", "NT", "Y", "X")
 COPPER_KEYS = ("temp_rise_c", "drop_max", "feeds")
@@ -839,49 +836,14 @@ def _steps(n: int, ia, ib):
 
 
 # ----------------------------------------------------------------------------- the check
-def _stale_zones(pcb: Path) -> list[dict]:
-    """Zones whose fill a refill would change (refilled on a copy, in a child process)."""
-    b0 = load(str(pcb))
-    zones = [z for z in b0.Zones() if not z.GetIsRuleArea()]
-    if not zones:
-        return []
-
-    def areas(b):
-        """{key: (area mm2, zone)}. A zone is known by what a refill leaves alone (net, layer, outline):
-        old boards give every zone the same UUID, and a saved copy may issue new ones."""
-        out, seen = {}, {}
-        for z in b.Zones():
-            if z.GetIsRuleArea():
-                continue
-            bb, o = z.GetBoundingBox(), z.Outline()
-            shape = (z.GetNetname(), bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight(), o.TotalVertices())
-            for lid in z.GetLayerSet().CuStack():
-                k = shape + (lid,)
-                seen[k] = seen.get(k, -1) + 1
-                a = z.GetFilledPolysList(lid).Area() / 1e12 if z.HasFilledPolysForLayer(lid) else 0.0
-                out[k + (seen[k],)] = (a, z)
-        return out
-    before = areas(b0)
-    with tempfile.TemporaryDirectory(prefix="kicad_cu_") as tmp:
-        cp = Path(tmp) / pcb.name
-        shutil.copy2(pcb, cp)
-        for ext in PROJECT_FILES:        # net class clearances and custom rules shape the fill
-            side = pcb.with_suffix(ext)
-            if side.is_file():
-                shutil.copy2(side, cp.with_suffix(ext))
-        worker = Path(__file__).parents[1] / "kicad" / "_fill_worker.py"
-        r = subprocess.run([sys.executable, str(worker), str(cp)], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S, env={**os.environ})
-        if r.returncode != 0:
-            raise RuntimeError(f"refill for the stale-fill check failed: {r.stderr or r.stdout}")
-        after = areas(pcbnew.LoadBoard(str(cp)))
-    out = []
-    for k, (a0, z) in before.items():
-        a1 = after[k][0] if k in after else 0.0
-        if abs(a1 - a0) > FILL_TOL * max(a0, a1, 1e-9):
-            out.append({"net": z.GetNetname(), "zone": z.GetZoneName() or z.m_Uuid.AsString()[:8],
-                        "layer": b0.GetLayerName(k[-2]), "filled_mm2": round(a0, 3), "refilled_mm2": round(a1, 3)})
-    return out
+def stale_zones(pcb: Path) -> list[dict]:
+    """Zones whose fill a refill would change, found out in a child process."""
+    worker = Path(__file__).parents[1] / "kicad" / "_stale_worker.py"
+    r = subprocess.run([sys.executable, str(worker), str(pcb), str(FILL_TOL)], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S)
+    if r.returncode != 0:
+        raise RuntimeError(f"refill for the stale-fill check failed: {r.stderr or r.stdout}")
+    return json.loads(r.stdout)
 
 
 def _is_passive(ref: str) -> bool:
@@ -889,7 +851,8 @@ def _is_passive(ref: str) -> bool:
     return head in PASSIVE_PREFIXES
 
 
-def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
+def check_copper_board(sch: Path, pcb: Path, it: dict, stale=stale_zones) -> dict:
+    """stale: what gives the board's stale zones; check_board has them looked for while it does its other checks."""
     from . import stress as ST
     from ..calc.calculators import board_stackup
     from .design_check import _Board
@@ -904,18 +867,18 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
     load_parts = b.it.get("load_parts", {})
     findings, needs, warnings = [], [], [{"check": "load", "why": w} for w in b.not_drawn]
 
+    board = load(str(pcb))
     try:
-        stale = _stale_zones(pcb)
+        out_of_date = stale(pcb)
     except subprocess.TimeoutExpired:
-        stale = []
+        out_of_date = []
         needs.append({"check": "zone_fill", "net": "", "power_path": False,
                       "why": f"the refill to check fill freshness took over {FILL_TIMEOUT_S:g} s: not known whether the "
                              f"saved fills are current (refill the zones, then check)"})
-    for z in stale:
+    for z in out_of_date:
         findings.append({"check": "zone_fill", "net": z["net"], "item": f"zone {z['zone']} {z['layer']}",
                          "value": z["filled_mm2"], "limit": z["refilled_mm2"], "unit": "mm2", "ok": False,
                          "formula": "filled area now vs after a refill: refill the zones before trusting the copper"})
-    board = load(str(pcb))
     stack = board_stackup(str(pcb))
     warnings += [{"check": "stackup", "why": x} for x in
                  dict.fromkeys(x for layer in stack for x in layer.get("assumed", ()) if "epsilon_r" not in x)]
