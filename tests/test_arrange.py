@@ -550,3 +550,26 @@ def test_pins_that_go_through_keep_off_a_logo_on_the_other_side():
     for back, free in ((b.back, False), (None, True)):
         lay = Layout(Problem((0, 0, 20, 20), [Body("fuse", b.box, b.pins, back=back, turns=(0,), feet=b.feet)], bare=[(1, (11, 8, 15, 12))]), [None])
         assert bool(lay.best(0, [], goal=(10, 10, 0, 0), known=None)[:2] == (10, 10)) is free
+
+
+def test_the_solder_mask_between_two_parts_stays_whole():
+    """Catches: a capacitor set so near a module's pads that the mask between them, 0.35 mm at the least on that board, would be left out: three shorts waiting for solder."""
+    snap = _snap([_two("C1", 5, 5, "A", "GND"), _two("C2", 9, 5, "B", "GND")])
+    bd, wide = BC.Board(snap), BC.Board({**snap, "tech": {**snap["tech"], "dam": 1.3}})
+    a, b = bd.items[:2]
+    assert bd.gap(a, b) < 1.3 and wide.gap(a, b) == 1.3
+    assert BC.problem({**snap, "tech": {**snap["tech"], "dam": 1.3}}).need[0, 1] == pytest.approx(1.3 - a.skin - b.skin)
+
+
+def test_nothing_stands_over_an_opening_in_the_board():
+    """Catches: a module set over the two round openings of a plant sensor's board, two of its pads in the air. Only the outline was looked at, not what is cut out inside."""
+    window = [(14, 10), (26, 10), (26, 30), (14, 30)]
+    snap = _snap(_board(3))
+    snap["outline"]["openings"] = [window]
+    pb = BC.problem(snap)
+    got = arrange(pb)
+    assert got["left"] == [] and pb.cuts == [window]
+    for b in pb.bodies:
+        if b.name[0] != "\0":
+            x, y, turn, side = got["at"][b.name]
+            assert gap(moved(box_at(b.box, turn, side), x, y), (14, 10, 26, 30)) >= pb.inset - 1e-6, b.name

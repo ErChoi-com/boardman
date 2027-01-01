@@ -68,6 +68,7 @@ class Problem:
     through: float = 0.0            # ... a net that is on both sides
     tight: float = 1.0              # ... each mm that is missing of a wished gap,
     shuts: float = 0.0              # ... and each open point that a body covers
+    cuts: list = field(default_factory=list)        # what is cut out within the border, each again a list of corners: to stay off as far
     grids: dict = field(default_factory=dict, init=False, repr=False, compare=False)    # Layout's own: where a body of one shape may stand before any other is looked at
 
 

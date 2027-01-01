@@ -116,8 +116,8 @@ class Board:
         return C.Condition("distance", (self.name(a, i), self.name(b, k)), upper=round(max(mm, least), 2), why=why, by="formula", level=level)
 
     def gap(self, a, b) -> float:
-        """What the assembler and the volts between them ask for."""
-        mm = max(G.table_gap(self.fig["part_gaps"], G.kind(a.fpid), G.kind(b.fpid)) or 0.0, self.fig["min_gap_mm"])
+        """What the assembler, the solder mask and the volts between them ask for."""
+        mm = max(G.table_gap(self.fig["part_gaps"], G.kind(a.fpid), G.kind(b.fpid)) or 0.0, self.fig["min_gap_mm"], self.tech.get("dam", 0.0))         # dam: what keeps the solder mask whole between two pads
         if a.hole or b.hole:        # a bare hole is an edge of the board to the rules
             mm = max(mm, self.tech.get("edge", 0.0))
         volts = self.facts.get("volts") or {}
@@ -607,10 +607,12 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
     poly = ol.get("polygon")
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
-    poly = poly and plain(poly, edge / 10)
+    poly, cuts = poly and plain(poly, edge / 10), [plain(c, edge / 10) for c in ol.get("openings") or ()]
+    if cuts and not poly:
+        poly = [(out[0], out[1]), (out[2], out[1]), (out[2], out[3]), (out[0], out[3])]
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
     out = Problem(box, bodies, row, need, want, shut, bare, poly, edge, step, wire=lane, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / lane,
-                   heavy={n: (w + tech["clearance"]) / lane for n, w in (bd.facts.get("widths") or {}).items()})       # a wide track takes that much more of the board
+                   heavy={n: (w + tech["clearance"]) / lane for n, w in (bd.facts.get("widths") or {}).items()}, cuts=cuts)       # a wide track takes that much more of the board
     lay, fits = Layout(out), (0.0, 0.0)
     for k in lay.falling:       # the body of a battery holder or a module may be larger than the board between its notches: its pins stand on it all the same
         b = bodies[k]

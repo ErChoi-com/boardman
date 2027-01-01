@@ -126,6 +126,10 @@ def _outline(b) -> dict | None:
                 d["bbox"] = _bbox_mm(nb)
             if 3 <= len(pts) <= 400:
                 d["polygon"] = pts
+            # what is cut out of the board inside its outline: a slot, a window, a hole drawn as an edge
+            cut = [ps.Hole(0, k) for k in range(ps.HoleCount(0))]
+            if cut:
+                d["openings"] = [[[mm(c.CPoint(i).x), mm(c.CPoint(i).y)] for i in range(c.PointCount())] for c in cut]
     except Exception:
         pass
     return d
@@ -182,6 +186,7 @@ def _tech(b, board_path: str) -> dict:
     line, stack = layer_geometry(board_path, "F.Cu"), board_stackup(board_path)
     return {"track": mm(nc.GetTrackWidth()), "clearance": mm(nc.GetClearance()), "via": mm(nc.GetViaDiameter()),
             "edge": mm(b.GetDesignSettings().m_CopperEdgeClearance),
+            "dam": mm(b.GetDesignSettings().m_SolderMaskMinWidth + 2 * b.GetDesignSettings().m_SolderMaskExpansion) if b.GetDesignSettings().m_SolderMaskMinWidth else 0.0,
             "height": line["height_mm"], "er": line["er"], "foil": line["thickness_mm"],
             "copper_mm": sum(s["thickness_mm"] for s in stack if s["type"] == "copper"),
             "layers": max(1, b.GetCopperLayerCount() - len({z.GetFirstLayer() for z in b.Zones() if not z.GetIsRuleArea() and z.GetFirstLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu)})),

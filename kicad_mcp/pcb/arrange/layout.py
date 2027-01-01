@@ -352,14 +352,14 @@ class Layout:
                 inset = pb.inset - EPS if axis is None else -EPS        # what stands on a line at the border reaches over it, but no foot stands in a notch there
                 for box in () if not pb.border or not free.size else rim if axis is None else feet:
                     reached = xs[0] + box[0], ys[0] + box[1], xs[-1] + box[2], ys[-1] + box[3]
-                    near = [e for e in zip(pb.border, [*pb.border[1:], pb.border[0]])
+                    near = [e for ring in (pb.border, *pb.cuts) for e in zip(ring, [*ring[1:], ring[0]])
                             if gap(reached, (min(e[0][0], e[1][0]), min(e[0][1], e[1][1]), max(e[0][0], e[1][0]), max(e[0][1], e[1][1]))) < max(inset, 0) + 2 * EPS]
                     if not near:        # so far from the border that the whole of it is within or none is
-                        free &= _within(pb.border, xs[:1] + box[0], (ys[:1] + box[1])[:, None])
+                        free &= _within(pb.border, xs[:1] + box[0], (ys[:1] + box[1])[:, None], pb.cuts)
                         continue
                     for cx in box[::2]:
                         for cy in box[1::2]:
-                            free &= _within(pb.border, xs + cx, (ys + cy)[:, None])
+                            free &= _within(pb.border, xs + cx, (ys + cy)[:, None], pb.cuts)
                     for p, q in near:         # a notch between its corners, or a border too near
                         free &= ~_meets(p, q, xs, ys, box, inset)
                 for on, box in pb.shut:
@@ -483,10 +483,10 @@ def _meets(p, q, xs, ys, mine, far) -> np.ndarray:
     return near & (np.abs(side) < (np.abs(dx) * (y1 - y0) + np.abs(dy) * (x1 - x0)) / 2)
 
 
-def _within(border, x, y) -> np.ndarray:
-    """Whether the points lie inside the polygon: a ray from there meets it an odd number of times."""
+def _within(border, x, y, cuts=()) -> np.ndarray:
+    """Whether the points lie inside the polygon and in none that is cut out of it: a ray from there meets their lines an odd number of times."""
     on = np.zeros(np.broadcast(x, y).shape, bool)
-    for (x1, y1), (x2, y2) in zip(border, [*border[1:], border[0]]):
+    for (x1, y1), (x2, y2) in (e for ring in (border, *cuts) for e in zip(ring, [*ring[1:], ring[0]])):
         if y1 != y2:
             on ^= ((y1 > y) != (y2 > y)) & (x < (x2 - x1) * (y - y1) / (y2 - y1) + x1)
     return on
