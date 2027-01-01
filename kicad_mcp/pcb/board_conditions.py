@@ -38,7 +38,14 @@ class Item:
         self.ref, self.value, self.fpid = d["ref"], d.get("value") or "", d.get("footprint") or ""
         self.kind = re.match(r"[A-Za-z]*", self.ref)[0].upper()
         self.pads = [p for p in d.get("pad_list", ()) if "lx" in p]
-        self.box = tuple(d.get("lbbox") or (-.5, -.5, .5, .5))
+        drawn = self.box = tuple(d.get("lbbox") or (-.5, -.5, .5, .5))
+        self.far = []           # screw holes of a display or a module, well away from what its courtyard shows
+        for p in self.pads:     # many a footprint's pads reach over the courtyard that was drawn for it
+            b = _foot(p)
+            if b[0] < drawn[2] and b[2] > drawn[0] and b[1] < drawn[3] and b[3] > drawn[1]:
+                self.box = (min(self.box[0], b[0]), min(self.box[1], b[1]), max(self.box[2], b[2]), max(self.box[3], b[3]))
+            else:
+                self.far.append(p)
         solids = d.get("lsolids") or [self.box]
         self.solid = tuple(f(s[k] for s in solids) for k, f in enumerate((min, min, max, max)))
         self.nets = {p["net"] for p in self.pads if live(p.get("net"))}
@@ -401,7 +408,7 @@ def _behind(i) -> tuple | None:
     """The box it takes on the other side: what goes through the board there."""
     if i.hole:
         return i.box
-    r = [(p["lx"], p["ly"], max(p.get("w", 0), p.get("h", 0)) / 2) for p in i.pads if p.get("type") in ("tht", "npth")] + \
+    r = [(p["lx"], p["ly"], max(p.get("w", 0), p.get("h", 0)) / 2) for p in i.pads if p.get("type") in ("tht", "npth") and p not in i.far] + \
         [(p["lx"], p["ly"], max(p.get("w", 0), p.get("h", 0)) / 2) for p in i.pads if p.get("far")]
     return (min(x - h for x, _, h in r), min(y - h for _, y, h in r), max(x + h for x, _, h in r), max(y + h for _, y, h in r)) if r else None
 
@@ -568,6 +575,10 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
         if i.fixed and not i.hole and bodies[-1].back:       # each peg and each pin shuts its own spot on the other side, not all that lies between them
             pegs += [(1 - side, _set_down(i, _foot(p, max(tech["clearance"], tech.get("edge", 0.0) if p.get("type") == "npth" else 0)))) for p in i.pads if p.get("type") in ("tht", "npth") or p.get("far")]
             bodies[-1].back, bodies[-1].both = None, any(p.get("type") == "tht" and p.get("net") for p in i.pads)
+        if i.fixed and i.far and i not in hollow:
+            pegs += [(s, _set_down(i, _foot(p, tech["clearance"]))) for p in i.far for s in ((0, 1) if p.get("type") in ("tht", "npth") else (side,))]
+        elif i.far and not i.fixed:
+            bodies[-1].pegs = tuple(_foot(p, tech["clearance"]) for p in i.far if p.get("type") in ("tht", "npth"))
         got = V.Under(P.Part(i.d), tech)        # a grid of balls gets its inner ones out by vias, whose places the other side should leave open
         if got.want:
             bodies[-1].open, bodies[-1].clear = tuple(got.places[k] for k in sorted(got.useful)), got.near

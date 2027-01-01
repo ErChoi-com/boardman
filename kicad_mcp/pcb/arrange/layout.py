@@ -65,6 +65,7 @@ class Layout:
         self.back = [np.array([box_at(b.back, *w) for w in ways]) if b.back else None for b in bs]
         self.area = [(b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) for b in bs]
         self.open = {i: np.array([turned(b.open, *w) for w in ways]) for i, b in enumerate(bs) if b.open}
+        self.pegs = {i: np.array([[box_at(g, *w) for g in b.pegs] for w in ways]) for i, b in enumerate(bs) if b.pegs}       # [way, peg, 4]
         self.fixed = [b.at is not None for b in bs]
         self.falling = sorted((i for i in range(n) if not self.fixed[i]), key=lambda i: (-round(self.area[i], 3), i))
         self.grids: dict = {}
@@ -319,6 +320,8 @@ class Layout:
         b, out = self.pb.bodies[i], []
         level = {self.on[j] for k in self.rules_of[i] if self.apart[k] for j in (self.rules[k][0], self.rules[k][2]) if j != i and self.at[j]} & set(b.sides)
         others = np.array(others, int)
+        theirs = [self.pegs[j][2 * self.at[j][2] + self.at[j][3]] + (self.at[j][:2] * 2) for j in others if j in self.pegs]
+        theirs = np.concatenate(theirs) if theirs else None
         for side in b.sides if not level else level if len(level) == 1 else ():
             for turn in b.turns:
                 mine = self.boxes(i, (0, 0, turn, side))
@@ -327,6 +330,11 @@ class Layout:
                     for on, box in mine.items():
                         least = self.need[i, others] * (self.on[others] == side) if on == side else 0
                         free = free & ~_covered(xs, ys, box, self.solid[on, others], least)
+                        if theirs is not None:
+                            free = free & ~_covered(xs, ys, box, theirs, 0)
+                    for box in self.pegs[i][2 * turn + side] if i in self.pegs else ():
+                        for on in (0, 1):
+                            free = free & ~_covered(xs, ys, box, self.solid[on, others], 0)
                     if free.any():
                         out.append((turn, side, xs, ys, free))
         return out
@@ -339,9 +347,10 @@ class Layout:
         mine, area = tuple(self.box[i][2 * turn + side].tolist()), b.inside or pb.box
         back = tuple(self.back[i][2 * turn + side].tolist()) if b.back else None
         feet = tuple(box_at(f, turn, side) for f in b.feet) if b.hangs or b.lines or any(on == side or back for on, _ in pb.bare) else ()
-        rim = feet if b.hangs else (mine,)
+        pegs = tuple(box_at(g, turn, side) for g in b.pegs)
+        rim = feet if b.hangs else (mine, *pegs)
         reach = tuple(f(r[k] for r in rim) for k, f in enumerate((min, min, max, max)))
-        key = mine, back, feet, b.hangs, area, b.lines, turn, side
+        key = mine, back, feet, pegs, b.hangs, area, b.lines, turn, side
         got = pb.grids.get(key)       # bodies alike share it
         if got is None:
             got = []
@@ -367,6 +376,8 @@ class Layout:
                         _shut(free, xs, ys, mine, box, 0)
                     if back and on in (None, 1 - side):
                         _shut(free, xs, ys, back, box, 0)
+                    for peg in pegs:
+                        _shut(free, xs, ys, peg, box, 0)
                 for on, box in pb.bare if feet else ():
                     for foot in feet if on == side or back else ():        # its pins come out on the other side too
                         _shut(free, xs, ys, foot, box, 0)

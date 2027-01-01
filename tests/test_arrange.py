@@ -15,6 +15,7 @@ from kicad_mcp.pcb import bounds as B
 from kicad_mcp.pcb import conditions as C
 from kicad_mcp.pcb.arrange import Body, Problem, Rule, arrange
 from kicad_mcp.pcb.arrange.data import box_at, gap, moved
+from kicad_mcp.pcb.arrange.layout import Layout
 from test_place_stages import _board, _two
 
 CORE = Path(kicad_mcp.__file__).parent / "pcb" / "arrange"
@@ -573,3 +574,35 @@ def test_nothing_stands_over_an_opening_in_the_board():
         if b.name[0] != "\0":
             x, y, turn, side = got["at"][b.name]
             assert gap(moved(box_at(b.box, turn, side), x, y), (14, 10, 26, 30)) >= pb.inset - 1e-6, b.name
+
+
+def test_a_part_is_as_large_as_its_pads_reach():
+    """Catches: a barrel jack with a pin 1.3 mm outside the courtyard drawn for it, and a part set on that pin; the screws of a display under a fuse."""
+    pad = lambda n, x, y, kind="smd": {"num": n, "lx": x, "ly": y, "w": 2.0, "h": 2.0, "type": kind, "net": "A" if n == "1" else "B"}      # noqa: E731
+    jack = _fp("J1", 15, 20, [-4, -4, 4, 4], [pad("1", 4, 0, "tht"), pad("2", -2, 0, "tht"), pad("", 12, 0, "npth")], locked=True)
+    assert BC.Item(jack).box == (-4, -4, 5, 4) and [p["lx"] for p in BC.Item(jack).far] == [12]
+    pb = BC.problem(_snap([jack, _two("R1", 60, 20, "A", "B")]))
+    lay = Layout(pb, [b.at for b in pb.bodies])
+    k = next(k for k, b in enumerate(pb.bodies) if b.name == "R1")
+    x, y, t, s = lay.best(k, [j for j in range(lay.n) if j != k], goal=(27, 20, 0, 0))
+    box = moved(box_at(pb.bodies[k].box, t, s), x, y)
+    assert gap(box, (26, 19, 28, 21)) >= B.TECH["clearance"] - 1e-6 and gap(box, (19, 19, 20, 21)) > 0
+
+
+def test_the_far_screws_of_a_display_go_where_it_goes():
+    """Catches: a display that moves, its four screws 22 mm from the plug that is all its courtyard shows, set down with a fuse on one of them."""
+    from dataclasses import replace
+    here = (20, 20, 0, 0)
+    screen = Body("screen", (-5, -1, 5, 1), [("a", 0, 0)], pegs=((-1, 9, 1, 11),))
+    fuse = Body("fuse", (-2, -1, 2, 1), [("a", 0, 0)], at=(20, 30, 0, 0), sides=(0, 1))
+    pb = Problem((0, 0, 40, 40), [screen, fuse])
+    x, y, turn, _ = Layout(pb, [None, fuse.at]).best(0, [1], goal=here)
+    assert (x, y, turn) != here[:3] and gap(moved(box_at(screen.pegs[0], turn), x, y), (18, 29, 22, 31)) >= 0
+    for side in (0, 1):             # and the other way round, on either side
+        pb = Problem((0, 0, 40, 40), [replace(screen, at=here), replace(fuse, at=None, sides=(side,), turns=(0,))])
+        x, y, *_ = Layout(pb, [here, None]).best(1, [0], goal=(20, 30, 0, side))
+        box = moved((-2, -1, 2, 1), x, y)
+        assert box[0] >= 21 - 1e-6 or box[2] <= 19 + 1e-6 or box[1] >= 31 - 1e-6 or box[3] <= 29 + 1e-6
+    low = Layout(Problem((0, 0, 40, 30), [screen]), [None]).best(0, [], goal=(20, 29, 0, 0))
+    peg = moved(box_at(screen.pegs[0], low[2]), low[0], low[1])
+    assert peg[3] <= 30 + 1e-6 and peg[1] >= -1e-6

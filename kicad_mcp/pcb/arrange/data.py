@@ -30,6 +30,7 @@ class Body:
     clear: float = 0.0              # ... with so much round them
     feet: tuple = ()                # boxes of its pins about its origin: what may stand on nothing of Problem.bare
     hangs: bool = False             # only its feet have to stay within the border
+    pegs: tuple = ()                # boxes it takes on both sides away from the rest of it: the screw holes of a display
     both: bool = False              # its pins are reached from both sides, though it takes no room on the other
 
 
@@ -104,7 +105,7 @@ def order(pb: Problem) -> list[int]:
     r = lambda v: tuple(round(float(x), 3) for x in v)      # noqa: E731
     k_of = {b.name: k for k, b in enumerate(pb.bodies)}
     ends = [(k_of[u.a[0]], u.a[1] or 0, k_of[u.b[0]], u.b[1] or 0, r((u.lower, min(u.upper, 1e9)))) for u in pb.rules]
-    seen = [(r(b.box), r(b.back or ()), b.both, tuple(sorted(r(f) for f in b.feet)), len(b.pins), r(b.at or ()), b.sides, b.turns, r(b.inside or ()), tuple(sorted(r(x) for x in b.lines)),
+    seen = [(r(b.box), r(b.back or ()), b.both, tuple(sorted(r(f) for f in b.feet)), tuple(sorted(r(f) for f in b.pegs)), len(b.pins), r(b.at or ()), b.sides, b.turns, r(b.inside or ()), tuple(sorted(r(x) for x in b.lines)),
              tuple(r((x, y)) for _, x, y in b.pins)) for b in pb.bodies]
     rank: list = [0] * len(seen)
     while True:
