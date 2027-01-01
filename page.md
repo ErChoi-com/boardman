@@ -22,7 +22,7 @@ The boards here are from that second run, so its numbers flatter it. Freerouting
 |---|---|:---:|:---:|:---:|
 <!-- routed -->
 
-"Out of time" means that boardman had no finished file after 30 minutes. For the USB armory and Glasgow, the two it still doesn't finish, this is the
+"Out of time" means that boardman had no finished file after 30 minutes. For the USB armory and Glasgow, which it still doesn't finish, this is the
 best of its later tries.
 
 ## Parts and tracks

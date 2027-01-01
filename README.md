@@ -35,7 +35,7 @@ The boards here are from that second run, so its numbers flatter it. Freerouting
 | <a href="boards/unifying-pcb/"><img src="boards/unifying-pcb/boardman.png" width="170" alt="Balthazar Unifying PCB"></a> | **[Balthazar Unifying PCB](boards/unifying-pcb/)**<br>Main board of an open laptop<br>121 x 79 mm, 4 layers, 482 connections<br>by Balthazar, CERN-OHL-S 2.0 | 0 / 0 | out of time | 1 / 10 |
 | <a href="boards/glasgow/"><img src="boards/glasgow/boardman.png" width="170" alt="Glasgow Interface Explorer"></a> | **[Glasgow Interface Explorer](boards/glasgow/)**<br>Tool for talking to other electronics<br>80 x 49 mm, 4 layers, 745 connections<br>by Glasgow contributors, Apache 2.0 | 87 / 0 | out of time | 111 / 0 |
 
-"Out of time" means that boardman had no finished file after 30 minutes. For the USB armory and Glasgow, the two it still doesn't finish, this is the
+"Out of time" means that boardman had no finished file after 30 minutes. For the USB armory and Glasgow, which it still doesn't finish, this is the
 best of its later tries.
 
 ## Parts and tracks
