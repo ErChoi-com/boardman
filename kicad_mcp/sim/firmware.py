@@ -52,6 +52,7 @@ from pathlib import Path
 from . import fw_pin_rules, stm32_clocks, stm32_setup, usb_overlay
 from ..answer import first
 from ..app import mcp
+from ..installed import how_to_get
 from .elf_info import read_elf
 from .fw_build import Options as BuildOptions
 from .fw_chips import chip_of, limits_of, rcc_address
@@ -1050,8 +1051,8 @@ def renode_exe() -> Path:
     w = shutil.which("renode")
     if w:
         return Path(w)
-    raise FileNotFoundError(f"Renode not found: set the {RENODE_ENV} environment variable to the renode "
-                            f"executable or its folder, or put renode on PATH")
+    raise FileNotFoundError(f"Renode, which runs the firmware, isn't on this computer. {how_to_get('renode')}. One that is here already: set {RENODE_ENV} "
+                            "to the program or its folder, or put it on PATH")
 
 
 def renode_root(exe: Path | None = None) -> Path:

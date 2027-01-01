@@ -74,7 +74,7 @@ inside view. It opens from a disk or any web server, on a computer or a phone, a
 
 ```bash
 python -m kicad_mcp.sim.demo <board folder> <firmware.elf> -o board.html          # build the ELF with -g for the firmware's lines
-python -m kicad_mcp.sim.demo examples/gamepad-two-stick/board examples/gamepad-two-stick/firmware/out/gamepad.elf -o docs/demo/gamepad.html
+python -m kicad_mcp.sim.demo examples/gamepad-two-stick/board examples/gamepad-two-stick/firmware/gamepad.elf -o docs/demo/gamepad.html
 ```
 
 [The gamepad's](demo/gamepad.html) was made by the second line, in about three minutes. GitHub shows its source: download it and open it.
