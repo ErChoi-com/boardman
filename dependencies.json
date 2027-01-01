@@ -45,12 +45,12 @@
    "on": {"debian": {"down": 2, "mb": 3, "file": ["/usr/lib/python3*/ensurepip/__init__.py"], "get": [{"apt": ["python3-venv"]}]}}},
   "python": {
    "title": "Python environment in `.venv`, on the Python that KiCad's `pcbnew` is built for", "group": "boards", "for": "everything",
-   "needs": ["kicad", "venv-module"], "path": false, "version": ["--version"], "code": "import pcbnew, pip; assert pcbnew.Version().startswith('10.')",
+   "needs": ["kicad", "venv-module"], "path": false, "version": ["--version"], "code": "import wx, pcbnew, pip; assert pcbnew.Version().startswith('10.')",
    "on": {
     "linux": {"tested": "3.12", "mb": 18, "program": "{here}/.venv/bin/python",
-     "get": [{"venv": "{here}/.venv", "from": ["/usr/bin/python3", "/usr/bin/python3.[0-9][0-9]"], "system_packages": true, "must": "import pcbnew"}]},
+     "get": [{"venv": "{here}/.venv", "from": ["/usr/bin/python3", "/usr/bin/python3.[0-9][0-9]"], "system_packages": true, "must": "import wx, pcbnew"}]},
     "windows": {"mb": 15, "program": "{here}/.venv/Scripts/python.exe",
-     "get": [{"venv": "{here}/.venv", "from": ["{kicad:dir}/python.exe"], "system_packages": true, "must": "import pcbnew"}]}
+     "get": [{"venv": "{here}/.venv", "from": ["{kicad:dir}/python.exe"], "system_packages": true, "must": "import wx, pcbnew"}]}
    }},
   "packages": {
    "title": "Python packages", "group": "boards", "for": "everything", "needs": ["python"], "requirements": "requirements.txt", "down": 33, "mb": 135,
