@@ -558,7 +558,7 @@ def add_symbol(schematic_path: str, lib_id: str, x_mm: float, y_mm: float, value
 @mcp.tool()
 def get_symbol_pins(schematic_path: str, ref: str) -> list[dict]:
     """Absolute pin positions of a placed symbol ('R1.1', x_mm, y_mm), with the pin's outward direction.
-    For a multi-unit part, the pins of every placed unit."""
+    For a multi-unit part, the pins of every unit on this sheet (a big chip has others on other sheets)."""
     sch = Sch(schematic_path)
     return [p for _, _, t in sch.find_units(ref) for p in _pin_positions(sch, t)]
 
