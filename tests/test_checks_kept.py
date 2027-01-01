@@ -44,7 +44,7 @@ def test_a_check_is_asked_again_when_any_file_it_reads_has_changed(project, boar
     (here / "fp-lib-table").write_text('(fp_lib_table\n  (version 7)\n  (lib (name "Own")(type "KiCad")(uri "${KIPRJMOD}/Own.pretty")'
                                        '(options "")(descr ""))\n)\n', encoding="utf-8")
     sheet, model = here / "frame.kicad_wks", here / "parts.lib"
-    sheet.write_text("(kicad_wks)", encoding="utf-8")
+    sheet.write_text("(page_layout (setup (textsize 1.5 1.5)(linewidth 0.15)(textlinewidth 0.15)))", encoding="utf-8")
     model.write_text("* models", encoding="utf-8")
     pro = Path(board).with_suffix(".kicad_pro")
     settings = json.loads(pro.read_text(encoding="utf-8"))
@@ -61,7 +61,7 @@ def test_a_check_is_asked_again_when_any_file_it_reads_has_changed(project, boar
                    lambda: pro.write_text(json.dumps({**settings, "text_variables": {"A": "1"}}, indent=2), encoding="utf-8"),
                    lambda: Path(board).with_suffix(".kicad_dru").write_text("(version 1)\n", encoding="utf-8"),
                    lambda: part.write_text(part.read_text(encoding="utf-8") + "\n", encoding="utf-8"),
-                   lambda: sheet.write_text("(kicad_wks )", encoding="utf-8"),
+                   lambda: sheet.write_text("(page_layout (setup (textsize 1.5 1.5)(linewidth 0.15)(textlinewidth 0.2)))", encoding="utf-8"),
                    lambda: model.write_text("* other models", encoding="utf-8")):
         change()
         checks.clear()

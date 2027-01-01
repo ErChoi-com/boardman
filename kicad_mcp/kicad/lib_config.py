@@ -23,6 +23,7 @@ _PART = re.compile(r'"([^":\\]+):([^"]+)"')        # "Lib:Name", as a footprint,
 _SHEET = re.compile(r'\(property\s+"Sheet ?file"\s+"((?:[^"\\]|\\.)+)"')
 _MODELS = re.compile(r'\(property\s+"Sim\.Library"\s+"((?:[^"\\]|\\.)+)"')
 _SETTING = re.compile(r'"page_layout_descr_file": "([^"]+)"')
+_LAST_FOLDER = re.compile(rb'"working_dir": "[^"]*"')   # each KiCad run writes its own; no check reads it
 _TABLES = ("fp-lib-table", "sym-lib-table")
 _made: dict[tuple, Path] = {}
 
@@ -149,8 +150,8 @@ def slim_config_home(design: Path, config: Path, dirs: dict[str, str]) -> Path |
             rows[name] = {r: (names, _files_read(r, names, dirs)) for r in every if (names := used.get(_field(_NAME, r)))}
         seen = [(r, sorted(names), [_stamp(f) for f in files])
                 for kept in rows.values() for r, (names, files) in kept.items()]
-        key = (str(config), hashlib.sha256(repr((seen, [
-            (f.name, f.stat().st_mtime_ns) for f in sorted(config.glob("*.json"))])).encode()).hexdigest())
+        said = [(f.name, _LAST_FOLDER.sub(b"", f.read_bytes())) for f in sorted(config.glob("*.json"))]
+        key = (str(config), hashlib.sha256(repr((seen, said)).encode()).hexdigest())
         home = _made.get(key)
         if home and (home / config.name).is_dir():
             return home
