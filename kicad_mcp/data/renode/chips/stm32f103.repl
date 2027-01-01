@@ -1,0 +1,65 @@
+// What boardman puts beside Renode's stm32f103.repl, which has memories of no real size, no RCC, no flash interface, no ADC and no SPI.
+flash: Memory.MappedMemory @ {
+        sysbus 0x08000000;
+        sysbus 0x0
+    }
+    size: {flash}
+
+sram: Memory.MappedMemory @ sysbus 0x20000000
+    size: {ram}
+
+rcc: Miscellaneous.BoardmanReadyRcc @ sysbus 0x40021000
+    resets: "0x0=0x83;0x14=0x14"
+    follows: "0x0:0>1;0x0:16>17;0x0:24>25;0x20:0>1;0x24:0>1"
+    switches: "0x4:0:2>2"
+    zeros: "0x8=0x009F0000"
+    resetFlags: "0x24:27:26:28:29:24"
+    nvic: nvic
+
+flashControl: MTD.BoardmanFlashF1 @ sysbus 0x40022000
+    flash: flash
+    pageSize: {page}
+    IRQ -> nvic@4
+
+pwr: Miscellaneous.STM32_PWR @ sysbus 0x40007000
+
+iwdg: Timers.STM32_IndependentWatchdog @ sysbus 0x40003000
+    frequency: 40000
+    windowOption: false
+    defaultPrescaler: 0x4
+
+// the same unit as the F4's, by both manuals; the class has no F1 among its names
+crc: CRC.STM32_CRC @ sysbus 0x40023000
+    series: STM32Series.F4
+
+spi1: SPI.STM32SPI @ sysbus 0x40013000
+    series: STM32Series.F1
+    IRQ -> nvic@35
+
+spi2: SPI.STM32SPI @ sysbus 0x40003800
+    series: STM32Series.F1
+    IRQ -> nvic@36
+
+spi3: SPI.STM32SPI @ sysbus 0x40003C00
+    series: STM32Series.F1
+    IRQ -> nvic@51
+
+adc: Analog.BoardmanAdc @ sysbus 0x40012400
+    recipe: "{recipe}"
+    IRQ -> adcInterrupt@0
+
+adcInterrupt: Miscellaneous.CombinedInput @ none
+    numberOfInputs: 1
+    -> nvic@18
+
+bitbandPeripherals: Miscellaneous.BitBanding @ sysbus <0x42000000, +0x2000000>
+    peripheralBase: 0x40000000
+
+bitbandSram: Miscellaneous.BitBanding @ sysbus <0x22000000, +0x200000>
+    peripheralBase: 0x20000000
+
+// Renode's AFIO forgets the remaps of everything but the timers, so a program that adds one to what it reads would lose the others.
+// (SWJ_CFG can't be read by the manual, but ST's own examples wait until it reads back.)
+afioKept: Miscellaneous.BoardmanKept @ sysbus
+    of: afio
+    bits: "0x0=0xFF;0x4=0x77FFE03F;0x1C=0x2C18"

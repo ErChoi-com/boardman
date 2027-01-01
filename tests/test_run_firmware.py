@@ -203,8 +203,9 @@ def test_hello_world_prints_its_banner(work):
 
 
 def test_blinky_led_blinks_as_on_the_real_board(work):
-    """B-L072Z-LRWAN1 blinky on an STM32L072 with the LED on PA5: on at 0.000115 s, then toggling
-    every second (precise-pause.robot); drawn active low, the LED shows the complement.
+    """B-L072Z-LRWAN1 blinky on an STM32L072 with the LED on PA5: on once it has started up, then toggling
+    every second (precise-pause.robot, where a processor of 100 million instructions a second whatever its clock starts up in
+    0.115 ms; this chip starts at 2.1 MHz and takes some ms); drawn active low, the LED shows the complement.
     Catches: the LED on another port or pin (no transitions), polarity ignored (on/off swapped),
     LED states captured in host time instead of virtual time."""
     def run(active):
@@ -217,7 +218,7 @@ def test_blinky_led_blinks_as_on_the_real_board(work):
         assert len(ts) == n, out
         first_on = active == "high"
         assert [t["on"] for t in ts] == [first_on if i % 2 == 0 else not first_on for i in range(n)], ts
-        assert abs(ts[0]["t"] - BLINK_FIRST_ON_S) <= BLINK_TOL_S, ts
+        assert BLINK_FIRST_ON_S < ts[0]["t"] < 50 * BLINK_FIRST_ON_S, ts
         for a, b in zip(ts, ts[1:]):
             assert abs(b["t"] - a["t"] - BLINK_HALF_PERIOD_S) <= BLINK_TOL_S, ts
 
@@ -268,7 +269,8 @@ def test_a_part_from_a_register_table_runs_with_the_firmware(work):
     assert out["errors"] == [] and out["not_modelled"] == [], out
     assert any(ln.startswith(HELLO) for ln in _lines(out["uart"].get("usart1", ""))), out
     run = (Path(out["dir"]) / "run.resc").read_text(encoding="utf-8").splitlines()
-    inc = [i for i, ln in enumerate(run) if ln.startswith("include @") and ln.endswith("/LM75Stub.cs")]
+    named = ", ".join(str(ord(c)) for c in "/LM75Stub.cs")         # paths go to Renode as characters' numbers
+    inc = [i for i, ln in enumerate(run) if named in ln]
     assert inc and inc[0] < next(i for i, ln in enumerate(run) if ln.startswith("mach create")), run
     assert "U2: I2C.LM75Stub @ i2c1 0x48" in (Path(out["dir"]) / "board.repl").read_text(encoding="utf-8")
 

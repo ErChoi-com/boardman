@@ -1,0 +1,177 @@
+{
+ "source": "RCC fields: ST's register data (embassy-rs/stm32-data-generated e299a0e), compared field by field; its text: RM0385 chapter 5. Internal triggers: Linux drivers/iio/trigger/stm32-timer-trigger.c; DMA requests: ST's DMA tables in the same data, as controller:channel from 0:request",
+ "clocks": {
+  "hse_usual": 8000000,
+  "apb2_from": "0x40010000",
+  "HSI": 16000000,
+  "SW": {"at": [8, 0, 2]},
+  "SYSCLK": {"by": "SW", "of": ["HSI", "HSE", "PLL", "PLLR"]},
+  "PLLSRC": {"at": [4, 22, 1]},
+  "PLLIN": {"by": "PLLSRC", "of": ["HSI/PLLM", "HSE/PLLM"]},
+  "PLLM": {"at": [4, 0, 6]},
+  "PLLN": {"at": [4, 6, 9]},
+  "PLLP": {"at": [4, 16, 2], "values": [2, 4, 6, 8]},
+  "PLL": "PLLIN*PLLN/PLLP",
+  "RDIV": {"at": [4, 28, 3], "values": [2, 2, 2, 3, 4, 5, 6, 7]},
+  "PLLR": "PLLIN*PLLN/RDIV",
+  "HPRE": {"at": [8, 4, 4], "values": [1, 1, 1, 1, 1, 1, 1, 1, 2, 4, 8, 16, 64, 128, 256, 512]},
+  "HCLK": "SYSCLK/HPRE",
+  "PPRE1": {"at": [8, 10, 3], "values": [1, 1, 1, 1, 2, 4, 8, 16]},
+  "TWICE1": {"at": [8, 10, 3], "values": [1, 1, 1, 1, 2, 2, 2, 2]},
+  "PPRE2": {"at": [8, 13, 3], "values": [1, 1, 1, 1, 2, 4, 8, 16]},
+  "TWICE2": {"at": [8, 13, 3], "values": [1, 1, 1, 1, 2, 2, 2, 2]},
+  "TIMPRE": {"at": [140, 24, 1]},
+  "FAST1": {"at": [8, 10, 3], "values": [1, 1, 1, 1, 1, 1, 2, 4]},
+  "FAST2": {"at": [8, 13, 3], "values": [1, 1, 1, 1, 1, 1, 2, 4]},
+  "TIMER1": {"by": "TIMPRE", "of": ["HCLK/PPRE1*TWICE1", "HCLK/FAST1"]},
+  "TIMER2": {"by": "TIMPRE", "of": ["HCLK/PPRE2*TWICE2", "HCLK/FAST2"]}
+ },
+ "main_output": "1 8",
+ "triggers": {
+  "timer1": "5 2 3 4",
+  "timer2": "1 8 3 4",
+  "timer3": "1 2 5 4",
+  "timer4": "1 2 3 8",
+  "timer5": "2 3 4 8",
+  "timer8": "1 2 4 5",
+  "timer9": "2 3 - -",
+  "timer12": "4 5 - -"
+ },
+ "cycles_per_instruction": 1.0,
+ "dma_requests": {
+  "adc1": {
+   "ADC": "dma2:0:0 dma2:4:0"
+  },
+  "adc2": {
+   "ADC": "dma2:2:1 dma2:3:1"
+  },
+  "adc3": {
+   "ADC": "dma2:0:2 dma2:1:2"
+  },
+  "i2c1": {
+   "RX": "dma1:0:1 dma1:5:1",
+   "TX": "dma1:6:1 dma1:7:1"
+  },
+  "i2c2": {
+   "RX": "dma1:2:7 dma1:3:7",
+   "TX": "dma1:4:8 dma1:7:7"
+  },
+  "i2c3": {
+   "RX": "dma1:1:1 dma1:2:3",
+   "TX": "dma1:0:8 dma1:4:3"
+  },
+  "i2c4": {
+   "RX": "dma1:1:8 dma1:2:2",
+   "TX": "dma1:5:2 dma1:6:8"
+  },
+  "spi1": {
+   "RX": "dma2:0:3 dma2:2:3",
+   "TX": "dma2:3:3 dma2:5:3"
+  },
+  "spi2": {
+   "RX": "dma1:1:9 dma1:3:0",
+   "TX": "dma1:4:0 dma1:6:9"
+  },
+  "spi3": {
+   "RX": "dma1:0:0 dma1:2:0",
+   "TX": "dma1:5:0 dma1:7:0"
+  },
+  "spi4": {
+   "RX": "dma2:0:4 dma2:3:5",
+   "TX": "dma2:1:4 dma2:2:9 dma2:4:5"
+  },
+  "spi5": {
+   "RX": "dma2:3:2 dma2:5:7 dma2:5:9",
+   "TX": "dma2:4:2 dma2:6:7"
+  },
+  "spi6": {
+   "RX": "dma2:6:1",
+   "TX": "dma2:5:1"
+  },
+  "timer1": {
+   "CH1": "dma2:1:6 dma2:3:6 dma2:6:0",
+   "CH2": "dma2:2:6 dma2:6:0",
+   "CH3": "dma2:6:0 dma2:6:6",
+   "CH4": "dma2:4:6",
+   "COM": "dma2:4:6",
+   "TRIG": "dma2:0:6 dma2:4:6",
+   "UP": "dma2:5:6"
+  },
+  "timer2": {
+   "CH1": "dma1:5:3",
+   "CH2": "dma1:6:3",
+   "CH3": "dma1:1:3",
+   "CH4": "dma1:6:3 dma1:7:3",
+   "UP": "dma1:1:3 dma1:7:3"
+  },
+  "timer3": {
+   "CH1": "dma1:4:5",
+   "CH2": "dma1:5:5",
+   "CH3": "dma1:7:5",
+   "CH4": "dma1:2:5",
+   "TRIG": "dma1:4:5",
+   "UP": "dma1:2:5"
+  },
+  "timer4": {
+   "CH1": "dma1:0:2",
+   "CH2": "dma1:3:2",
+   "CH3": "dma1:7:2",
+   "UP": "dma1:6:2"
+  },
+  "timer5": {
+   "CH1": "dma1:2:6",
+   "CH2": "dma1:4:6",
+   "CH3": "dma1:0:6",
+   "CH4": "dma1:1:6 dma1:3:6",
+   "TRIG": "dma1:1:6 dma1:3:6",
+   "UP": "dma1:0:6 dma1:6:6"
+  },
+  "timer6": {
+   "UP": "dma1:1:7"
+  },
+  "timer7": {
+   "UP": "dma1:2:1 dma1:4:1"
+  },
+  "timer8": {
+   "CH1": "dma2:2:0 dma2:2:7",
+   "CH2": "dma2:2:0 dma2:3:7",
+   "CH3": "dma2:2:0 dma2:4:7",
+   "CH4": "dma2:7:7",
+   "COM": "dma2:7:7",
+   "TRIG": "dma2:7:7",
+   "UP": "dma2:1:7"
+  },
+  "uart4": {
+   "RX": "dma1:2:4",
+   "TX": "dma1:4:4"
+  },
+  "uart5": {
+   "RX": "dma1:0:4",
+   "TX": "dma1:7:4"
+  },
+  "uart7": {
+   "RX": "dma1:3:5",
+   "TX": "dma1:1:5"
+  },
+  "uart8": {
+   "RX": "dma1:6:5",
+   "TX": "dma1:0:5"
+  },
+  "usart1": {
+   "RX": "dma2:2:4 dma2:5:4",
+   "TX": "dma2:7:4"
+  },
+  "usart2": {
+   "RX": "dma1:5:4",
+   "TX": "dma1:6:4"
+  },
+  "usart3": {
+   "RX": "dma1:1:4",
+   "TX": "dma1:3:4 dma1:4:7"
+  },
+  "usart6": {
+   "RX": "dma2:1:5 dma2:2:5",
+   "TX": "dma2:6:5 dma2:7:5"
+  }
+ }
+}

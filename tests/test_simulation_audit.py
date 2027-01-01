@@ -153,7 +153,7 @@ def lockstep(board, bench, late=0.0):
     c.plan, c.bench, c.board, c.slice, c.t = board.plan, bench, board, 5e-4, 0.0
     c._want, c._sent, c._levels, c._ripple, c._partial = {}, {}, {}, {}, {}
     c.trace, c.reports, c.lines_seen, c._cursor, c._usb_cursor = [None], [], [], {}, 0
-    c.report_uart, c.over_usb, c.timer_clock = None, False, 8e6
+    c.report_uart, c.over_usb, c.timer_clock, c._supply_told = None, False, 8e6, ""
     c.report_re = re.compile(C.Cosim.__init__.__kwdefaults__["report"])
     bench.usb_total, bench.usb_events = 0, []
 
@@ -189,7 +189,7 @@ def test_a_timer_pin_that_is_an_input_is_not_driven(monkeypatch):
                 digital=[{"pin": "PA6", "net": "ENC"}, {"pin": "PA8", "net": "PWM"}])
     c = lockstep(b, Fake(b.plan, {"PA6": {"mode": "af", "pull": "up", "level": 0, "duty": None},
                                   "PA8": {"mode": "af", "pull": None, "level": 0, "duty": 0.25, "timer": "timer1 ch1"}}))
-    c.spice.vec = {f"v({b.vdd})": {"last": 3.3}, "v(n_enc)": {"last": 3.3}, "v(n_pwm)": {"last": 3.3}}
+    c.spice.vec = {f"v({b.vdd})": {"last": 3.3, "min": 3.3, "max": 3.3}, "v(n_enc)": {"last": 3.3}, "v(n_pwm)": {"last": 3.3}}
     c.run(1e-9)
     on, off = c._level_shape(1.0), c._level_shape(0.0)
     assert (c._want["voe_pa6"], c._want["vpu_pa6"], c._want["voe_pa8"]) == (off, on, on), c._want
@@ -234,13 +234,68 @@ def test_a_load_is_on_when_its_transistor_is(monkeypatch, said, on):
     """Catches: a motor behind a P-channel high-side switch shown running while it is off, and off while it runs."""
     use(monkeypatch, {"U1": mcu(PA6="GATE", PA0="N1", PA1="N2", PA2="N3"), "Q1": fet("Q", "GATE", "MOT", "VIN", description=said),
                       "M1": two("Motor:Motor_DC", "motor", "MOT", "GND", ("+", "-"))})
-    loads = B._switched_loads(F._Sch("x", "U1"), "PA6", "GATE")
+    S = F._Sch("x", "U1")
+    loads = B._as_loads(S, B._switched_loads(S, "PA6", "GATE"))
     assert [(ld["ref"], ld["on"]) for ld in loads] == [("M1", on)]
     b = object.__new__(B.Bench)
     b.plan, b.t, b.pressed, b.volts, b._planned = {**plan(), "leds": [], "rail_leds": [], "loads": loads}, 0.0, {}, {}, 0
     drive = {level: b._board_state({"PA6": q}, {})["loads"]["M1"]["drive"]
              for level, q in (("high", {"mode": "out", "level": 1}), ("low", {"mode": "out", "level": 0}), ("none", {"mode": "in"}))}
     assert drive == {"high": float(on == "high"), "low": float(on == "low"), "none": 0.0}
+
+
+def state_of(loads, pins) -> dict:
+    """{load: (drive, runs backwards)} that the bench shows with these levels or duties on the chip's pins."""
+    b = object.__new__(B.Bench)
+    b.plan, b.t, b.pressed, b.volts, b._planned = {**plan(), "leds": [], "rail_leds": [], "loads": loads}, 0.0, {}, {}, 0
+    now = b._board_state({p: {"mode": "af", "duty": v} if isinstance(v, float) else {"mode": "out", "level": v} for p, v in pins.items()}, {})
+    return {ref: (ld["drive"], ld.get("reversed", False)) for ref, ld in now["loads"].items()}
+
+
+def test_a_button_is_found_by_a_label_only_it_has_and_set_by_any_word():
+    """Catches: of two switches with the same value the first pressed without a word, and a button set to "high" or "closed" left released."""
+    rows = [{"id": "SW1", "net": "A", "pin": "PA0", "label": "TS-1187", "pressed_level": "low"},
+            {"id": "SW2", "net": "B", "pin": "PA1", "label": "TS-1187", "pressed_level": "high"}, {"id": "SW3", "net": "SW1_N", "pin": "PA2", "label": "sw2", "pressed_level": "low"}]
+    def find(name):
+        return (B.by_name(rows, name, "button", "id", "net", "pin", label="label") or {}).get("id")
+    assert [find(n) for n in ("SW2", "B", "PA2", "sw2", "SW9")] == ["SW2", "SW2", "SW3", "SW3", None]
+    with pytest.raises(KeyError, match="SW1, SW2"):
+        find("ts-1187")
+    words = {"pressed": (1, 1), "closed": (1, 1), True: (1, 1), 1: (1, 1), "released": (0, 0), "Open": (0, 0), False: (0, 0), 0: (0, 0), None: (0, 0), "low": (1, 0), "high": (0, 1)}
+    assert {w: tuple(int(B.is_pressed(b, w)) for b in rows[:2]) for w in words} == words
+    with pytest.raises(ValueError, match="SW1"):
+        B.is_pressed(rows[0], "halfway")
+
+
+@pytest.mark.parametrize("top", ["P-Channel MOSFET", "N-Channel MOSFET"])
+def test_an_h_bridges_motor_runs_when_current_can_flow(monkeypatch, top):
+    """All 16 settings of a bridge's four transistors, against the circuit: current needs one end of the motor at the supply and the other at ground.
+    Catches: only the last transistor asked (a motor shown running with one transistor on, or both ends at ground), and the direction lost."""
+    def high(ref, gate, out):           # an NMOS has its drain at the supply, a PMOS its source
+        return {ref: fet("Q", gate, *(("VIN", out) if top[0] == "N" else (out, "VIN")), description=top)}
+    use(monkeypatch, {"U1": mcu(PA0="G1", PA1="G2", PA2="G3", PA3="G4"), **high("Q1", "G1", "OA"), "Q2": fet("Q", "G2", "OA", "GND", description="N-Channel"),
+                      **high("Q3", "G3", "OB"), "Q4": fet("Q", "G4", "OB", "GND", description="N-Channel"), "M1": two("Motor:Motor_DC", "motor", "OA", "OB", ("+", "-"))})
+    S = F._Sch("x", "U1")
+    loads = B._as_loads(S, [d for i in range(4) for d in B._switched_loads(S, f"PA{i}", f"G{i + 1}")])
+    assert [ld["ref"] for ld in loads] == ["M1"] and len(loads[0]["by"]) == 4
+    for k in range(16):
+        on = [bool(k >> i & 1) for i in range(4)]
+        a, b = ({(1, 0): 1, (0, 1): 0}.get(pair) for pair in (tuple(map(int, on[:2])), tuple(map(int, on[2:]))))
+        if all(on[:2]) or all(on[2:]):
+            continue                    # a short across the supply: no motor's business
+        want = (float(None not in (a, b) and a != b), (a, b) == (0, 1))
+        assert state_of(loads, {f"PA{i}": int(v != (top[0] == "P" and i in (0, 2))) for i, v in enumerate(on)})["M1"] == want, on
+    upper = {"PA0": 1 if top[0] == "N" else 0, "PA2": 0 if top[0] == "N" else 1}
+    assert state_of(loads, {**upper, "PA1": 0, "PA3": 0.3})["M1"] == (0.3, False)
+
+
+def test_a_connectors_pins_are_loads_of_their_own(monkeypatch):
+    """Two strips on one plug, each behind its transistor. Catches: the plug shown with the last transistor's drive alone."""
+    use(monkeypatch, {"U1": mcu(PA0="G1", PA1="G2"), "Q1": fet("Q", "G1", "RED", "GND", description="N-Channel"), "Q2": fet("Q", "G2", "BLUE", "GND", description="N-Channel"),
+                      "J1": part("Connector:Conn_01x03", "strip", {"1": ("Pin_1", "VIN"), "2": ("Pin_2", "RED"), "3": ("Pin_3", "BLUE")})})
+    S = F._Sch("x", "U1")
+    loads = B._as_loads(S, [d for i in range(2) for d in B._switched_loads(S, f"PA{i}", f"G{i + 1}")])
+    assert state_of(loads, {"PA0": 0.25, "PA1": 1}) == {"J1 RED": (0.25, False), "J1 BLUE": (1.0, False)}
 
 
 def test_an_unfitted_part_is_not_on_the_simulated_board(monkeypatch):
@@ -277,7 +332,7 @@ def test_part_numbers_give_the_right_part_and_size():
     assert RP.match_name("LSM6DSOXTR") is None and RP.match_name("LSM6DSOTR") == "LSM6DSO"
 
 
-def test_a_registers_reset_bit_and_a_values_constant_bits():
+def test_a_registers_reset_bit_and_a_values_constant_bits(tmp_path):
     """An INA219 driver writes RST, then waits for CNVR. Catches: RST staying set and nothing being reset, CNVR never coming."""
     t = RS.load(str(RP.TABLES_DIR / "ina219.json"))
 
@@ -297,8 +352,11 @@ def test_a_registers_reset_bit_and_a_values_constant_bits():
     assert do("Read", 5) == 0x1000
     do("Write", 0, 0x8000)
     assert (do("Read", 0), do("Read", 5)) == (0x399F, 0)
-    cs = RS.gen_cs(t, RS.class_name(t))
-    assert "<< 3) & 0xFFFFUL | 0x2UL;" in cs and "ResetBits = 0x8000" in cs
+    assert "ResetBits = 0x8000" in RS.gen_cs(t, RS.class_name(t))
+    bus = {"kind": "value_source", "property": "Bus", "register": "BUS_VOLTAGE", "counts_per_unit": 250, "shift": 3, "default": 0.0, "constant": 2}
+    (tmp_path / "t.json").write_text(json.dumps({**json.loads((RP.TABLES_DIR / "ina219.json").read_text("utf-8")), "properties": {}, "terms": {}, "hooks": [bus]}))
+    plain = RS.load(str(tmp_path / "t.json"))
+    assert "<< 3) & 0xFFFFUL | 0x2UL;" in RS.gen_cs(plain, RS.class_name(t))
 
 
 def test_a_transient_that_stops_early_is_an_error():

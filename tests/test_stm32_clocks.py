@@ -7,15 +7,20 @@ bits from the reference manuals (memory map, vector table, RCC), so nothing of b
 from __future__ import annotations
 
 import json
+import random
 import re
 import shutil
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from kicad_mcp.kicad.paths import SYMBOL_DIR
-from kicad_mcp.sim import bench as B, firmware as F, fw_pin_rules as R, stm32_clocks as K
+from kicad_mcp.sim import bench as B, firmware as F, fw_pin_rules as R, renode_chip, stm32_clocks as K
+from kicad_mcp.sim.backend_renode import Renode
+from kicad_mcp.sim.fw_chips import chip_of, rcc_address
+from kicad_mcp.sim.firmware import renode_exe
 from kicad_mcp.sim.cosim import Cosim
 from fw_boards import board
 from quality import properties as P
@@ -73,6 +78,9 @@ void Reset_Handler(void)
     R(0x40023804) = 16 | 336 << 6 | 1 << 16 | 7 << 24; R(0x40023800) |= 1 << 24; while (!(R(0x40023800) & 1 << 25)) { }     /* HSI / 16 x 336 / 4 */
     R(0x40023808) = 4 << 10; R(0x40023808) |= 2;
 #endif
+#ifdef HSE_F4
+    R(0x40023800) |= 1 << 16; while (!(R(0x40023800) & 1 << 17)) { } R(0x40023808) = 1;
+#endif
 #ifndef FORGET
     R(GPIOEN) |= GPIOBITS; R(APB1ENR) |= 3;
 #endif
@@ -89,9 +97,6 @@ void Reset_Handler(void)
     for (;;) __asm__("wfi");
 }
 __attribute__((section(".isr_vector"), used)) const void *vectors[48] = {&_estack, Reset_Handler, [16 + TIM2IRQ] = Irq, [16 + TIMXIRQ] = Irq};
-"""
-IDLE = """extern int _estack; void Reset_Handler(void) { for (;;) { } }
-__attribute__((section(".isr_vector"), used)) const void *vectors[2] = {&_estack, Reset_Handler};
 """
 LD = """MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 16K RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 6K }
 _estack = 0x20001800; SECTIONS { .text : { KEEP(*(.isr_vector)) *(.text*) *(.rodata*) } > FLASH .bss (NOLOAD) : { *(.bss*) } > RAM }
@@ -115,7 +120,7 @@ def _made(work, chip: str, crystal: str = "", *flags: str) -> tuple[str, str, st
     assert gcc, "arm-none-eabi-gcc is needed to build the test firmware"
     (work / "fw.c").write_text(C, encoding="utf-8")
     (work / "fw.ld").write_text(LD, encoding="utf-8")
-    elf = work / f"{chip}.elf"
+    elf = work / f"{chip}{''.join(flags)}.elf"
     subprocess.run([gcc, f"-mcpu={core}", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", *(f"-D{k}={v}" for k, v in has.items()),
                     *{"F1": ["-DOLD_GPIO"], "H7": ["-DH7"] + ["-DHSE"] * bool(crystal)}.get(family, []), *flags, "-T", str(work / "fw.ld"), str(work / "fw.c"), "-o", str(elf)], check=True, capture_output=True)
     return sch, str(pins), str(elf)
@@ -203,35 +208,31 @@ def test_the_clock_tree(work):
             fw["apb1_timer_hz"] = rng.randrange(1, 100) * 1_000_000
         return part, rng.choice((top[part], top[part] / 2, 8, 16)) * 1e6, fw
 
-    def holds(case, out):
-        (part, core, fw), (hz, said) = case, out
+    def holds(case, hz):
+        part, core, fw = case
         ahb = core / 2 if core > 240e6 else core
-        for n, timer in ((1, "timer2"), (2, "timer1")):
+        for n in (1, 2):
             of = 1 if part.startswith("STM32F0") else n
             if f"apb{of}_timer_hz" in fw:
-                assert hz[timer] == fw[f"apb{of}_timer_hz"]
+                assert hz[n] == fw[f"apb{of}_timer_hz"]
                 continue
             fits = [a for a in (1, 2, 4, 8, 16) if ahb / a <= most[part][n - 1] * 1e6]
             apb = fw.get(f"apb{of}_prescaler") or fits[0]
-            assert hz[timer] == round(ahb if apb == 1 else 2 * ahb / apb), (n, apb)
-            if f"apb{of}_prescaler" not in fw and apb > 1:
-                assert f"APB{n} divided by {apb}" in said[0], said
-        assert len(said) <= 1
-    P.postcondition(lambda c: K.of_timers(c[2], c[0], c[1], {"timer1": 0x40010000, "timer2": 0x40000000}), gen, holds, seeds=range(200))
+            assert hz[n] == round(ahb if apb == 1 else 2 * ahb / apb), (n, apb)
+    P.postcondition(lambda c: K.of_timers({"sysclk_hz": c[1], **c[2]}, c[0]), gen, holds, seeds=range(200))
 
 
 def test_a_clock_that_nothing_tells_is_said(work):
-    """Catches: SysTick or a timer at Renode's own rate with nothing in not_modelled; a wrong setting taken."""
-    sch = board(CHIPS["STM32F405RGT6"][0], "STM32F405RGT6", {"LED_R": "PB0"})
-    ex = F.export_renode(sch, str(work / "a"))
-    assert len(ex["clock"]) == 1 and "sysclk_hz" in ex["clock"][0] and f"{ex['systick_hz'] / 1e6:g} MHz" in ex["clock"][0], ex["clock"]
-    timers = _made(work, "STM32F405RGT6")[2]
-    (work / "idle.c").write_text(IDLE, encoding="utf-8")
-    subprocess.run([shutil.which("arm-none-eabi-gcc"), "-mcpu=cortex-m4", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", "-T", str(work / "fw.ld"),
-                    str(work / "idle.c"), "-o", str(work / "idle.elf")], check=True, capture_output=True)
-    for elf, told in ((timers, True), (str(work / "idle.elf"), False)):     # a program that uses neither needs no word about them
-        out = F.run_firmware(sch, elf, seconds=0.01, out_dir=str(work / "r"))
-        assert out["errors"] == [] and any("sysclk_hz" in n for n in out["not_modelled"]) is told, (told, out["not_modelled"])
+    """An F4 whose program runs from a crystal without a value. Catches: the crystal's frequency assumed with nothing in not_modelled, a word about it
+    where the program stays on its own oscillator or the pin file tells the clock, or a wrong setting taken."""
+    sch, pins, elf = _made(work, "STM32F405RGT6", "crystal")
+    plain = json.loads(Path(pins).read_text(encoding="utf-8"))
+    (work / "no.json").write_text(json.dumps({k: v for k, v in plain.items() if k != "sysclk_hz"}), encoding="utf-8")
+    hse = _made(work, "STM32F405RGT6", "crystal", "-DHSE_F4")[2]
+    for program, given, told in ((hse, "no.json", "core at 8 MHz"), (hse, Path(pins).name, "isn't checked"), (elf, "no.json", "")):
+        out = F.run_firmware(sch, program, str(work / given), seconds=0.01, out_dir=str(work / "r"))
+        said = [n for n in out["not_modelled"] if n.startswith("clock:")]
+        assert out["errors"] == [] and len(said) == bool(told) and all(told in n for n in said), (told, out["errors"], out["not_modelled"])
     pins = work / "pins.json"
     for bad in ({"apb1_prescaler": 3}, {"apb2_prescaler": True}, {"apb1_timer_hz": "84MHz"}, {"apb2_timer_hz": 5}):
         pins.write_text(json.dumps({"mcu": None, "pins": {}, **bad}), encoding="utf-8")
@@ -269,7 +270,7 @@ def test_no_chip_is_judged_by_another_lines_limits():
             name, mhz = re.match(r'"([^"]+)"', block)[1], re.search(r'"Description" "[^"]*?(\d+) MHz', block)
             names, line = names + 1, name[5:9]
             if (row := K.limits(name)) is None:
-                assert K.of_timers({}, name, 24e6, {"timer2": 0x40000000})[0] == {} and K.apb_clocks({"sysclk_hz": 24_000_000}, name) is None, name
+                assert K.of_timers({"sysclk_hz": 24_000_000}, name) == {} and K.apb_clocks({"sysclk_hz": 24_000_000}, name) is None, name
                 assert K.over({"sysclk_hz": 900_000_000, "apb1_prescaler": 1}, name) == [], name
                 continue
             judged.add(line)
@@ -292,52 +293,65 @@ def test_the_clocks_of_a_right_program_pass(part, mhz, apb1, apb2, slow):
     assert [part in u["why"] and "apb2_prescaler" in u["why"] for u in unknown] == [True] * (slow is None), unknown
 
 
-def test_the_clock_a_program_sets_is_read_from_its_registers():
+def told(tmp_path, cases) -> list[int]:
+    """The core's Hz that BoardmanClocks tells for each (chip, {register: value}, crystal's Hz, ...), all in one Renode: a machine for each chip and crystal."""
+    out, machines = [None] * len(cases), {}
+    for i, (cpu, regs, hse, _) in enumerate(cases):
+        machines.setdefault((cpu, hse), []).append((i, regs))
+    part = {"stm32f072": "STM32F072CBT6", "stm32f103": "STM32F103C8T6", "stm32f4": "STM32F407VGT6", "stm32f746": "STM32F746ZGT6", "stm32l072": "STM32L072CBT6"}
+    r = Renode(log=tmp_path / "renode.log")
+    try:
+        for k, ((cpu, hse), todo) in enumerate(machines.items()):
+            (d := tmp_path / str(k)).mkdir()
+            models, _ = renode_chip.write(cpu, d, part[cpu], {"hse": hse}, F.renode_cpus)
+            for c in renode_chip.load_models(models, renode_exe()):
+                r.cmd(c, 60)
+            r.cmd("mach create")
+            r.cmd(f"machine LoadPlatformDescription @{(d / f"{cpu}.repl").as_posix()}", 60)
+            r.cmd("cpu IsHalted true")
+            r.cmd('emulation RunFor "0.000001"')
+            at = rcc_address(chip_of([part[cpu]]).facts["series"])
+            for i, regs in todo:
+                for offset, value in regs.items():
+                    r.cmd(f"sysbus WriteDoubleWord {at + offset} {value}")
+                out[i] = int(re.search(r"(\d+);", r.cmd("sysbus.clocks Told"))[1])
+            r.cmd("Clear")
+    finally:
+        r.close()
+    return out
+
+
+def test_the_clock_a_program_sets_is_read_from_its_registers(tmp_path):
     """Settings written into the registers by the reference manuals' layouts (RM0091, RM0090, RM0376), and their Hz by the clock tree's formula. Catches: a
     field at a neighbour's bits, PLLP's code taken for the divisor, the fixed HSI/2 of an F0 forgotten, HPRE's gap (no 32) missed, an L0's MSI range."""
     dividers = [1, 2, 4, 8, 16, 64, 128, 256, 512]
 
     def gen(rng):
-        series, hse, ahb = rng.choice(["stm32f0", "stm32f4", "stm32f7", "stm32l0"]), rng.choice([None, 8e6, 12e6, 25e6]), rng.choice(dividers)
+        series, hse, ahb = rng.choice(["stm32f072", "stm32f103", "stm32f4", "stm32f746", "stm32l072"]), rng.choice([None, 8e6, 12e6, 25e6]), rng.choice(dividers)
         hpre = dividers.index(ahb) + 7 if ahb > 1 else rng.randrange(8)
-        wrote = []
-        if series == "stm32f0":
+        if series == "stm32f072":
             mul, div, sw, src = rng.randint(2, 16), rng.randint(1, 16), rng.randrange(4), rng.randrange(4)
             pll = (8e6 / 2, 8e6 / div, hse and hse / div, 48e6 / div)[src]
             hz = (8e6, hse, pll and pll * mul, 48e6)[sw]
-            regs, wrote = {"CFGR": sw | sw << 2}, [(0x04, hpre << 4 | src << 15 | mul - 2 << 18 | sw), (0x2C, div - 1)]
-        elif series == "stm32l0":
+            regs = {0x2C: div - 1, 0x04: hpre << 4 | src << 15 | mul - 2 << 18 | sw}
+        elif series == "stm32f103":
+            mul, half, sw, src = rng.randint(2, 16), rng.randint(0, 1), rng.randrange(3), rng.randrange(2)
+            pll = hse and hse / (1 + half) if src else 4e6
+            hz = (8e6, hse, pll and pll * mul)[sw]
+            regs = {0x04: hpre << 4 | src << 16 | half << 17 | mul - 2 << 18 | sw | rng.randrange(8) << 8}
+        elif series == "stm32l072":
             (code, mul), div, sw, high, by4, msi = rng.choice(list(enumerate((3, 4, 6, 8, 12, 16, 24, 32, 48)))), rng.randint(2, 4), rng.randrange(4), rng.random() < 0.5, rng.random() < 0.3, rng.randrange(7)
             hsi = 4e6 if by4 else 16e6
             hz = (65536 * 2 ** msi, hsi, hse, (hse if high else hsi) and (hse if high else hsi) * mul / div)[sw]
-            regs = {"CR": by4 << 3 | 1, "ICSCR": msi << 13 | 0x10, "CFGR": sw | hpre << 4 | high << 16 | code << 18 | div - 1 << 22}
+            regs = {0x00: by4 << 3 | 1, 0x04: msi << 13 | 0x10, 0x0C: sw | hpre << 4 | high << 16 | code << 18 | div - 1 << 22}
         else:
             m, n, p, r, sw, high = rng.randint(2, 63), rng.randint(50, 432), rng.choice([2, 4, 6, 8]), rng.randint(2, 7), rng.randrange(4), rng.random() < 0.5
             vco = (hse if high else 16e6) and (hse if high else 16e6) / m * n
             hz = (16e6, hse, vco and vco / p, vco and vco / r)[sw]
-            regs = {"PLLCFGR": m | n << 6 | p // 2 - 1 << 16 | high << 22 | 7 << 24 | r << 28, "CFGR": sw | sw << 2 | hpre << 4 | 5 << 10}
-        return series, regs, wrote, hse, hz and hz / ahb
-    P.matches_reference(lambda c: K.core_clocks(*c[:4])[0][0], lambda c: c[4], gen, eq=lambda a, b: a == b or None not in (a, b) and a == pytest.approx(b, rel=1e-9), seeds=range(400))
-    assert K.core_clocks("stm32h7", {}, [], None) is None
-
-
-def test_an_f0_whose_clock_is_set_more_than_once_is_judged_by_where_it_ends():
-    """An F0's program that goes over one to three settings to its last one, each field written by itself onto what Renode gives back of the register (SW
-    alone), or the whole register at once. Catches: the bits of all the writes taken together (x6, then x12 read as x16: right firmware failed), and
-    a pin file with a clock that no value written makes let through."""
-    def gen(rng):
-        wrote = []
-        for _ in range(rng.randint(1, 3)):
-            mul, ahb, src = rng.randint(2, 12), rng.choice([1, 2, 4]), rng.choice([0, 2])      # PLL times, AHB divider, PLLSRC (HSI/2, HSE)
-            fields = [src << 15, mul - 2 << 18, {1: 0, 2: 8, 4: 9}[ahb] << 4]
-            wrote += [(0, 1)] + ([(4, sum(fields))] if rng.random() < 0.5 else [(4, f) for f in rng.sample(fields, 3)]) + [(0, 1 | 1 << 24), (4, rng.choice([2, sum(fields) | 2]))]
-        return wrote, (8e6 if src else 4e6) * mul / ahb
-
-    def told(wrote, hz):
-        return K.disagrees({"sysclk_hz": hz}, "STM32F072CBT6", K.core_clocks("stm32f0", {"CFGR": 10}, wrote, 8e6))
-    P.postcondition(lambda c: (told(c[0], c[1]), told(c[0], 47e6)), gen, lambda c, said: said[0] == (None, None) and "sysclk_hz 47 MHz" in (said[1][0] or ""), seeds=range(300))
-    for pin_file in (8e6, 16e6, 48e6):              # one setting has one answer, whichever clock another reading of the bits would give
-        assert "core at 96 MHz (PLL from HSE)" in told([(0, 1), (4, 2 << 15 | 10 << 18), (0, 1 | 1 << 24), (4, 2)], pin_file)[0]
+            regs = {0x04: m | n << 6 | p // 2 - 1 << 16 | high << 22 | 7 << 24 | r << 28, 0x08: sw | hpre << 4 | 5 << 10}
+        return series, regs, hse, hz and hz / ahb
+    cases = [gen(random.Random(seed)) for seed in range(400)]
+    assert told(tmp_path, cases) == [pytest.approx(round(hz or 0), abs=1) for *_, hz in cases]
 
 
 @pytest.mark.parametrize("chip, flag, mhz", [("STM32F072CBT6", "-DPLL_F0", 48), ("STM32F405RGT6", "-DPLL_F4", 84)])
