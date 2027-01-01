@@ -211,6 +211,11 @@ usbd: USB.BoardmanNrfUsbd @ sysbus 0x40027000
     block: "USBD"
     IRQ -> nvic@39
 
+qspi: Miscellaneous.BoardmanNrfQspi @ sysbus 0x40029000
+    data: "{data}"
+    block: "QSPI"
+    IRQ -> nvic@41
+
 ppi: Miscellaneous.BoardmanNrfPpi @ sysbus 0x4001f000
     data: "{data}"
     block: "PPI"

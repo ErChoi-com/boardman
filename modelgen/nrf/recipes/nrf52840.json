@@ -55,6 +55,7 @@
   "spi2": {"svd": "SPIM2", "with": ["SPI2"], "model": "BoardmanNrfSerial", "space": "I2C", "lines": ["number: 2", "i2c: false"]},
   "spi3": {"svd": "SPIM3", "model": "BoardmanNrfSerial", "space": "I2C", "lines": ["number: 3", "i2c: false"], "alone": true},
   "usbd": {"svd": "USBD", "model": "BoardmanNrfUsbd", "space": "USB", "ready_us": 30, "wakeup_allowed_us": 30, "source": "assumptions: the manual gives no times for READY and USBWUALLOWED"},
+  "qspi": {"svd": "QSPI", "model": "BoardmanNrfQspi", "activate_us": 10, "source": "an assumption: the manual gives no time for ACTIVATE. Nothing is connected outside"},
   "ppi": {"svd": "PPI", "model": "BoardmanNrfPpi", "fixed": {
      "20": ["TIMER0.COMPARE0", "RADIO.TXEN"], "21": ["TIMER0.COMPARE0", "RADIO.RXEN"], "22": ["TIMER0.COMPARE1", "RADIO.DISABLE"],
      "23": ["RADIO.BCMATCH", "AAR.START"], "24": ["RADIO.READY", "CCM.KSGEN"], "25": ["RADIO.ADDRESS", "CCM.CRYPT"],

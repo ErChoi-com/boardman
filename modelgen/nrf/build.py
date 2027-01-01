@@ -30,6 +30,19 @@ def merged(blocks):
     return first
 
 
+def over(a, b):
+    """b laid over a; null takes an entry away"""
+    if not (isinstance(a, dict) and isinstance(b, dict)):
+        return b
+    out = {k: over(a[k], b[k]) if k in b and k in a else a.get(k, b.get(k)) for k in [*a, *(k for k in b if k not in a)]}
+    return {k: v for k, v in out.items() if not (k in b and b[k] is None)}
+
+
+def read(chip):
+    r = json.loads((HERE / "recipes" / f"{chip}.json").read_text(encoding="utf-8"))
+    return over(read(r["like"]), r) if "like" in r else r
+
+
 def build(recipe, mdk):
     svd = layout.chip(Path(mdk) / recipe["svd"])
     blocks, text = {}, []
@@ -70,7 +83,7 @@ def build(recipe, mdk):
 def main(argv):
     OUT.mkdir(exist_ok=True)
     for chip in argv[2:] or sorted(p.stem for p in (HERE / "recipes").glob("*.json")):
-        recipe = json.loads((HERE / "recipes" / f"{chip}.json").read_text(encoding="utf-8"))
+        recipe = read(chip)
         data, repl, unresolved = build(recipe, argv[1])
         text = ",\n".join(json.dumps(n) + ": " + json.dumps(b, separators=(",", ":")) for n, b in data["blocks"].items())
         (OUT / f"{chip}.json").write_text('{"chip": "%s", "licence": "Registers from Nordic Semiconductor\'s SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",\n"blocks": {\n%s\n}}\n' % (data["chip"], text),
