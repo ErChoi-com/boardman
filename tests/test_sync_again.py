@@ -157,11 +157,38 @@ def test_old_tracks_that_no_longer_fit_are_told(work):
         t = pcbnew.PCB_TRACK(b)
         t.SetStart(u), t.SetEnd(v), t.SetWidth(iu(0.25)), t.SetLayer(pcbnew.F_Cu), t.SetNet(ends[0].GetNet())
         b.Add(t)
+    own = pcbnew.Cast_to_FOOTPRINT(b.GetFootprints()[0].Duplicate(False))      # a part of the board alone, with a stub of its own
+    own.SetReference("X1")
+    own.SetPosition(pcbnew.VECTOR2I(iu(120), iu(100)))
+    b.Add(own)
+    for q in own.Pads():
+        q.SetNet(ends[0].GetNet())
+    stub = pcbnew.PCB_TRACK(b)
+    at = own.Pads()[0].GetPosition()
+    stub.SetStart(at), stub.SetEnd(at + pcbnew.VECTOR2I(0, iu(3))), stub.SetWidth(iu(0.25)), stub.SetLayer(pcbnew.F_Cu), stub.SetNet(ends[0].GetNet())
+    b.Add(stub)
     save(b, pcb)
     add_zone(pcb, "A", "F.Cu", polygon_mm=[[97, 93], [113, 93], [113, 103], [97, 103]])
     _draw(sch, {"R1": (part, [], ["NEW", "B"]), "R2": (part, [], ["NEW", "B"])})
     got = sync_pcb_from_schematic(sch, pcb)
     assert "old_tracks_join" not in got and {x.GetNetname() for x in [*load(pcb).GetTracks(), *load(pcb).Zones()]} == {"NEW"}, got      # (a pour on the old
     # name lay over the net's own tracks as a stranger: 198 clearance errors on a keyboard)
+    assert {q.GetNetname() for f in load(pcb).GetFootprints() if f.GetReference() == "X1" for q in f.Pads()} == {"NEW"}
     _draw(sch, {"R1": (part, [], ["A", "B"]), "R2": (part, [], ["B", "A"])})
     assert sync_pcb_from_schematic(sch, pcb)["old_tracks_join"] == [{"A": ["R1.1"], "B": ["R2.1"]}]
+
+
+def test_parts_with_no_number_yet_are_not_put_on_one_footprint(work):
+    """rusEFI's sheet has 25 parts called C?, R?, D?: the update made one footprint of each name, with all their nets on it. KiCad asks for numbers first."""
+    p = create_project(str(work / "open"), "g")
+    for i in (1, 2):
+        SC.add_symbol(p["schematic"], "Device:R", 50.8 * i, 50.8, ref=f"R{i}", footprint="Resistor_SMD:R_0805_2012Metric")
+    f = Path(p["schematic"])
+    f.write_text(f.read_text(encoding="utf-8").replace('"R2"', '"R?"'), encoding="utf-8")
+    was = Path(p["board"]).read_bytes()
+    try:
+        sync_pcb_from_schematic(p["schematic"])
+    except ValueError as e:
+        assert "R?" in str(e) and "annotate" in str(e) and Path(p["board"]).read_bytes() == was
+    else:
+        raise AssertionError("one footprint for all of them")

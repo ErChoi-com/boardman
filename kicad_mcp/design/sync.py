@@ -52,6 +52,9 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     from ..sch.hierarchy import project_root
     board_path = board_path or str(project_root(schematic_path).with_suffix(".kicad_pcb"))
     comps, nets = NL.read(schematic_path)
+    if open_ := sorted({c["ref"] for c in comps if c["ref"].endswith("?")}):
+        raise ValueError(f"parts with no number yet ({', '.join(open_)}): all that share such a name would be one part on the board. Number them first "
+                         "with tidy(annotate={...}); nothing was written")
     b = load(board_path)
     proj = Path(board_path).parent
     on_board = {f.GetReference(): f for f in b.GetFootprints()}
@@ -165,9 +168,9 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
             elif ref in {c["ref"] for c in comps}:
                 pad.SetNetCode(0)
 
-    # a net that has another name now takes its pours and its loose vias along, as KiCad's own update does
+    # a net that has another name now takes its pours, its loose vias and the pads of parts of the board alone along, as KiCad's own update does
     renamed = {old: new.most_common(1)[0][0] for old, new in went.items()}
-    moved_on = [x for x in [*b.Zones(), *(t for tracks, pads in joined for t in tracks if not pads)] if x.GetNetname() in renamed]
+    moved_on = [x for x in [*b.Zones(), *b.GetPads(), *(t for tracks, pads in joined for t in tracks if not pads)] if x.GetNetname() in renamed]
     for x in moved_on:
         x.SetNet(net_objs[renamed[x.GetNetname()]])
 
@@ -190,9 +193,10 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         for p in pads:
             if p.GetNetname():
                 by.setdefault(p.GetNetname(), []).append(f"{p.GetParentFootprint().GetReference()}.{p.GetNumber()}")
+                net = p.GetNet()
         if len(by) == 1:        # the copper goes along with its pads (KiCad does so itself on saving, but not for every track)
             for t in tracks:
-                t.SetNet(net_objs[next(iter(by))])
+                t.SetNet(net)
         elif by:
             apart.append({n: sorted(ps)[:3] for n, ps in sorted(by.items())})
 
