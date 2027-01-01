@@ -18,9 +18,11 @@ kicad_mcp/
   several.py           one call of a family with several things in it: in turn, and all or nothing where files change
   recipes.py           MCP prompts: the tool chains for common edits, with the checks between them
   kicad/               KiCad itself: where it is, running kicad-cli, reading and splicing its files
-    cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started
+    cli.py               the one way kicad-cli is run, and a Python worker that uses pcbnew is started; a DRC or ERC is asked once for
+                         each state of the design's files
     workers.py           jobs side by side, each in a Python process of its own: a search's candidates, a schematic's sheets
-    lib_config.py        a settings folder with only the libraries a design uses, so that DRC and ERC start faster
+    lib_config.py        a settings folder with only the libraries a design uses, and in each only the parts it uses, so that DRC
+                         and ERC start faster; the state of the files that they read
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer

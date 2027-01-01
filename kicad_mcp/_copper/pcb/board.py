@@ -53,6 +53,11 @@ def filled(pcb: Path, fill) -> None:
         _REPORTS[_state(Path(pcb), False)] = was
 
 
+def checked_as_filled(pcb: Path, said: str) -> None:
+    """said: KiCad's check of the board as it is, just after its pours were filled. With its pours filled it says the same."""
+    _REPORTS[_state(pcb, False)] = said
+
+
 def drc(pr, parity: bool = True, limit: int = 12) -> dict:
     d = report(pr.pcb, parity and pr.sch.exists())
     viol, unc, par = d.get("violations", []), d.get("unconnected_items", []), d.get("schematic_parity", [])

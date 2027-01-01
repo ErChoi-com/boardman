@@ -166,6 +166,7 @@ from ..pcb import layout as _ly  # noqa: E402
 from ..pcb import pcb_extra as _px  # noqa: E402
 from ..pcb import pcb_more as _pm  # noqa: E402
 from ..pcb import pcb_vias_arcs as _pv  # noqa: E402
+from .._copper.pcb.board import checked_as_filled  # noqa: E402
 
 _PCB_OPS = {f.__name__: f for f in (
     _bd.board_info, _bd.list_footprints, _bd.get_pads, _bd.move_footprint, _bd.move_footprints,
@@ -296,9 +297,14 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
         out["short"] = touching
     if need_fill or was and dirty and _app.load(path).Zones():
         out["fill"] = _rt._fill(path)
-    if was:
-        out |= _judged(path, was, touching)
     if drc:
         from ..checks.cli_tools import run_drc
         out["drc"] = run_drc(path, max_items=10)
+        if "fill" in out:
+            checked_as_filled(Path(path), Path(out["drc"]["report"]).read_text(encoding="utf-8"))
+    if was:
+        said = out.pop("drc", None)
+        out |= _judged(path, was, touching)
+        if drc:
+            out["drc"] = run_drc(path, max_items=10) if out.get("undone") else said
     return out
