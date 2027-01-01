@@ -18,8 +18,8 @@ The first run is the fair score, because boardman had never met these boards: on
 15 are below). On the ten small ones boardman won 8 to 1; on the five big ones Freerouting won 4 to 1. What went wrong there was then mended and boardman ran again.
 The boards here are from that second run, so its numbers flatter it. Freerouting ran once.
 
-| Board | | Size | Connections | boardman | boardman, first run | Freerouting | Design by, licence |
-|---|---|---|---:|---:|---:|---:|---|
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Board | boardman | boardman, first run | Freerouting |
+|---|---|:---:|:---:|:---:|
 <!-- routed -->
 
 "Out of time" means that boardman had no finished file after 30 minutes. For the USB armory and Glasgow, the two it still doesn't finish, this is the
@@ -33,14 +33,14 @@ alone, in the other Claude uses boardman's tools and looks at the result between
 The first five had never been used to improve how boardman places parts; two of them, CM5 MINIMA and Tiny Tapeout, had been used for its router.
 The last three had been used for placing.
 
-| Board | | Size | Parts | Claude with boardman | boardman alone | Design by, licence |
-|---|---|---|---:|---:|---:|---|
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Board | Claude with boardman | boardman alone |
+|---|---|:---:|:---:|
 <!-- placed -->
 
 ## boardman's own designs
 
-| Board | | Size | Parts | Claude with boardman | boardman alone |
-|---|---|---|---:|---:|---:|
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Board | Claude with boardman | boardman alone |
+|---|---|:---:|:---:|
 <!-- own -->
 
 Five more, with their firmware and notes, are the [examples](https://github.com/ErChoi-com/boardman/tree/main/examples) that come with boardman:

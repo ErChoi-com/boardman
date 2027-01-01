@@ -1,0 +1,596 @@
+{
+ "sources": [
+  "VBUS_IN"
+ ],
+ "rails": {
+  "VBUS_IN": {
+   "nom": 5,
+   "min": 4.75,
+   "max": 5.25
+  },
+  "+5V": {
+   "nom": 5,
+   "min": 4.6,
+   "max": 5.25
+  },
+  "+3V3_AON": {
+   "nom": 3.3,
+   "min": 3.25,
+   "max": 3.35
+  },
+  "+3V3": {
+   "nom": 3.3,
+   "min": 3.2,
+   "max": 3.43
+  },
+  "+1V2": {
+   "nom": 1.2,
+   "min": 1.16,
+   "max": 1.24
+  },
+  "+3.3VA": {
+   "nom": 3.3,
+   "min": 3.25,
+   "max": 3.35
+  },
+  "VBUS_HOST": {
+   "nom": 5,
+   "min": 4.4,
+   "max": 5.25
+  },
+  "+5V_HDMI": {
+   "nom": 5,
+   "min": 4.55,
+   "max": 5.25
+  },
+  "VCCPLL0": {
+   "nom": 1.2,
+   "min": 1.15,
+   "max": 1.24
+  },
+  "VCCPLL1": {
+   "nom": 1.2,
+   "min": 1.15,
+   "max": 1.24
+  },
+  "GNDPLL0": 0,
+  "GNDPLL1": 0,
+  "PHY_VDD33": {
+   "nom": 3.3,
+   "min": 3.2,
+   "max": 3.43
+  },
+  "PHY_VDD18": 1.8,
+  "DVDD": {
+   "nom": 3.25,
+   "min": 3.13,
+   "max": 3.43
+  },
+  "TVDD": {
+   "nom": 3.25,
+   "min": 3.13,
+   "max": 3.43
+  },
+  "PVDD": {
+   "nom": 3.25,
+   "min": 3.13,
+   "max": 3.43
+  }
+ },
+ "nets": {
+  "CARD_DAT0": [
+   0,
+   3.43
+  ],
+  "CARD_DAT1": [
+   0,
+   3.43
+  ],
+  "CARD_DAT2": [
+   0,
+   3.43
+  ],
+  "CARD_DAT3": [
+   0,
+   3.43
+  ],
+  "CARD_CMD": [
+   0,
+   3.43
+  ],
+  "CARD_DET": [
+   0,
+   3.35
+  ],
+  "LINE_L": [
+   -3.0,
+   3.0
+  ],
+  "LINE_R": [
+   -3.0,
+   3.0
+  ]
+ },
+ "loads": {
+  "+3V3": {
+   "U8": 0.19,
+   "J7": 0.15,
+   "U6": 0.1,
+   "U11": 0.06,
+   "J3": 0.05,
+   "U7": 0.03,
+   "Y1": 0.02
+  },
+  "+1V2": {
+   "U6": 0.3
+  },
+  "+3.3VA": 0.03,
+  "+3V3_AON": 0.04,
+  "VBUS_HOST": 0.5,
+  "+5V_HDMI": 0.055,
+  "+5V": 0.03,
+  "DVDD": 0.1,
+  "TVDD": 0.12,
+  "PVDD": 0.03,
+  "VCCPLL0": 5e-05,
+  "VCCPLL1": 5e-05
+ },
+ "regulators": {
+  "U2": {
+   "vref": 0.6,
+   "vref_tol": "2%"
+  },
+  "U3": {
+   "vref": 0.6,
+   "vref_tol": "2%"
+  }
+ },
+ "leds": {
+  "D3": {
+   "vf": 2.0,
+   "vf_tol": 0.2,
+   "anode_v": [
+    2.8,
+    3.43
+   ],
+   "min_ma": 0.8,
+   "max_ma": 3
+  },
+  "D4": {
+   "vf": 2.0,
+   "vf_tol": 0.2,
+   "anode_v": [
+    2.8,
+    3.43
+   ],
+   "min_ma": 0.8,
+   "max_ma": 3
+  },
+  "D5": {
+   "vf": 2.0,
+   "vf_tol": 0.2,
+   "anode_v": [
+    2.8,
+    3.43
+   ],
+   "min_ma": 0.8,
+   "max_ma": 3
+  },
+  "D6": {
+   "vf": 2.0,
+   "vf_tol": 0.2,
+   "anode_v": [
+    2.8,
+    3.43
+   ],
+   "min_ma": 0.8,
+   "max_ma": 3
+  }
+ },
+ "crystals": {
+  "Y2": {
+   "load_pf": 9,
+   "stray_pf": 3,
+   "want": "\u00b115%"
+  }
+ },
+ "signals": {
+  "pulled_internally": [
+   "DDC_SCL",
+   "DDC_SDA",
+   "HDMI_SCL",
+   "HDMI_SDA"
+  ]
+ },
+ "usb": {
+  "pullup": {
+   "J1": "internal",
+   "J5": "host"
+  }
+ },
+ "tolerance": {
+  "R": "1%"
+ },
+ "parts": {
+  "U1": {
+   "i_max": 0.3,
+   "vdo": 0.2,
+   "tj_max": 125,
+   "theta_ja": 187,
+   "iq": 2e-05,
+   "vih": 0.9
+  },
+  "U4": {
+   "i_max": 0.3,
+   "vdo": 0.2,
+   "tj_max": 125,
+   "theta_ja": 187,
+   "iq": 2e-05,
+   "vih": 0.9
+  },
+  "U2": {
+   "i_max": 2,
+   "vdo": 0.35,
+   "fsw": 1500000.0,
+   "eff": 0.9,
+   "vih": 1.2
+  },
+  "U3": {
+   "i_max": 2,
+   "vdo": 0.35,
+   "fsw": 1500000.0,
+   "eff": 0.85,
+   "vih": 1.2
+  },
+  "L1": {
+   "isat": 3.3,
+   "irms": 2.3
+  },
+  "L2": {
+   "isat": 3.3,
+   "irms": 2.3
+  },
+  "FB1": {
+   "i_max": 1
+  },
+  "FB2": {
+   "i_max": 1
+  },
+  "FB3": {
+   "i_max": 1
+  },
+  "D1": {
+   "vrwm": 6.0
+  },
+  "U12": {
+   "vih": 2.0,
+   "i_max": 0.5
+  },
+  "U6": {
+   "vin_max": 3.6,
+   "vih": 2.0
+  },
+  "U9": {
+   "vin_max": 3.6,
+   "vih": 2.0
+  },
+  "U11": {
+   "vin_max": 3.6,
+   "vih": 2.0
+  },
+  "U13": {
+   "vin_max": 3.6,
+   "vih": 2.3
+  },
+  "C1": {
+   "ripple_a": 2.0
+  },
+  "C2": {
+   "ripple_a": 2.0
+  },
+  "C5": {
+   "ripple_a": 2.0
+  },
+  "C6": {
+   "ripple_a": 2.0
+  },
+  "C9": {
+   "ripple_a": 2.0
+  },
+  "C10": {
+   "ripple_a": 2.0
+  },
+  "C11": {
+   "ripple_a": 2.0
+  },
+  "U10": {
+   "i_max": 0.055
+  }
+ },
+ "analog": {
+  "models": {
+   "FB1": {
+    "kind": "bead",
+    "z_ohm": 120,
+    "at_hz": "100meg",
+    "r_dc": 0.1
+   },
+   "FB2": {
+    "kind": "bead",
+    "z_ohm": 120,
+    "at_hz": "100meg",
+    "r_dc": 0.1
+   },
+   "FB3": {
+    "kind": "bead",
+    "z_ohm": 120,
+    "at_hz": "100meg",
+    "r_dc": 0.1
+   },
+   "U5": {
+    "kind": "input"
+   },
+   "U6": {
+    "kind": "input",
+    "pins": [
+     "A1",
+     "A10",
+     "A11",
+     "A2",
+     "A3",
+     "A4",
+     "A5",
+     "A6",
+     "A7",
+     "A8",
+     "A9",
+     "B1",
+     "B11",
+     "B2",
+     "B3",
+     "B4",
+     "B5",
+     "B6",
+     "B7",
+     "B8",
+     "B9",
+     "C1",
+     "C11",
+     "C2",
+     "C3",
+     "C4",
+     "C7",
+     "C8",
+     "C9",
+     "D1",
+     "D10",
+     "D11",
+     "D2",
+     "D3",
+     "D5",
+     "D7",
+     "D9",
+     "E1",
+     "E10",
+     "E11",
+     "E2",
+     "E3",
+     "E8",
+     "E9",
+     "F1",
+     "F10",
+     "F11",
+     "F2",
+     "F3",
+     "F4",
+     "F9",
+     "G1",
+     "G10",
+     "G11",
+     "G2",
+     "G3",
+     "G8",
+     "G9",
+     "H1",
+     "H10",
+     "H11",
+     "H2",
+     "H3",
+     "H7",
+     "H9",
+     "J1",
+     "J10",
+     "J11",
+     "J2",
+     "J3",
+     "J4",
+     "J5",
+     "J7",
+     "J8",
+     "J9",
+     "K1",
+     "K10",
+     "K11",
+     "K2",
+     "K3",
+     "K4",
+     "K5",
+     "K6",
+     "K7",
+     "K9",
+     "L1",
+     "L10",
+     "L2",
+     "L3",
+     "L4",
+     "L5",
+     "L7",
+     "L8"
+    ],
+    "r_ohm": 26000,
+    "to": "+3V3"
+   },
+   "U9": {
+    "kind": "input",
+    "pins": [
+     "TFADJ"
+    ]
+   }
+  },
+  "ac": {
+   "PLL0 supply": {
+    "in": "+1V2",
+    "out": "VCCPLL0",
+    "passband": 1,
+    "atten_db": {
+     "1.5meg": 40
+    }
+   },
+   "PLL1 supply": {
+    "in": "+1V2",
+    "out": "VCCPLL1",
+    "passband": 1,
+    "atten_db": {
+     "1.5meg": 40
+    }
+   },
+   "DVDD ferrite": {
+    "in": "+3V3",
+    "out": "DVDD",
+    "passband": 1,
+    "atten_db": {
+     "1.5meg": 20
+    },
+    "peak_db": 3
+   },
+   "TVDD ferrite": {
+    "in": "+3V3",
+    "out": "TVDD",
+    "passband": 1,
+    "atten_db": {
+     "1.5meg": 20
+    },
+    "peak_db": 3
+   },
+   "PVDD ferrite": {
+    "in": "+3V3",
+    "out": "PVDD",
+    "passband": 1,
+    "atten_db": {
+     "1.5meg": 20
+    },
+    "peak_db": 3
+   },
+   "line out L": {
+    "in": "DAC_L",
+    "out": "LINE_L",
+    "passband": 10,
+    "gain_db": 0,
+    "f3db": [
+     "100k",
+     "250k"
+    ]
+   },
+   "line out R": {
+    "in": "DAC_R",
+    "out": "LINE_R",
+    "passband": 10,
+    "gain_db": 0,
+    "f3db": [
+     "100k",
+     "250k"
+    ]
+   }
+  },
+  "startup": {
+   "rails": {
+    "+5V": {
+     "delay_ms": 0,
+     "rise_ms": 1
+    },
+    "+3V3_AON": {
+     "delay_ms": 1,
+     "rise_ms": 0.75
+    },
+    "+1V2": {
+     "delay_ms": 20,
+     "rise_ms": 0.8
+    },
+    "+3V3": {
+     "delay_ms": 43,
+     "rise_ms": 0.8
+    },
+    "+3.3VA": {
+     "delay_ms": 33,
+     "rise_ms": 0.75
+    },
+    "PHY_VDD33": {
+     "delay_ms": 91,
+     "rise_ms": 1
+    },
+    "PHY_VDD18": {
+     "delay_ms": 91,
+     "rise_ms": 1
+    },
+    "+5V_HDMI": {
+     "delay_ms": 91,
+     "rise_ms": 0.077
+    },
+    "VBUS_HOST": {
+     "delay_ms": 92,
+     "rise_ms": 2
+    }
+   },
+   "stop_ms": 100,
+   "margin_v": 0.3,
+   "settle": {
+    "VCCPLL0": {
+     "by_ms": 53,
+     "to": [
+      1.14,
+      1.26
+     ]
+    },
+    "VCCPLL1": {
+     "by_ms": 53,
+     "to": [
+      1.14,
+      1.26
+     ]
+    },
+    "DVDD": {
+     "by_ms": 53,
+     "to": [
+      3.2,
+      3.43
+     ]
+    },
+    "TVDD": {
+     "by_ms": 53,
+     "to": [
+      3.2,
+      3.43
+     ]
+    },
+    "PVDD": {
+     "by_ms": 53,
+     "to": [
+      3.2,
+      3.43
+     ]
+    }
+   },
+   "inrush_a": {
+    "+3V3": 2.4,
+    "+1V2": 2.7,
+    "+3.3VA": 0.16,
+    "+3V3_AON": 0.16
+   }
+  }
+ },
+ "copper": {
+  "feeds": {
+   "GND": "J1"
+  }
+ }
+}

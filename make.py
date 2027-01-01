@@ -152,17 +152,17 @@ def page():
             w, h = d["size_mm"]
             wide = round(min(170, 170 * w / h))
             pic = f'<a href="boards/{name}/"><img src="boards/{name}/{first}.png" width="{wide}" alt="{d["title"]}"></a>'
-            about = f"**[{d['title']}](boards/{name}/)**<br>{d['short']}"
-            size = " x ".join(f"{x:.0f}" for x in d["size_mm"]) + f" mm<br>{d['layers']} layers"
+            size = " x ".join(f"{x:.0f}" for x in d["size_mm"]) + f" mm, {d['layers']} layers"
+            size += f", {d['connections']} connections" if group == "routed" else f", {d['parts']} parts"
+            by = f"<br>by {d['maker_short']}, {d['licence_short']}" if "maker" in d else ""
+            about = f"**[{d['title']}](boards/{name}/)**<br>{d['short']}<br>{size}{by}"
             v = d["versions"]
             if group == "routed":
-                rows.append(f"| {pic} | {about} | {size} | {d['connections']} | {count(v['boardman'])} | {d['first_run']} | {count(v['freerouting'])} | {d['maker_short']}, {d['licence_short']} |")
+                rows.append(f"| {pic} | {about} | {count(v['boardman'])} | {d['first_run']} | {count(v['freerouting'])} |")
+            elif "boardman" in v:                      # only its tracks were laid anew
+                rows.append(f"| {pic} | {about} | - | {count(v['boardman'])}<br>tracks only |")
             else:
-                both = [count(v[x]) if x in v else "-" for x in ("agent", "alone")]
-                if "boardman" in v:            # only its tracks were laid anew
-                    both = ["-", count(v["boardman"]) + "<br>tracks only"]
-                end = f" {d['maker_short']}, {d['licence_short']} |" if "maker" in d else ""
-                rows.append(f"| {pic} | {about} | {size} | {d['parts']} | {both[0]} | {both[1]} |{end}")
+                rows.append(f"| {pic} | {about} | {count(v['agent']) if 'agent' in v else '-'} | {count(v['alone'])} |")
         text = text.replace(f"<!-- {group} -->", "\n".join(rows))
     text = text.replace("<!-- count -->", str(len(boards)))
     (ROOT / "README.md").write_text(text, encoding="utf-8")

@@ -267,7 +267,7 @@
     "pinned_symbol_libs": []
   },
   "meta": {
-    "filename": "fpga.kicad_pro",
+    "filename": "fpga_computer.kicad_pro",
     "version": 3
   },
   "net_settings": {
