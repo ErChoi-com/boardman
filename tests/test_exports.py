@@ -437,7 +437,7 @@ def test_3d_board_only_is_the_outline(project):
     P.postcondition(f, _gen_outline, holds, seeds=range(3))
 
 
-def test_3d_every_format_with_parts(work):
+def test_3d_every_format_with_parts(work, kicads_models):
     """Every 3D format with components parses (PLY where this KiCad can write it; elsewhere it is refused,
     saying why); the STEP holds one model per footprint kind, component_filter keeps only the matching parts
     and no_components drops them all."""

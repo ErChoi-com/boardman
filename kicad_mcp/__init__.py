@@ -14,6 +14,7 @@ from . import tool_profiles, recipes  # noqa: F401
 from .explore import explore_pcb, explore_sch, layout_checks, finish, stands  # noqa: F401
 from .datasheets import datasheet_tools  # noqa: F401
 from .silicon import own_chips  # noqa: F401
+from . import on_demand  # noqa: F401
 from . import families  # noqa: F401  (last: it sorts the tools the modules above registered)
 from .app import activate
 

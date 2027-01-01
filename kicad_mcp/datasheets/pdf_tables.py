@@ -10,6 +10,8 @@ import hashlib
 import time
 from pathlib import Path
 
+from ..installed import how_to_get
+
 CAPTION_LINES = 3        # text lines above a table kept as its caption
 CAPTION_GAP_PT = 60      # ... from at most this far above the table's top edge
 X_TOLERANCE = 1.5        # pdfplumber's default (3) runs words together in tightly set datasheets
@@ -19,7 +21,7 @@ def _pdfplumber():
     try:
         import pdfplumber
     except ImportError:
-        raise ImportError("reading a datasheet PDF needs pdfplumber: pip install pdfplumber") from None
+        raise ImportError(f"reading a datasheet's PDF needs pdfplumber. {how_to_get('pdf')}") from None
     return pdfplumber
 
 

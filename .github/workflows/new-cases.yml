@@ -47,7 +47,7 @@ jobs:
       # as in tests.yml, without the Linux that only its USB tests need: those say they are skipped
       - name: Install what the tests need
         run: |
-          python3 install.py --yes --github all --without layout freerouting browser
+          python3 install.py --yes --github dev models3d
           echo "PY=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
 
       - name: SVDs for the ADC recipe tests (pinned commit, hashes checked)

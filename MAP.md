@@ -6,7 +6,7 @@ still to go. [docs/modules.md](docs/modules.md) says what each module does.
 
 ```mermaid
 graph TD
-  server[server.py] --> top[kicad_mcp: families, tool_profiles, recipes]
+  server[server.py] --> top[kicad_mcp: families, tool_profiles, recipes, on_demand]
   top --> explore --> design --> output --> generated_tests --> sim --> silicon --> datasheets --> checks
   checks --> lib --> pcb --> sch --> calc --> kicad
   sim --> renode[data/renode]
@@ -35,9 +35,10 @@ In `kicad_mcp/`, highest first:
 - `calc/`: calculators; they know nothing of a design.
 - `kicad/`: KiCad itself: where it is, kicad-cli, the file format, jobs side by side in processes of their own.
 - `installed.py`: what `install.py` put on this computer, added to the environment before anything else. Uses nothing.
+- `on_demand.py`: around every tool call: what it lacks is offered to the user and installed, and the call goes on. Uses app, installed, install.py.
 - `app.py`: the MCP server object, tool groups and families, and the open board. `answer.py`, `compact.py`: how much of an
   answer is sent, and its short form.
-- `_copper/`: the router, begun as copper-kicad-mcp's and reworked here. `_mixelpixx/`: another project's code, unchanged (THIRD_PARTY_NOTICES.md). `legacy/`: the archived Freerouting runner.
+- `_copper/`: the router, begun as copper-kicad-mcp's and reworked here. `_mixelpixx/`: another project's code, unchanged (THIRD_PARTY_NOTICES.md).
 - `bench.py`, `fw_chips.py`, `fwsim.py`, `design_check.py`: addresses that people's commands and files use; they only forward.
 
 Beside it: `modelgen/` makes Renode models of whole chips, as plain scripts. `install.py` installs what `dependencies.json` lists; it uses no other module. `partscore/` scores parts, on its own.

@@ -3,4 +3,3 @@
 pytest>=8
 pytest-timeout>=2
 playwright>=1.40
-coverage>=7

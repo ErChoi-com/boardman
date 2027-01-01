@@ -135,9 +135,21 @@ class Elf:
         return out
 
     def tool(self, name: str) -> str | None:
-        """The toolchain's `name` for this ELF's processor, from PATH; gdb also as gdb-multiarch."""
-        found = next((w for p in TOOLS.get(self.machine, ()) if (w := shutil.which(p + name))), None)
-        return found or (shutil.which("gdb-multiarch") if name == "gdb" else None)
+        """The toolchain's `name` for this ELF's processor, from PATH; for gdb the first that starts, gdb-multiarch among them:
+        the one in Arm's own toolchain needs a library that newer Linux systems don't have."""
+        found = [w for p in TOOLS.get(self.machine, ()) if (w := shutil.which(p + name))]
+        if name == "gdb":
+            found = [w for w in (*found, shutil.which("gdb-multiarch")) if w and _starts(w)]
+        return next(iter(found), None)
+
+
+@functools.lru_cache(maxsize=16)
+def _starts(exe: str) -> bool:
+    try:
+        return subprocess.run([exe, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 @functools.lru_cache(maxsize=8)

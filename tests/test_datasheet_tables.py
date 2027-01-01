@@ -133,7 +133,7 @@ def test_a_missing_pdf_or_pdfplumber_is_named(work):
     try:
         PT.read(work / "none.pdf")
     except ImportError as e:
-        assert "pip install pdfplumber" in str(e)
+        assert "install.py" in str(e) and "pdf. " in str(e)
     else:
         raise AssertionError("no pdfplumber, no error")
     finally:

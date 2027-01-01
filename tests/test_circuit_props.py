@@ -7,7 +7,7 @@ leaves the rail low on a weak port, too much capacitance on VBUS for USB's inrus
 flyback diode marked not fitted. Missing part data must show as missing, never as a pass, and an
 ngspice run that stops early must never pass for a finished one.
 
-Needs ngspice and kicad-cli; a missing tool skips the module.
+Needs libngspice and kicad-cli.
 """
 from __future__ import annotations
 
@@ -36,10 +36,6 @@ def _scratch_board() -> Path:
 
 BOARD = _scratch_board()
 SEEDS = range(4)
-
-pytestmark = pytest.mark.skipif(not (shutil.which("ngspice") and shutil.which("kicad-cli")),
-                                reason="needs ngspice and kicad-cli")
-
 
 def _intent(**parts):
     it = json.loads((BOARD / "intent.json").read_text(encoding="utf-8"))

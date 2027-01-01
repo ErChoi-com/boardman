@@ -522,12 +522,11 @@ def _check_package(pcb: str) -> dict:
 NO_KICAD_MODEL = {"J1": "Connector_USB.3dshapes/USB_C_Receptacle_HRO_TYPE-C-31-M-12.step"}
 
 
-def test_10b_every_part_has_a_3d_model():
+def test_10b_every_part_has_a_3d_model(kicads_models):
     """check_3d_models: every footprint, the project's own USB-C copy included, has a 3D model file
     that resolves on this machine, so renders and STEP exports show bodies; the one exception is a
     part whose model KiCad's own library doesn't ship (NO_KICAD_MODEL), and that one must be named.
-    Fails naming the part (and, when no model resolves at all, KiCad's 3D model library is not
-    installed: see the README)."""
+    Fails naming the part."""
     from kicad_mcp.pcb.pcb_models_stackup import check_3d_models
     _routed()
     r = check_3d_models(_project()["pcb"])
