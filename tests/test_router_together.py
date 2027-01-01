@@ -478,8 +478,49 @@ def test_the_tries_before_a_plane_is_crossed_leave_time_to_cross_it(crowded, mon
     for step in ("_give_way", "_across_planes"):
         monkeypatch.setattr(guided_route, step, lambda *a, step=step, **k: left.setdefault(step, Budget.stop_at - time.monotonic()) and {"unrouted_after": 1})
     monkeypatch.setattr(guided_route, "_kept_whole", lambda b, plan: plan)
+    monkeypatch.setattr(guided_route, "_plane_layers", lambda b: {"In1.Cu": True, "In2.Cu": False})
+    start = Path(crowded).read_bytes()
     route_board(crowded, plan=PLAN, time_limit_s=10_000)
     assert 4_000 < left["_give_way"] <= 5_000 < 9_000 < left["_across_planes"]
+    left.clear()                                            # ground's alone: nothing goes on over it in rounds, one run is enough
+    Path(crowded).write_bytes(start)
+    monkeypatch.setattr(guided_route, "_plane_layers", lambda b: {"In1.Cu": True})
+    route_board(crowded, plan=PLAN, time_limit_s=10_000)
+    assert left["_give_way"] > 9_000
+
+
+def test_time_that_crossing_a_plane_left_over_goes_to_more_rounds(crowded, monkeypatch):
+    """A board of 450 connections with planes of ground only was cut short at four open, came back with six minutes of its half hour unused, and had
+    been finished by three more rounds the time before."""
+    from kicad_mcp.pcb import guided_route
+    steps = []
+
+    def step(name, *a, **k):
+        steps.append(name)
+        return {"unrouted_after": 1, "gave_way": [{"open_before": len(steps)}], **({"cut_short": True} if steps == ["tries"] else {})}     # its share is over
+    monkeypatch.setattr(guided_route, "_give_way", lambda *a, **k: step("tries"))
+    monkeypatch.setattr(guided_route, "_across_planes", lambda *a, **k: {"unrouted_after": 1} if steps.append("planes") is None else {})
+    monkeypatch.setattr(guided_route, "_back_from_planes", lambda *a, **k: False)
+    monkeypatch.setattr(guided_route, "_kept_whole", lambda b, plan: plan)
+    got = route_board(crowded, plan=PLAN, time_limit_s=10_000)
+    assert steps == ["tries", "planes", "tries"]
+    assert [r["open_before"] for r in got["gave_way"]] == [1, 3]
+
+
+def test_no_round_begins_that_the_clock_would_cut_off(crowded, monkeypatch):
+    """One of them went from three open to eighty, was taken back, and had the board of 450 connections come back a minute after its half hour."""
+    from kicad_mcp.pcb import guided_route
+    asked = []
+    monkeypatch.setattr(guided_route, "_movable", lambda *a: asked.append("moved") or [])
+    monkeypatch.setattr(guided_route, "_spots", lambda *a: asked.append("taken up") or [])
+    monkeypatch.setattr(guided_route, "_look", lambda *a, **k: ([{"nets": ["A"]}], 0))
+    out = {"unrouted_after": 1, "total": 9}
+    monkeypatch.setattr(guided_route, "_LASTED", {"moved": 100.0, "taken up": 300.0})
+    monkeypatch.setattr(Budget, "stop_at", time.monotonic() + 200)
+    assert guided_route._give_way(str(crowded), set(), PLAN, None, out) == {"cut_short": True} and "taken up" not in asked
+    monkeypatch.setattr(Budget, "stop_at", time.monotonic() + 50)
+    asked.clear()
+    assert guided_route._give_way(str(crowded), set(), PLAN, None, out) == {"cut_short": True} and asked == ["moved"]
 
 
 def test_what_is_kept_back_to_clean_up_grows_with_the_board(crowded, monkeypatch):
