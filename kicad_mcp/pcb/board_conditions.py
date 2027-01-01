@@ -533,8 +533,9 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
         if r not in bd.by:
             raise ValueError(f"no part {r!r} on this board")
         bd.by[r].fixed = True           # a logo has no pads and stays all the same
-    off = bd.tech["clearance"]          # a logo may be bare copper
-    bare = [(int(i.d.get("side") == "bottom"), _set_down(i, (i.box[0] - off, i.box[1] - off, i.box[2] + off, i.box[3] + off))) for i in bd.items if _flat(i)]
+    off = lambda i: bd.tech["clearance"] if i.d.get("bared") else 0.0      # noqa: E731
+    bare = [(int(i.d.get("side") == "bottom"), _set_down(i, (i.box[0] - off(i), i.box[1] - off(i), i.box[2] + off(i), i.box[3] + off(i))), *([True] if i.d.get("bared") else []))
+            for i in bd.items if _flat(i)]
     bd.items = [i for i in bd.items if not _flat(i)]
     ol = snapshot["outline"]
     out, tech = ol["bbox"], bd.tech
@@ -628,8 +629,13 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
     for k in lay.falling:       # the body of a battery holder or a module may be larger than the board between its notches: its pins stand on it all the same
         b = bodies[k]
         size = sorted((b.box[2] - b.box[0], b.box[3] - b.box[1]))
-        if size[0] > fits[0] or size[1] > fits[1] or b.lines or b.inside or b.back:
-            b.hangs = bool(b.feet) and not lay._free(k, [j for j in range(n) if lay.fixed[j]])
+        if size[0] > fits[0] or size[1] > fits[1] or b.lines or b.inside or b.back or b.pegs:
+            stay = [j for j in range(n) if lay.fixed[j]]
+            if b.pegs and not lay._free(k, stay):       # a module's far holes may be the very ones the board has its screws in
+                b.pegs = ()
+                del lay.pegs[k]
+                lay.grids.clear()
+            b.hangs = bool(b.feet) and not lay._free(k, stay)
             fits = fits if b.hangs else max(fits, tuple(size))
     return out
 

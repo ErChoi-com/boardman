@@ -65,6 +65,8 @@ def _local_geom(fp) -> dict:
         out["lrects"] = cut + texts
     if texts:   # a diode's K, a "+": printed beside the courtyard, and a neighbour would cover it
         out["room"] = [f(v) for f, v in zip((min, min, max, max), zip(bbox, *texts))]
+    if not pads and any(g.GetLayer() in (pcbnew.F_Cu, pcbnew.F_Mask) for g in c.GraphicalItems()):
+        out["bared"] = True         # a logo in copper, or in the mask over it: a pin that comes through there is joined to it
     ant = _antenna_region(c, bbox, pads)
     if ant:
         out["antenna"] = ant

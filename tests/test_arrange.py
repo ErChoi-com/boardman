@@ -548,8 +548,8 @@ def test_pins_that_go_through_keep_off_a_logo_on_the_other_side():
     """Catches: a fuse holder's pins through the bare copper of a logo on the back: three shorts on a shield made by people."""
     from kicad_mcp.pcb.arrange.layout import Layout
     b = Body("fuse", (-4, -2, 4, 2), [("a", -3, 0), ("b", 3, 0)], back=(-3.5, -.5, 3.5, .5), turns=(0,), feet=((-3.5, -.5, -2.5, .5), (2.5, -.5, 3.5, .5)))
-    for back, free in ((b.back, False), (None, True)):
-        lay = Layout(Problem((0, 0, 20, 20), [Body("fuse", b.box, b.pins, back=back, turns=(0,), feet=b.feet)], bare=[(1, (11, 8, 15, 12))]), [None])
+    for back, deep, free in ((b.back, (True,), False), (None, (True,), True), (b.back, (), True)):        # a printed logo does a pin no harm
+        lay = Layout(Problem((0, 0, 20, 20), [Body("fuse", b.box, b.pins, back=back, turns=(0,), feet=b.feet)], bare=[(1, (11, 8, 15, 12), *deep)]), [None])
         assert bool(lay.best(0, [], goal=(10, 10, 0, 0), known=None)[:2] == (10, 10)) is free
 
 

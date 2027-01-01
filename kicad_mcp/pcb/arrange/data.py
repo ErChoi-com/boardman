@@ -59,7 +59,7 @@ class Problem:
     need: np.ndarray | None = None  # [body, body] the gap between their boxes that must be kept on the same side
     want: np.ndarray | None = None  # ... and the one that is wished for where there is room
     shut: list = field(default_factory=list)        # (side or None for both, box) nothing may stand on
-    bare: list = field(default_factory=list)        # (side, box) a body may cover, but not with its feet
+    bare: list = field(default_factory=list)        # (side, box) a body may cover, but not with its feet; (side, box, True): nor with pins that come through there
     border: list | None = None      # corners of the area to stay in, where that is no rectangle,
     inset: float = 0.0              # ... and how far off it to stay
     step: float = 0.5               # origins lie on a grid this fine
