@@ -385,7 +385,7 @@ def _noise_cmd(p: dict, nodes: dict) -> str:
         raise ValueError("noise needs params.output: a node like 'OUT', or ['OUTP', 'OUTN'] for a difference")
     got = []
     for o in outs:
-        key = o.strip().lstrip("/").lower()
+        key = _written(o, nodes)
         if key not in nodes:
             raise KeyError(f"noise output: no node {o!r}; nodes: {near(nodes, o)}")
         got.append(nodes[key].lower())  # libngspice matches node names here case-sensitively, in lower
@@ -565,7 +565,14 @@ def _pretty(vn: str) -> str:
     return vn.lstrip("/")
 
 
-def _probe_key(p: str) -> str:
+def _written(name: str, names) -> str:
+    """What someone wrote for a net, lower case, as `names` has it: with its slash only where the same name without one is another net's."""
+    s = name.strip().lower()
+    return s if s in names else s.lstrip("/")
+
+
+def _probe_key(p: str, names=()) -> str:
+    """names: the nets by user_names, lower case; without them the slash in front of a name is left out."""
     s = str(p).strip()
     m = re.fullmatch(r"[iI]\((.+)\)", s)
     if m:
@@ -573,7 +580,7 @@ def _probe_key(p: str) -> str:
     m = re.fullmatch(r"[vV]\((.+)\)", s)
     if m:
         s = m.group(1)
-    return s.strip().lstrip("/").lower()
+    return _written(s, names)
 
 
 def _downsample(n: int, max_points: int) -> list[int]:
@@ -640,17 +647,22 @@ def _plot_png(path: Path, x: list[float], xname: str, series: dict[str, list[flo
     img.save(path)
 
 
+def user_names(tokens) -> dict:
+    """{a net as the netlist spells it, lower case: what a user calls it}: without the '/' of a net of the root sheet, unless another net has
+    the name without it (a local label /OUT beside a global OUT, two nets)."""
+    first: dict = {}
+    for t in tokens:
+        first.setdefault(t.lower(), t)
+    return {k: t if k.lstrip("/") != k and k.lstrip("/") in first else t.lstrip("/") for k, t in first.items()}
+
+
 def node_names(netlist: list[str]) -> dict:
-    """{what a user writes, lower case without '/': the node as the netlist spells it}."""
-    out = {}
-    for ln in netlist[1:]:
-        s = ln.strip()
-        if not s or s.startswith(("*", ".", "+")):
-            continue
-        for tok in s.split()[1:]:
-            if "=" not in tok and _NODE.fullmatch(tok):
-                out.setdefault(tok.lstrip("/").lower(), tok)
-    return out
+    """{what a user writes, lower case: the node as the netlist spells it}; user_names says which have their '/'."""
+    tokens = [tok for ln in netlist[1:] if (s := ln.strip()) and not s.startswith(("*", ".", "+")) for tok in s.split()[1:] if "=" not in tok and _NODE.fullmatch(tok)]
+    first: dict = {}
+    for t in tokens:
+        first.setdefault(t.lower(), t)
+    return {name.lower(): first[k] for k, name in user_names(tokens).items()}
 
 
 def _points(shown: int, of: int) -> dict:
@@ -730,20 +742,17 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
     scale = scale_names[analysis]
     if analysis == "dc":  # the sweep vector is named after the source (v-sweep / i-sweep)
         scale = next((k for k in vecs if k.endswith("-sweep")), None)
-    case = {}  # ngspice lower-cases node names; give them back as the schematic spells them
-    for ln in netlist[1:]:
-        if ln.strip() and not ln.lstrip().startswith(("*", ".", "+")):
-            for tok in ln.split()[1:]:
-                case.setdefault(tok.lstrip("/").lower(), tok.lstrip("/"))
+    # ngspice lower-cases node names; give them back as the schematic spells them
+    case = user_names(tok for ln in netlist[1:] if ln.strip() and not ln.lstrip().startswith(("*", ".", "+")) for tok in ln.split()[1:])
     signals = {}
     for k, v in vecs.items():
         if k != scale:
             n = _pretty(k)
-            signals[n if n.startswith("I(") else case.get(n.lower(), n)] = v
+            signals[n if n.startswith("I(") else case.get(re.sub(r"^v\((.*)\)$", r"\1", k).lower(), n)] = v
     signals = {k: v for k, v in signals.items() if k.lower() not in ("v-sweep", "i-sweep", "frequency", "time")}
     if probes:
-        want = {_probe_key(p): p for p in probes}
-        have = {(_probe_key(k) if not k.startswith("I(") else k): k for k in signals}
+        have = {k if k.startswith("I(") else k.lower(): k for k in signals}
+        want = {_probe_key(p, have): p for p in probes}
         missing = [p for key, p in want.items() if key not in have]
         if missing:
             raise KeyError(f"No such node/current {missing}; available: {near(signals, missing[0])}")

@@ -59,6 +59,20 @@ def test_divider_matches_theory(work):
     P.matches_reference(f, ref, _gen_divider, eq=close, seeds=range(4))
 
 
+def test_two_nets_that_differ_by_their_slash_are_two(monkeypatch):
+    """A local label OUT of the root sheet at 5 V x 3/4 beside a global OUT of another sheet at 5 V x 1/4: KiCad's nets /OUT and OUT. Catches: one given
+    for both, and a probe that takes the other."""
+    lines = [".title two", "V1 /IN 0 DC 5", "R1 /IN /OUT 1k", "R2 /OUT 0 3k", "R3 /IN OUT 3k", "R4 OUT 0 1k", ".end"]
+    monkeypatch.setattr(M, "_netlist", lambda *a, **k: list(lines))
+    sch = __file__
+    got = M.simulate(sch, "op")["nodes"]
+    assert abs(got["/OUT"] - 3.75) < 0.01 and abs(got["OUT"] - 1.25) < 0.01 and abs(got["IN"] - 5) < 0.01, got
+    got = M.simulate(sch, "op", probes=["/OUT", "out", "/in"])["nodes"]
+    assert abs(got["/OUT"] - 3.75) < 0.01 and abs(got["out"] - 1.25) < 0.01 and abs(got["/in"] - 5) < 0.01, got
+    names = M.node_names(["t", "R1 /A A 1k", "R2 /B 0 1k"])
+    assert names == {"/a": "/A", "a": "A", "b": "/B", "0": "0", "1k": "1k"}
+
+
 def test_dc_sweep_monotonic(work):
     """Sweeping the source up never lowers the divider output, and ends at the op value."""
     sch = _divider(work, 0, "10", "1k", "3k")
