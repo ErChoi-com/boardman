@@ -1513,7 +1513,7 @@ def _clear_results(out: Path) -> None:
 def run_firmware(schematic: str | None = None, elf: str | None = None, firmware: str | None = None, seconds: float = RUN_SECONDS,
                  out_dir: str | None = None, mcu: str | None = None, inputs: list | None = None,
                  register_tables: str | list[str] | None = None, chips: str | list[str] | None = None,
-                 build: BuildOptions | None = None, peer: str | dict | None = None) -> dict:
+                 build: BuildOptions | None = None, peer: str | None = None) -> dict:
     """Compile a firmware folder, check its pins and run it on the simulated board, in one call. elf: that folder, or a finished ELF.
     The folder is create(firmware=...)'s, or your own with a CMakeLists.txt, Makefile, platformio.ini or .ino at its top. It adds
     `build`: {ok, kind, elf, flash and ram: {used, of, percent}, errors and warnings by file and line, log}, and `pins`, as
@@ -1549,7 +1549,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     peer: a second device on the same air, for an MCU with a simulated radio (nRF52840, nRF52833, nRF54L15). "ble_hid_host": a computer that
     connects to a Bluetooth gamepad, keyboard or mouse, pairs and takes its reports; the result has peer: {device, connected, encrypted, paired,
     interval_ms, battery, reports: [{t, id, data, fields}] (changes only; reports_total counts all), sent, log, errors (also in the result's errors),
-    not_simulated}. Or {"elf": ..., "chip": "nRF52840"}: any other program; peer: {uart, errors}. inputs for it: {"at": 2, "peer": "out 2 50ff"}
+    not_simulated}. Or "<its ELF> on nRF52840": any other program; peer: {uart, errors}. inputs for it: {"at": 2, "peer": "out 2 50ff"}
     (ble_hid_host: out <report id> <hex>, disconnect, forget, off, on), {"at": 3, "air": 20}: from then on 20 of 100 packets get lost.
     Chips and what is modelled: see export_renode. out_dir: default <project>/renode.
     register_tables: the user's own register tables, as export_renode. chips: the user's own chips, as there."""

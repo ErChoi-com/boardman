@@ -99,10 +99,16 @@ def test_the_same_run_is_the_same_every_time():
     assert got[0]["peer"]["log"] == got[1]["peer"]["log"] and len(got[0]["peer"]["log"]) >= 4
 
 
+def test_any_program_can_be_the_second_device():
+    """Two gamepads beside each other: nothing to say to each other, but both run. Catches: a second device of another chip on the wrong serial port or speed."""
+    r = F.run_firmware(_board(), PAD, seconds=1.3, peer=f"{PAD54} on nRF54L15")
+    assert "advertising" in r["uart"]["uart0"] and "advertising" in r["peer"]["uart"]["uart20"] and not r["errors"]
+
+
 def test_what_has_no_radio_says_so():
     """Catches: a peer silently left out, or a run that fails deep inside Renode instead of before it."""
     stm = fw_boards.board("MCU_ST_STM32F0:STM32F072CBTx", "STM32F072CBT6", {"BTN": "PB0", "LED_G": "PB1"})
-    for sch, peer, inputs, why in ((stm, "ble_hid_host", [], "no simulated radio"), (_board(), "phone", [], "ble_hid_host"), (_board(), {"elf": PAD, "chip": "STM32F072"}, [], "no simulated radio"),
+    for sch, peer, inputs, why in ((stm, "ble_hid_host", [], "no simulated radio"), (_board(), "phone", [], "ble_hid_host"), (_board(), f"{PAD} on STM32F072", [], "no simulated radio"),
                                    (_board(), None, [{"at": 0.1, "peer": "off"}], "no second device"), (_board(), "ble_hid_host", [{"at": 0.1, "air": 101}], "percent"),
                                    (_board(), "ble_hid_host", [{"at": 0.1, "cable": False}], "no simulated USB host")):
         with pytest.raises(ValueError, match=why):
@@ -139,6 +145,7 @@ def test_the_bench_reads_the_pins_and_the_air():
         b.peer_say("out 2 50ff")
         b.run(1.2)                          # the firmware prints once a second
         assert "rumble 80 255" in b.uart_text["uart0"] and not b.errors
+        assert list(b.uart_text) == ["uart0", "uart1"]          # the computer's own port isn't the board's
         with pytest.raises(ValueError, match="cable"):
             b.cable(True)
     finally:

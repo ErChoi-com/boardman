@@ -1,7 +1,7 @@
 """A second device beside the board, in the same simulation and on the same air: a simulated computer for a Bluetooth gamepad, or a second board's firmware.
 
 data/peers/peers.json has an entry for each that comes with boardman: its program, its chip, the lines it takes on its serial port and how its output is read.
-Any other program for a chip with a radio (chip_platforms) can stand there too: {"elf": ..., "chip": "nRF52840"}; its serial output is given as it is.
+Any other program for a chip with a radio (chip_platforms) can stand there too: "<elf> on nRF52840"; its serial output is given as it is.
 """
 from __future__ import annotations
 
@@ -31,12 +31,14 @@ def shipped() -> dict:
 class Peer:
     def __init__(self, what: str | dict):
         entry = {}
+        if isinstance(what, str) and (other := re.fullmatch(r"(.+\S)\s+on\s+(nRF\w+|STM32\w+)", what.strip(), re.I)):
+            what = {"elf": other[1], "chip": other[2]}
         if isinstance(what, str):
             if what not in shipped():
-                raise ValueError(f"peer {what!r}: boardman has {', '.join(shipped())}; or give {{'elf': ..., 'chip': 'nRF52840'}}")
+                raise ValueError(f"peer {what!r}: boardman has {', '.join(shipped())}; or give '<its ELF> on nRF52840'")
             entry, what = shipped()[what], {"elf": str(FOLDER / shipped()[what]["elf"]), "chip": shipped()[what]["chip"]}
         if not isinstance(what, dict) or set(what) != {"elf", "chip"}:
-            raise ValueError("peer: a name of boardman's own, or {'elf': its program, 'chip': 'nRF52840'}")
+            raise ValueError("peer: a name of boardman's own, or '<its ELF> on nRF52840'")
         if not Path(what["elf"]).is_file():
             raise FileNotFoundError(f"peer: no program at {what['elf']}")
         self.elf, self.cpu = Path(what["elf"]), chip_platforms.cpu_for(what["chip"])

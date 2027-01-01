@@ -198,6 +198,11 @@ for _u in _m.GetPeripheralsOfType[IUART]():
     _n = _m.GetLocalName(_u)
     _uart_out[_n] = []
     _u.CharReceived += _uart_tap(_n)
+if PEER:                                         # the second device's serial port, beside the board's own
+    from Antmicro.Renode.Core import EmulationManager
+    _em = EmulationManager.Instance.CurrentEmulation
+    _uart_out[PEER[0]] = []
+    [_x for _x in _em.Machines if _em[_x] == PEER[0]][0]['sysbus.' + PEER[1]].CharReceived += _uart_tap(PEER[0])
 def _led_tap(name):
     def h(led, on):
         _led_ev.append('%r %s %d' % (_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds, name, 1 if on else 0))
@@ -484,7 +489,7 @@ class RenodeBackend(Backend):
             r.cmd(f"include {_mon_path(c)}", RENODE_START_S)
         for line in [*self.peer.load(self.dir, _mon_path, RESET_VECTORS), *chip_platforms.together([self.plan["cpu"], self.peer.cpu])] if self.peer else ():
             r.cmd(line, RENODE_START_S)
-        self._machine, self._peer_at = name, 0
+        self._machine, self._peer_rest = name, b""
         r.cmd(f'mach create "{name}"', RENODE_START_S)
         r.cmd(f"machine LoadPlatformDescription {_mon_path(self.plan['repl'])}", RENODE_START_S)
         r.cmd("logLevel 2 sysbus")
@@ -500,7 +505,7 @@ class RenodeBackend(Backend):
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
         screens = [(d["ref"], d["path"]) for d in self.plan["screens"]]
         setup.write_text(f"LEDS = {leds!r}\nSCREENS = {screens!r}\nNUMBERS = {tuple(NUMBER_TYPES)!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\n"
-                         f"TIMERS = {self._timers!r}\nPINS = {' '.join(self.plan['pins']) if self._told else ''!r}\nPORT = {min(self.plan['ports'])!r}\n"
+                         f"PEER = {(MACHINE, self.peer.console) if self.peer else None!r}\nTIMERS = {self._timers!r}\nPINS = {' '.join(self.plan['pins']) if self._told else ''!r}\nPORT = {min(self.plan['ports'])!r}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
@@ -652,23 +657,20 @@ class RenodeBackend(Backend):
             if pins.get(d["pin"], {}).get("hz", 0) >= FLICKER_HZ:       # dimmed: its edges aren't told one by one
                 events = [e for e in events if e["led"] != d["ref"]]
                 leds[d["id"]]["on"] = leds[d["id"]]["duty"] > 0
+        peer = self._peer_lines(s["uart"].pop(MACHINE, []))
         return Snapshot(
             t=float(s["t"]), pins=pins, leds=leds,
             uart={n: self._text.setdefault(n, codecs.getincrementaldecoder("utf-8")(errors="replace")).decode(bytes(codes)).replace("\r", "")
                   for n, codes in s["uart"].items()},
-            led_events=events, usb=s["usb"], peer=self._peer_lines(), errors=errors, notes=notes, regs=regs,
+            led_events=events, usb=s["usb"], peer=peer, errors=errors, notes=notes, regs=regs,
             screens={k: json.loads(v) for k, v in s["screens"].items()})
 
-    def _peer_lines(self) -> str:
-        """The whole lines that the second device has printed since the last look."""
-        if not self.peer or not (f := self.dir / f"peer_{self.peer.console}.txt").is_file():
-            return ""
-        with open(f, "rb") as fh:
-            fh.seek(self._peer_at)
-            new = fh.read()
-        new = new[:new.rfind(b"\n") + 1]
-        self._peer_at += len(new)
-        return new.decode("utf-8", errors="replace").replace("\r", "")
+    def _peer_lines(self, new: list) -> str:
+        """The whole lines that the second device has printed, from its new bytes."""
+        text = self._peer_rest + bytes(new)
+        end = text.rfind(b"\n") + 1
+        self._peer_rest = text[end:]
+        return text[:end].decode("utf-8", errors="replace").replace("\r", "")
 
     def peer_say(self, line):
         if not self.peer:

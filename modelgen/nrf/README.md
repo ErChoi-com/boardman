@@ -17,7 +17,7 @@ What a program does at a block that isn't there is told in `not_modelled`.
 ## Use
 
 On a board, nothing but the schematic and the ELF: `run_firmware(..., peer="ble_hid_host")` puts a simulated computer beside it that pairs with a Bluetooth gamepad, keyboard or mouse and
-takes its reports; `peer={"elf": ..., "chip": "nRF54L15"}` any other program. The test bench and `cosimulate` take `peer` too, and `renode` sessions a link of type `ble` between two machines.
+takes its reports; `peer="<its ELF> on nRF54L15"` any other program. The test bench and `cosimulate` take `peer` too, and `renode` sessions a link of type `ble` between two machines.
 
 By hand:
 
