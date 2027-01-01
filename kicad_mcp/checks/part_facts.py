@@ -5,10 +5,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ..app import load
 from ..pcb import bounds
+from ..pcb.rules import net_class_widths
 from . import stress
 from .design_check import _Board, load_intent
-from .power_widths import net_currents
+from .power_widths import needed_widths, net_currents
 
 
 def _mhz(info) -> float | None:
@@ -57,4 +59,12 @@ def facts(board_path: str) -> dict:
     return out
 
 
-bounds.SOURCES.append(facts)
+def widths(board_path: str) -> dict:
+    """{"widths": {net: mm}}: what the tracks of each net will be laid at where that is more than the board's own: its net class's, or its current's."""
+    b = load(board_path)
+    wide = lambda n: net_class_widths(b, n)["track"] / 1e6  # noqa: E731
+    out = {n: w for p in b.GetPads() if (n := p.GetNetname()) and (w := wide(n)) > wide(None)}
+    return {"widths": {**out, **{n: w["width_mm"] for n, w in needed_widths(board_path).items()}}}
+
+
+bounds.SOURCES += [facts, widths]

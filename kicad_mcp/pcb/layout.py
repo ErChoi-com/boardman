@@ -65,6 +65,8 @@ def _local_geom(fp) -> dict:
         out["lrects"] = cut + texts
     if texts:   # a diode's K, a "+": printed beside the courtyard, and a neighbour would cover it
         out["room"] = [f(v) for f, v in zip((min, min, max, max), zip(bbox, *texts))]
+    if not pads and any(g.GetLayer() in (pcbnew.F_Cu, pcbnew.F_Mask) for g in c.GraphicalItems()):
+        out["bared"] = True         # a logo in copper, or in the mask over it: a pin that comes through there is joined to it
     ant = _antenna_region(c, bbox, pads)
     if ant:
         out["antenna"] = ant
@@ -126,6 +128,10 @@ def _outline(b) -> dict | None:
                 d["bbox"] = _bbox_mm(nb)
             if 3 <= len(pts) <= 400:
                 d["polygon"] = pts
+            # what is cut out of the board inside its outline: a slot, a window, a hole drawn as an edge
+            cut = [ps.Hole(0, k) for k in range(ps.HoleCount(0))]
+            if cut:
+                d["openings"] = [[[mm(c.CPoint(i).x), mm(c.CPoint(i).y)] for i in range(c.PointCount())] for c in cut]
     except Exception:
         pass
     return d
@@ -182,10 +188,18 @@ def _tech(b, board_path: str) -> dict:
     line, stack = layer_geometry(board_path, "F.Cu"), board_stackup(board_path)
     return {"track": mm(nc.GetTrackWidth()), "clearance": mm(nc.GetClearance()), "via": mm(nc.GetViaDiameter()),
             "edge": mm(b.GetDesignSettings().m_CopperEdgeClearance),
+            "dam": mm(b.GetDesignSettings().m_SolderMaskMinWidth + 2 * b.GetDesignSettings().m_SolderMaskExpansion) if b.GetDesignSettings().m_SolderMaskMinWidth else 0.0,
             "height": line["height_mm"], "er": line["er"], "foil": line["thickness_mm"],
             "copper_mm": sum(s["thickness_mm"] for s in stack if s["type"] == "copper"),
             "layers": max(1, b.GetCopperLayerCount() - len({z.GetFirstLayer() for z in b.Zones() if not z.GetIsRuleArea() and z.GetFirstLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu)})),
-            "thick": sum(s["thickness_mm"] for s in stack), "assumed": line.get("assumed", [])}
+            "thick": sum(s["thickness_mm"] for s in stack), "assumed": line.get("assumed", []), "planes": _planes(b)}
+
+
+def _planes(b) -> set[str]:
+    """The nets that an inner layer carries over most of the board: a pad of theirs wants a via and no wire."""
+    box = b.GetBoardEdgesBoundingBox()
+    return {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea() and z.GetNetname() and not z.IsOnLayer(pcbnew.F_Cu) and not z.IsOnLayer(pcbnew.B_Cu)
+            and z.Outline().Area() > box.GetWidth() * box.GetHeight() / 2}
 
 
 def _natural(ref: str) -> list:

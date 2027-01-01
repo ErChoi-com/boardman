@@ -6,6 +6,11 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+# Where a round of the search still leaves rules missed, bodies stand in each other's way. Then the next best of the eight starts gets such a round too, and the
+# better of them goes through further ones, until all are kept: on a drone's 36 x 36 mm that leaves a fifth of the mm missed. A board with room for its parts is
+# done after the first.
+STARTS, ROUNDS = 2, 3
+
 # Where every body stands: [(x, y, turn, side) of each body's origin, or None], in the order of Problem.bodies. All three steps take and give this.
 Places = list
 
@@ -24,6 +29,9 @@ class Body:
     open: tuple = ()                # (x, y) points under it, on the other side, that are better left free,
     clear: float = 0.0              # ... with so much round them
     feet: tuple = ()                # boxes of its pins about its origin: what may stand on nothing of Problem.bare
+    hangs: bool = False             # only its feet have to stay within the border
+    pegs: tuple = ()                # boxes it takes on both sides away from the rest of it: the screw holes of a display
+    over: bool = False              # where nothing else is left for it: its pegs may come to lie on what stays, its feet on what is printed
     both: bool = False              # its pins are reached from both sides, though it takes no room on the other
 
 
@@ -36,6 +44,7 @@ class Rule:
     lower: float = 0.0
     upper: float = math.inf
     hard: bool = True               # one that isn't is a wish: it counts as so many mm of wire and no more
+    level: bool = False             # the two stand on one side: on two, its upper bound is missed once more, however near they are
     tag: object = None              # the caller's own, given back with the answer
 
     def off(self, value):
@@ -51,15 +60,18 @@ class Problem:
     need: np.ndarray | None = None  # [body, body] the gap between their boxes that must be kept on the same side
     want: np.ndarray | None = None  # ... and the one that is wished for where there is room
     shut: list = field(default_factory=list)        # (side or None for both, box) nothing may stand on
-    bare: list = field(default_factory=list)        # (side, box) a body may cover, but not with its feet
+    bare: list = field(default_factory=list)        # (side, box) a body may cover, but not with its feet; (side, box, True): nor with pins that come through there
     border: list | None = None      # corners of the area to stay in, where that is no rectangle,
     inset: float = 0.0              # ... and how far off it to stay
     step: float = 0.5               # origins lie on a grid this fine
     wire: float = 0.0               # the width one wire takes up, with what keeps it from the next
+    heavy: dict = field(default_factory=dict)       # net -> mm of thin wire that one mm of it counts as, where that isn't one
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
     through: float = 0.0            # ... a net that is on both sides
     tight: float = 1.0              # ... each mm that is missing of a wished gap,
     shuts: float = 0.0              # ... and each open point that a body covers
+    cuts: list = field(default_factory=list)        # what is cut out within the border, each again a list of corners: to stay off as far
+    grids: dict = field(default_factory=dict, init=False, repr=False, compare=False)    # Layout's own: where a body of one shape may stand before any other is looked at
 
 
 def turned(xy, turn: int, side: int = 0) -> np.ndarray:
@@ -94,7 +106,7 @@ def order(pb: Problem) -> list[int]:
     r = lambda v: tuple(round(float(x), 3) for x in v)      # noqa: E731
     k_of = {b.name: k for k, b in enumerate(pb.bodies)}
     ends = [(k_of[u.a[0]], u.a[1] or 0, k_of[u.b[0]], u.b[1] or 0, r((u.lower, min(u.upper, 1e9)))) for u in pb.rules]
-    seen = [(r(b.box), r(b.back or ()), b.both, tuple(sorted(r(f) for f in b.feet)), len(b.pins), r(b.at or ()), b.sides, b.turns, r(b.inside or ()), tuple(sorted(r(x) for x in b.lines)),
+    seen = [(r(b.box), r(b.back or ()), b.both, tuple(sorted(r(f) for f in b.feet)), tuple(sorted(r(f) for f in b.pegs)), len(b.pins), r(b.at or ()), b.sides, b.turns, r(b.inside or ()), tuple(sorted(r(x) for x in b.lines)),
              tuple(r((x, y)) for _, x, y in b.pins)) for b in pb.bodies]
     rank: list = [0] * len(seen)
     while True:
@@ -123,14 +135,29 @@ def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int 
     twice as long. places, {name: (x, y, turn, side)}: nothing is made anew, that layout is worked on."""
     from .grow import grow
     from .layout import Layout
+    from .nudge import nudge
     from .redo import redo
     from .rest import settle, starts
     from .setdown import set_down
     to = order(pb)
     ix = np.ix_(to, to)
-    pb = replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
+    grids, pb = pb.grids, replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
+    pb.grids = grids
     down = [set_down(pb, at) for at in ([[places.get(b.name) for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
-    best = min(down, key=lambda at: Layout(pb, at).rank())
-    half = math.ceil(effort * len(to) / 2)
-    best = redo(pb, best, seed, half)
-    return Layout(pb, redo(grow(pb, best), best, seed, half)).answer()       # the one it was given: only by that can two answers be compared
+    rank, half = lambda at: Layout(pb, at).near_rank(), math.ceil(effort * len(to) / 2)  # noqa: E731
+    kept = lambda at: Layout(pb, at).rank()[1] == 0  # noqa: E731
+
+    def better(at, k):
+        """With room round what many wires cross; then what its rules still miss is mended on a finer grid."""
+        return nudge(pb, redo(grow(pb, at), at, seed + k, half))
+    best = None
+    for at in sorted(down, key=rank)[:STARTS]:
+        at = better(redo(pb, at, seed, half), 0)
+        best = min(best or at, at, key=rank)
+        if kept(best):
+            break
+    for k in range(1, ROUNDS):
+        if kept(best):
+            break
+        best = min(best, better(best, k), key=rank)
+    return Layout(pb, best).answer()       # the one it was given: only by that can two answers be compared
