@@ -6,6 +6,7 @@
  "svd": "nrf52/nrf52833/nrf52833.svd",
  "memory": [["flash", "0x0", "0x80000", "BoardmanNrfFlash", "nvmc: nvmc"], ["ram", "0x20000000", "0x20000"]],
  "memory_source": "PS 4.2 memory map",
+ "unlisted": [["0x40000000", "0x40080000"], ["0xF0000C00", "0xF0001000"]],
  "blocks": {
   "ficr": {"values": {"CODESIZE": 128, "INFO.PART": 337971, "INFO.VARIANT": 1094795585, "INFO.RAM": 128, "INFO.FLASH": 512}, "unlisted": {"0x130": 13, "0x134": 0}},
   "qspi": null,

@@ -10,6 +10,7 @@
  "memory": [["flash", "0x0", "0x100000", "BoardmanNrfFlash", "nvmc: nvmc"], ["ram", "0x20000000", "0x40000"]],
  "memory_source": "PS 4.2 memory map",
  "interrupt_lines": 48,
+ "unlisted": [["0x12000000", "0x1A000000"], ["0x40000000", "0x40080000"], ["0xF0000C00", "0xF0001000"]],
  "blocks": {
   "ficr": {"svd": "FICR", "model": "BoardmanNrfFicr", "unlisted": {"0x130": 8, "0x134": 2}, "values": {"CODEPAGESIZE": 4096, "CODESIZE": 256, "DEVICEADDRTYPE": 1, "INFO.PART": 337984, "INFO.VARIANT": 1094796848, "INFO.PACKAGE": 8196, "INFO.RAM": 256, "INFO.FLASH": 1024,
     "DEVICEID0": 305419896, "DEVICEID1": 2596069104, "ER0": 286331153, "ER1": 572662306, "ER2": 858993459, "ER3": 1145324612, "IR0": 1431655765, "IR1": 1717986918, "IR2": 2004318071, "IR3": 2290649224},

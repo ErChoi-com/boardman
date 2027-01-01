@@ -321,17 +321,23 @@ def _kind(inst: str) -> str:
     return {"I2C": "i2c", "SPI": "spi"}.get(_bus_class(inst), "")
 
 
+def controllers(cpu: str | None) -> dict | None:
+    """{controller: 'i2c', 'spi' or 'i2c spi' (one that the firmware can use as either)} of a CPU file, or None."""
+    from .own_chips import index
+    return (index().get(cpu) or {}).get("buses") or catalogue()["cpus"].get(cpu)
+
+
 def _controller(inst: str, cpu: str | None):
     """Renode's name for an MCU bus instance (I2C1 -> i2c1, TWIM0 -> twi0 on nRF), or (None, why)."""
     kind, num = _kind(inst), re.search(r"\d*$", inst).group()     # I2C1 -> 1, not 21
-    ctrls = catalogue()["cpus"].get(cpu) if cpu else None
+    ctrls = controllers(cpu)
     if ctrls is None:
         return f"{kind}{num}", None
-    hit = ([n for n in (f"{kind}{num}",) if ctrls.get(n) == kind]        # i2c1 itself before i2cfmp1
-           or [n for n, k in ctrls.items() if k == kind and re.fullmatch(rf"[a-z0-9]*[a-z]{num}", n)])
+    hit = ([n for n in (f"{kind}{num}",) if kind in ctrls.get(n, "").split()]        # i2c1 itself before i2cfmp1
+           or [n for n, k in ctrls.items() if kind in k.split() and re.fullmatch(rf"[a-z0-9]*[a-z]{num}", n)])
     if len(hit) == 1:
         return hit[0], None
-    return None, f"Renode's {cpu} has no model of {inst} (it has {', '.join(sorted(n for n, k in ctrls.items() if k == kind)) or 'none'})"
+    return None, f"Renode's {cpu} has no model of {inst} (it has {', '.join(sorted(n for n, k in ctrls.items() if kind in k.split())) or 'none'})"
 
 
 # ----------------------------------------------------------------------------- the part on the board

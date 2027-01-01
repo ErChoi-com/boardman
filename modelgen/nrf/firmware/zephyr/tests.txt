@@ -43,7 +43,7 @@ drivers.timer.nrf_rtc_timer                      -
 drivers.timer.nrf_rtc_timer_no_zli               -
 drivers.gpio.get_direction                       -
 drivers.gpio.1pin                                -
-drivers.gpio.2pin_arduino                        P1.01-P1.02
+drivers.gpio.2pin_arduino                        P1.03-P1.04
 drivers.gpio.nrf_sense_edge                      P1.01-P1.02
 drivers.gpio.gpio_nrf                            -
 drivers.gpio.hogs                                -

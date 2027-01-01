@@ -1241,6 +1241,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             lfStat = regs.Reg("LFCLKSTAT");
             regs.On("HFCLKSTART", () =>
             {
+                if(regs.Reg("HFCLKRUN").Value != 0 && !chip.Crystal)
+                {
+                    return;                         // on its way already: a second start doesn't begin again
+                }
                 regs.Reg("HFCLKRUN").Value = 1;
                 var mine = ++hf;
                 regs.After(chip.Crystal ? NrfChip.Us : regs.OptionPs("hfxo_power_up_us", 104) + regs.Field("HFXODEBOUNCE", "HFXODEBOUNCE").Value * 16 * NrfChip.Us, () =>

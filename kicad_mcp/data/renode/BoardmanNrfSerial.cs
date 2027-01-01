@@ -899,11 +899,26 @@ namespace Antmicro.Renode.Peripherals.UART
             chip.Put(dma.Base, this);
             pins = NrfPins.Of(chip);
             pins.Character += Hear;
+            pins.Changed += (pin, high) =>
+            {
+                if(enable != 0 && pin == NrfPins.Number(On.Reg("PSEL.CTS")))
+                {
+                    On.Event(high ? "NCTS" : "CTS");
+                    if(Clear && held != null)
+                    {
+                        var go = held;
+                        held = null;
+                        go();
+                    }
+                }
+            };
             foreach(var r in new[] { dma, old }.Where(x => x != null))
             {
                 r.Reg("ERRORSRC").OnWrite = (was, v) => r.Reg("ERRORSRC").Value = was & ~v;
                 r.On("STARTRX", StartReceiving);
                 r.On("STOPRX", StopReceiving);
+                r.Reg("CONFIG").OnWrite = (_, __) => Signal();
+                r.Reg("PSEL.RTS").OnWrite = (_, __) => Signal();
             }
             dma.On("FLUSHRX", Flush);
             dma.On("STARTTX", () =>
@@ -937,6 +952,11 @@ namespace Antmicro.Renode.Peripherals.UART
                 if(sending)
                 {
                     stopSending = true;
+                    if(held != null)
+                    {
+                        held = null;
+                        EndSending();
+                    }
                 }
                 else
                 {
@@ -953,17 +973,18 @@ namespace Antmicro.Renode.Peripherals.UART
                     {
                         return;
                     }
-                    Later(CharTime, () =>
+                    WhenClear(() => Later(CharTime, () =>
                     {
                         Say((byte)v);
                         old.Event("TXDRDY");
-                    });
+                    }));
                 };
                 old.Reg("RXD").OnRead = () =>
                 {
                     if(fifo.Count > 0)
                     {
                         old.Reg("RXD").Value = fifo.Dequeue();
+                        Signal();
                         if(fifo.Count > 0)
                         {
                             Later(NrfChip.Tick16M, () => old.Event("RXDRDY"));
@@ -975,9 +996,22 @@ namespace Antmicro.Renode.Peripherals.UART
         }
 
         // ------------------------------------------------------------------ out
-        private void SendNext()
+        // with flow control on, a character starts only while CTS is low
+        private bool Clear => !On.Field("CONFIG", "HWFC").On || NrfPins.Number(On.Reg("PSEL.CTS")) is var pin && (pin < 0 || !pins.Level(pin));
+
+        private void WhenClear(Action act)
         {
-            Later(CharTime, () =>
+            if(Clear)
+            {
+                act();
+            }
+            else
+            {
+                held = act;
+            }
+        }
+
+        private void SendNext() => WhenClear(() => Later(CharTime, () =>
             {
                 Say(machine.SystemBus.ReadByte(tx.At + (ulong)sent));
                 sent++;
@@ -990,8 +1024,7 @@ namespace Antmicro.Renode.Peripherals.UART
                 {
                     SendNext();
                 }
-            });
-        }
+            }));
 
         private void EndSending()
         {
@@ -1028,6 +1061,26 @@ namespace Antmicro.Renode.Peripherals.UART
         }
 
         // ------------------------------------------------------------------ in
+        // RTS: low while the receiver runs and has room for more than four characters
+        private void Signal()
+        {
+            var pin = enable != 0 && On.Field("CONFIG", "HWFC").On ? NrfPins.Number(On.Reg("PSEL.RTS")) : -1;
+            if(rts >= 0 && rts != pin)
+            {
+                pins.Release(rts, this);
+            }
+            var stop = !listening || ending || fifo.Count > 1;
+            if(pin >= 0 && rts != pin)
+            {
+                pins.Take(pin, this, stop);
+            }
+            else if(pin >= 0)
+            {
+                pins.Drive(pin, this, stop);
+            }
+            rts = pin;
+        }
+
         public override void WriteChar(byte value) => Arrive(value, CharTime);
 
         // text from outside at a rate of its own
@@ -1060,6 +1113,7 @@ namespace Antmicro.Renode.Peripherals.UART
                     return;
                 }
                 fifo.Enqueue(b);
+                Signal();
                 old.Event("RXDRDY");
                 return;
             }
@@ -1071,6 +1125,7 @@ namespace Antmicro.Renode.Peripherals.UART
             else if(fifo.Count < 6)
             {
                 fifo.Enqueue(b);
+                Signal();
             }
             else
             {
@@ -1109,8 +1164,10 @@ namespace Antmicro.Renode.Peripherals.UART
             }
             stopping++;
             listening = true;
+            ending = false;
             if(!Dma)
             {
+                Signal();
                 return;
             }
             rx = (dma.Reg("RXD.PTR").Value, (int)dma.Reg("RXD.MAXCNT").Value);
@@ -1125,6 +1182,7 @@ namespace Antmicro.Renode.Peripherals.UART
             {
                 Store(fifo.Dequeue());
             }
+            Signal();
         }
 
         // up to four characters may still come in
@@ -1135,6 +1193,8 @@ namespace Antmicro.Renode.Peripherals.UART
                 return;
             }
             var mine = ++stopping;
+            ending = true;
+            Signal();
             Later(5 * CharTime, () =>
             {
                 if(mine != stopping)
@@ -1161,6 +1221,10 @@ namespace Antmicro.Renode.Peripherals.UART
             while(fifo.Count > 0 && got < rx.Count)
             {
                 machine.SystemBus.WriteByte(rx.At + (ulong)got++, fifo.Dequeue());
+            }
+            if(got > 0)
+            {
+                Later(NrfChip.Tick16M, () => dma.Event("RXSTARTED"));       // in no manual; Zephyr's driver (RX_FLUSH_WORKAROUND) tells by it whether anything came
             }
             Later(NrfChip.Tick16M, EndReceiving);
         }
@@ -1207,8 +1271,10 @@ namespace Antmicro.Renode.Peripherals.UART
         private void Abort()
         {
             run++;
-            sending = stopSending = listening = filling = sendOn = false;
+            sending = stopSending = listening = filling = sendOn = ending = false;
+            held = null;
             fifo.Clear();
+            Signal();
         }
 
         public override void Reset()
@@ -1244,7 +1310,9 @@ namespace Antmicro.Renode.Peripherals.UART
         public long Size => 0x1000;
         public GPIO IRQ { get; }
 
-        private bool sending, stopSending, sendOn, listening, filling;
+        private int rts = -1;
+        private Action held;                // what waits for CTS
+        private bool ending, sending, stopSending, sendOn, listening, filling;
         private (uint At, int Count) tx, rx;
         private int sent, got, run, stopping;
         private uint enable;

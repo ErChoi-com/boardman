@@ -4,9 +4,11 @@
 
 <mdk folder>: bsp/stable/mdk of NordicSemiconductor/nrfx, which has every chip's SVD. The JSON holds what the models run on: each block's layout, read by layout.py,
 and the recipe's own figures. In the .repl, {data} stands for that file's path; boardman fills it in.
+chips/index.json tells boardman what it has to know of each chip to put it on a board: kicad_mcp/sim/own_chips.py reads it.
 """
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -85,19 +87,41 @@ def build(recipe, mdk):
     memory = ["\n    ".join([f"{n}: Memory.{(more or ['MappedMemory'])[0]} @ sysbus {at}", f"size: {size}", *more[1:]]) for n, at, size, *more in recipe["memory"]]
     head = f"// {recipe['chip']}, made by modelgen/nrf/build.py from Nordic's SVD ({recipe['svd']}) and recipes/{recipe['chip'].lower()}.json. Don't edit."
     repl = "\n\n".join([head, *core, *memory, *text, *recipe.get("renode", [])]) + "\n"
-    return {"chip": recipe["chip"], "blocks": blocks}, repl, unresolved
+    return {"chip": recipe["chip"], "blocks": blocks}, repl, unresolved, about(recipe, svd)
+
+
+def about(recipe, svd):
+    """The chip's entry in index.json"""
+    of = {}
+    for name, b in recipe["blocks"].items():
+        of.setdefault(b["model"], {})[name] = b
+    saadc = of.get("BoardmanNrfSaadc", {})
+    there = {}
+    for n, b in svd.items():
+        there.setdefault(b["base"], []).append(re.sub(r"^GLOBAL_|_N?S$", "", n))
+    return {
+        "chip": recipe["chip"], "parts": recipe["parts"], "clock_hz": recipe.get("clock_mhz", recipe["mips"]) * 1000000, "mips": recipe["mips"],
+        "radio": [*of.get("BoardmanNrfRadio", {})], "usb": [*of.get("BoardmanNrfUsbd", {})], "uarts": [*of["BoardmanNrfUart"]], "ports": [*of["BoardmanNrfGpio"]],
+        "buses": {n: "spi" if "i2c: false" in b["lines"] else "i2c spi" for n, b in of["BoardmanNrfSerial"].items()},
+        "adc": {"at": [*saadc][0], "pins": {f"P{p // 32}.{p % 32}": p for b in saadc.values() for p in b["pins"]}} if saadc else None,
+        # where the chip has something, for what has no model here; unlisted: where Nordic's errata write to registers that are in no manual
+        "unlisted": recipe["unlisted"],
+        "blocks": {f"{at:#x}": "/".join(dict.fromkeys(there[at])) for at in sorted(there)}}
 
 
 def main(argv):
     OUT.mkdir(exist_ok=True)
+    index = OUT / "index.json"
+    have = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
     for chip in argv[2:] or sorted(p.stem for p in (HERE / "recipes").glob("*.json")):
         recipe = read(chip)
-        data, repl, unresolved = build(recipe, argv[1])
+        data, repl, unresolved, have[chip] = build(recipe, argv[1])
         text = ",\n".join(json.dumps(n) + ": " + json.dumps(b, separators=(",", ":")) for n, b in data["blocks"].items())
         (OUT / f"{chip}.json").write_text('{"chip": "%s", "licence": "Registers from Nordic Semiconductor\'s SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",\n"blocks": {\n%s\n}}\n' % (data["chip"], text),
                                           encoding="utf-8", newline="\n")
         (OUT / f"{chip}.repl").write_text(repl, encoding="utf-8", newline="\n")
         print(f"{chip}: {len(data['blocks'])} blocks", f"names not understood: {unresolved}" if unresolved else "")
+    index.write_text("{\n" + ",\n".join(f"{json.dumps(c)}: {json.dumps(have[c])}" for c in sorted(have)) + "\n}\n", encoding="utf-8", newline="\n")
     return 0
 
 
