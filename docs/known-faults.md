@@ -79,6 +79,7 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a redraw refuses, after the drawing, a sheet with a pin that its symbol draws at several places (a connector's shield on four sides): it joins only one of them
 - panelize: mouse bites at the places KiCad's panel rules give can come nearer to a pad or a track than the board's hole clearance; run_drc on the panel tells them
 - tidy(silkscreen=...) takes over four minutes on boards of some 500 parts and more
+- a redraw of a keyboard with every switch, diode and light on one sheet takes over six minutes
 - a board whose parts are numbered otherwise than its schematic (a keyboard drawn once and placed twice): sync puts the schematic's nets on the
   parts of the same name, which are other parts. It says that old tracks now join two nets, and doesn't guess which part is meant
 
