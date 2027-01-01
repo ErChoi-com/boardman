@@ -95,6 +95,7 @@ pairs() {                                                               # pairs 
 apps() {
 	pairs "" nrf52840dk/nrf52840
 	one pad_buttons nrf52840dk/nrf52840 "$HERE/pad" "report settings privacy buttons"
+	one host_nimble nrf52840dk/nrf52840 "$HERE/central" "report settings privacy" "-DCONFIG_CENTRAL_PEER_NAME=\"NimBLE Gamepad\""
 	one hci_uart nrf52840dk/nrf52840 hci_uart ""
 	one hci_uart0_noflow nrf52840dk/nrf52840 hci_uart "" "-DEXTRA_DTC_OVERLAY_FILE=$HERE/conf/uart0_1m.overlay"
 	one hci_uart1_noflow nrf52840dk/nrf52840 hci_uart "" "-DEXTRA_DTC_OVERLAY_FILE=$HERE/conf/uart1_1m.overlay"
