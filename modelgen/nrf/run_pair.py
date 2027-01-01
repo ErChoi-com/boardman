@@ -22,7 +22,7 @@ def pair(seconds, elfs, step_us="10", work=None, loss=None, do=(), chip="nrf5284
     for c, _ in chips:
         repl, files = T.platform(c, "ours", work, "pair")
         seen += [f for f in files if f not in seen]
-    lines += [f"include @{f}" for f in seen] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', 'emulation CreateBoardmanAir "air"']
+    lines += [f"include @{f}" for f in seen] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', 'emulation CreateBoardmanAir "air"']
     lines += [f"air LossPercent {loss}"] if loss else []
     logs = []
     for i, (c, elf) in enumerate(chips):

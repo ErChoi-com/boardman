@@ -117,7 +117,7 @@ def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, e
     files = planted(files, plant, work, tag)
     air = "send" in exp and on == "ours"
     heard = work / f"{tag}.heard.json"
-    lines = [f"include @{f}" for f in files] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription @{repl}",
+    lines = [f"include @{f}" for f in files] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription @{repl}",
                                                 f"sysbus LoadELF @{elf}"]
     if air:
         lines += ['emulation CreateBoardmanAir "air"', "connector Connect sysbus.radio air", f'air Play "{TESTS / (name + ".expected.json")}"']

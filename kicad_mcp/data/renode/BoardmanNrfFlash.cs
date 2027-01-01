@@ -16,6 +16,7 @@ using Antmicro.Renode.Peripherals.CPU;
 using Antmicro.Renode.Peripherals.IRQControllers;
 using Antmicro.Renode.Peripherals.Memory;
 using Antmicro.Renode.Peripherals.Miscellaneous;
+using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
@@ -113,17 +114,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         // Busy for a while; code that runs from the flash waits for it, code in RAM goes on.
         private void Take(double us)
         {
-            ready = Math.Max(ready, chip.Now) + (ulong)(us * NrfChip.Us);
+            var now = chip.Now;
+            ready = Math.Max(ready, now) + (ulong)(us * NrfChip.Us);
             if(machine.SystemBus.TryGetCurrentCPU(out var cpu) && cpu is TranslationCPU core && core.PC.RawValue < (ulong)(Flash?.Size ?? 0))
             {
-                core.IsHalted = true;
-                chip.At(ready, () =>
-                {
-                    if(chip.Now >= ready)
-                    {
-                        core.IsHalted = false;
-                    }
-                });
+                core.SkipTime(TimeInterval.FromMicroseconds((ready - now + NrfChip.Us - 1) / NrfChip.Us));     // halting it instead lets the machine's clock run on by itself
             }
         }
 
