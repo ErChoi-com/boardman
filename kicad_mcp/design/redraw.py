@@ -5,6 +5,7 @@ whole design must come out the same or every file is put back.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from ..app import check_not_open, mcp
@@ -19,7 +20,7 @@ def _plain(name: str) -> str:
 def read_sheet(path: str, netlist: list | None = None) -> dict:
     """A sheet's connections as drawn: {"nets" {name: pins}, "power" {rail: pins}, "nc" pins, "ports" {name that goes to
     other sheets: [global or hierarchical, shape]}, "flags" pins whose net carries a PWR_FLAG, "named" [nets whose name is
-    drawn], "rail_symbols" {rail: library id of its symbol}, "parts" how many}. netlist: the design's nets by KiCad's own reading (get_netlist), so that what is joined is
+    drawn], "rail_symbols" {rail: library id of its symbol}, "ways_out" [[net, another label of it to other sheets, global or hierarchical, shape]], "labels_out" the texts of its labels to other sheets, "parts" how many}. netlist: the design's nets by KiCad's own reading (get_netlist), so that what is joined is
     what KiCad joins, however the wires and names lie on one another; read when not given."""
     from ..sch import hierarchy as H, schematic as SC
     from ..sch import sch_drawing_check as D
@@ -50,7 +51,7 @@ def read_sheet(path: str, netlist: list | None = None) -> dict:
     for _, _, t in s.placed():
         if SC._is_power(s, t) and ":" in SC._lib_key(t):
             signs.setdefault(str(SC._prop(t, "Value")), SC._lib_key(t))
-    out = {"nets": {}, "power": {}, "nc": [], "ports": {}, "flags": [], "named": [], "rail_symbols": signs,
+    out = {"nets": {}, "power": {}, "nc": [], "ports": {}, "flags": [], "named": [], "rail_symbols": signs, "ways_out": [], "labels_out": sorted(shape),
            "parts": sum(1 for r in parts if not r.startswith("#"))}
     for n in netlist:
         ps = sorted(q for q in n["pins"] if q in here)
@@ -58,6 +59,11 @@ def read_sheet(path: str, netlist: list | None = None) -> dict:
             continue
         name = _plain(n["name"].rsplit("/", 1)[-1])
         name = rails.get(name, known.get(name, name))
+        on = {full.find(("P", q)) for q in ps}
+        out_by = [t for t in sorted(shape) if full.find(("N", "global", t)) in on]
+        if out_by and name not in shape and name not in rails.values():        # KiCad names a net by the sheet above; here it goes by its way out
+            name = out_by[0]
+        out["ways_out"] += [[name, t, *shape[t]] for t in out_by if t != name]
         if len(n["pins"]) == 1 and here[ps[0]] in marks:
             out["nc"].append(ps[0])
         elif name in rails.values():
@@ -103,13 +109,15 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
     sheets: the names of the sheet files to redraw ("mcu" or "mcu.kicad_sch"; default all). Notes and graphics stay where
     they are. KiCad's netlist is compared before and after, and every file is put back when a connection changed.
     Returns the drawing check's faults on each sheet before and after; drawn_longer: chips drawn with more room between
-    their pins; left_alone: sheets that stay as they were, and why; now_named: nets that had no name and got one where a wire no longer joins them (sync_pcb_from_schematic
+    their pins; left_alone: sheets that stay as they were, and why; renamed: nets that KiCad calls by another of their labels now;
+    now_named: nets that had no name and got one where a wire no longer joins them (sync_pcb_from_schematic
     carries it to the board)."""
     import os
     import tempfile
     from ..kicad import sexpr as S
     from ..kicad.workers import run_all
     from ..sch import hierarchy as H, sch_drawing_check as D
+    from ..sch.sch_router import _NAME_OK
     from .sync import get_netlist
     root = H.project_root(schematic_path)
     files = list(dict.fromkeys(str(n["file"]) for n in H.tree(root) if Path(n["file"]).exists()))
@@ -131,6 +139,8 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
     for f in drawn:
         if any(S.find(box, "pin") for box in S.find(S.parse(read_text(f)), "sheet")):
             left[f] = "it has boxes of other sheets with pins on them, and what goes to such a box is not drawn here; tidy(grid=...) and move(schematic_symbol=...) are"
+        elif any(not _NAME_OK.fullmatch(t) or re.search(r"\[\d+\.\.\d+\]$", t) for t in work[f]["labels_out"]):
+            left[f] = "a bus goes from it to other sheets, and here every net is drawn by itself"
         elif len(H.instance_paths(Path(f))[1]) > 1:
             left[f] = "it is placed more than once in the design, and each copy's connections can't be held"
     if left and (sheets is not None or len(left) == len(drawn)):
@@ -147,8 +157,10 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
         if bad:
             raise ValueError("; ".join(bad))
         now = _joined(root)
+        # of a net's several labels on sheets KiCad takes the one it comes to first, and that can be another one now
+        swapped = {n: now[p] for p, n in nets.items() if n and now.get(p) and now[p] != n and n[0] == now[p][0] == "/"}
         odd = [p for p in now if p not in nets][:3] + [p for p in nets if p not in now][:3] + [
-            f"{n} is now {now[p]}" for p, n in nets.items() if n is not None and now.get(p, n) != n][:3]
+            f"{n} is now {now[p]}" for p, n in nets.items() if n is not None and now.get(p, n) != n and n not in swapped][:3]
         if odd:
             raise ValueError(f"the redrawn sheets join pins differently: {odd}")
     except BaseException:
@@ -158,5 +170,5 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
     from ..sch.sch_autoplace import keep_longer
     longer = keep_longer(str(root))
     return {"sheets": {Path(f).stem: {"parts": work[f]["parts"], "faults_before": faults[f], "faults_after": len(D._sheet(Path(f)))}
-                       for f in drawn}, "netlist": "same as before", **({"left_alone": {Path(f).stem: why for f, why in left.items()}} if left else {}), **({"drawn_longer": longer} if longer else {}), **({"now_named": sorted(new)} if (new := [
+                       for f in drawn}, "netlist": "same as before", **({"left_alone": {Path(f).stem: why for f, why in left.items()}} if left else {}), **({"drawn_longer": longer} if longer else {}), **({"renamed": swapped} if swapped else {}), **({"now_named": sorted(new)} if (new := [
                 now[p] for p, n in nets.items() if n is None and now[p] is not None]) else {})}

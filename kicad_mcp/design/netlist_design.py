@@ -692,7 +692,7 @@ def draw_sheet(spec: dict) -> dict:
     nets = {n: ps for n, ps in every.items() if len(ps) > 1}
     lone = {n: ps[0] for n, ps in every.items() if len(ps) == 1 and n not in ports and n in named}
     r = sch_autoplace.lay_out(path, nets, spec["power"], spec["nc"], names=named, lone=lone, flags=spec.get("flags", ()),
-                              rail_symbols=spec.get("rail_symbols"))
+                              rail_symbols=spec.get("rail_symbols"), ways_out=spec.get("ways_out", ()))
     return {"paper": r.get("paper")}
 
 

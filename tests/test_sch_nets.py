@@ -265,3 +265,21 @@ def test_a_label_with_no_clear_spot_is_drawn_and_said_to_overlap(work):
     assert got["added"] and "untangle_labels" in got.get("overlaps", ""), got
     assert "/LED_A" in {n["name"] for n in _read_netlist(sch)[1]}, _read_netlist(sch)[1]
 
+
+
+def test_a_renamed_global_net_takes_the_same_sheets_other_labels_along(work):
+    """Catches: on a sheet with both a global and a local label of one name, renamed from another sheet or by the global, the local
+    one kept the old name, and the net fell in two with nothing said."""
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.sch.sch_project_more import rename_net
+    from kicad_mcp.sch.project_nets import project_nets
+    root = create_project(str(work / "g"), "g")["schematic"]
+    add_sheet(root, "som")
+    som = str(Path(root).with_name("som.kicad_sch"))
+    for sheet, ref, x in ((root, "R1", 101.6), (som, "R2", 50.8), (som, "R3", 101.6)):
+        SC.add_symbol(sheet, "Device:R", x, 127, ref=ref, value="1k")
+    SC.label_pin(root, "R1.1", "RX0", kind="global"), SC.label_pin(som, "R2.1", "RX0", kind="global"), SC.label_pin(som, "R3.1", "RX0")
+    assert project_nets(root)["RX0"] == {"R1.1", "R2.1", "R3.1"}
+    rename_net(root, "RX0", "TX0")
+    assert project_nets(root)["TX0"] == {"R1.1", "R2.1", "R3.1"}

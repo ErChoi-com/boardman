@@ -26,6 +26,7 @@ import math
 import re
 import shutil
 import uuid as _uuidlib
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import hierarchy as H
@@ -1553,20 +1554,22 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
     if new in names and not merge:
         raise ValueError(f"A net named {new!r} already exists; renaming onto it merges the nets (merge=True)")
     changed = {}
-    hier = any(h == "hierarchical_label" and t[1] == old for _, _, h, t in _blocks(sch.text, _LABEL_HEADS))
+    # a sheet where the name is global has its local and hierarchical labels of that name on the same net
+    whole = {files[0]} | {f for f, s in sheets.items() if any(h == "global_label" and t[1] == old for _, _, h, t in _blocks(s.text, _LABEL_HEADS))
+                          or any(_is_power(s, t) and SC._prop(t, "Value") == old for _, _, t in s.placed())}
+    hier = {f for f in whole if any(h == "hierarchical_label" and t[1] == old for _, _, h, t in _blocks(sheets[f].text, _LABEL_HEADS))}
     for f, s in sheets.items():
-        here = f == files[0]
         text = s.text
         edits = []
         for bs, be, h, t in _blocks(text, _LABEL_HEADS):
-            if t[1] == old and (here or h == "global_label"):
+            if t[1] == old and (f in whole or h == "global_label"):
                 edits.append((bs, be, _LABEL_HEAD_RE.sub(lambda m: m.group(1) + S.q(new), text[bs:be], count=1)))
         for bs, be, t in s.placed():
             if _is_power(s, t) and SC._prop(t, "Value") == old:
                 edits.append((bs, be, _set_field_block(text[bs:be], "Value", new)))
-        # the parent's sheet pins for a renamed hierarchical label of this sheet
+        # the parent's sheet pins for a renamed hierarchical label
         for b in H.sheet_blocks(text) if hier else []:
-            if (f.parent / (b["file"] or "")).resolve() != files[0]:
+            if (f.parent / (b["file"] or "")).resolve() not in hier:
                 continue
             bs, be = b["span"]
             blk = re.sub(r'(\(pin\s+)' + re.escape(S.q(old)) + r'(\s)', lambda m: m.group(1) + S.q(new) + m.group(2),
@@ -1581,9 +1584,11 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
         raise KeyError(f"Nothing on this sheet (or a global label / power symbol elsewhere) names {old!r}")
     for f, (s, text, _) in changed.items():
         check_not_open(f)
-    for f, (s, text, _) in changed.items():
-        s.text = text
-        s.save()
+    from .project_nets import nets_must_stay
+    with nullcontext() if merge else nets_must_stay(schematic_path, f"renaming {old} to {new}", called=False):
+        for f, (s, text, _) in changed.items():
+            s.text = text
+            s.save()
     return {"old": old, "new": new, "items_renamed": sum(n for _, _, n in changed.values()),
             "files": [str(f) for f in changed]}
 

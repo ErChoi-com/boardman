@@ -377,7 +377,7 @@ def _face(sheet, p, want) -> bool:
     return True
 
 
-def _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, st, flags=()):
+def _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, st, flags=(), ways_out=()):
     """Every part, wire, label and sign of the sheet at its place: (drawing, paper, how many blocks, {net: all by wire})."""
     from . import sch_compose as C
     from .style import FLOWS
@@ -421,6 +421,8 @@ def _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, s
              and not any(q in sheet.on for q in by_key[k].pins())]
     if flags:                   # the marks that tell ERC a net is fed: a row of their own, each with its net's sign or name
         drawn[("flags", 0)] = C.row_of([sheet.fed(q) for q in flags], sp.clearance)
+    if ways_out:                # and so the further names that nets have for other sheets
+        drawn[("ways out", 0)] = C.row_of([sheet.way_out(*w) for w in ways_out], sp.clearance)
     if len(alone) > 1:          # mounting holes and test pads that lead nowhere on this sheet: one tidy row
         rows = C.row_of([drawn.pop(k) for k in alone], sp.clearance)
         drawn[("row", 0)] = rows
@@ -628,10 +630,11 @@ def keep_longer(schematic_path) -> list[str]:
 
 
 def lay_out(schematic_path, nets, power=None, no_connect=None, anchors=None, seed=0, sp=None, ground_symbol=None,
-            names=(), lone=None, flags=(), rail_symbols=None) -> dict:
+            names=(), lone=None, flags=(), rail_symbols=None, ways_out=()) -> dict:
     """auto_layout_schematic at the spacing `sp` (default: the project's style). names: the nets whose name is drawn even
     where a wire alone joins them; lone: {net: pin} names of nets with one pin; flags: pins whose nets get a PWR_FLAG;
-    rail_symbols: {rail: library id} of the sheet's own power symbols, for the rails KiCad's library has none for."""
+    rail_symbols: {rail: library id} of the sheet's own power symbols, for the rails KiCad's library has none for; ways_out:
+    [(net or rail, text, global or hierarchical, shape)] of further labels that take a net to other sheets."""
     from .style import load as _style
     from .sch_power import _is_ground, drawn_symbol
     st = _style(schematic_path) if isinstance(schematic_path, str) and Path(schematic_path).exists() else _style()
@@ -640,6 +643,8 @@ def lay_out(schematic_path, nets, power=None, no_connect=None, anchors=None, see
     ports = {pin: (kind, name, shape) for kind, name, shape, pin in _port_labels(sch)}
     for name, pin in (lone or {}).items():
         ports.setdefault(pin, ("local", name, ""))
+    some = {name: pin for pin, (_, name, _) in ports.items()} | {n: ps[0] for n, ps in [*nets.items(), *power.items()]}
+    ways_out = [(some[net], text, kind, shape) for net, text, kind, shape in ways_out]
     signs = {}
     for rail in power:
         lib_id = _rail_symbol(sch, rail, rail_symbols or {})
@@ -654,11 +659,11 @@ def lay_out(schematic_path, nets, power=None, no_connect=None, anchors=None, see
         from .sch_compose import FED
         sch.ensure_lib_symbol("power:PWR_FLAG")
         signs[FED] = (sch.lib_symbol_tree("power:PWR_FLAG"), "PWR_FLAG", False, "power:PWR_FLAG")
-    d, paper, count, wired = _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, st, flags)
+    d, paper, count, wired = _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, st, flags, ways_out)
     _put(sch, d, paper, parts, signs)
     asked = {**nets, **{name: [pin] for name, pin in (lone or {}).items()}}
     nets_kept.check(sch.path, sch.text, asked, {signs[r][1]: ps for r, ps in power.items()},
-                    [(kind, name, shape, pin) for pin, (kind, name, shape) in ports.items() if kind != "local"])
+                    [(kind, name, shape, pin) for pin, (kind, name, shape) in ports.items() if kind != "local"] + [(kind, text, shape, pin) for pin, text, kind, shape in ways_out])
     sch.save()
     return {"placed": len(parts), "blocks": count, "paper": paper, "anchors": sorted({p.ref for p in parts if p.anchor}),
             "wired": sum(wired.values()), "labelled": len(wired) - sum(wired.values()), "power_symbols": len(d.signs), "port_labels": len(ports),

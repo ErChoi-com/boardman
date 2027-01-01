@@ -601,6 +601,15 @@ class Sheet:
                     [self.sign(rail) if rail else self.flag(net, (1, 0))])
         return d
 
+    def way_out(self, pin, text, kind, shape) -> Drawing:
+        """A further label that takes this pin's net to other sheets, on a wire with the net's own sign or name."""
+        d = Drawing()
+        rail = self.rail.get(pin)
+        net = rail or self.on[pin]
+        d.label(kind, text, 0.0, 0.0, 180, shape, net)
+        self.fasten(d, [((0.0, 0.0), (1, 0), self.touching(d, (0.0, 0.0)), 0)], net, [self.sign(rail) if rail else self.flag(net, (1, 0))])
+        return d
+
     def flag(self, net, out) -> tuple:
         """A net's name at the end of its wire, reading along `out`."""
         kind, text, shape = self.port.get(net, ("local", net, ""))
@@ -1618,7 +1627,8 @@ class Joiner:
         index = [i for i, k in enumerate(d.kind) if k % UPRIGHT == LABEL]
         assert len(index) == len(d.labels)
         for lb, i in zip(d.labels, index):
-            by_net.setdefault(lb[6], []).append([lb, i])
+            if lb[1] == self.s.port.get(lb[6], ("local", lb[6]))[1]:        # (a further name for other sheets stays)
+                by_net.setdefault(lb[6], []).append([lb, i])
         gone: set = set()
         before = -1
         while len(gone) > before:       # a name that went may have been in another wire's way

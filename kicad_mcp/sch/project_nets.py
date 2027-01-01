@@ -34,15 +34,15 @@ def project_nets(path) -> dict[str, frozenset]:
 
 
 @contextmanager
-def nets_must_stay(path, doing: str):
+def nets_must_stay(path, doing: str, called: bool = True):
     """For a tool that only changes how a sheet looks: what is done inside is written when KiCad reads the same nets from it, and taken back with an error
-    that names the first pins otherwise."""
+    that names the first pins otherwise. called: and the nets' names too."""
     before = project_nets(path)
     with held_back():
         yield
         after = project_nets(path)
         was, now = ({pins for pins in nets.values() if len(pins) > 1} for nets in (before, after))
-        names = {n for nets in (before, after) for n in nets if before.get(n) != after.get(n) and not n.startswith(("Net-(", "unconnected-("))}
+        names = {n for nets in (before, after) for n in nets if called and before.get(n) != after.get(n) and not n.startswith(("Net-(", "unconnected-("))}
         if was != now or names:
             gone = sorted(was - now, key=lambda g: (len(g), sorted(g)))
             say = f"the connection of {', '.join(sorted(gone[0])[:4])}" if gone else f"the net {sorted(names)[0]}" if names else \

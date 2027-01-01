@@ -442,3 +442,30 @@ def test_pins_between_the_grid_lines_are_wired(work):
     read = {n["name"].lstrip("/"): sorted(n["pins"]) for n in get_netlist(sch)["nets"]}
     assert read["GND"] == ["J1.4", "J2.4"] and set(map(tuple, nets.values())) <= set(map(tuple, read.values())), read
     assert not _kinds(sch) - {"off_grid"}        # J2.2 itself
+
+
+def test_a_sheets_ways_out_survive_a_redraw(work):
+    """A net can leave a sheet under two labels, or under another name than the sheet above gives it, and a supply can too: the
+    connection to the other sheet was left out, and the redraw refused."""
+    from kicad_mcp.sch.hierarchy import add_sheet, add_sheet_pin
+    root = _new(work)
+    for name in ("psu", "load"):
+        add_sheet(root, name, x_mm=50.8 if name == "psu" else 127)
+        sub = str(Path(root).with_name(f"{name}.kicad_sch"))
+        for i in (1, 2, 3):
+            SC.add_symbol(sub, "Device:R", 50.8 * i, 76.2, ref=f"R{i + 3 * (name == 'load')}", value="1k")
+    psu, load = (str(Path(root).with_name(f"{n}.kicad_sch")) for n in ("psu", "load"))
+    for pin in ("R1.1", "R2.1"):
+        SC.label_pin(psu, pin, "VDD")
+    SC.label_pin(psu, "R1.1", "VOUT", kind="hierarchical"), SC.label_pin(psu, "R2.1", "MAIN", kind="hierarchical")
+    SC.connect_power(psu, "R3.1", "+5V"), SC.label_pin(psu, "R3.1", "FIVE", kind="global")
+    SC.label_pin(load, "R4.1", "VIN", kind="hierarchical"), SC.label_pin(load, "R5.1", "VIN", kind="hierarchical")
+    SC.label_pin(load, "R6.1", "FIVE", kind="global")
+    for box, pin in (("psu", "VOUT"), ("psu", "MAIN"), ("load", "VIN")):
+        add_sheet_pin(root, box, pin)
+        SC.label_pin(root, f"{box}.{pin}", "CORE" if pin != "MAIN" else "SPARE")
+    joined = lambda: {frozenset(n["pins"]) for n in get_netlist(root)["nets"] if len(n["pins"]) > 1}  # noqa: E731
+    was = joined()
+    assert {"R1.1", "R2.1", "R4.1", "R5.1"} in was and {"R3.1", "R6.1"} in was, was
+    got = redraw_schematic(root)
+    assert set(got["sheets"]) == {"psu", "load"} and joined() == was, got
