@@ -154,7 +154,7 @@ class Statics:
             self.shape.extend((s.clr, oracle._override.get(id(s), -1.0), oracle._padmask.get(id(s), 0.0), oracle._hole_override.get(id(s.tag), -1.0),
                                *s.bbox))
             self.fact.extend((s.net, self.CLASSES[s.cls], every if s.cls == "edge" else sum(1 << lay for lay in set(s.layers)),
-                              bool(getattr(s.tag, "kind", None)) | hasattr(s.tag, "name") << 1 | art << 2 | poly << 3,
+                              (bool(getattr(s.tag, "kind", None)) and not oracle.takes_vias(s)) | hasattr(s.tag, "name") << 1 | art << 2 | poly << 3,
                               len(self.points) // 2, len(s.g) if poly else 0))
             if poly:
                 self.points.extend(v for at in s.g for v in at)

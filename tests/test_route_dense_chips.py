@@ -107,3 +107,50 @@ def test_a_crystal_on_the_other_side_of_the_board_is_joined(board):
     out = route_board(board, plan={"global": {"time_budget_s": 5}})
     vias = [t.GetNetname() for t in load(board).GetTracks() if t.GetClass() == "PCB_VIA"]
     assert not out["failed"] and vias == ["XTAL_IN"], (out["failed"], vias)         # round the wall, not under it
+
+
+def _electrodes(**more) -> tuple[dict, list]:
+    """Nine pads of 1.9 mm with 0.3 mm between them: no track passes, and the one in the middle has pads all round."""
+    pads = [_pad(f"E{k}", f"N{k}", 4 + 2.2 * (k % 3), 4 + 2.2 * (k // 3), 0.95) | {"shapes": [[[0], "box", [4 + 2.2 * (k % 3), 4 + 2.2 * (k // 3), 1, 0, 0.95, 0.95, 0]]],
+            **more} for k in range(9)]
+    return {"layers": ["T", "B"], "rules": {"clearance": 0.15, "track_width": 0.15, "via": 0.6, "drill": 0.3}, "nets": {f"N{k}": RULE for k in range(9)},
+            "outline": {"polys": [{"o": [[0, 0], [14, 0], [14, 12], [0, 12]]}]}, "pads": [*pads, _pad("R", "N4", 12, 6.2)]}, [("E4", "R")]
+
+
+def test_a_via_stands_in_a_big_pad_that_gets_no_solder():
+    """Of 120 bare electrodes the 60 in the middle can only be left downwards. Vias kept out of every pad, for the solder they draw off: all 60 stayed open."""
+    board, pairs = _electrodes(bare=True)
+    got = route(board, pairs, seconds=10)
+    assert got["open"] == [] and [v[3] for v in got["vias"]] == [0.6] * len(got["vias"]) != []
+    board, pairs = _electrodes()
+    assert route(board, pairs, seconds=3)["open"] == pairs
+
+
+def test_the_pads_without_solder_are_known_from_the_board(tmp_path):
+    """No paste of its own and none drawn over it by its part, as on the land under a chip; gold fingers are no such pads, and small ones aren't big enough."""
+    import pcbnew
+    from kicad_mcp._copper.pcb.workers import guided_board
+    b, fp = pcbnew.BOARD(), None
+    at = pcbnew.VECTOR2I_MM
+    for ref, x, layers, size, kind in (("E", 5, (pcbnew.F_Cu, pcbnew.F_Mask), 1.9, pcbnew.PAD_ATTRIB_SMD), ("S", 10, (pcbnew.F_Cu, pcbnew.F_Mask, pcbnew.F_Paste), 1.9, pcbnew.PAD_ATTRIB_SMD),
+                                       ("U", 15, (pcbnew.F_Cu, pcbnew.F_Mask), 1.9, pcbnew.PAD_ATTRIB_SMD), ("U", 15, (pcbnew.F_Paste,), 0.8, pcbnew.PAD_ATTRIB_SMD),
+                                       ("G", 20, (pcbnew.F_Cu, pcbnew.F_Mask), 1.9, pcbnew.PAD_ATTRIB_CONN)):
+        if fp is None or fp.GetReference() != ref:
+            fp = pcbnew.FOOTPRINT(b)
+            fp.SetReference(ref)
+            b.Add(fp)
+        pad = pcbnew.PAD(fp)
+        pad.SetAttribute(kind)
+        pad.SetSize(at(size, size))
+        pad.SetPosition(at(x, 5))
+        pad.SetLayerSet(pcbnew.LSET())
+        ls = pcbnew.LSET()
+        for l in layers:
+            ls.AddLayer(l)
+        pad.SetLayerSet(ls)
+        pad.SetNumber("1" if pcbnew.F_Cu in layers else "")
+        fp.Add(pad)
+    path = tmp_path / "b.kicad_pcb"
+    b.Save(str(path))
+    got = {p["ref"]: p.get("bare", False) for p in guided_board.op_extract(pcbnew.LoadBoard(str(path)), {}, {})["pads"] if p["layers"]}
+    assert got == {"E": True, "S": False, "U": False, "G": False}

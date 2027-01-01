@@ -27,7 +27,7 @@ class Net:
 
 
 class Pad:
-    __slots__ = ("ref", "num", "net", "x", "y", "kind", "layers", "shapes", "cluster", "fn", "pt", "name")
+    __slots__ = ("ref", "num", "net", "x", "y", "kind", "layers", "shapes", "cluster", "fn", "pt", "name", "bare")
 
     def __init__(self):
         self.shapes = {}
@@ -151,7 +151,7 @@ class Board:
             p.net = net.id if net else 0
             p.layers = tuple(d.get("layers") or ())
             p.cluster = d.get("c", 0)
-            p.fn, p.pt = d.get("fn", ""), d.get("pt", "")
+            p.fn, p.pt, p.bare = d.get("fn", ""), d.get("pt", ""), bool(d.get("bare"))
             clr = d.get("clearance") or (net.clearance if net else self.default_clr)
             for lays, kind, g in d.get("shapes") or []:
                 if kind == "box":

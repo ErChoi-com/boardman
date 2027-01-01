@@ -418,7 +418,7 @@ def _still_map(ctx, conn, box, lays, looked, p, gx0, gy0, hw, cl, vr, vdrill, us
         for l in looked:
             for s in near[l]:
                 n = need(net, vr, s, l, "via", vdrill, cl)
-                own_pad = (s.cls == "cu" and s.net == nid and nid and getattr(s.tag, "kind", None))
+                own_pad = (s.cls == "cu" and s.net == nid and nid and getattr(s.tag, "kind", None) and not orc.takes_vias(s))
                 if n == NO_NEED:
                     if not own_pad:
                         continue

@@ -562,6 +562,12 @@ class Oracle:
             return False
         return self.inside(x1, y1) and self.inside(x2, y2)
 
+    @staticmethod
+    def takes_vias(s) -> bool:
+        """Whether a via of a pad's net may stand in the pad: a big one that no solder comes on, as an electrode or the land of a test needle."""
+        x0, y0, x1, y1 = s.bbox
+        return getattr(s.tag, "bare", False) and (x1 - x0) * (y1 - y0) >= EXPOSED_MM2
+
     def _in_own_pad(self, x, y, drill, nid):
         """The pad of the via's own net that its hole would come into, if there is one: open, it draws the pad's solder off, and beside a
         plated hole or slot the two drills meet. Not an exposed pad, whose vias belong inside."""
