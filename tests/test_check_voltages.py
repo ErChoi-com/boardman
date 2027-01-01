@@ -10,6 +10,11 @@ check plus a kicad-cli export: few seeds.
 """
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
+import pytest
+
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
@@ -751,3 +756,59 @@ def test_a_range_is_not_taken_from_the_plug_where_the_board_feeds_the_net(work):
     for i, (parts, nets) in enumerate(free):
         out = M.check_voltages(_board(work, {**j, **parts, "C1": "100n 16V"}, nets), expect={"VOUT": [3.0, 3.4]})
         assert out["given"] == ["VOUT"] and out["passed"] is True, (i, out)
+
+
+def test_a_chips_ground_is_found_by_its_name_when_its_symbol_calls_it_passive(work):
+    """A maker's LM1949 symbol has SUPPLY as its power pins and SUPPLY_GND passive: the 5 V supply was taken for the
+    chip's ground, and every pin on 0 V failed as 'below the chip's ground 5 V'. A pin that is below it still fails."""
+    for rail, fails in (("GND", False), ("-5V", True)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Logic_LevelTranslator:TXB0104D", 120, 60, ref="U1")
+        text = Path(sch).read_text()
+        start = text.index('(symbol "Logic_LevelTranslator:TXB0104D"')
+        at = text.rindex("(pin power_in", start, text.index('(name "GND"', start))
+        Path(sch).write_text(text[:at] + "(pin passive" + text[at + len("(pin power_in"):])
+        for pin, net in (("1", "+3V3"), ("14", "+5V"), ("7", "GND")):
+            SC.connect_power(sch, f"U1.{pin}", net)
+        _divider(sch, rail, "1k", "1k")
+        SC.label_pin(sch, "U1.8", "MID")
+        out = M.check_voltages(sch, rails={"-5V": -5.0} if fails else None)
+        assert [v["pin"] for v in out["violations"] if v["check"] == "below_ground"] == ["U1.8"] * fails, out["violations"]
+
+
+def test_a_connector_is_not_judged_as_a_chip(work):
+    """A fan plug with two supply pins drawn as power inputs (jetson's J12) failed as "0 V below the chip's ground 3.3 V": a plug has
+    no supply of its own. The same pins on a chip still fail."""
+    for ref, fails in (("J1", False), ("U1", True)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Logic_LevelTranslator:TXB0104D", 120, 60, ref=ref)
+        for pin, net in (("1", "+3V3"), ("14", "+5V"), ("7", "GND")):
+            SC.connect_power(sch, f"{ref}.{pin}", net)
+        _divider(sch, "-5V", "1k", "1k")
+        SC.label_pin(sch, f"{ref}.8", "MID")
+        out = M.check_voltages(sch, rails={"-5V": -5.0})
+        assert [v["pin"] for v in out["violations"]] == [f"{ref}.8"] * fails, out["violations"]
+
+
+def test_a_rail_drawn_on_a_sheet_below_is_a_rail(work):
+    """Supply symbols that stand on the sub-sheets alone name their nets for the whole project."""
+    from kicad_mcp.sch.hierarchy import add_sheet
+    sch = _new(work)
+    child = add_sheet(sch, "Sub", x_mm=152.4, y_mm=50.8)["file"]
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1", value="1k")
+    SC.add_symbol(child, "Device:R", 50.8, 50.8, ref="R2", value="1k")
+    SC.connect_power(sch, "R1.1", "+5V")
+    SC.connect_power(child, "R2.1", "+3V3")
+    SC.connect_power(child, "R2.2", "GND")
+    assert M._power_names(sch) == M._power_names(child) == {"+5V", "+3V3", "GND"}
+
+
+def test_parts_with_no_number_yet_are_named(work):
+    """Two resistors still called R? ended in ngspice's "circuit not parsed"."""
+    sch = create_project(str(work / "q"), "q")["schematic"]
+    for ref, x in (("R1", 50.8), ("R2", 101.6)):
+        SC.add_symbol(sch, "Device:R", x, 76.2, ref=ref, value="1k")
+        SC.connect_power(sch, f"{ref}.1", "+5V"), SC.connect_power(sch, f"{ref}.2", "GND")
+    Path(sch).write_text(re.sub(r'"R[12]"(?=[\s)])', '"R?"', Path(sch).read_text(encoding="utf-8")), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"no number yet \(R\?\).*annotate"):
+        M.check_voltages(sch)

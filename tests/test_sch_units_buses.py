@@ -12,6 +12,7 @@ control case (no bus) proves the test can tell.
 from __future__ import annotations
 
 import itertools
+import json
 import math
 from pathlib import Path
 
@@ -195,6 +196,28 @@ def test_bus_connects_members_across_sheets(work):
     P.postcondition(f, _gen_hier_bus, holds, seeds=range(5))
 
 
+def test_a_list_of_bus_members_named_in_the_project_joins_them_across_sheets(work):
+    """KiCad 10 keeps such names in the .kicad_pro. Read without that file the members are other nets, and every change that is judged
+    by the project's nets is judged by wrong ones."""
+    from kicad_mcp.sch.project_nets import project_nets
+    sch = _fresh(work)
+    pro = Path(sch).with_suffix(".kicad_pro")
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    d.setdefault("schematic", {})["bus_aliases"] = {"PAIR": ["SDA", "SCL"]}
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    child = H.add_sheet(sch, "Sub", 152.4, 50.8, 30.48, 20.32)["file"]
+    pin = H.add_sheet_pin(sch, "Sub", "{PAIR}")
+    (lx, ly), (x, y), ends = pin["child_label_at"], pin["at"], []
+    for s, start, way in ((child, (lx, ly), 25.4), (sch, (x, y), -50.8)):
+        at = (start[0] + way, start[1] + 25.4)
+        M.add_bus(s, [list(start), [at[0], start[1]], list(at)])
+        ends.append([SC.add_symbol(s, "Device:R", 50.8 + 12.7 * i, 165.1)["ref"] + ".1" for i in (0, 1)])
+        M.add_bus_fanout(s, "{PAIR}", *at, members=["SDA", "SCL"], pins=ends[-1], label_bus=False)
+    want = {frozenset(pair) for pair in zip(*ends)}
+    assert want <= set(project_nets(sch).values())
+    assert want <= {frozenset(n["pins"]) for n in get_netlist(sch)["nets"]}
+
+
 # ----------------------------------------------------------------------------- hostile input
 _HOSTILE_NUM = [0, -1, 1e9, float("nan"), float("inf"), "12", None, [], True, 2.5, -2.54, 2000.01]
 _HOSTILE_STR = ["", " ", "D[0..7", "D[7..0]", "{", "{}", "{A {B}}", "D[0..99999]", "U1", "U1.99", "R1.1",
@@ -332,3 +355,19 @@ def test_reused_sheet_keeps_units_together(work):
                                                          "Amplifier_Operational:LM324"]),
                                       "units": [1, 2, 3] if rng.random() < 0.5 else [1, 2],
                                       "extra": rng.randint(0, 2)}, holds, seeds=range(5))
+
+
+def test_a_deleted_part_goes_with_all_its_units(work):
+    """A resistor network drawn as four units: "Deleted RN1", and three of them still stood there."""
+    root = _fresh(work)
+    sub = H.add_sheet(root, "Sub", x_mm=152.4, y_mm=50.8)["file"]
+    M.add_symbol_units(root, "Amplifier_Operational:LM324", 50.8, 50.8, ref="U1", units=[1, 2, 5])
+    SC.add_symbol(root, "Device:R", 25.4, 127, ref="R1")
+    assert SC.delete_symbol(root, "U1") == "Deleted U1 (3 units)"
+    assert [s["ref"] for s in SC.list_schematic_symbols(root)] == ["R1"]
+    SC.add_symbol(root, "Amplifier_Operational:LM324", 50.8, 50.8, ref="U1")
+    SC.add_symbol(sub, "Amplifier_Operational:LM324", 50.8, 50.8, ref="U2", unit=2)
+    SC.add_symbol(sub, "Device:R", 25.4, 127, ref="R2")
+    Path(sub).write_text(Path(sub).read_text(encoding="utf-8").replace('"U2"', '"U1"'), encoding="utf-8")
+    assert SC.delete_symbol(root, "U1") == "Deleted U1; the project still has a U1 on another sheet"
+    assert sorted(c["ref"] for c in get_netlist(root)["components"]) == ["R1", "R2", "U1"]

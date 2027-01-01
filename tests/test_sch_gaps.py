@@ -20,7 +20,9 @@ from kicad_mcp.design.sync import get_netlist
 from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.sch import sch_autoplace as A
+from kicad_mcp.sch import nets_kept as K
 from kicad_mcp.sch import sch_compose as C
+from kicad_mcp.sch import sch_router as R
 from kicad_mcp.sch import symbol_stretch as L
 from kicad_mcp.sch import text_size as T
 from kicad_mcp.sch.sch_drawing_check import _sheet
@@ -350,3 +352,247 @@ def test_a_drawing_that_joins_two_nets_is_not_written(work, monkeypatch):
         with pytest.raises(RuntimeError, match="nothing was written"):
             A.auto_layout_schematic(sch, nets, power=power, no_connect=nc)
         assert Path(sch).read_bytes() == before
+
+
+def test_a_supply_symbol_of_the_projects_own_is_one(work):
+    """Projects brought forward from KiCad 5 hold their supply symbols as <project>-rescue:GND, others draw their own: boardman told them by
+    the library's name, so a redrawn sheet lost the nets' names, and the voltage check knew no supply."""
+    from kicad_mcp.checks.check_voltages import _power_names, check_voltages
+    sch = create_project(str(work / "own"), "own")["schematic"]
+    for i, ref in enumerate(("R1", "R2", "R3")):
+        SC.add_symbol(sch, "Device:R", 76.2 + 25.4 * i, 76.2, ref=ref, value="1k")
+        SC.connect_power(sch, f"{ref}.1", "+3V3")
+        SC.connect_power(sch, f"{ref}.2", "GND")
+    text = Path(sch).read_text(encoding="utf-8")
+    Path(sch).write_text(text.replace('"power:', '"own-rescue:'), encoding="utf-8")
+    assert _power_names(sch) == {"+3V3", "GND"}
+    assert set(read_sheet(sch)["power"]) == {"+3V3", "GND"}
+    nets = lambda: {(n["name"], frozenset(n["pins"])) for n in get_netlist(sch)["nets"]}  # noqa: E731
+    before = nets()
+    redraw_schematic(sch)
+    assert nets() == before
+    assert check_voltages(sch)["nets"]["+3V3"] == 3.3
+
+
+def test_names_as_other_people_write_them_survive_a_redraw(work):
+    """Every SparkFun sheet was refused: a bar over a name (~{RESET}), a slash or a backslash in it, and a supply whose symbol
+    is the project's own, or KiCad's VCC with another name on it."""
+    sch = _new(work)
+    for i in range(1, 7):
+        SC.add_symbol(sch, "Device:R", 50.8 * i, 76.2, ref=f"R{i}", value="1k")
+    names = {"~{RESET}": "global", "R{slash}~{W}": "local", "IO2\\CLK(RMII)": "global", "MOTOR A": "hierarchical"}
+    for i, (name, kind) in enumerate(names.items(), 1):
+        for pin in (f"R{i}.1", f"R{i + 1}.2"):
+            SC.label_pin(sch, pin, name, kind=kind)
+    for pin in ("R5.1", "R6.2"):
+        SC.connect_power(sch, pin, "VCC")
+    SC.connect_power(sch, "R6.1", "+3V3")
+    SC.connect_power(sch, "R1.2", "+3V3")
+    s = SC.Sch(sch)
+    own = s.lib_symbol_text("power:+3V3").replace("power:+3V3", "Mine:3.3V").replace('"+3V3', '"3.3V')
+    s.text = s.text.replace(s.lib_symbol_text("power:+3V3"), own).replace('"power:+3V3"', '"Mine:3.3V"').replace('"+3V3"', '"3.3V"')
+    a, b = s.text.split("(sheet_instances") if "(sheet_instances" in s.text else (s.text, None)
+    a = a.replace('(property "Value" "VCC"', '(property "Value" "VIN_5V"')
+    s.text = a if b is None else a + "(sheet_instances" + b
+    s.save()
+    nets = {n["name"]: sorted(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert {"~{RESET}", "/R{slash}~{W}", "IO2\\CLK(RMII)", "/MOTOR A", "3.3V", "VIN_5V"} <= set(nets), nets
+    redraw_schematic(sch)
+    assert {n["name"]: sorted(n["pins"]) for n in get_netlist(sch)["nets"]} == nets
+
+
+def test_a_bus_is_no_net_name():
+    from kicad_mcp.sch.sch_router import _NAME_OK
+    assert all(map(_NAME_OK.fullmatch, ["~{RESET}", "FLASH_~{CS}", "I^{2}C", "A B", "R{slash}W", "D[0..7]", "IO1|IO2"]))
+    assert not any(map(_NAME_OK.fullmatch, ["", " A", "A ", "A  B", "USB{D+ D-}", "{LED}", "MEM{A}", 'A"B', "~{", "A\nB"]))
+
+
+def test_a_sheet_taken_over_from_another_project_is_read_by_its_own_names(work):
+    """A sheet copied from an older design keeps that design's part names beside its own. Read alone it got the old ones, and a
+    redraw that had drawn everything right was thrown away: "the drawing would part TP16.1 from R17.2"."""
+    sch = _new(work)
+    for i in (1, 2):
+        SC.add_symbol(sch, "Device:R", 50.8 * i, 76.2, ref=f"R{i}", value="1k")
+    SC.label_pin(sch, "R1.1", "BI"), SC.label_pin(sch, "R2.1", "BI")
+    s = SC.Sch(sch)
+    old = '(instances (project "older" (path "/aaaaaaaa-1111-4111-8111-111111111111" (reference "R6") (unit 1)))'
+    s.text = s.text.replace("(instances", old, 1)
+    s.save()
+    redraw_schematic(sch)
+    assert {"R1.1", "R2.1"} in [set(n["pins"]) for n in get_netlist(sch)["nets"]]
+
+
+def _between_the_lines(work) -> str:
+    """A sheet with a jack J1 whose pins all stand half a step off the grid and a part J2 with one such pin."""
+    sch = _new(work)
+    pin = '(pin passive line (at {} {} {}) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    parts = {"Jack": [(5.08, -1.905, 180), (5.08, 0.635, 180), (5.08, -0.635, 180), (5.08, 1.905, 180)],
+             "Odd": [(5.08, 2.54, 180), (5.08, 0.635, 180), (5.08, -2.54, 180), (-5.08, 0, 0)]}
+    Path(sch).with_name("Mine.kicad_sym").write_text('(kicad_symbol_lib (version 20241209) (generator "t")\n' + "\n".join(
+        f'(symbol "{n}" (property "Reference" "J" (at 0 6 0) (effects (font (size 1.27 1.27)))) (property "Value" "{n}" (at 0 -6 0) '
+        f'(effects (font (size 1.27 1.27))))\n(symbol "{n}_1_1" (rectangle (start -2.54 3.81) (end 2.54 -3.81) (stroke (width 0) '
+        f'(type default)) (fill (type none)))\n' + "\n".join(pin.format(x, y, a, i, i) for i, (x, y, a) in enumerate(ps, 1)) + "))"
+        for n, ps in parts.items()) + ")", encoding="utf-8")
+    table = Path(sch).with_name("sym-lib-table")
+    table.write_text('(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    for i, n in enumerate(("Jack", "Odd")):
+        SC.add_symbol(sch, f"Mine:{n}", 76.2 + 76.2 * i, 76.2, ref=f"J{i + 1}")
+    return sch
+
+
+def test_pins_between_the_grid_lines_are_wired(work):
+    """A jack drawn about its middle has every pin half a step off the grid, and another maker's part one pin alone: the wires
+    ended beside them, and the whole redraw was refused."""
+    sch = _between_the_lines(work)
+    nets = {f"N{k}": [f"J1.{k}", f"J2.{k}"] for k in (1, 2, 3)}
+    got = A.auto_layout_schematic(sch, nets, {"GND": ["J1.4", "J2.4"]})
+    assert got["placed"] == 2
+    read = {n["name"].lstrip("/"): sorted(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert read["GND"] == ["J1.4", "J2.4"] and set(map(tuple, nets.values())) <= set(map(tuple, read.values())), read
+    assert not _kinds(sch) - {"off_grid"}        # J2.2 itself
+
+
+def test_a_wire_reaches_a_pin_that_stands_beside_the_grid(work):
+    """connect_pins and connect_power ended on the nearest grid point, next to the pin, and answered that it was wired."""
+    sch = _between_the_lines(work)
+    groups = lambda: {frozenset(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1}
+    assert SC.connect_pins(sch, "J1.1", "J2.1")["wired"]
+    assert SC.connect_pins(sch, "J1.2", "J2.2")["wired"]
+    assert groups() == {frozenset({"J1.1", "J2.1"}), frozenset({"J1.2", "J2.2"})}
+    SC.connect_power(sch, "J1.3", "+3V3")
+    SC.connect_power(sch, "J2.3", "+3V3")
+    SC.label_pin(sch, "J1.4", "N4")
+    SC.label_pin(sch, "J2.4", "N4")
+    assert groups() == {frozenset({f"J1.{k}", f"J2.{k}"}) for k in (1, 2, 3, 4)}
+
+
+def test_a_new_wire_joins_one_that_runs_beside_the_grid(work):
+    sch = _between_the_lines(work)
+    a, b = (next(p for p in SC.get_symbol_pins(sch, r) if p["pin"] == r + ".2") for r in ("J1", "J2"))
+    SC.add_wire(sch, [[a["x_mm"], a["y_mm"]], [b["x_mm"], a["y_mm"]], [b["x_mm"], b["y_mm"]]])
+    SC.connect_pins(sch, "J2.4", "J1.2")
+    assert {frozenset(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1} == {frozenset({"J1.2", "J2.2", "J2.4"})}
+
+
+def test_wires_that_would_join_something_else_beside_the_grid_are_not_written(work, monkeypatch):
+    """What is drawn on a sheet beside the grid is read again before it is saved."""
+    sch = _between_the_lines(work)
+    monkeypatch.setattr(R._Model, "to_things", lambda self: [])
+    before = Path(sch).read_text(encoding="utf-8")
+    for do in (lambda: SC.connect_pins(sch, "J1.1", "J2.1"), lambda: SC.connect_power(sch, "J1.3", "+3V3")):
+        with pytest.raises(ValueError, match="nothing was written"):
+            do()
+        assert Path(sch).read_text(encoding="utf-8") == before
+
+
+def test_a_pin_number_or_name_with_a_dot_is_found(work):
+    """RM3.1.1 was "No symbol 'RM3.1'": Olimex's resistor networks number their pins 1.1 to 4.2, and a module has pins called 3.3V."""
+    from kicad_mcp.kicad.sexpr import ref_pin
+    from kicad_mcp.sch.sch_nets import name_net, reconnect_pin
+    assert [ref_pin(q) for q in ("U1.7", "RM3.1.1", "J2.3.3V", "1.1V_1.2", "#PWR05.1", "U3B.A1")] == [
+        ("U1", "7"), ("RM3", "1.1"), ("J2", "3.3V"), ("1.1V_1", "2"), ("#PWR05", "1"), ("U3B", "A1")]
+    sch = _new(work)
+    pin = '(pin passive line (at {} {} {}) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    pins = [(-5.08, 1.27, 0, "A", "1.1"), (-5.08, -1.27, 0, "3.3V", "2.1"), (5.08, 1.27, 180, "B", "1.2"), (5.08, -1.27, 180, "C", "2.2")]
+    Path(sch).with_name("Mine.kicad_sym").write_text(
+        '(kicad_symbol_lib (version 20241209) (generator "t")\n(symbol "Pack" (property "Reference" "RM" (at 0 6 0) (effects (font (size 1.27 1.27)))) '
+        '(property "Value" "Pack" (at 0 -6 0) (effects (font (size 1.27 1.27))))\n(symbol "Pack_1_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '
+        "(stroke (width 0) (type default)) (fill (type none)))\n" + "\n".join(pin.format(*p) for p in pins) + ")))", encoding="utf-8")
+    Path(sch).with_name("sym-lib-table").write_text(
+        '(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    SC.add_symbol(sch, "Mine:Pack", 76.2, 76.2, ref="RM3")
+    SC.add_symbol(sch, "Mine:Pack", 127, 76.2, ref="RM4")
+    SC.label_pin(sch, "RM3.1.1", "SDA")
+    SC.label_pin(sch, "RM4.1.2", "SDA")
+    name_net(sch, "RM3.2.2", "SCL")
+    reconnect_pin(sch, "RM4.3.3V", "SCL")       # by its name
+    nets = lambda: {n["name"].lstrip("/"): sorted(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1}  # noqa: E731
+    assert nets() == {"SDA": ["RM3.1.1", "RM4.1.2"], "SCL": ["RM3.2.2", "RM4.2.1"]}
+    redraw_schematic(sch)
+    assert nets() == {"SDA": ["RM3.1.1", "RM4.1.2"], "SCL": ["RM3.2.2", "RM4.2.1"]}
+
+
+def test_a_sheets_ways_out_survive_a_redraw(work):
+    """A net can leave a sheet under two labels, or under another name than the sheet above gives it, and a supply can too: the
+    connection to the other sheet was left out, and the redraw refused."""
+    from kicad_mcp.sch.hierarchy import add_sheet, add_sheet_pin
+    root = _new(work)
+    for name in ("psu", "load"):
+        add_sheet(root, name, x_mm=50.8 if name == "psu" else 127)
+        sub = str(Path(root).with_name(f"{name}.kicad_sch"))
+        for i in (1, 2, 3):
+            SC.add_symbol(sub, "Device:R", 50.8 * i, 76.2, ref=f"R{i + 3 * (name == 'load')}", value="1k")
+    psu, load = (str(Path(root).with_name(f"{n}.kicad_sch")) for n in ("psu", "load"))
+    for pin in ("R1.1", "R2.1"):
+        SC.label_pin(psu, pin, "VDD")
+    SC.label_pin(psu, "R1.1", "VOUT", kind="hierarchical"), SC.label_pin(psu, "R2.1", "MAIN", kind="hierarchical")
+    SC.connect_power(psu, "R3.1", "+5V"), SC.label_pin(psu, "R3.1", "FIVE", kind="global")
+    SC.label_pin(load, "R4.1", "VIN", kind="hierarchical"), SC.label_pin(load, "R5.1", "VIN", kind="hierarchical")
+    SC.label_pin(load, "R6.1", "FIVE", kind="global")
+    for box, pin in (("psu", "VOUT"), ("psu", "MAIN"), ("load", "VIN")):
+        add_sheet_pin(root, box, pin)
+        SC.label_pin(root, f"{box}.{pin}", "CORE" if pin != "MAIN" else "SPARE")
+    joined = lambda: {frozenset(n["pins"]) for n in get_netlist(root)["nets"] if len(n["pins"]) > 1}  # noqa: E731
+    was = joined()
+    assert {"R1.1", "R2.1", "R4.1", "R5.1"} in was and {"R3.1", "R6.1"} in was, was
+    got = redraw_schematic(root)
+    assert set(got["sheets"]) == {"psu", "load"} and joined() == was, got
+
+
+def test_a_point_given_on_something_beside_the_grid_stays_on_it(work):
+    """add_wire, add_label and add_junction moved every point to the grid, away from the very pin or wire whose place had been given."""
+    sch = _between_the_lines(work)
+    at = {p["pin"]: (p["x_mm"], p["y_mm"]) for r in ("J1", "J2") for p in SC.get_symbol_pins(sch, r)}
+    a, b = at["J1.2"], at["J2.2"]
+    SC.add_wire(sch, [a, (b[0], a[1]), b])
+    mid = (round((a[0] + b[0]) / 2, 1), a[1])
+    SC.add_wire(sch, [mid, (mid[0], 63.5)])
+    SC.add_junction(sch, *mid)
+    SC.add_label(sch, "A_NAME", *mid)
+    SC.add_label(sch, "A_NAME", *at["J1.4"])
+    SC.add_wire(sch, [(63.6, 63.4), (mid[0], 63.5)])
+    (net,) = [n for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1]
+    assert net["name"].endswith("A_NAME") and sorted(net["pins"]) == ["J1.2", "J1.4", "J2.2"]
+    ends = [[tuple(map(float, q[1:3])) for q in S.find(S.first(w, "pts"), "xy")] for w in S.find(SC.Sch(sch).tree, "wire")]
+    assert all(p[0] == q[0] or p[1] == q[1] for p, q in ends) and ends[-1][0] == (63.5, 63.5)
+
+
+def test_a_stub_out_of_a_pin_beside_the_grid_is_straight(work):
+    sch = _between_the_lines(work)
+    for k in (1, 2, 3, 4):
+        SC.label_pin(sch, f"J1.{k}", f"N{k}")
+    for w in S.find(SC.Sch(sch).tree, "wire"):
+        (_, x0, y0), (_, x1, y1) = S.find(S.first(w, "pts"), "xy")
+        assert y0 == y1 and x0 != x1
+
+
+def test_what_new_wires_did_is_told_with_a_pin_drawn_twice():
+    """Two drawings of one pad on two nets: compared one drawing at a time, a wire elsewhere was said to part the nets, and refused."""
+    before = {(frozenset({"U1.9"}), frozenset()), (frozenset({"U1.9", "C1.1"}), frozenset({("G", "VCC")})), (frozenset({"R1.1"}), frozenset()),
+              (frozenset({"R2.1"}), frozenset())}
+    joined = {x for x in before if not x[0] & {"R1.1", "R2.1"}} | {(frozenset({"R1.1", "R2.1"}), frozenset())}
+    assert K.other_than(before, joined, [{"R1.1", "R2.1"}]) == ""
+    assert K.other_than(before, before, [{"R1.1", "R2.1"}]) == "leave R1.1 and R2.1 apart"
+    assert K.other_than(before, joined, []) == "join R1.1 to R2.1"
+    assert K.other_than(before, before, [{"R1.1", ("G", "VCC")}, {"Sub.OUT", "R2.1"}]) == "leave VCC and R1.1 apart"
+
+
+def test_a_chain_of_sheets_with_the_same_labels_is_redrawn(work):
+    """The data of one converter goes into the next: KiCad calls the second one's SDI net "/one/SDO", and the redraw took it for the
+    second one's own SDO."""
+    from kicad_mcp.sch.hierarchy import add_sheet, add_sheet_pin
+    root = _new(work)
+    for i, name in enumerate(("one", "two")):
+        add_sheet(root, name, x_mm=50.8 + 76.2 * i)
+        sub = str(Path(root).with_name(f"{name}.kicad_sch"))
+        for k, label in enumerate(("SDI", "SDO")):
+            ref = f"R{1 + k + 2 * i}"
+            SC.add_symbol(sub, "Device:R", 50.8 + 50.8 * k, 76.2, ref=ref, value="1k")
+            SC.label_pin(sub, f"{ref}.1", label, kind="hierarchical")
+            add_sheet_pin(root, name, label)
+    SC.connect_pins(root, "one.SDO", "two.SDI")
+    nets = {n["name"]: sorted(n["pins"]) for n in get_netlist(root)["nets"]}
+    assert nets["/one/SDO"] == ["R2.1", "R3.1"] and nets["/two/SDO"] == ["R4.1"], nets
+    assert read_sheet(str(Path(root).with_name("two.kicad_sch")))["nets"] == {"SDI": ["R3.1"], "SDO": ["R4.1"]}
+    redraw_schematic(root)
+    assert {n["name"]: sorted(n["pins"]) for n in get_netlist(root)["nets"]} == nets

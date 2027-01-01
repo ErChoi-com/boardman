@@ -411,6 +411,7 @@ def check_part_heat(path: str, intent: dict | str | None = None, hot_w: float = 
     power_w, tj_c, limit_c, ok}], hot, needs}."""
     from ..checks.design_check import _project
     from ..checks.stress import check_stress
+    from ..checks.verdict import verdict
     if isinstance(hot_w, bool) or not isinstance(hot_w, (int, float)) or hot_w < 0:
         raise ValueError(f"hot_w must be a number of watts >= 0, got {hot_w!r}")
     p = Path(path)
@@ -422,5 +423,7 @@ def check_part_heat(path: str, intent: dict | str | None = None, hot_w: float = 
               "limit_c": f["limit"], "ok": f["ok"]} for f in st["findings"] if f["check"] in HEAT_CHECKS]
     needs = [n for n in st["needs"] if n["check"] in HEAT_CHECKS]
     hot = sorted({q["part"] for q in parts if (q["power_w"] or 0) >= hot_w})
-    return {"passed": all(q["ok"] for q in parts) and not any(n.get("power_path") for n in needs),
-            "parts": parts, "hot": hot, "needs": needs}
+    open_ = any(n.get("power_path") for n in needs)
+    nothing = None if parts or open_ else ("no linear regulator, series transistor or diode with a known current and thermal resistance: give loads, and theta_ja and "
+                                           "tj_max under parts")
+    return {**verdict(open_ or not all(q["ok"] for q in parts), nothing), "parts": parts, "hot": hot, "needs": needs}

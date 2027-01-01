@@ -17,6 +17,10 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import older
+from .own_names import own_names
+from .paths import KICAD5
+
 _TRIES, _WAIT_S = 5, 0.1        # Windows: a virus scanner or indexer holds a new file for a moment
 _OPEN_REFUSES = os.name == "nt"        # there a file that another program has open can't be replaced; elsewhere a refusal is the folder's
 _HELD: contextvars.ContextVar[dict | None] = contextvars.ContextVar("held", default=None)     # {file: its new content}
@@ -27,11 +31,18 @@ def _real(path) -> Path:
 
 
 def read_text(path: str | Path) -> str:
-    """The file's text, with what held_back() keeps for it already in."""
+    """The file's text, with what held_back() keeps for it already in, in today's form if an older KiCad wrote it, and a sheet's parts under
+    the names they have in this design."""
     held = _HELD.get()
     if held and (data := held.get(_real(path))) is not None:
         return data.decode("utf-8").replace("\r\n", "\n")
-    return Path(path).read_text(encoding="utf-8")
+    text = Path(path).read_text(encoding="utf-8")
+    if text.startswith("EESchema-LIBRARY"):
+        return older.today(Path(path), text)
+    if text.startswith("EESchema"):
+        raise ValueError(f"{Path(path).name}: {KICAD5}")
+    text = older.today(Path(path), text) if older.is_older(Path(path), text[:400]) else text
+    return own_names(Path(path), text) if str(path).endswith(".kicad_sch") else text
 
 
 def write_text(path: str | Path, text: str, newline: str | None = None) -> None:
@@ -47,8 +58,14 @@ def write_text(path: str | Path, text: str, newline: str | None = None) -> None:
 
 
 def write_bytes(path: str | Path, data: bytes) -> None:
-    """Make data the content of the file: all of it, or an error and the file as it was. The file keeps its permissions."""
+    """Make data the content of the file: all of it, or an error and the file as it was. The file keeps its permissions. The first
+    write to a schematic that an older KiCad wrote takes its other sheets along (older.py)."""
     held = _HELD.get()
+    if not (held and _real(path) in held) and (more := {f: t for f, t in older.beside(_real(path)).items() if not held or f not in held}):
+        with held_back():
+            _HELD.get().update({f: t.encode("utf-8") for f, t in more.items()})
+            _HELD.get()[_real(path)] = data
+        return
     if held is not None:
         held[_real(path)] = data
     else:
@@ -118,11 +135,16 @@ def _over(path: Path, data: bytes) -> None:
 
 
 def _swap(path: Path, data: bytes) -> None:
+    if path.suffix == ".lib":
+        raise ValueError(f"{path.name} is a KiCad 5 symbol library, which can be read here and not written: save it as .kicad_sym in KiCad "
+                         "(Manage Symbol Libraries, Migrate Libraries) and edit that")
     old = path.stat() if path.exists() else None
     if old and not path.is_file():
         raise IsADirectoryError(f"{path} is not a file")
     if old and not os.access(path, os.W_OK):        # the swap itself would not mind
         raise PermissionError(errno.EACCES, "the file is read-only", str(path))
+    if old:
+        older.keep(path, data)
     short = path.name.encode("utf-8", "ignore")[:100].decode("utf-8", "ignore")      # a folder's limit for a name is in bytes
     new = path.with_name(f".{short}.{uuid.uuid4().hex[:12]}.tmp")
     try:
@@ -176,8 +198,10 @@ def _swap(path: Path, data: bytes) -> None:
 
 def save_board(board, path: str | Path, skip_settings: bool = False) -> None:
     """Save a board with KiCad, which writes beside the file and swaps too (seen in 10.0.9), and says False when it
-    could not. skip_settings: leave the project file alone."""
+    could not. skip_settings: leave the project file alone. A copy of a board that an older KiCad wrote is kept (older.py)."""
     import pcbnew
+    written = older.keep(Path(os.path.realpath(path)))
     if not pcbnew.SaveBoard(str(path), board, skip_settings):
         raise OSError(errno.EIO, "KiCad could not save the board (is the disk full, or the file open or read-only?); "
                       "the file is as it was", str(path))
+    written()

@@ -137,7 +137,7 @@ def no_place(board_path: str, refs: list[str], constraints: dict | None = None, 
             out.append(f"{size} would find a place {where} beside the locked parts, but the others took it: a wider region, sides='both' or a larger board")
             continue
         area = b.inside or pb.box
-        shut = [pb.bodies[k].name for k in stand if pb.bodies[k].name[0] != "\0" and any(s in b.sides or b.back for s in lay.boxes(k, lay.at[k])) and gap(lay.around[k], area) <= 0]
+        shut = [pb.bodies[k].name for k in stand if not pb.bodies[k].name.startswith("\0") and any(s in b.sides or b.back for s in lay.boxes(k, lay.at[k])) and gap(lay.around[k], area) <= 0]
         alone = [r for r in shut if lay._free(i, [k for k in stand if k != name[r]])]
         why = f"any one of {', '.join(alone)} out of the way would make room" if alone else f"{', '.join(shut) or 'the board itself'} leave{'s' if len(shut) < 2 else ''} no space as large as that"
         if b.inside and all(min(b.inside[2] - b.inside[0], b.inside[3] - b.inside[1]) < v for v in (w, h)):

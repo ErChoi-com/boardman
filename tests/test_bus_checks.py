@@ -381,12 +381,12 @@ def test_swapped_i2c_lines_fail(work):
 
 
 def test_swapped_i2c_lines_fail_behind_links_and_under_other_names(work):
-    """Mistake caught: the line lost behind a 0 ohm link (0 is not 'no value') or a jumper drawn bridged; nets called I2C_CLK
+    """Mistake caught: the line lost behind a 0 ohm link (0 is not 'no value'), a bead or a jumper drawn bridged; nets called I2C_CLK
     and I2C_DAT, or SENSOR_SCLK and SENSOR_SDATA, not taken for a bus; and KiCad's own Jetson demo: an EEPROM's SDA on
     the net where the other chips have their SCL."""
-    jp = ("Jumper:SolderJumper_2_Bridged", "JP")
-    for link in ("0", "0R", "0R0", jp):
-        a, z = ("JP1", "JP2") if link is jp else ("R3", "R4")
+    jp, bead = ("Jumper:SolderJumper_2_Bridged", "JP"), ("Device:FerriteBead_Small", "600R@100MHz")
+    for link in ("0", "0R", "0R0", jp, bead):
+        a, z = ("JP1", "JP2") if link is jp else ("FB1", "FB2") if link is bead else ("R3", "R4")
         got, need = _order(work, {"U1": _EE, **_PULL, a: link, z: link}, {
             **_BUS, "SENS_SCL": ["R1.2", a + ".1"], "SENS_SDA": ["R2.2", z + ".1"], "N3": [a + ".2", "U1.5"], "N4": [z + ".2", "U1.6"]})
         assert got == {("SENS_SCL", "U1"): False, ("SENS_SDA", "U1"): False} and not need, (link, got)

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..kicad import given
 from ..kicad.given import number as num
 from ..app import KICAD_BIN, KICAD_SHARE, check_not_open
@@ -243,7 +243,7 @@ def write(path: Path, text: str):
 
 
 def read(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    return read_text(path)
 
 
 # ----------------------------------------------------------------------------- argument checks

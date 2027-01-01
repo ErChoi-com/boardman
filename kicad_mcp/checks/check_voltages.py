@@ -33,6 +33,7 @@ from pathlib import Path
 
 from ..answer import near
 from ..kicad import sexpr as S
+from ..kicad.files import read_text
 from ..kicad.given import finite as _finite
 from . import simulate as SIM
 from ..app import mcp
@@ -49,6 +50,8 @@ _DC_OPEN = re.compile(r"Device:(C(_|P|$)|Crystal|Resonator)")
 _AT_REST_OPEN = re.compile(r"Switch:SW_Push(_45deg|_Shielded)?$")
 _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5,
             "2010": 0.75, "2512": 1.0}
+GROUND_PIN = re.compile(r"(?!NC).*GND.*|VSS\w*|COM(MON)?|RTN")      # V_{SS}, GND/HS, P-GND, ADJ/GND
+_LOW_PIN = re.compile(rf"{GROUND_PIN.pattern}|V(CC|DD|S|IN)?-|-VS?|VEE\w*")     # and a negative supply
 _RATING = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?(?![\w])", re.I)
 
 
@@ -93,12 +96,12 @@ def _range(spec, net: str) -> tuple[float, float]:
 
 def _power_names(schematic_path: str) -> set:
     """Values of the power symbols on every sheet of the project (their net names)."""
-    from ..sch.hierarchy import project_root
+    from ..sch.hierarchy import project_root, tree
+    from ..sch.schematic import Sch, _is_power, _prop
     names = set()
-    for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
-        text = f.read_text(encoding="utf-8", errors="replace")
-        for m in re.finditer(r'\(lib_id "power:[^"]*"\).*?\(property "Value" "([^"]*)"', text, re.S):
-            names.add(m.group(1))
+    for f in {n["file"] for n in tree(project_root(schematic_path)) if Path(n["file"]).exists()}:
+        sheet = Sch(str(f))
+        names |= {str(_prop(t, "Value")) for _, _, t in sheet.placed() if _is_power(sheet, t)}
     return names - {"PWR_FLAG"}
 
 
@@ -165,7 +168,7 @@ def _joined_inside(schematic_path: str) -> dict:
     from ..sch.symbol_stretch import MADE_FROM
     out: dict = {}
     for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = read_text(f)
         if "(jumper_pin_groups" not in text:
             continue
         tree = S.parse(text)
@@ -539,7 +542,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         skipped: list[str] = []
         try:
             body = SIM._netlist(schematic_path, work, skipped)
-        except ValueError:  # nothing simulatable at all
+        except SIM.NothingToSimulate:
             body = [".title kicad-mcp", ".end"]
         body, dropped = _board_lines(body, parts)
         # a part naming a model nobody defined: a diode / LED gets a stated generic one, anything
@@ -799,8 +802,9 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         by_ref.setdefault(ref, []).append((pin, net, typ))
     for ref, pins in sorted(by_ref.items()):
         sup = [volts[n] for _, n, t in pins if t == "power_in" and n in volts]
-        if len(sup) < 2 or ref.startswith("#") or parts.get(ref, {}).get("dnp"):
-            continue
+        if len(sup) < 2 or ref.startswith("#") or parts.get(ref, {}).get("dnp") \
+                or CONNECTOR_REF.match(ref) or parts.get(ref, {}).get("lib", "").startswith("Connector"):
+            continue            # a plug has no supply of its own that its other pins could be above or below
         # a supply pin on a net of unknown voltage (VIN with only caps on it): the known ones may be
         # only its grounds, so the chip's real supply is not known and its pins can't be judged
         blind = sorted({n for _, n, t in pins if t == "power_in" and n not in volts})
@@ -810,7 +814,11 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                                     f"{', '.join(blind)} (pass rails={{'{blind[0]}': volts}})"})
             cant.append(f"{ref}'s pins: no voltage known for its supply {', '.join(blind)}")
             continue
-        top, bot = max(sup), min(sup)
+        # its ground is the lowest of its supply pins and of the pins named as a ground, whatever type the symbol gives
+        # those (the LM1949's SUPPLY_GND is passive); with no such name, a board's 0 V is no lower than its ground
+        drawn = {str(k): str(d.get("name", "")) for k, d in parts.get(ref, {}).get("pins", {}).items()}
+        low = [volts[n] for pin, n, _ in pins if n in volts and _LOW_PIN.fullmatch(re.sub(r"_?[{}~]", "", drawn.get(pin, "")).upper())]
+        top, bot = max(sup), min(sup + (low or [0.0]))
         alike = [row for row in at_corner if all(abs(row.get(n, 0.0) - volts[n]) < 0.01 * max(top - bot, 0.01) for _, n, t in pins if t == "power_in")]
         judged.append(ref)
         for pin, net, t in pins:

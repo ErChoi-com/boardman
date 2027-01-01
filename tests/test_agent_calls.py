@@ -186,6 +186,10 @@ def test_a_chips_heat_pad_gets_its_vias_and_the_check_stays_clean(tmp_path):
     vias = [t for t in query_tracks(pcb) if t["kind"] == "via"]
     assert put == len(vias) >= 1 and all(abs(v["x_mm"] - 120) < 0.85 and abs(v["y_mm"] - 115) < 0.85 and v["net"] == "GND" for v in vias)
     assert finish._measure(pcb)["errors"] <= was["errors"] and not told.bare_heat_pads(app.load(pcb))
+    shield = app.load(pcb)          # every pad of a shield has one number: check_layout stopped on HackRF's with "max() iterable argument is empty"
+    for p in shield.FindFootprintByReference("U1").Pads():
+        p.SetNumber("1")
+    assert told.bare_heat_pads(shield) == []
 
 
 def test_a_track_that_goes_all_round_is_named(tmp_path):

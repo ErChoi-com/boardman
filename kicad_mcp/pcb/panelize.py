@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 import pcbnew
@@ -132,6 +133,27 @@ def _draw_outline(board, poly):
     return n
 
 
+def _keep_in(zone, cell) -> None:
+    """Cut a copied area's outline down to its own copy's part of the panel. Many boards have their pours drawn larger than the board: on a panel
+    one copy's ground lay over the next, and took it from that one's pads."""
+    o, c = zone.Outline().BBox(), cell.BBox()
+    if o.GetLeft() < c.GetLeft() or o.GetRight() > c.GetRight() or o.GetTop() < c.GetTop() or o.GetBottom() > c.GetBottom():
+        cut = pcbnew.SHAPE_POLY_SET(zone.Outline())
+        cut.BooleanIntersection(cell)
+        if cut.OutlineCount():          # in place: an outline made here and handed over is gone with the variable
+            zone.Outline().BooleanIntersection(cell)
+
+
+_NET_IN_RULE = re.compile(r"""((?:NetName\s*[=!]=\s*|inDiffPair\s*\(\s*)')([^']*)'""")
+
+
+def _rules_copy(src: Path, out: Path) -> None:
+    """The source's own rules (.kicad_dru), with the nets that they name as they are called on the panel."""
+    dru = src.with_suffix(".kicad_dru")
+    if dru.is_file():
+        write_text(out.with_suffix(".kicad_dru"), _NET_IN_RULE.sub(lambda m: f"{m[1]}Board_*-{m[2]}'" if m[2] else m[0], dru.read_text(encoding="utf-8")))
+
+
 def _project_copy(src: Path, out: Path, copies: int):
     """Copy the source .kicad_pro (rules, net classes) and extend each net-class pattern to the
     renamed copies (Board_*-<pattern>)."""
@@ -155,6 +177,46 @@ def _project_copy(src: Path, out: Path, copies: int):
 
 
 # ----------------------------------------------------------------------------- panelize
+def _yards(b) -> list[tuple]:
+    """(reference, side, courtyard) of each part of a board that has one."""
+    out = []
+    for fp in b.GetFootprints():
+        for side in (pcbnew.F_CrtYd, pcbnew.B_CrtYd):
+            if (yard := fp.GetCourtyard(side)).OutlineCount():
+                out.append((fp.GetReference(), side, yard))
+    return out
+
+
+def _in_the_way(yards: list, bw: int, bh: int, gap: float, rows: int, cols: int, bites: list) -> list[str]:
+    """Parts that reach past their board's edge onto a part of the next copy, with the spacing that clears them, and parts that stand over the
+    mouse bites: both get past everything that is checked on the one board. gap and the spacing in mm, bites in the first copy's place."""
+    def meet(step_x, step_y):
+        by = pcbnew.VECTOR2I(int(step_x), int(step_y))
+        for ref, side, yard in yards:
+            box = yard.BBox()
+            for other, side2, yard2 in yards:
+                if side != side2:
+                    continue
+                there = pcbnew.SHAPE_POLY_SET(yard2)
+                there.Move(by)
+                if box.Intersects(there.BBox()):
+                    there.BooleanIntersection(yard)
+                    if there.Area() > 0:
+                        yield ref, other
+    notes = []
+    for way, across, n in (("beside", 1, cols), ("below", 0, rows)):
+        step = lambda g: (bw + iu(g), 0) if across else (0, bh + iu(g))  # noqa: E731, B023
+        if n < 2 or not (pairs := sorted(set(meet(*step(gap))))):
+            continue
+        free = next((g for g in (gap + i / 2 for i in range(1, 121)) if not any(meet(*step(g)))), None)
+        notes.append(f"{', '.join(f'{a} over {b}' for a, b in pairs[:4])}{' and more' if len(pairs) > 4 else ''}: parts reach past the edge onto the copy {way} it"
+                     + (f"; spacing_mm {math.ceil(free * 2) / 2:g} clears them that way" if free else ""))
+    under = sorted({ref for ref, _, yard in yards if any(yard.Contains(pcbnew.VECTOR2I(int(x), int(y))) for x, y in bites)})
+    if under:
+        notes.append(f"{', '.join(under)} over the mouse bites: they can't be broken cleanly there; move the tabs (tabs_per_edge) or the part")
+    return notes
+
+
 @mcp.tool()
 def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spacing_mm: float = 2.0,
              rails_mm: float = 5.0, rail_sides: str = "tb", tabs: str = "mousebites", tab_width_mm: float = 3.0,
@@ -170,7 +232,8 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
     mousebite_offset_mm inside the board edge). tabs 'vscore': copies butt together (spacing 0) and
     V-score lines go on vscore_layer; only for rectangular boards. fiducials puts 3 fiducials and
     tooling_holes 4 NPTH holes on the rails. Each copy's nets become Board_<n>-<net>; references
-    are kept. Zones are refilled. Returns counts; check with run_drc(out_path)."""
+    are kept. Zones are refilled. Returns counts, and in notes parts that reach onto the next copy or stand over
+    the mouse bites; check with run_drc(out_path)."""
     src = Path(board_path)
     out = Path(out_path)
     if not src.exists():
@@ -276,6 +339,7 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
                 n = _dup(z)
                 pb.Add(n)
                 n.Move(mv)
+                _keep_in(n, _rect(bx0 + c * dx - G // 2, by0 + r * dy - G // 2, bx0 + c * dx + bw + G // 2, by0 + r * dy + bh + G // 2))
                 if not z.GetIsRuleArea():
                     ni = net_for(k, z)
                     n.SetNet(ni) if ni is not None else n.SetNetCode(0)
@@ -457,9 +521,12 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
     elif not R and (fiducials or tooling_holes):
         notes.append("no rails (rails_mm=0): fiducials and tooling holes skipped")
 
+    first = [(x, y) for pts in holes_rows for x, y in pts]      # of every copy, each brought back to the first one's place
+    notes += _in_the_way(_yards(sb), bw, bh, gap, rows, cols, [(x - c * dx, y - r * dy) for x, y in first for r in range(rows) for c in range(cols)])
     out.parent.mkdir(parents=True, exist_ok=True)
     save_board(pb, out, skip_settings=True)  # skip settings: the source project must not be rewritten
     _project_copy(src, out, rows * cols)
+    _rules_copy(src, out)
     forget(str(out))
     has_zones = any(not z.GetIsRuleArea() for z in pb.Zones())
     if refill_zones and has_zones:

@@ -26,7 +26,7 @@ def of(lay, heads: list[str]) -> dict:
 def _short(lay, name, big) -> list[dict]:
     rows = []
     for i in big:
-        js = np.array([j for j in range(lay.n) if j != i and lay.at[j] and lay.on[j] == lay.on[i] and lay.want[i, j] > 0 and name[j][0] != "\0"], int)
+        js = np.array([j for j in range(lay.n) if j != i and lay.at[j] and lay.on[j] == lay.on[i] and lay.want[i, j] > 0 and not name[j].startswith("\0")], int)
         if not len(js):
             continue
         less = lay.want[i, js] - np.minimum(gap(lay.around[i][:, None], lay.around[js].T), lay.want[i, js])

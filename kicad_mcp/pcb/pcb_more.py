@@ -2651,6 +2651,8 @@ def list_drc_exclusions(board_path: str) -> list[dict]:
     b = load(board_path)
     umap = None
     out = []
+    if not Path(board_path).with_suffix(".kicad_pro").is_file():      # many people publish a board without it: nothing is excluded then
+        return out
     for i, e in enumerate(_exclusions(json.loads(_pro(board_path).read_text(encoding="utf-8")))):
         key, com = (e[0], e[1] if len(e) > 1 else "") if isinstance(e, list) else (str(e), "")
         parts = key.split("|")

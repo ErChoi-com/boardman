@@ -20,6 +20,7 @@ from quality import properties as P
 from kicad_mcp.app import flip, iu, load, run_cli, save
 from kicad_mcp.design.project import create_project
 from kicad_mcp.design.sync import sync_pcb_from_schematic
+from kicad_mcp.pcb.routing import add_zone
 from kicad_mcp.sch import schematic as SC
 
 KINDS = {"R": ("Device:R", ["Resistor_SMD:R_0402_1005Metric", "Resistor_SMD:R_0603_1608Metric", "Resistor_SMD:R_0805_2012Metric"]),
@@ -110,3 +111,84 @@ def test_a_changed_schematic_reaches_a_placed_board(work):
         return True
 
     P.postcondition(run, _gen, holds, seeds=range(12))
+
+
+def test_a_footprint_that_no_library_holds_stops_only_its_own_part(work):
+    """Foreign projects often come without a library of theirs (kbd, Pin_Headers), or name a footprint without one: the whole update
+    was refused. The part's footprint on the board stays, the others are updated, and the answer names it."""
+    p = create_project(str(work / "gone"), "g")
+    sch, pcb = p["schematic"], p["board"]
+    _draw(sch, {"R1": ("Resistor_SMD:R_0805_2012Metric", [], ["A", "B"]), "R2": ("Resistor_SMD:R_0805_2012Metric", [], ["A", "B"])})
+    sync_pcb_from_schematic(sch, pcb)
+    SC.add_symbol(sch, "Device:R", 200, 50.8, ref="R3", value="1", footprint="kbd:R_Axial")
+    SC.set_symbol_field(sch, "R1", "Footprint", "SW_B3U")
+    SC.set_symbol_field(sch, "R2", "Footprint", "Resistor_SMD:R_0402_1005Metric")
+    got = sync_pcb_from_schematic(sch, pcb)
+    assert got["replaced_footprint"] == ["R2"] and got["added"] == [], got
+    assert set(got["footprint_not_found"]) == {"R1", "R3"} and "stays" in got["footprint_not_found"]["R1"] and "not on the board" in got["footprint_not_found"]["R3"], got
+    assert {f.GetReference(): str(f.GetFPID().GetLibItemName()) for f in load(pcb).GetFootprints()} == {
+        "R1": "R_0805_2012Metric", "R2": "R_0402_1005Metric"}
+
+
+def test_pins_without_a_pad_are_told(work):
+    """A symbol with more pins than its footprint has pads (a maker's USB socket, S2 to S4): KiCad's check tells it, the update said nothing."""
+    p = create_project(str(work / "pads"), "g")
+    SC.add_symbol(p["schematic"], "Transistor_BJT:MMBT3904", 50.8, 50.8, ref="Q1", footprint="Resistor_SMD:R_0805_2012Metric")
+    SC.add_symbol(p["schematic"], "Device:R", 101.6, 50.8, ref="R1", footprint="Resistor_SMD:R_0805_2012Metric")
+    for n in (1, 2, 3):
+        SC.label_pin(p["schematic"], f"Q1.{n}", f"N{n}")
+    assert sync_pcb_from_schematic(p["schematic"])["pins_without_pad"] == {"Q1": ["3"]}
+
+
+def test_old_tracks_that_no_longer_fit_are_told(work):
+    """A keyboard whose schematic had moved on from its board: the update made 106 shorts and said nothing. A net that only has
+    another name takes its tracks along, and is not told."""
+    p = create_project(str(work / "old"), "g")
+    sch, pcb = p["schematic"], p["board"]
+    part = "Resistor_SMD:R_0805_2012Metric"
+    _draw(sch, {"R1": (part, [], ["A", "B"]), "R2": (part, [], ["A", "B"])})
+    assert "old_tracks_join" not in sync_pcb_from_schematic(sch, pcb)
+    b = load(pcb)
+    for ref, x in (("R1", 100), ("R2", 110)):
+        next(f for f in b.GetFootprints() if f.GetReference() == ref).SetPosition(pcbnew.VECTOR2I(iu(x), iu(100)))
+    ends = [next(q for q in f.Pads() if q.GetNumber() == "1") for f in sorted(b.GetFootprints(), key=lambda f: f.GetReference())]
+    way = [ends[0].GetPosition(), pcbnew.VECTOR2I(iu(104), iu(95)), ends[1].GetPosition()]
+    for u, v in zip(way, way[1:]):
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(u), t.SetEnd(v), t.SetWidth(iu(0.25)), t.SetLayer(pcbnew.F_Cu), t.SetNet(ends[0].GetNet())
+        b.Add(t)
+    own = pcbnew.Cast_to_FOOTPRINT(b.GetFootprints()[0].Duplicate(False))      # a part of the board alone, with a stub of its own
+    own.SetReference("X1")
+    own.SetPosition(pcbnew.VECTOR2I(iu(120), iu(100)))
+    b.Add(own)
+    for q in own.Pads():
+        q.SetNet(ends[0].GetNet())
+    stub = pcbnew.PCB_TRACK(b)
+    at = own.Pads()[0].GetPosition()
+    stub.SetStart(at), stub.SetEnd(at + pcbnew.VECTOR2I(0, iu(3))), stub.SetWidth(iu(0.25)), stub.SetLayer(pcbnew.F_Cu), stub.SetNet(ends[0].GetNet())
+    b.Add(stub)
+    save(b, pcb)
+    add_zone(pcb, "A", "F.Cu", polygon_mm=[[97, 93], [113, 93], [113, 103], [97, 103]])
+    _draw(sch, {"R1": (part, [], ["NEW", "B"]), "R2": (part, [], ["NEW", "B"])})
+    got = sync_pcb_from_schematic(sch, pcb)
+    assert "old_tracks_join" not in got and {x.GetNetname() for x in [*load(pcb).GetTracks(), *load(pcb).Zones()]} == {"NEW"}, got      # (a pour on the old
+    # name lay over the net's own tracks as a stranger: 198 clearance errors on a keyboard)
+    assert {q.GetNetname() for f in load(pcb).GetFootprints() if f.GetReference() == "X1" for q in f.Pads()} == {"NEW"}
+    _draw(sch, {"R1": (part, [], ["A", "B"]), "R2": (part, [], ["B", "A"])})
+    assert sync_pcb_from_schematic(sch, pcb)["old_tracks_join"] == [{"A": ["R1.1"], "B": ["R2.1"]}]
+
+
+def test_parts_with_no_number_yet_are_not_put_on_one_footprint(work):
+    """rusEFI's sheet has 25 parts called C?, R?, D?: the update made one footprint of each name, with all their nets on it. KiCad asks for numbers first."""
+    p = create_project(str(work / "open"), "g")
+    for i in (1, 2):
+        SC.add_symbol(p["schematic"], "Device:R", 50.8 * i, 50.8, ref=f"R{i}", footprint="Resistor_SMD:R_0805_2012Metric")
+    f = Path(p["schematic"])
+    f.write_text(f.read_text(encoding="utf-8").replace('"R2"', '"R?"'), encoding="utf-8")
+    was = Path(p["board"]).read_bytes()
+    try:
+        sync_pcb_from_schematic(p["schematic"])
+    except ValueError as e:
+        assert "R?" in str(e) and "annotate" in str(e) and Path(p["board"]).read_bytes() == was
+    else:
+        raise AssertionError("one footprint for all of them")

@@ -309,6 +309,19 @@ def test_an_led_voltage_nobody_gave_is_told_as_a_guess(work):
     assert f["ok"] is False and "guessed" not in f, f
 
 
+def test_a_dim_led_is_told_and_a_dark_one_fails(work):
+    """Makers run modern LEDs at 0.4 mA (OtterPill) and at 1.2 mA with 0.99 at the worst corner (Driverino): both failed a least of
+    1 mA that nobody had set. Catches: that failure back, a dark LED that passes, a stated least that is not held."""
+    for r, least, ok, told in (("3k3", None, True, True), ("47k", None, False, False), ("3k3", 1, False, False), ("330", None, True, False)):
+        sch = _new(work)
+        _led(sch, "+3V3", r)
+        intent = {"leds": {"D1": {"vf": 2.0, **({} if least is None else {"min_ma": least})}}}
+        f = _one(_D().check_design(sch, intent), "led_current", "D1")
+        assert (f["ok"], "dim" in f) == (ok, told), (r, least, f)
+        sec = _D().check_board(sch, intent, skip=["erc", "drawing", "pcb", "copper"])["sections"]["design"]
+        assert any("dim" in w for w in sec["warnings"]) is told and any("D1" in x for x in sec["failures"]) is not ok, sec
+
+
 def test_led_past_max_current_fails(work):
     """With vf 2.0 +-0.1 and want 1-20 mA (intent leds.default), ok is True exactly when the worst
     case [(V-2.1)/(R*1.01), (V-1.9)/(R*0.99)] lies inside [1, 20]; cases near the edge are skipped.
@@ -1098,3 +1111,16 @@ def test_every_reference_lies_inside_its_own_limits():
     """Catches: a slip of the pen in the table (limits of another row, min and max swapped)."""
     for p, typ, lo, hi, *_ in _D()._VREF:
         assert (lo is None and hi is None) or 0.9 * typ < lo < typ < hi < 1.1 * typ, p.pattern
+
+
+def test_a_net_behind_a_divider_is_told_at_the_rails_nominal_voltage(work):
+    """A rail given as 9 V, 5 to 12 V: the net behind two like resistors is at 4.5 V, and not at the 2.5 V of its lowest."""
+    sch = _new(work)
+    for ref, x in (("R1", 60), ("R2", 100)):
+        SC.add_symbol(sch, "Device:R", x, 60, ref=ref, value="10k", footprint=_RFP)
+    SC.connect_power(sch, "R1.1", "+9V")
+    SC.connect_power(sch, "R2.2", "GND")
+    for pin in ("R1.2", "R2.1"):
+        SC.label_pin(sch, pin, "HALF")
+    b = _D()._Board(sch, _D().load_intent({"rails": {"+9V": {"nom": 9, "min": 5, "max": 12}}}, sch))
+    assert b.volts("+9V") == (9, 5, 12) and all(abs(v - 4.5) < 0.01 for v in b.volts("HALF")), b.volts("HALF")

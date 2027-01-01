@@ -113,11 +113,12 @@ def test_the_package_says_how_check_board_ended_on_this_design(work):
         return res["check_board"]
 
     def check():
-        return DC.check_board(str(work), skip=[s for s in DC._SECTIONS if s not in ("erc", "pcb")])
+        return DC.check_board(str(work), skip=[s for s in DC._SECTIONS if s not in ("erc", "pcb", "voltages")])
+    (work / "intent.json").write_text('{"rails": {"+3V3": {"min": 3.2, "max": 3.4}}}', encoding="utf-8")
     never = order()
     assert never["status"] == "not checked" and "has not been run" in never["why"], never
     ended = check()
-    assert ended["status"] == "failed", ended     # J1 is on the board alone, and no pin of it is connected
+    assert ended["status"] == "failed", ended     # the schematic has no such rail
     now = order()
     assert (now["status"], now["passed"], now["failures"]) == ("failed", False, ended["failures"]), now
 
@@ -254,6 +255,11 @@ def test_a_refusal_names_the_old_package_still_on_disk(work):
     man.write_text(json.dumps({**record, "made_from": {pcb.name: F._sha(pcb), "p.kicad_sch": F._sha(work / "p.kicad_sch")}}),
                    encoding="utf-8")            # the design is again what the package was made from
     assert left()[0]["outdated"] is False and not (zip_.parent / F.OLD_NOTE).exists()
+    now = {pcb.name: F._sha(pcb), "p.kicad_sch": F._sha(work / "p.kicad_sch")}
+    for was_from, named in (({**now, "gone.kicad_sch": "0"}, "gone.kicad_sch"), ({pcb.name: now[pcb.name]}, "p.kicad_sch")):
+        man.write_text(json.dumps({**record, "made_from": was_from}), encoding="utf-8")      # a sheet taken away since, and one added
+        assert left()[0]["outdated"] is True and left()[0]["why"].endswith(named), left()
+    (zip_.parent / F.OLD_NOTE).unlink()
     man.write_text(json.dumps({"board": pcb.name, "board_sha256": F._sha(pcb)}), encoding="utf-8")   # made before sheets were recorded
     assert left()[0]["outdated"] is None and "schematic" in left()[0]["why"], left()
     assert pcb.read_bytes() == was_board

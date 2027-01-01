@@ -147,8 +147,17 @@ def top_level_blocks(text: str, head: str, container_start: int = 0):
 
 
 def fmt(v: float) -> str:
-    v = round(float(v), 4)
-    return f"{v:g}" if v != 0 else "0"
+    """A length as KiCad writes it: to its own step of 0.0001 mm, however large (153.6698, never 153.67)."""
+    return f"{round(float(v), 4) + 0.0:.4f}".rstrip("0").rstrip(".")
+
+
+_REF_PIN = re.compile(r"([A-Za-z#_]+\d+[A-Za-z]?)\.(.+)", re.S)
+
+
+def ref_pin(q: str) -> tuple[str, str]:
+    """'U1.7' -> ('U1', '7'). A pin's number or name can hold a dot (RM3.1.1, J2.3.3V), and so can a part's name that is none of KiCad's own (1.1V_1.2)."""
+    m = _REF_PIN.fullmatch(q)
+    return (m[1], m[2]) if m else tuple(q.rsplit(".", 1)) if "." in q else (q, "")
 
 
 def one_by_one(number: str) -> list[str]:

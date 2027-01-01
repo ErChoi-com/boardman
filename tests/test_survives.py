@@ -77,14 +77,15 @@ def test_every_design_file_is_written_by_the_one_writer(work):
            ("checks", "simulate"): "a job for its worker", ("design", "batch"): "a backup beside the sheet",
            ("design", "checkpoints"): "the copies of a checkpoint", ("explore", "explore_core"): "copies and jobs",
            ("kicad", "_fill_worker"): "KiCad's own save",
-           ("kicad", "files"): "the writer", ("kicad", "workers"): "a job for a process of its own", ("kicad", "lib_config"): "a settings folder of our own",
+           ("kicad", "files"): "the writer", ("kicad", "older"): "copies for KiCad's converter, and the older file kept beside the new one",
+           ("kicad", "workers"): "a job for a process of its own", ("kicad", "lib_config"): "a settings folder of our own",
            ("lib", "footprint_editor"): "KiCad's own save", ("lib", "pcm"): "an unpacked plugin",
            ("output", "cost"): "the price record, swapped in under its own lock",
            ("output", "exports"): "outputs and backups", ("output", "fab"): "the order package",
            ("output", "part_ranking"): "a table for the ranking", ("pcb", "layout_seeds"): "a job for its workers",
                ("pcb", "pcb_models_stackup"): "a new 3D model",
            ("pcb", "pcb_more"): "KiCad's own save", ("pcb", "specctra"): "a router session",
-           ("sch", "nets_kept"): "a copy for KiCad to read"}
+           ("sch", "nets_kept"): "a copy for KiCad to read", ("sch", "project_nets"): "a copy of the sheets for KiCad to read"}
     writers = {"write_text", "write_bytes", "copyfile", "copy2", "SaveBoard", "FootprintSave"}
     pkg, seen = Path(files.__file__).parents[1], set()
     for folder in ("kicad", "sch", "pcb", "lib", "checks", "output", "design", "explore"):

@@ -2,7 +2,6 @@
 
 Found by audits. None is known to be worse than `main`. Line numbers may have moved.
 
-1. below_ground judges a connector as a chip: jetson J12, "0 V below the chip's ground 3.3 V" (check_voltages). Likely false failure, older.
 2. VBAT on a connector [0, 3.6] feeding an MCU plus a 10k pull-up to a GPIO: "not checked", the hint says to list the pin's net under adc.
 3. VIN [0, 12] -> series Schottky -> 10k/10k -> ADC 3.3 V: "not checked", reaches about 5.8 V.
 4. Regulator behind a fuse or ferrite: stress fails "no voltage known for VF" although VBUS has a range (main too).
@@ -57,10 +56,10 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 
 ## Left out of the connection fixes (0e40d2b)
 - the router and moving a part with its wires pass over a part whose drawing is missing, without naming it; auto_layout_schematic stops and says only the drawing's name
-- all other schematic tools go by the Reference field: on a copied sheet (smps-com) "R9" is not found, "R2" gets the first of eight
 - sheets used more than once: pins are named by one of the copies
 - set_net_class patterns that match no net are not reported
 - update_symbol_from_library calls drawings with a name of their own "missing" and does not refresh them
+- tidy(grid=...) refuses a sheet drawn on half steps, as putting it on 1.27 mm would join pins: it has no smaller grid of its own accord
 - 14 of 15 stock barrel jacks don't tell their mouth: boards stay "partly checked" until the footprint has a PCB Edge marker
 
 ## From the audit of 8bb0474
@@ -74,6 +73,15 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - fab.py _foreign: drop .gbr from the pattern (closes the last way to lose hand-made files: no manifest, <board>-JLCPCB.zip and gerbers/<board>-*.gbr); ignore entries of "files" that are not text
 - circuit_props.py reads the intent's loads directly: unfitted parts still count there
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
+
+## From the stress test on other people's designs (pull request 66)
+- a redraw leaves alone: a sheet that is placed more than once, and one whose sheet boxes carry a bus
+- a redraw refuses, after the drawing, a sheet with a pin that its symbol draws at several places (a connector's shield on four sides): it joins only one of them
+- panelize: mouse bites at the places KiCad's panel rules give can come nearer to a pad or a track than the board's hole clearance; run_drc on the panel tells them
+- tidy(silkscreen=...) takes over four minutes on boards of some 500 parts and more
+- a redraw of a keyboard with every switch, diode and light on one sheet takes over six minutes
+- a board whose parts are numbered otherwise than its schematic (a keyboard drawn once and placed twice): sync puts the schematic's nets on the
+  parts of the same name, which are other parts. It says that old tracks now join two nets, and doesn't guess which part is meant
 
 ## Drawings
 - a chip of several units is not drawn longer: on examples/fpga-computer, drawn again on a copy, five capacitors of one FPGA pin stay further than decap_max from it

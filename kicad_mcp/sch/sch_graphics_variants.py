@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import hierarchy as H
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..kicad.given import one_line as _text, to_number as _num
 from ..app import check_not_open, cli, mcp
 from .schematic import Sch, _lib_file, _lib_key, _lib_pins, _prop, _resolve_symbol, _uuid
@@ -359,7 +359,7 @@ def _all_variant_data(schematic_path: str) -> dict:
     project = H.project_root(schematic_path).stem
     out: dict = {}
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         for _, _, ps, _, ref in _instance_paths(text, project):
             for _, _, name, flags, fields in _variant_blocks(text, ps):
                 out.setdefault(name, {})[ref] = {"flags": flags, "fields": fields}
@@ -432,7 +432,7 @@ def set_variant_symbol(schematic_path: str, variant: str, refs: list[str], dnp: 
     want = set(refs)
     found, plans = set(), []
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         edits = []
         for _, _, ps, pe, ref in _instance_paths(text, project):
             if ref not in want:
@@ -506,7 +506,7 @@ def delete_variant(schematic_path: str, name: str) -> dict:
     project = H.project_root(schematic_path).stem
     plans = []
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         spans = [(vs, ve) for _, _, ps, _, _ in _instance_paths(text, project)
                  for vs, ve, n, _, _ in _variant_blocks(text, ps) if n == name]
         if spans:
@@ -621,7 +621,7 @@ def set_symbol_pin_type(schematic_path: str, symbol: str, pin: str, electrical_t
         lf = _lib_file(lib, sch.path.parent).resolve()
         if sch.path.parent.resolve() not in lf.parents:
             raise ValueError(f"{lib} is not a project library ({lf}); copy the symbol into one first")
-        lt = lf.read_text(encoding="utf-8")
+        lt = read_text(lf)
         for s, e in S.top_level_blocks(lt, "symbol"):
             if lt.startswith(f"(symbol {S.q(name)}", s):
                 lt2, m = _set_pin_type_in(lt, s, pin, electrical_type)
@@ -682,8 +682,12 @@ def update_symbol_from_library(schematic_path: str, lib_id: str | None = None) -
     """Refresh symbols embedded in the schematic from their library files, like KiCad's 'Update
     Symbols from Library' (graphics, pins, pin types; placed symbols keep their own field values,
     and their pin list follows the new symbol). lib_id=None refreshes every embedded symbol whose
-    library can be found. Returns updated / unchanged / missing lib_ids."""
+    library can be found, but for those whose pins stand elsewhere now, so that a wire would end beside
+    them: these stay as they are and are listed in would_rewire with the first connection each would change.
+    One named by lib_id is refreshed all the same, and nets_changed says what to wire again.
+    Returns updated / unchanged / missing lib_ids."""
     from . import schematic as sc
+    from .nets_kept import joins, unlike
     sch = Sch(schematic_path)
     ls = sch.text.find("(lib_symbols")
     embedded = [S.parse(sch.text[s:e])[1] for s, e in S.top_level_blocks(sch.text, "symbol", ls)] if ls >= 0 else []
@@ -695,33 +699,52 @@ def update_symbol_from_library(schematic_path: str, lib_id: str | None = None) -
     else:
         todo = embedded
     sc._lib_text.cache_clear()
-    updated, unchanged, missing = [], [], []
-    text = sch.text
+    fresh, unchanged, missing = {}, [], []
     for lid in todo:
         if ":" not in lid:
             missing.append(lid)
             continue
         try:
             new = _resolve_symbol(lid, sch.path.parent)
-        except (FileNotFoundError, KeyError) as e:
+        except (FileNotFoundError, KeyError):
             if lib_id is not None:
                 raise
             missing.append(lid)
             continue
-        s, e = _embedded_span(text, lid)
-        if S.parse(text[s:e]) == S.parse(new):
+        s, e = _embedded_span(sch.text, lid)
+        if S.parse(sch.text[s:e]) == S.parse(new):
             unchanged.append(lid)
-            continue
-        text = text[:s] + new.replace("\n", "\n\t") + text[e:]
-        text = _sync_pins(text, lid, S.parse(new))
-        updated.append(lid)
+        else:
+            fresh[lid] = new
+
+    def put(text, lids):
+        for lid in lids:
+            s, e = _embedded_span(text, lid)
+            text = _sync_pins(text[:s] + fresh[lid].replace("\n", "\n\t") + text[e:], lid, S.parse(fresh[lid]))
+        return text
+
+    was, before, rewired = sch.text, joins(sch) if fresh else None, {}
+    sch.text = put(was, fresh)
+    if fresh and (said := unlike(before, joins(sch))) != ("", {}):
+        if lib_id is not None:
+            rewired[lib_id] = said[0] or f"connect {', '.join(said[1])}"
+        else:
+            text = was
+            for lid in fresh:
+                sch.text = put(text, [lid])
+                what, more = unlike(before, joins(sch))
+                if what or more:
+                    rewired[lid] = what or f"connect {', '.join(more)}"
+                else:
+                    text = sch.text
+            sch.text = text
+    updated = [lid for lid in fresh if lid not in rewired or lib_id is not None]
     if updated:
-        sch.text = text
         sch.save()
-    return {"updated": updated, "unchanged": unchanged, "missing": missing}
+    return {"updated": updated, "unchanged": unchanged, "missing": missing,
+            **({"nets_changed" if lib_id is not None else "would_rewire": rewired} if rewired else {})}
 
 
-# ----------------------------------------------------------------------------- bulk fields
 def _set_prop(block: str, field: str, value: str, visible: bool) -> tuple[str, bool]:
     """Set (or add) a property of a placed-symbol block; returns (new block, changed?)."""
     for ps, pe in S.top_level_blocks(block, "property"):
@@ -778,7 +801,7 @@ def set_fields_bulk(schematic_path: str, field: str, value: str, refs: list[str]
     want = set(refs or [])
     changed, unchanged, seen, plans = [], [], set(), []
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         edits = []
         for ss, se in S.top_level_blocks(text, "symbol"):
             t = S.parse(text[ss:se])

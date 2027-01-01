@@ -160,6 +160,10 @@ def test_missing_or_stale_prices_say_where_to_look(work):
     assert not C.lookup_price("C1", max_age_days=90, store=store)["found"][0]["stale"]
     r = C.lookup_price("C1", max_age_days=89, store=store)
     assert r["found"][0]["stale"] and r["look_at"]
+    C.record_price("C1", "digikey", [[1, 2.0]], "y", currency="USD", store=store)       # dearer, and of today
+    C.record_price("C1", "mouser", [[1, 0.5]], "z", currency="EUR", checked=OLD, store=store)
+    assert [(f["vendor"], f["stale"]) for f in C.lookup_price("C1", store=store)["found"]] == [
+        ("digikey", False), ("mouser", True), ("lcsc", True)]
 
 
 def test_minimum_order_and_short_stock_are_priced_and_named(work):

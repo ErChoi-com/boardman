@@ -72,6 +72,12 @@ _NAME_OTHER = [(re.compile(r"(?:^|[-_.])Edge[_.]Cuts$"), "Edge.Cuts"), (re.compi
                (re.compile(r"(?:^|[-_.])(?:User[_.]Comments|Cmts[_.]User)$"), "Cmts.User"),
                (re.compile(r"(?:^|[-_.])(?:User[_.]Eco1|Eco1[_.]User)$"), "Eco1.User"),
                (re.compile(r"(?:^|[-_.])(?:User[_.]Eco2|Eco2[_.]User)$"), "Eco2.User")]
+# what other programs call them (Eagle, Altium, DipTrace, gerbmerge): "neo.topsilkscreen", "soldermask_top", "Bot_Silk", "x.boardoutline"
+_WORD_SIDE = {"top": "F", "front": "F", "bottom": "B", "bot": "B", "back": "B"}
+_WORD_KIND = {"silkscreen": "SilkS", "silk": "SilkS", "legend": "SilkS", "soldermask": "Mask", "mask": "Mask", "solderpaste": "Paste", "paste": "Paste",
+              "copper": "Cu", "layer": "Cu", "cu": "Cu"}
+_WORDS_RE = re.compile(r"(?:^|[^a-z])(?:(?P<s1>{0})[ _.-]?(?P<k1>{1})|(?P<k2>{1})[ _.-]?(?P<s2>{0}))$".format("|".join(_WORD_SIDE), "|".join(_WORD_KIND)))
+_OUTLINE_RE = re.compile(r"(?:^|[^a-z])(?:board[ _.-]?)?outline$")
 _X2_SIDE = {"Top": "F", "Bot": "B"}
 _X2_KIND = {"Soldermask": "Mask", "Legend": "SilkS", "Paste": "Paste", "Glue": "Adhes", "AssemblyDrawing": "Fab"}
 
@@ -610,6 +616,10 @@ def guess_layer(filename: str, file_function: str | None) -> str:
     m = re.search(r"(?:^|[-_.])User[_.](\d+)$", stem)
     if m:
         return f"User.{m.group(1)}"
+    if m := _WORDS_RE.search(stem.lower()):
+        return f"{_WORD_SIDE[m['s1'] or m['s2']]}.{_WORD_KIND[m['k1'] or m['k2']]}"
+    if _OUTLINE_RE.search(stem.lower()):
+        return "Edge.Cuts"
     ext = Path(filename).suffix.lower()
     if ext in _EXT_LAYER:
         return _EXT_LAYER[ext]

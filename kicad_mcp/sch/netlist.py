@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..app import cli
 from ..kicad import sexpr as S
+from ..kicad.files import read_text
 from .sheets import MADE_FROM, project_root, tree
 
 _STD_FIELDS = {"Reference", "Value", "Footprint", "Datasheet", "Description"}
@@ -131,7 +132,7 @@ def pin_alternates(schematic_path: str, lib_id: str) -> dict[str, set[str]]:
     """pin number -> alternate function names of lib_id's embedded symbol in the project."""
     out: dict = {}
     for f in sorted(Path(project_root(schematic_path)).parent.glob("*.kicad_sch")):
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = read_text(f)
         i = text.find(f'(symbol "{lib_id}"')
         if i < 0 and (note := text.find(f'(property "{MADE_FROM}" "{lib_id}"')) >= 0:
             i = text.rfind("(symbol ", 0, note)     # drawn longer

@@ -7,31 +7,109 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from . import sch_tidy as T
+from . import sheet_nets as T
 from ..app import cli
 from ..kicad import sexpr as S
+
+
+def _own_refs(text: str) -> str:
+    """The sheet's text without the names its parts have in each design that holds it. Read alone, a sheet taken over from another
+    project is given that project's names (R6 for what is R17 here); without them each part has the one written on it."""
+    for s, e in reversed(list(S.top_level_blocks(text, "symbol"))):
+        part = text[s:e]
+        for a, b in reversed(list(S.top_level_blocks(part, "instances"))):
+            text = text[:s + a].rstrip() + text[s + b:]
+    return text
 
 
 def kicad_nets(name: str, text: str) -> list[tuple[str, frozenset]]:
     """(name, {'REF.PIN'}) of each net of this one sheet, by kicad-cli."""
     with tempfile.TemporaryDirectory(prefix="kicad_net_") as tmp:
         sheet, out = Path(tmp) / name, Path(tmp) / "net.net"
-        sheet.write_text(text, encoding="utf-8")
+        sheet.write_text(_own_refs(text), encoding="utf-8")
         cli("sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(out), str(sheet))
         tree = S.parse(out.read_text(encoding="utf-8"))
     return [(str(S.first(n, "name")[1]), frozenset(f"{S.first(d, 'ref')[1]}.{S.first(d, 'pin')[1]}" for d in S.find(n, "node")))
             for n in S.walk(S.first(tree, "nets"), "net")]
 
 
+def joins(sch) -> set[tuple] | None:
+    """{(pins, names that reach other sheets)} of one sheet as drawn, by this package's own reading (no kicad-cli); None when it can't be read."""
+    try:
+        nets, named = T._partition(T._scan_text(sch))
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None
+    names = dict(named)
+    return {(pins, names.get(pins, frozenset())) for pins in nets} | {x for x in named if not x[0]}
+
+
+def unlike(before, after) -> tuple[str, dict]:
+    """(what an edit that should leave a sheet's nets alone did to them, as 'cut A from B' or 'join A to B', or ''; {pin: what it is
+    now on} of the pins that had no connection and have one)."""
+    if before is None or after is None or before == after:
+        return "", {}
+    now = {q: (pins, names) for pins, names in after for q in pins}
+    was = {q: (pins, names) for pins, names in before for q in pins}
+    alone = {q for q, (pins, names) in was.items() if len(pins) == 1 and not names}
+    said = {}
+    for q, (pins, names) in sorted(was.items()):
+        got, called = now.get(q, (frozenset(), frozenset()))
+        if gone := sorted(pins - got):
+            return f"cut {q} from {gone[0]}", {}
+        if gone := sorted(names - called):
+            return f"cut {q} from {gone[0][1]}", {}
+        if q in alone:
+            if got != pins or called:
+                said[q] = sorted(got - {q})[:8] or sorted(n for _, n in called)
+            continue
+        if more := sorted(got - pins - alone):
+            return f"join {q} to {more[0]}", {}
+        if more := sorted(called - names):
+            return f"join {q} to {more[0][1]}", {}
+    return "", said
+
+
+def other_than(before, after, asked: list[set]) -> str:
+    """What new wires did to a sheet's nets other than to join each set of asked (pins, and ("G", name) for a rail), as 'leave A and B apart'
+    or 'join A to B'; '' when they did just that."""
+    if before is None or after is None:
+        return ""
+    read = {q for pins, _ in before for q in pins}          # a sub-sheet's pin is none of these
+
+    def nets(groups) -> dict:
+        """Item -> what is joined with it. An item in two groups (a pin drawn twice) joins them here, before and after alike."""
+        uf, out = T._UF(), defaultdict(set)
+        for group in groups:
+            for q in group:
+                uf.union(min(group, key=str), q)
+        for q in [*uf.p]:
+            out[uf.find(q)].add(q)
+        return {q: net for net in out.values() for q in net}
+
+    want = nets([*(pins | names for pins, names in before), *({q for q in g if q in read or not isinstance(q, str)} for g in asked)])
+    got = nets(pins | names for pins, names in after)
+    say = lambda q: q if isinstance(q, str) else q[1]
+    for q in sorted(want, key=str):
+        if lost := sorted(want[q] - got.get(q, {q}), key=str):
+            return f"leave {say(q)} and {say(lost[0])} apart"
+        if extra := sorted((got.get(q, {q}) - want[q]) & want.keys(), key=str):
+            return f"join {say(q)} to {say(extra[0])}"
+    return ""
+
+
 def _own_joins(scan) -> list[tuple]:
-    """What is joined with nothing drawn: a part's own pins on one point, and hidden supply pins, by their name."""
+    """What is joined with nothing drawn: a part's own pins on one point (but for those of type 'not connected', which KiCad joins
+    to nothing at all), and hidden supply pins, by their name."""
     at, named = defaultdict(list), defaultdict(list)
     for p in scan.parts:
         if p.power:
             continue
+        lib = T._lib_pins(p.lib, p.unit)
+        loose = {pin["number"] for pin in lib if pin["type"] == "no_connect"}
         for pin in p.pins:
-            at[(p.i, pin["lx"], pin["ly"])].append(f"{p.ref}.{pin['number']}")
-        for pin in T.SC._lib_pins(p.lib, p.unit):
+            if pin["number"] not in loose:
+                at[(p.i, pin["lx"], pin["ly"])].append(f"{p.ref}.{pin['number']}")
+        for pin in lib:
             if pin["hidden"] and pin["type"] == "power_in":
                 named[pin["name"]].append(f"{p.ref}.{pin['number']}")
     return [(None, pins) for pins in at.values()] + list(named.items())
@@ -70,7 +148,7 @@ def check(path, text: str, nets: dict, rails: dict, ports: list) -> None:
             raise ValueError(f"{say(q)} and {say(r)} are one net by a port label or by the part's own pins; nothing was written")
     want = {q: g for g in of.values() for q in g}
     mine, ends = T._partition(scan)
-    drawn = {q: q for q in pins} | {f"{q.rpartition('.')[0]}.{n}": q for q in pins for n in S.one_by_one(q.rpartition(".")[2])}
+    drawn = {q: q for q in pins} | {f"{S.ref_pin(q)[0]}.{n}": q for q in pins for n in S.one_by_one(S.ref_pin(q)[1])}
     kicad = [frozenset(drawn.get(q, q) for q in g) for _, g in kicad_nets(Path(path).name, text)]      # [1,15,38] of the symbol is three there
     listed = {q for g in kicad for q in g}      # not a part kept off the board, say
     for got in [*kicad, *(g for g in mine if not g & listed)]:

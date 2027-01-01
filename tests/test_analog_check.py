@@ -840,3 +840,13 @@ def test_a_sockets_own_switch_is_no_chip_pin(work):
         "models": {"J1": {"kind": "input", "pins": ["7", "10"]}},
         "startup": {"rails": {"+3V3": {"delay_ms": 5}}, "stop_ms": 10, "margin_v": 0.3}}})
     assert _one(out, "startup_pin")["item"] == "J1.7", out
+
+
+def test_a_part_that_only_shares_the_supply_is_not_the_missing_model():
+    """Two nets that nothing joins: the parts named are the ones on those nets, not each chip on the board's supply or ground."""
+    from kicad_mcp.checks import analog_check as AC
+    c = object.__new__(next(k for k in vars(AC).values() if isinstance(k, type) and hasattr(k, "missing_on")))
+    c.covered, c.covered_pins, c.rails, c.node = {"R1"}, set(), {"+3V3": 3.3}, lambda net: "0" if net == "GND" else net
+    pins = lambda *nets: {"value": "x", "pins": {str(i): {"net": n} for i, n in enumerate(nets, 1)}}  # noqa: E731
+    c.parts = {"R1": pins("IN", "MID"), "U1": pins("MID", "+3V3", "GND"), "U2": pins("+3V3", "GND"), "U3": pins("OTHER", "GND")}
+    assert c.missing_on({"IN", "MID", "+3V3", "0"}) == ["U1 (x)"]

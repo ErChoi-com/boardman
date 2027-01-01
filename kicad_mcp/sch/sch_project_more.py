@@ -26,12 +26,13 @@ import math
 import re
 import shutil
 import uuid as _uuidlib
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import hierarchy as H
 from . import schematic as SC
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..kicad.given import number as _num, text as _text
 from ..kicad.paths import expand_uri, lib_table
 from ..answer import first
@@ -91,7 +92,7 @@ def _kind(kind) -> str:
 def _table_entries(path: Path, project_dir: Path | None, scope: str) -> list[dict]:
     if not path.exists():
         return []
-    tree = S.parse(path.read_text(encoding="utf-8"))
+    tree = S.parse(read_text(path))
     out = []
     for lib in S.find(tree, "lib"):
         g = lambda h: (S.first(lib, h) or [None, ""])[1]
@@ -206,7 +207,7 @@ def register_library(project: str, kind: str, name: str, path: str, description:
     if k == "fp" and not (p.is_dir() and p.suffix == ".pretty"):
         raise FileNotFoundError(f"No .pretty folder at {p}")
     if k == "sym":
-        S.parse(p.read_text(encoding="utf-8"))
+        S.parse(read_text(p))
     _add_entry(pd, k, name, _uri_for(pd, p), description)
     return {"name": name, "kind": k, "uri": _uri_for(pd, p)}
 
@@ -398,7 +399,7 @@ def copy_library_symbol(lib_id: str, project: str, dest_library: str, new_name: 
         _, dest = _project_lib(project, "sym", dest_library)
     except KeyError:
         dest = Path(create_library(project, "sym", dest_library)["path"])
-    text = dest.read_text(encoding="utf-8")
+    text = read_text(dest)
     blocks = []
     if flatten:
         blocks.append((new, _rename_block(SC._resolve_symbol(lib_id, pd), lib_id, new)))
@@ -458,7 +459,7 @@ def rename_library_symbol(project: str, library: str, name: str, new_name: str,
     pd, path = _project_lib(project, "sym", library)
     _item_name(name)
     _item_name(new_name, "new_name")
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     spans = {n: (s, e) for s, e, n in _symbols(text)}
     if name not in spans:
         raise KeyError(f"No symbol {name!r} in {library}")
@@ -476,7 +477,7 @@ def rename_library_symbol(project: str, library: str, name: str, new_name: str,
     old_id, new_id = f"{library}:{name}", f"{library}:{new_name}"
     if update_schematics:
         for f in _project_sheets(pd):
-            st = f.read_text(encoding="utf-8")
+            st = read_text(f)
             if S.q(old_id) not in st:
                 continue
             check_not_open(f)
@@ -505,7 +506,7 @@ def delete_library_symbol(project: str, library: str, name: str) -> dict:
     copies in schematics keep working (schematics embed their own copy)."""
     _, path = _project_lib(project, "sym", library)
     _item_name(name)
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     spans = {n: (s, e) for s, e, n in _symbols(text)}
     if name not in spans:
         raise KeyError(f"No symbol {name!r} in {library}")
@@ -532,7 +533,7 @@ def set_library_symbol_field(project: str, library: str, symbol: str, field: str
         _text(value, "value", 2000, empty=True)
     if visible is not None and not isinstance(visible, bool):
         raise TypeError("visible must be true, false or null")
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     spans = {n: (s, e) for s, e, n in _symbols(text)}
     if symbol not in spans:
         raise KeyError(f"No symbol {symbol!r} in {library}")
@@ -581,7 +582,7 @@ def validate_symbol_library(library: str, project: str | None = None) -> dict:
     duplicate pin numbers in one unit (errors); pins off the 1.27 mm grid, symbols without pins
     (warnings). Returns counts and the issues."""
     path = _sym_lib_path(library, project)
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     issues = []
     try:
         S.parse(text)
@@ -726,13 +727,13 @@ def copy_library_footprint(footprint: str, project: str, dest_library: str, new_
     out = dest / f"{new}.kicad_mod"
     if out.exists() and not overwrite:
         raise FileExistsError(f"{dest_library} already has {new!r} (overwrite=True replaces it)")
-    text = src.read_text(encoding="utf-8")
+    text = read_text(src)
     text = re.sub(r'^\((footprint|module)\s+(?:"(?:[^"\\]|\\.)*"|\S+)', lambda m: f"({m.group(1)} {S.q(new)}",
                   text, count=1)
     from ..output.fab import datasheet_of
     if not datasheet_of(text) and lib not in lib_table(pd / "fp-lib-table", pd):
         text = _name_source(text, footprint)  # drawn in a library elsewhere: say which, for fab_package
-    old = out.read_text(encoding="utf-8") if out.exists() else None
+    old = read_text(out) if out.exists() else None
     write_text(out, text)
     try:
         _check_fp_loads(dest, new)
@@ -1025,7 +1026,7 @@ def move_label(schematic_path: str, name: str, x_mm: float, y_mm: float, relativ
     for s, e, h, t in reversed(hits):
         at = S.first(t, "at")
         ox, oy = float(at[1]), float(at[2])
-        dx, dy = (SC._snap(tx), SC._snap(ty)) if relative else (SC._snap(tx) - ox, SC._snap(ty) - oy)
+        dx, dy = (SC._snap(tx), SC._snap(ty)) if relative else (v - o for v, o in zip(SC._spots(sch, [(tx, ty)])[0], (ox, oy)))
         rot = None if rotation_deg is None else float(rotation_deg) % 360
         block = SC._shift_block(text[s:e], dx, dy, rot)
         text = text[:s] + block + text[e:]
@@ -1044,8 +1045,7 @@ def _net_of(nets: list[dict], pin: str | None = None, label: str | None = None):
     return None
 
 
-def _key(x: float, y: float) -> tuple:
-    return (round(float(x), 3), round(float(y), 3))
+_key = SC._pk
 
 
 class _Conn:
@@ -1123,7 +1123,7 @@ class _Conn:
                 self.pins.append((pin, node, power))
                 if power and by_name and pin["type"] == "power_in":   # a PWR_FLAG names no net
                     self.union(node, ("NAME", SC._prop(sym, "Value") or ""))
-                elif not power and pin["type"] == "power_in" and pin["pin"].rpartition(".")[2] in hidden:
+                elif not power and pin["type"] == "power_in" and S.ref_pin(pin["pin"])[1] in hidden:
                     self.by_pin_name.add(node)
                     if by_name:
                         self.union(node, ("NAME", pin["name"]))
@@ -1354,7 +1354,8 @@ def snap_schematic_to_grid(schematic_path: str, grid_mm: float = 1.27) -> dict:
     """Put everything that connects back on the grid: wire and bus end points, labels, junctions,
     no-connects, bus entries, symbols (their fields move with them) and sheets (with their pins).
     Off-grid items are what make wires that look connected not connect. grid_mm defaults to KiCad's
-    1.27 mm (50 mil). Running it twice changes nothing the second time."""
+    1.27 mm (50 mil). A symbol goes by its pins: one whose pins can't all be on the grid moves by its origin. Nothing is written
+    when a connection would change. Running it twice changes nothing the second time."""
     g = _num(grid_mm, "grid_mm", 0.01, 25.4)
     sch = _sch(schematic_path)
     text = sch.text
@@ -1373,14 +1374,24 @@ def snap_schematic_to_grid(schematic_path: str, grid_mm: float = 1.27) -> dict:
             continue
         x, y = float(at[1]), float(at[2])
         dx, dy = round(_snapv(x, g) - x, 4), round(_snapv(y, g) - y, 4)
+        if h == "symbol":
+            try:
+                pins = SC._pin_positions(sch, t)
+            except KeyError:            # its drawing is missing: it goes by its origin
+                pins = []
+            steps = {(round(_snapv(p["x_mm"], g) - p["x_mm"], 4), round(_snapv(p["y_mm"], g) - p["y_mm"], 4)) for p in pins}
+            if len(steps) == 1:
+                (dx, dy), = steps
         if dx or dy:
             edits.append((s, e, SC._shift_block(text[s:e], dx, dy)))
             counts[h] = counts.get(h, 0) + 1
     for s, e, new in sorted(edits, reverse=True):
         text = text[:s] + new + text[e:]
     if edits:
-        sch.text = text
-        sch.save()
+        from .project_nets import nets_must_stay
+        with nets_must_stay(schematic_path, f"putting this sheet on a {g:g} mm grid"):
+            sch.text = text
+            sch.save()
     return {"grid_mm": g, "snapped": counts, "items": len(edits)}
 
 
@@ -1503,11 +1514,7 @@ def _project_files(sch: SC.Sch) -> list[Path]:
     return files
 
 
-def _is_power(sch: SC.Sch, t) -> bool:
-    try:
-        return S.first(sch.lib_symbol_tree(SC._lib_key(t)), "power") is not None
-    except (KeyError, TypeError):
-        return (SC._prop(t, "Reference") or "").startswith("#")
+_is_power = SC._is_power
 
 
 def _net_names(sch: SC.Sch) -> set[str]:
@@ -1530,8 +1537,8 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
     from . import sch_router as R
     _text(old, "old net name", 200)
     _text(new, "new net name", 200)
-    if not R._NAME_OK.fullmatch(new):
-        raise ValueError(f"Bad net name {new!r}: no spaces, quotes, braces, parentheses or backslashes")
+    if not R._NAME_OK.fullmatch(new) or " " in new:
+        raise ValueError(f"Bad net name {new!r}: no spaces or quotes, and braces only as in ~{{RESET}}")
     if not isinstance(merge, bool):
         raise TypeError("merge must be true or false")
     sch = _sch(schematic_path)
@@ -1547,20 +1554,22 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
     if new in names and not merge:
         raise ValueError(f"A net named {new!r} already exists; renaming onto it merges the nets (merge=True)")
     changed = {}
-    hier = any(h == "hierarchical_label" and t[1] == old for _, _, h, t in _blocks(sch.text, _LABEL_HEADS))
+    # a sheet where the name is global has its local and hierarchical labels of that name on the same net
+    whole = {files[0]} | {f for f, s in sheets.items() if any(h == "global_label" and t[1] == old for _, _, h, t in _blocks(s.text, _LABEL_HEADS))
+                          or any(_is_power(s, t) and SC._prop(t, "Value") == old for _, _, t in s.placed())}
+    hier = {f for f in whole if any(h == "hierarchical_label" and t[1] == old for _, _, h, t in _blocks(sheets[f].text, _LABEL_HEADS))}
     for f, s in sheets.items():
-        here = f == files[0]
         text = s.text
         edits = []
         for bs, be, h, t in _blocks(text, _LABEL_HEADS):
-            if t[1] == old and (here or h == "global_label"):
+            if t[1] == old and (f in whole or h == "global_label"):
                 edits.append((bs, be, _LABEL_HEAD_RE.sub(lambda m: m.group(1) + S.q(new), text[bs:be], count=1)))
         for bs, be, t in s.placed():
             if _is_power(s, t) and SC._prop(t, "Value") == old:
                 edits.append((bs, be, _set_field_block(text[bs:be], "Value", new)))
-        # the parent's sheet pins for a renamed hierarchical label of this sheet
+        # the parent's sheet pins for a renamed hierarchical label
         for b in H.sheet_blocks(text) if hier else []:
-            if (f.parent / (b["file"] or "")).resolve() != files[0]:
+            if (f.parent / (b["file"] or "")).resolve() not in hier:
                 continue
             bs, be = b["span"]
             blk = re.sub(r'(\(pin\s+)' + re.escape(S.q(old)) + r'(\s)', lambda m: m.group(1) + S.q(new) + m.group(2),
@@ -1575,9 +1584,11 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
         raise KeyError(f"Nothing on this sheet (or a global label / power symbol elsewhere) names {old!r}")
     for f, (s, text, _) in changed.items():
         check_not_open(f)
-    for f, (s, text, _) in changed.items():
-        s.text = text
-        s.save()
+    from .project_nets import nets_must_stay
+    with nullcontext() if merge else nets_must_stay(schematic_path, f"renaming {old} to {new}", called=False):
+        for f, (s, text, _) in changed.items():
+            s.text = text
+            s.save()
     return {"old": old, "new": new, "items_renamed": sum(n for _, _, n in changed.values()),
             "files": [str(f) for f in changed]}
 
@@ -1703,7 +1714,7 @@ def add_netclass_directive(schematic_path: str, net_class: str, pin: str | None 
     else:
         if x_mm is None or y_mm is None:
             raise ValueError("Give pin, or both x_mm and y_mm")
-        x, y = SC._snap(_num(x_mm, "x_mm")), SC._snap(_num(y_mm, "y_mm"))
+        x, y = SC._spots(sch, [(_num(x_mm, "x_mm"), _num(y_mm, "y_mm"))])[0]
         out = (0, -1)
     ang = SC._DIR_ANGLE.get(out, 90)
     ox, oy = {0: (2.54, -0.7), 90: (0.7, -3.3), 180: (-2.54, -0.7), 270: (0.7, 3.3)}[ang]

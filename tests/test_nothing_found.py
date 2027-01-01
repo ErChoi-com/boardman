@@ -19,6 +19,12 @@ def test_a_search_with_no_match_says_what_is_near():
             raise AssertionError(f"{query} matched")
 
 
+def test_the_library_asked_for_comes_first_among_the_near_names():
+    from kicad_mcp.sch.schematic import near_symbols
+    near = near_symbols("Conn_01x03_Pins", "Connector_Generic")
+    assert near[0] == "Connector_Generic:Conn_01x03" and any(n.startswith("Connector:") for n in near[1:]), near
+
+
 def test_a_net_the_board_does_not_have_is_an_error_not_nothing(board):
     """list, delete and modify used to answer 'none' for a misspelt net. KiCad's '/SDA' answers to SDA too."""
     from kicad_mcp.pcb import board as B, pcb_extra as X, routing as R

@@ -13,6 +13,8 @@ from pathlib import Path
 
 from ..kicad import sexpr as S
 from . import text_size
+from .symbol_read import _lib_key, _lib_pins, _pk, _prop, _sym_summary, _xform
+from ..calc.plane import on_segment
 from ..kicad.files import read_text, write_text
 from ..kicad.paths import lib_tables
 from ..answer import first
@@ -21,8 +23,20 @@ from ..app import SYMBOL_DIR, check_not_open, mcp
 GRID = 1.27
 
 
+def _cell(v: float) -> int:
+    """The grid line nearest to v; halfway between two, always the upper one (Python's round takes the even one, so two pins one step
+    apart on a sheet drawn on half steps fell on one line)."""
+    return math.floor(v / GRID + 0.5 + 1e-6)
+
+
 def _snap(v: float) -> float:
-    return round(round(v / GRID) * GRID, 4)
+    return round(_cell(v) * GRID, 4)
+
+
+def _stub_end(p: dict, mm: float) -> tuple:
+    """Where a stub of this length out of a pin ends: on a grid line the way it goes, straight on across it, so that the stub of a pin
+    beside the grid doesn't slant (onto its neighbour's, where two pins stand half a step off)."""
+    return tuple(_snap(v + o * mm) if o else v for v, o in zip((p["x_mm"], p["y_mm"]), p["outward"]))
 
 
 def _uuid() -> str:
@@ -42,7 +56,7 @@ def _lib_file(lib: str, project_dir: Path | None) -> Path:
 
 @lru_cache(maxsize=32)
 def _lib_text(path: str) -> str:
-    return Path(path).read_text(encoding="utf-8")
+    return read_text(Path(path))
 
 
 @lru_cache(maxsize=32)
@@ -123,39 +137,6 @@ def flat_block(lib_text: str, name: str, below: tuple = ()) -> str:
     body = body[:at] + "\n\t\t".join(props) + body[at:]
     old, new = S.q(parent)[:-1], S.q(name)[:-1]
     return body.replace(f"(symbol {old}_", f"(symbol {new}_").replace(f'(symbol {old}"', f'(symbol {new}"', 1)
-
-
-def _lib_pins(block_tree, unit: int) -> list[dict]:
-    pins = []
-    for sub in S.find(block_tree, "symbol"):
-        m = re.search(r"_(\d+)_(\d+)$", sub[1])
-        u = int(m.group(1)) if m else 0
-        if u not in (0, unit) or (m and int(m.group(2)) > 1):  # body style 2 = De Morgan alternate
-            continue
-        for p in S.find(sub, "pin"):
-            at = S.first(p, "at")
-            num = S.first(p, "number")
-            nm = S.first(p, "name")
-            pins.append({"number": num[1] if num else "", "name": nm[1] if nm else "",
-                         "type": str(p[1]), "x": float(at[1]), "y": float(at[2]),
-                         "angle": float(at[3]) if len(at) > 3 else 0.0,
-                         "hidden": any(c == "hide" or isinstance(c, list) and c[:2] == ["hide", "yes"] for c in p[3:]),
-                         "length": float(S.first(p, "length")[1]) if S.first(p, "length") else 0.0})
-    return pins
-
-
-def _xform(lx: float, ly: float, sx: float, sy: float, rot: float, mirror: str | None):
-    """Library point (Y up) -> schematic point (Y down) for a symbol at (sx, sy, rot).
-    Rotation is applied first, then the mirror, in screen space (mirror before rotation only
-    agrees with KiCad at 0/180 degrees)."""
-    r = math.radians(rot)
-    x = lx * math.cos(r) - ly * math.sin(r)
-    y = -(lx * math.sin(r) + ly * math.cos(r))  # to screen, Y down
-    if mirror == "x":
-        y = -y
-    elif mirror == "y":
-        x = -x
-    return round(sx + x, 4), round(sy + y, 4)
 
 
 # ----------------------------------------------------------------------------- schematic file
@@ -252,27 +233,13 @@ class Sch:
         return out
 
 
-def _prop(tree, name: str):
-    for p in S.find(tree, "property"):
-        if p[1] == name:
-            return p[2]
-    return None
-
-
-def _lib_key(t) -> str:
-    """The name a placed symbol's drawing has in the sheet's own lib_symbols: its lib_name, which KiCad writes when the
-    drawing is not the library's (the pins of a simulation model, an older version), else its lib_id."""
-    return str((S.first(t, "lib_name") or S.first(t, "lib_id"))[1])
-
-
-def _sym_summary(t) -> dict:
-    at = S.first(t, "at")
-    mir = S.first(t, "mirror")
-    return {"ref": _prop(t, "Reference"), "value": _prop(t, "Value"), "lib_id": S.first(t, "lib_id")[1],
-            "footprint": _prop(t, "Footprint") or None, "x_mm": float(at[1]), "y_mm": float(at[2]),
-            "rotation_deg": float(at[3]) if len(at) > 3 else 0.0,
-            "mirror": str(mir[1]) if mir else None,
-            "unit": int(S.first(t, "unit")[1]) if S.first(t, "unit") else 1}
+def _is_power(sch: Sch, t) -> bool:
+    """Whether a placed symbol is a power symbol: by its drawing, as KiCad asks it, and not by the library it came from. A project that was brought
+    forward from KiCad 5 has them in <project>-rescue."""
+    try:
+        return S.first(sch.lib_symbol_tree(_lib_key(t)), "power") is not None
+    except (KeyError, TypeError):
+        return (_prop(t, "Reference") or "").startswith("#")
 
 
 def _pin_positions(sch: Sch, t) -> list[dict]:
@@ -444,7 +411,10 @@ def _symbol_block(sch: Sch, lib_id: str, x: float, y: float, ref: str, value: st
     """The sheet's text for a library symbol placed at (x, y)."""
     lib = sch.lib_symbol_tree(lib_id)
     is_power = S.first(lib, "power") is not None
-    lib_block = _resolve_symbol(lib_id, sch.path.parent)
+    try:
+        lib_block = _resolve_symbol(lib_id, sch.path.parent)
+    except (KeyError, ValueError, FileNotFoundError):       # a library that did not come with the project: the sheet has the drawing
+        lib_block = sch.lib_symbol_text(lib_id)
     spots = None if is_power else _field_spots(lib, unit, x, y, rotation_deg, mirror, ref, value)
     props = []
     for s, e in S.top_level_blocks(lib_block, "property"):
@@ -546,13 +516,13 @@ def add_symbol(schematic_path: str, lib_id: str, x_mm: float, y_mm: float, value
 @mcp.tool()
 def get_symbol_pins(schematic_path: str, ref: str) -> list[dict]:
     """Absolute pin positions of a placed symbol ('R1.1', x_mm, y_mm), with the pin's outward direction.
-    For a multi-unit part, the pins of every placed unit."""
+    For a multi-unit part, the pins of every unit on this sheet (a big chip has others on other sheets)."""
     sch = Sch(schematic_path)
     return [p for _, _, t in sch.find_units(ref) for p in _pin_positions(sch, t)]
 
 
 def _pin_xy(sch: Sch, pin_ref: str):
-    ref = pin_ref.rsplit(".", 1)[0]
+    ref = S.ref_pin(pin_ref)[0]
     try:
         units = sch.find_units(ref)
     except KeyError:
@@ -579,11 +549,38 @@ def _wire(points) -> str:
             f"\t\t(uuid {S.q(_uuid())})\n\t)")
 
 
+def _spots(sch: "Sch", points) -> list[tuple]:
+    """These points on the grid, save those that are right on something which itself stands beside it (a pin, a wire, a label, a dot): moved
+    to the grid they would miss it. The other points of one call keep in line with such a one, so a wire stays straight."""
+    pts = [(float(x), float(y)) for x, y in points]
+    at = [(_snap(x), _snap(y)) for x, y in pts]
+    if all(math.dist(p, q) < 1e-3 for p, q in zip(pts, at)):
+        return at
+    from .sch_router import _foot
+    tree = sch.tree
+    marks = [(p["x_mm"], p["y_mm"]) for _, _, t in sch.placed() for p in _pin_positions(sch, t)]
+    marks += [tuple(map(float, S.first(x, "at")[1:3])) for h in ("label", "global_label", "hierarchical_label", "junction")
+              for x in S.find(tree, h)]
+    marks += [tuple(map(float, S.first(x, "at")[1:3])) for sh in S.find(tree, "sheet") for x in S.find(sh, "pin")]
+    lines = [[(float(q[1]), float(q[2])) for q in S.find(S.first(w, "pts"), "xy")] for w in S.find(tree, "wire")]
+
+    def on(p):
+        """The point of the sheet that p is right on."""
+        near = [q for q in marks + [q for l in lines for q in l] if math.dist(p, q) < 0.02]
+        if near:
+            return min(near, key=lambda q: math.dist(p, q))
+        return next((_foot(p, a, b) for l in lines for a, b in zip(l, l[1:]) if on_segment(p, a, b)), None)
+
+    kept = [on(p) for p in pts]
+    rows = [sorted({round(k[i], 4) for k in kept if k}) for i in (0, 1)]
+    return [k or tuple(next((r for r in rows[i] if abs(r - p[i]) < 0.02), q[i]) for i in (0, 1)) for k, p, q in zip(kept, pts, at)]
+
+
 @mcp.tool()
 def add_wire(schematic_path: str, points_mm: list[list[float]]) -> str:
-    """Draw wire segments through [[x,y],[x,y],...] (snapped to the 1.27 mm grid)."""
+    """Draw wire segments through [[x,y],[x,y],...] (snapped to the 1.27 mm grid, or to what stands beside it there)."""
     sch = Sch(schematic_path)
-    pts = [(_snap(x), _snap(y)) for x, y in points_mm]
+    pts = _spots(sch, points_mm)
     for a, b in zip(pts, pts[1:]):
         if a != b:
             sch.insert(_wire([a, b]))
@@ -631,7 +628,7 @@ def add_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rotation
     if kind not in ("local", "global", "hierarchical"):
         raise ValueError("kind must be local, global or hierarchical")
     sch = Sch(schematic_path)
-    sch.insert(_label_block(kind, text, _snap(x_mm), _snap(y_mm), rotation_deg))
+    sch.insert(_label_block(kind, text, *_spots(sch, [(x_mm, y_mm)])[0], rotation_deg))
     sch.save()
     return f"Added {kind} label {text!r}"
 
@@ -648,11 +645,11 @@ def _clear_stub_end(sch: "Sch", pin: str, p: dict, net: str, stub_mm: float) -> 
     from . import sch_router as _R
     ox, oy = (round(v) for v in p["outward"])
     stub = max(1, int(round(stub_mm / GRID)))
-    plain = (_snap(p["x_mm"] + ox * stub_mm), _snap(p["y_mm"] + oy * stub_mm))
+    plain = _stub_end(p, stub_mm)
     if (ox, oy) == (0, 0) or p.get("sheet"):
         return plain
     m = _R._Model(sch, by_name=True)
-    c0 = (round(p["x_mm"] / GRID), round(p["y_mm"] / GRID))
+    c0 = (_cell(p["x_mm"]), _cell(p["y_mm"]))
     own = {m.comp(n) for kind, n, _ in m.occ.get(c0, []) if kind == "pin"}
     own |= {m.comp((k, net)) for k in ("L", "G", "H", "PWR") if (k, net) in m.uf.p}
 
@@ -665,8 +662,13 @@ def _clear_stub_end(sch: "Sch", pin: str, p: dict, net: str, stub_mm: float) -> 
 
     for k in range(stub, stub + 9):
         if not any(foreign((c0[0] + ox * i, c0[1] + oy * i), i == k) for i in range(1, k + 1)):
-            return (_snap(p["x_mm"] + ox * k * GRID), _snap(p["y_mm"] + oy * k * GRID))
+            return _stub_end(p, k * GRID)
     return (p["x_mm"], p["y_mm"])  # no clear stub: the label sits on the pin's end itself
+
+
+def _joinable(pin: str, info: dict) -> None:
+    if info.get("type") == "no_connect":
+        raise ValueError(f"{pin} ({info.get('name')}) is a no-connect pin: KiCad never connects it to a net")
 
 
 @mcp.tool()
@@ -677,6 +679,7 @@ def label_pin(schematic_path: str, pin: str, net: str, kind: str = "local", stub
     Every pin labelled with the same net name is connected. Simplest way to wire a schematic."""
     sch = Sch(schematic_path)
     p = _pin_xy(sch, pin)
+    _joinable(pin, p)
     ox, oy = p["outward"]
     end = _clear_stub_end(sch, pin, p, net, stub_mm)
     if end != (p["x_mm"], p["y_mm"]):
@@ -699,18 +702,18 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
     lib_id = power if ":" in power else f"power:{power}"
     rail_value = None
     pinfo = _pin_xy(Sch(schematic_path), pin)
-    if pinfo.get("type") == "no_connect":
-        raise ValueError(f"{pin} ({pinfo.get('name')}) is a no-connect pin: KiCad never connects it to a net")
+    _joinable(pin, pinfo)
     if not lib_id.endswith("PWR_FLAG"):
-        from .sch_power import _rail_value, join_rail, drawn_symbol
-        rail_value = _rail_value(lib_id, Path(schematic_path).parent)
+        from .sch_power import rail_symbol, join_rail, drawn_symbol
+        lib_id, rail_value = rail_symbol(schematic_path, power)
         j = join_rail(schematic_path, pin, rail_value)
         if j:
             return {"pin": pin, "power": lib_id, "symbol": None, "joined": True, "segments": j["segments"]}
         lib_id = drawn_symbol(lib_id, rail_value, ground_symbol, schematic_path)
     from .sch_power import power_spot
-    from .sch_router import _mm
+    from .sch_router import _mm, _Model, checked
     sch = Sch(schematic_path)
+    was = sch.text
     p = _pin_xy(sch, pin)
     stub = max(1, int(round(stub_mm / GRID)))
     spot = None if p.get("sheet") else power_spot(schematic_path, pin, lib_id, stub)
@@ -718,17 +721,22 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
     if spot:
         cells, rot, junction = spot
         pts = [(_mm(c[0]), _mm(c[1])) for c in cells]
+        m = _Model(sch, by_name=False)
+        for u, v in zip(cells, cells[1:]):
+            m.drawn(u, v)
         for u, v in zip(pts, pts[1:]):
             sch.insert(_wire([u, v]))
         a, end = pts[0], pts[-1]
         if junction:
             sch.insert(_junction_block(a))
+        for block in m.to_things():
+            sch.insert(block)
     else:  # no clear spot: a plain stub out of the pin, the symbol still upright (ground down, supply up)
         from .sch_power import _rot_for, _natural
         from . import sch_router as _R
         ox, oy = (round(v) for v in p["outward"])
         nat = _natural(lib_id)
-        c0 = (round(p["x_mm"] / GRID), round(p["y_mm"] / GRID))
+        c0 = (_cell(p["x_mm"]), _cell(p["y_mm"]))
         if (ox, oy) == (-nat[0], -nat[1]):  # facing away from it: out, then aside, so it hangs clear
             # far enough out that the symbol and its text, hanging back toward the part, clear its body
             steps = [(ox, oy)] * (stub + 3) + [(1, 0)] * 2
@@ -740,17 +748,26 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
             path.append(c)
         m = _R._Model(sch, by_name=False)
         if any(c in m.occ for c in path):  # the stub would land on someone else's wire or pin: no stub
-            end = (p["x_mm"], p["y_mm"])
+            end = (_mm(c0[0]), _mm(c0[1]))
         else:
             pts = [c0] + [path[i] for i in range(len(path)) if i == len(path) - 1 or steps[i] != steps[i + 1]]
             pts = [(_snap(q[0] * GRID), _snap(q[1] * GRID)) for q in pts]
-            pts[0] = (p["x_mm"], p["y_mm"])
             for u, v in zip(pts, pts[1:]):
                 sch.insert(_wire([u, v]))
             end = pts[-1]
+        m.tips.add(c0)
+        for block in m.to_things():
+            sch.insert(block)
         rot = _rot_for(lib_id, nat)
     sch.save()
     sym = add_symbol(schematic_path, lib_id, end[0], end[1], value=rail_value, rotation_deg=rot)
+    sch = Sch(schematic_path)
+    try:
+        checked(_Model(sch), was, sch, [{pin, ("G", rail_value)}] if rail_value else [])
+    except ValueError:
+        sch.text = was
+        sch.save()
+        raise
     return {"pin": pin, "power": lib_id, "net": rail_value, "symbol": sym["ref"], "at": list(end),
             **({} if spot else {"note": f"no clear room round {pin}: the symbol may lie on the part or on its neighbours"})}
 
@@ -776,8 +793,7 @@ def add_no_connect(schematic_path: str, pin: str) -> str:
 def add_junction(schematic_path: str, x_mm: float, y_mm: float) -> str:
     """Add a junction dot where wires cross and should connect."""
     sch = Sch(schematic_path)
-    sch.insert(f"(junction\n\t\t(at {S.fmt(_snap(x_mm))} {S.fmt(_snap(y_mm))})\n\t\t(diameter 0)\n"
-               f"\t\t(color 0 0 0 0)\n\t\t(uuid {S.q(_uuid())})\n\t)")
+    sch.insert(_junction_block(_spots(sch, [(x_mm, y_mm)])[0]))
     sch.save()
     return "Added junction"
 
@@ -859,118 +875,18 @@ def _shift_block(block: str, dx: float, dy: float, rotation: float | None = None
     return _AT_RE.sub(shift, block)
 
 
-def _pk(x, y):
-    return (round(float(x), 2), round(float(y), 2))
-
-
-@mcp.tool()
-def move_schematic_symbol(schematic_path: str, ref: str, x_mm: float, y_mm: float,
-                          relative: bool = False, rotation_deg: float | None = None, drag_wires: bool = True) -> dict:
-    """Move a symbol (and its field labels) to (x_mm, y_mm), or by that offset when relative=True;
-    rotation_deg turns it too. With drag_wires (default) the connections follow like a drag in
-    Eeschema: a short stub that ends at a label, no-connect or power symbol moves rigidly with it
-    (taking those along), any other wire is re-drawn to the new pin with one bend, and labels,
-    junctions and no-connect flags sitting on its pins move too."""
-    sch = Sch(schematic_path)
-    s, e, t = sch.find_symbol(ref)
-    info = _sym_summary(t)
-    dx = _snap(x_mm if relative else x_mm - info["x_mm"])
-    dy = _snap(y_mm if relative else y_mm - info["y_mm"])
-    old_pins = {p["pin"]: (p["x_mm"], p["y_mm"]) for p in _pin_positions(sch, t)}
-    block = _shift_block(sch.text[s:e], dx, dy, rotation_deg)
-    sch.text = sch.text[:s] + block + sch.text[e:]
-    moved_wires = rerouted = 0
-    if drag_wires and (dx or dy or rotation_deg is not None):
-        _, _, t2 = sch.find_symbol(ref)
-        new_pins = {p["pin"]: (p["x_mm"], p["y_mm"]) for p in _pin_positions(sch, t2)}
-        delta = {_pk(*old_pins[k]): (new_pins[k][0] - old_pins[k][0], new_pins[k][1] - old_pins[k][1], new_pins[k])
-                 for k in old_pins if k in new_pins}
-        rigid_ok = rotation_deg is None or float(rotation_deg) == info["rotation_deg"]
-        text = sch.text
-        items = []  # (start, end, head, tree)
-        for head in ("wire", "label", "global_label", "hierarchical_label", "no_connect", "junction", "symbol"):
-            for bs, be in S.top_level_blocks(text, head):
-                items.append((bs, be, head, S.parse(text[bs:be])))
-        wires = [(bs, be, [(float(xy[1]), float(xy[2])) for xy in S.find(S.first(tr, "pts"), "xy")])
-                 for bs, be, h, tr in items if h == "wire"]
-        wires = [w for w in wires if len(w[2]) == 2]
-        # what sits at each point, apart from wires
-        at_pt: dict = {}
-        for bs, be, h, tr in items:
-            if h in ("label", "global_label", "hierarchical_label", "no_connect", "junction"):
-                a = S.first(tr, "at")
-                at_pt.setdefault(_pk(a[1], a[2]), []).append((bs, be, h))
-        sym_pins: dict = {}
-        for bs, be, h, tr in items:
-            if h == "symbol" and bs != s and S.first(tr, "lib_id"):
-                try:
-                    pins = _pin_positions(sch, tr)
-                except KeyError:
-                    continue
-                power = (_prop(tr, "Reference") or "").startswith("#PWR")
-                for p in pins:
-                    sym_pins.setdefault(_pk(p["x_mm"], p["y_mm"]), []).append((bs, be, power))
-        ends: dict = {}
-        for _, _, (a, b) in wires:
-            ends[_pk(*a)] = ends.get(_pk(*a), 0) + 1
-            ends[_pk(*b)] = ends.get(_pk(*b), 0) + 1
-        edits = {}  # (start, end) -> new text
-
-        def shift_item(bs, be, ddx, ddy):
-            edits[(bs, be)] = _shift_block(text[bs:be], ddx, ddy)
-
-        for bs, be, (a, b) in wires:
-            for pin_end, other in ((a, b), (b, a)):
-                k = _pk(*pin_end)
-                if k not in delta:
-                    continue
-                ddx, ddy, newp = delta[k]
-                ko = _pk(*other)
-                others = sym_pins.get(ko, [])
-                free = (ends.get(ko, 0) == 1 and ko not in delta and all(pw for _, _, pw in others)
-                        and not any(h == "junction" for _, _, h in at_pt.get(ko, [])))
-                if rigid_ok and free:
-                    na, nb = (a[0] + ddx, a[1] + ddy), (b[0] + ddx, b[1] + ddy)
-                    edits[(bs, be)] = _wire([list(na), list(nb)])
-                    for ls, le, _ in at_pt.get(ko, []):
-                        shift_item(ls, le, ddx, ddy)
-                    for ps, pe, _ in others:
-                        shift_item(ps, pe, ddx, ddy)
-                    moved_wires += 1
-                else:
-                    o = other
-                    if abs(o[0] - newp[0]) < 1e-6 or abs(o[1] - newp[1]) < 1e-6:
-                        pts = [list(o), list(newp)]
-                    elif abs(a[1] - b[1]) < 1e-6:  # was horizontal: keep the pin end horizontal
-                        pts = [list(o), [o[0], newp[1]], list(newp)]
-                    else:
-                        pts = [list(o), [newp[0], o[1]], list(newp)]
-                    edits[(bs, be)] = "\n\t".join(_wire([pts[i], pts[i + 1]]) for i in range(len(pts) - 1))
-                    rerouted += 1
-                break
-        for k, (ddx, ddy, _) in delta.items():  # labels / flags / junctions sitting right on a pin
-            for ls, le, _ in at_pt.get(k, []):
-                if (ls, le) not in edits:
-                    shift_item(ls, le, ddx, ddy)
-        for (bs, be), new in sorted(edits.items(), reverse=True):
-            text = text[:bs] + new + text[be:]
-        sch.text = text
-    sch.save()
-    out = _sym_summary(sch.find_symbol(ref)[2])
-    if drag_wires:
-        out.update(wires_moved=moved_wires, wires_rerouted=rerouted)
-    return out
-
-
 @mcp.tool()
 def delete_symbol(schematic_path: str, ref: str) -> str:
-    """Remove a placed symbol (wires and labels around it stay)."""
+    """Remove a placed part with every unit it has on this sheet (wires and labels around it stay)."""
+    from .hierarchy import used_refs
     sch = Sch(schematic_path)
-    s, e, _ = sch.find_symbol(ref)
-    line_start = sch.text.rfind("\n", 0, s) + 1
-    sch.text = sch.text[:line_start] + sch.text[e:].lstrip(" \t").removeprefix("\n")
+    units = sch.find_units(ref)
+    for s, e, _ in reversed(units):
+        line_start = sch.text.rfind("\n", 0, s) + 1
+        sch.text = sch.text[:line_start] + sch.text[e:].lstrip(" \t").removeprefix("\n")
     sch.save()
-    return f"Deleted {ref}"
+    return (f"Deleted {ref}" + (f" ({len(units)} units)" if len(units) > 1 else "")
+            + (f"; the project still has a {ref} on another sheet" if ref in used_refs(sch.path) else ""))
 
 
 @mcp.tool()

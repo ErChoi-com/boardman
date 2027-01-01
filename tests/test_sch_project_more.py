@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 import pcbnew
+import pytest
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
@@ -600,6 +601,29 @@ def test_snap_to_grid_is_idempotent_and_leaves_nothing_off_grid(project):
             for v in xy[1:]:
                 assert abs(float(v) / 1.27 - round(float(v) / 1.27)) < 1e-6, xy
     _netlist(sch)
+
+
+def test_a_grid_that_would_part_pins_writes_nothing(project):
+    """A maker's keyboard is drawn on a 1.27 mm grid with a part whose pins stand off it: put on the grid by its origin it lost 17 nets.
+    Now it goes by its pins, and where two parts that touch can't both, the sheet stays as it was."""
+    sch = project["schematic"]
+    SC.add_symbol(sch, "Device:R", 100.33, 100.33, ref="R1")
+    SC.add_symbol(sch, "Device:R", 100.33, 107.95, ref="R2")        # R1.2 on R2.1
+    text = Path(sch).read_text(encoding="utf-8")
+    nets = _pinnets(sch)
+    assert nets["R1.2"] == nets["R2.1"]
+    # both parts 0.6 mm off the grid, R2 by 0.7: they no longer touch the same grid point after rounding
+    off = lambda t, ref, d: re.sub(rf'(\(symbol\s+\(lib_id "Device:R"\)\s+\(at )([\d.]+)( [\d.]+ [\d.]+\)(?:(?!\(symbol\s).)*?"Reference" "{ref}")',  # noqa: E731
+                                   lambda m: f"{m[1]}{float(m[2]) + d:g}{m[3]}", t, count=1, flags=re.S)
+    Path(sch).write_text(off(off(text, "R1", 0.3), "R2", 0.3), encoding="utf-8")
+    M.snap_schematic_to_grid(sch)
+    assert _pinnets(sch)["R1.2"] == _pinnets(sch)["R2.1"]
+    SC.add_wire(sch, [[100.33, 96.52], [100.33, 90.17]])
+    SC.label_pin(sch, "R1.1", "TOP") if "TOP" not in Path(sch).read_text(encoding="utf-8") else None
+    was = Path(sch).read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="would change .*nothing was written"):
+        M.snap_schematic_to_grid(sch, grid_mm=20)          # everything falls on a few points
+    assert Path(sch).read_text(encoding="utf-8") == was
 
 
 def test_replace_symbol_keeps_connectivity_for_same_footprint_parts(project):

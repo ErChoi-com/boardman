@@ -377,7 +377,7 @@ def test_a_makers_program_that_broke_off_says_nothing_about_the_chip(work, monke
 
 def test_only_the_known_finding_in_the_foundrys_pads_is_let_pass(work, monkeypatch):
     slots = "chip_top 6\n---\nMetal5 maximum width without slots < 6000 (MSLOTMT.1)\n---\n 934.0um 26.0um 940.0um 32.0um\n 1850.0um 1600.0um 1856.0um 1605.0um\n"
-    for more, known in (("", 2), (" 900.0um 900.0um 990.0um 990.0um\n 934.0um 26.0um 940.0um 92.0um\n", 2), ("---\nMetal2 spacing < 280 (M2.2a)\n---\n 934.0um 26.0um 940.0um 32.0um\n", 2)):
+    for more, known in (("", 2), (" 900.0um 900.0um 990.0um 990.0um\n 934.0um 26.0um 940.0um 92.0um\n 934.0um 26.0um 1009.0um 32.0um\n 9.0um 26.0um 940.0um 32.0um\n 934.0um 2.0um 940.0um 32.0um\n", 2), ("---\nMetal2 spacing < 280 (M2.2a)\n---\n 934.0um 26.0um 940.0um 32.0um\n", 2)):
         r = _precheck(work, M.MAKERS["wafer.space"], {"code": 0, "files": {"13-magic-drc/reports/drc.magic.rpt": slots + more}}, monkeypatch)
         assert r["accepted"]["design rules (Magic)"][0] == known, r
     assert "accepted" not in _precheck(work, M.MAKERS["wafer.space"], {"code": 0}, monkeypatch)

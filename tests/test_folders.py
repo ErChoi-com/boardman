@@ -7,6 +7,7 @@ when the folders were made: it may only shrink.
 from __future__ import annotations
 
 import ast
+import builtins
 import re
 from pathlib import Path
 
@@ -126,3 +127,27 @@ def test_the_scan_sees_an_upward_import_inside_a_function(work):
     (work / "sim" / "deep" / "g.py").write_text("from ...output import h\nfrom ..i import j\n", encoding="utf-8")
     assert _upward(work) == {("sim.deep.g", "output.h"), ("calc.a", "checks.b"), ("calc.a", "recipes"), ("kicad.d", "sim.e"),
                              ("kicad.d", "lib.f")}
+
+
+def _unknown_names(source: str) -> set[str]:
+    """Names a module reads that nothing in it defines anywhere: an import left out shows only when that line runs."""
+    asked, known = set(), {*dir(builtins), "__file__", "__builtins__"}
+    for n in ast.walk(ast.parse(source)):
+        if isinstance(n, ast.Name):
+            (asked if isinstance(n.ctx, ast.Load) else known).add(n.id)
+        elif isinstance(n, ast.arg):
+            known.add(n.arg)
+        elif isinstance(n, ast.alias):
+            known.add((n.asname or n.name).split(".")[0])
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            known.add(n.name)
+        elif isinstance(n, ast.MatchMapping):
+            known.add(n.rest)
+    return asked - known
+
+
+def test_every_name_a_module_reads_is_defined_in_it():
+    assert _unknown_names("import re\ndef f(a):\n    return [S.x for b in re.findall(a)]\n") == {"S"}
+    missing = {str(p.relative_to(ROOT)): names for p in PKG.rglob("*.py") if "data" not in p.relative_to(PKG).parts
+               and (names := _unknown_names(p.read_text(encoding="utf-8")))}
+    assert not missing, missing

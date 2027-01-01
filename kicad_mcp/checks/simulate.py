@@ -430,6 +430,10 @@ def _analysis_cmd(analysis: str, params: dict) -> str:
 _NO_MODEL = re.compile(r"^\s*(\S+)\s+__\S*\s*$")  # kicad-cli's line for a part with no SPICE model
 
 
+class NothingToSimulate(ValueError):
+    pass
+
+
 def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> list[str]:
     sch = Path(schematic_path)
     if not sch.exists() or sch.suffix != ".kicad_sch":
@@ -455,7 +459,10 @@ def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> li
             continue
         body.append(ln)
     if not any(ln.strip() and not ln.lstrip().startswith(("*", ".")) for ln in body[1:]):
-        raise ValueError("The schematic has no simulatable parts (the SPICE netlist is empty)")
+        raise NothingToSimulate("The schematic has no simulatable parts (the SPICE netlist is empty)")
+    if open_ := sorted({ln.split()[0] for ln in body[1:] if re.match(r"[A-Za-z]\w*\?\s", ln)}):       # ngspice can't parse such a name
+        raise ValueError(f"parts with no number yet ({', '.join(open_)}): all that share such a name would be one part in the simulation. Number "
+                         "them first with tidy(annotate={...})")
     # KiCad names the ground net GND; ngspice's ground is node 0. Rename unless a net is called 0 already; a value of 0
     # (a 0 ohm resistor, a source's DC 0) is no node.
     from .check_voltages import _elements
@@ -478,6 +485,8 @@ def _expression_nodes(body: list[str]) -> list[str]:
 
 
 def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: float, study: dict | None = None) -> dict:
+    if analysis_cmd == "op" and not any(ln[:1].isalpha() for ln in netlist[1:]):
+        return {"vectors": {}}          # no part that conducts: ngspice crashes on a circuit without one
     job = work / "job.json"
     out = work / "result.json"
     cm_dir = Path(KICAD_BIN).parent / "lib" / "ngspice"

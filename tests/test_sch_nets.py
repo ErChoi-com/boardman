@@ -13,10 +13,13 @@ import shutil
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch.sch_router import _Model
 from kicad_mcp.sch import sch_nets as N
 from kicad_mcp.design.project import create_project
 from kicad_mcp.sch.netlist import read as _read_netlist
@@ -181,6 +184,22 @@ def test_reconnect_pin_moves_one_pin_only(work):
         holds(case, f(case))
 
 
+def test_a_pin_with_its_label_straight_on_it_is_moved(work):
+    """Most foreign sheets set a global or hierarchical label on the pin itself, with no wire: it stayed there, so the pin was on both
+    nets, and every such move was refused as "changed other nets"."""
+    for kind in ("global", "local"):
+        sch = create_project(str(work / kind), "t")["schematic"]
+        for i in range(1, 5):
+            SC.add_symbol(sch, "Device:R", 50.8 * i, 76.2, ref=f"R{i}", footprint=_RFP)
+            x, y = next((p["x_mm"], p["y_mm"]) for p in SC.get_symbol_pins(sch, f"R{i}") if p["pin"] == f"R{i}.1")
+            SC.add_label(sch, "AB"[i % 2], x, y, kind=kind)
+        before = _groups(sch)
+        assert before["R1", "1"] == {("R1", "1"), ("R3", "1")} and before["R2", "1"] == {("R2", "1"), ("R4", "1")}, before
+        out = N.reconnect_pin(sch, "R1.1", "A")
+        after = _groups(sch)
+        assert out["changed"] and after["R1", "1"] == {("R1", "1"), ("R2", "1"), ("R4", "1")} and after["R3", "1"] == {("R3", "1")}, after
+
+
 def test_reconnect_pin_restores_the_file_when_the_result_is_wrong(work):
     """When attaching the pin goes wrong (simulated: the pin is put on GND instead of a label), the
     netlist check catches it, says so, and leaves the file byte for byte as it was. Fails if the
@@ -206,7 +225,7 @@ def test_reconnect_pin_hostile_arguments(work):
     sch = _copy(work)
     text = Path(sch).read_text(encoding="utf-8")
     bad = [("R9.1", "X"), ("R1.7", "X"), ("R1", "X"), ("R1.2", "two words"), ("R1.2", "a/b"), ("R1.2", ""),
-           (None, "X"), ("R1.2", 3), ("R1.2", "(x)"), ("R1.2", "/a/b"), ("R1.2", "a/b"),
+           (None, "X"), ("R1.2", 3), ("R1.2", 'x"y'), ("R1.2", "/a/b"), ("R1.2", "a/b"),
            ("R1.2", "FOO/+3V3"), ("R1.2", "/x/GND")]
     P.never_crashes(lambda c: N.reconnect_pin(sch, *c), lambda rng: bad[rng.randrange(len(bad))],
                     allowed=ALLOWED, seeds=range(len(bad) * 2))
@@ -249,3 +268,112 @@ def test_a_label_with_no_clear_spot_is_drawn_and_said_to_overlap(work):
     assert got["added"] and "untangle_labels" in got.get("overlaps", ""), got
     assert "/LED_A" in {n["name"] for n in _read_netlist(sch)[1]}, _read_netlist(sch)[1]
 
+
+
+def test_a_renamed_global_net_takes_the_same_sheets_other_labels_along(work):
+    """Catches: on a sheet with both a global and a local label of one name, renamed from another sheet or by the global, the local
+    one kept the old name, and the net fell in two with nothing said."""
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.sch.sch_project_more import rename_net
+    from kicad_mcp.sch.project_nets import project_nets
+    root = create_project(str(work / "g"), "g")["schematic"]
+    add_sheet(root, "som")
+    som = str(Path(root).with_name("som.kicad_sch"))
+    for sheet, ref, x in ((root, "R1", 101.6), (som, "R2", 50.8), (som, "R3", 101.6)):
+        SC.add_symbol(sheet, "Device:R", x, 127, ref=ref, value="1k")
+    SC.label_pin(root, "R1.1", "RX0", kind="global"), SC.label_pin(som, "R2.1", "RX0", kind="global"), SC.label_pin(som, "R3.1", "RX0")
+    assert project_nets(root)["RX0"] == {"R1.1", "R2.1", "R3.1"}
+    rename_net(root, "RX0", "TX0")
+    assert project_nets(root)["TX0"] == {"R1.1", "R2.1", "R3.1"}
+
+
+def test_a_rail_is_drawn_with_the_symbol_the_design_has_for_it(work):
+    """Every second maker puts another name on KiCad's VCC, or has symbols of their own: "No symbol 'VIN' in library 'power'", for a rail
+    that stood on the sheet."""
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.sch.project_nets import project_nets
+    root = create_project(str(work / "g"), "g")["schematic"]
+    add_sheet(root, "psu")
+    psu = str(Path(root).with_name("psu.kicad_sch"))
+    for sheet, ref, x in ((root, "R1", 101.6), (root, "R2", 165.1), (psu, "R3", 101.6)):
+        SC.add_symbol(sheet, "Device:R", x, 127, ref=ref, value="1k")
+    SC.add_symbol(psu, "power:VCC", 50.8, 50.8, value="VIN_RAW")
+    SC.connect_power(root, "R1.1", "+5V")
+    N.reconnect_pin(root, "R1.1", "VIN_RAW")
+    SC.connect_power(root, "R2.1", "VIN_RAW"), SC.connect_power(psu, "R3.1", "VIN_RAW")
+    assert project_nets(root)["VIN_RAW"] == {"R1.1", "R2.1", "R3.1"}
+    with pytest.raises(KeyError, match="VIN_ROW"):
+        SC.connect_power(root, "R2.2", "VIN_ROW")
+
+
+def test_one_name_is_one_net_on_a_sheet_whatever_says_it(work):
+    """A local label and a supply symbol or a global label of one name are one net to KiCad. Read as two, the move of a module on
+    somebody's robot joined five of its nets and was told as five pins that had had no connection."""
+    import itertools
+
+    from kicad_mcp.design.sync import get_netlist
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.sch.nets_kept import joins
+    for i, (a, b) in enumerate(itertools.combinations(("local", "global", "hierarchical", "power"), 2)):
+        root = create_project(str(Path(work) / f"n{i}"), "t")["schematic"]
+        sch = add_sheet(root, "Sub", x_mm=152.4, y_mm=50.8)["file"]
+        for ref, x, kind in (("R1", 50.8, a), ("R2", 101.6, b)):
+            SC.add_symbol(sch, "Device:R", x, 50.8, ref=ref)
+            SC.connect_power(sch, ref + ".1", "+3V3") if kind == "power" else SC.label_pin(sch, ref + ".1", "+3V3", kind=kind)
+        both = {"R1.1", "R2.1"}
+        assert any(both <= set(n["pins"]) for n in get_netlist(root)["nets"]), (a, b)
+        assert any(both <= pins for pins, _ in joins(SC.Sch(sch))), (a, b)
+        m = _Model(SC.Sch(sch))
+        assert m.comp(m.pins["R1.1"]["node"]) == m.comp(m.pins["R2.1"]["node"]), (a, b)
+
+
+def test_no_connect_pins_on_one_point_are_apart(work):
+    """An M.2 socket's 18 unused pins are drawn on one point: to KiCad each stays alone, whatever touches it. Read as one net, a
+    part that a move put beside them was said to join them."""
+    from kicad_mcp.design.sync import get_netlist
+    from kicad_mcp.sch.nets_kept import joins
+    sch = create_project(str(Path(work) / "nc"), "t")["schematic"]
+    pin = '(pin {} line (at -5.08 {} 0) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    Path(sch).with_name("Mine.kicad_sym").write_text(
+        '(kicad_symbol_lib (version 20241209) (generator "t")\n(symbol "Sock" (property "Reference" "J" (at 0 6 0) (effects (font (size 1.27 1.27)))) '
+        '(property "Value" "Sock" (at 0 -6 0) (effects (font (size 1.27 1.27))))\n(symbol "Sock_1_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '
+        "(stroke (width 0) (type default)) (fill (type none)))\n" + "\n".join(
+            pin.format(kind, y, name, n) for kind, y, name, n in (("no_connect", 1.27, "NC", 1), ("no_connect", 1.27, "NC", 2), ("passive", -1.27, "A", 3), ("passive", -1.27, "A", 4),
+                                                              ("passive", 2.54, "P", 7), ("passive", -2.54, "P", 7), ("passive", 0, "B", 8)))
+        + ")))", encoding="utf-8")
+    Path(sch).with_name("sym-lib-table").write_text(
+        '(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    SC.add_symbol(sch, "Mine:Sock", 76.2, 76.2, ref="J1")
+    SC.add_label(sch, "N", 71.12, 74.93)
+    SC.add_wire(sch, [[71.12, 73.66], [68.58, 73.66], [68.58, 76.2], [71.12, 76.2]])      # the first drawing of pad 7 to pin 8
+    want = [["J1.1"], ["J1.2"], ["J1.3", "J1.4"], ["J1.7", "J1.8"]]
+    open7 = [["J1.7"]]      # its other drawing has no wire: two nets to KiCad, one pad to the grid new wires are laid on
+    assert sorted(sorted(n["pins"]) for n in get_netlist(sch)["nets"]) == sorted(want + open7)
+    assert sorted(sorted(pins) for pins, _ in joins(SC.Sch(sch)) if pins) == sorted(want + open7)
+    m, grid = _Model(SC.Sch(sch)), {}
+    for q, p in m.pins.items():
+        grid.setdefault(m.comp(p["node"]), []).append(q)
+    assert sorted(map(sorted, grid.values())) == want
+
+
+def test_hidden_supply_pins_are_one_net_to_new_wires_too(work):
+    """Two old logic chips whose hidden VCC pins meet by name alone: a wire between them was drawn, though KiCad has them joined."""
+    from kicad_mcp.design.sync import get_netlist
+    sch = create_project(str(Path(work) / "hid"), "t")["schematic"]
+    pin = '(pin {} line (at -5.08 {} 0) (length 2.54) {} (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    Path(sch).with_name("Mine.kicad_sym").write_text(
+        '(kicad_symbol_lib (version 20241209) (generator "t")\n(symbol "Old" (property "Reference" "U" (at 0 6 0) (effects (font (size 1.27 1.27)))) '
+        '(property "Value" "Old" (at 0 -6 0) (effects (font (size 1.27 1.27))))\n(symbol "Old_1_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '
+        "(stroke (width 0) (type default)) (fill (type none)))\n" + pin.format("power_in", 1.27, "(hide yes)", "VCC", 1)
+        + pin.format("power_in", -1.27, "", "VCC", 2) + ")))", encoding="utf-8")
+    Path(sch).with_name("sym-lib-table").write_text(
+        '(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    SC.add_symbol(sch, "Mine:Old", 76.2, 76.2, ref="U1")
+    SC.add_symbol(sch, "Mine:Old", 127, 76.2, ref="U2")
+    m, grid = _Model(SC.Sch(sch)), {}
+    for q, p in m.pins.items():
+        grid.setdefault(m.comp(p["node"]), set()).add(q)
+    kicad = {frozenset(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert set(map(frozenset, grid.values())) == kicad and frozenset({"U1.1", "U2.1"}) in kicad

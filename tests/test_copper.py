@@ -15,12 +15,13 @@ Boards are built with the server's own tools: schematic -> sync -> move -> track
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp.app import load
+from kicad_mcp.app import forget, load
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.pcb.board import move_footprint, set_board_outline
 from kicad_mcp.design.project import create_project
@@ -542,15 +543,52 @@ def test_a_fill_made_with_the_projects_clearances_is_not_stale(work):
     assert [f for f in res["findings"] if f["check"] == "zone_fill" and not f["ok"]], res["findings"]
 
 
+def test_a_boards_own_names_for_its_copper_layers_change_nothing(work):
+    """Nine of 115 foreign boards call In2.Cu "PWR" or F.Cu "Front": the copper check broke off on the first, and judged the second's
+    outer tracks as inner ones, at half their current."""
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
+    add_track(pcb, [[110, 110], [130, 110]], width_mm=0.5, layer="F.Cu", net="+5V")
+    add_track(pcb, [[110, 112.54], [130, 112.54]], width_mm=0.5, layer="B.Cu", net="GND")
+    it = _intent({}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"})
+    want = _C().check_copper(sch, it)
+    assert want["nets"], want
+    text = Path(pcb).read_text(encoding="utf-8")
+    named = re.sub(r'(\(\d+ "B\.Cu" \w+)', r'\1 "PWR, back"', re.sub(r'(\(\d+ "F\.Cu" \w+)', r'\1 "Front"', text, count=1), count=1)
+    assert named.count("Front") == 1 and named.count("PWR, back") == 1
+    Path(pcb).write_text(named, encoding="utf-8")
+    forget(pcb)
+    got = _C().check_copper(sch, it)
+    same = lambda r: [{k: v for k, v in f.items() if k != "src"} for f in r["findings"]]  # noqa: E731
+    assert same(got) == same(want) and got["status"] == want["status"] and got["nets"] == want["nets"], (got, want)
+
+
+def test_a_diode_across_a_regulator_and_a_ring_of_two(work):
+    """A maker's board has the usual diode from a regulator's output back to its input, and the whole copper check broke off with
+    "power tree loops back". That diode is no way for power to come; a real ring is named, and nothing is called checked."""
+    def board(extra):
+        ldo = lambda ref, a, b: (ref, "Regulator_Linear:AMS1117-3.3", "Package_TO_SOT_SMD:SOT-223-3_TabPin2", "AMS1117-3.3",  # noqa: E731
+                                 {"1": "GND", "2": b, "3": a})
+        d = ("D1", "Device:D_Schottky", "Diode_SMD:D_SMA", "SS14", {"1": "+5V", "2": "+3V3"})
+        parts = [_hdr("J1"), ldo("U1", "+5V", "+3V3"), _hdr("J2", "+3V3"), d if extra == "diode" else ldo("U2", "+3V3", "+5V")]
+        return _proj(work, parts, {"J1": (105, 100), "U1": (125, 110), "J2": (150, 100), parts[3][0]: (125, 122)})
+    it = {"rails": {"+5V": 5, "+3V3": 3.3}, "sources": ["+5V"], "loads": {"+3V3": {"J2": 0.1}}, "copper": {"feeds": {"+5V": "J1"}}}
+    sch, pcb = board("diode")
+    res = _C().check_copper(sch, it)
+    assert {"+5V", "+3V3"} <= set(res["nets"]) and not any("ring" in n["why"] for n in res["needs"]), res
+    sch, pcb = board("ring")
+    res = _C().check_copper(sch, it)
+    assert res["status"] == "not checked" and "no current can be worked out round a ring" in res["why"] and not res["nets"], res
+
+
 def test_nothing_checked_is_not_a_pass(work):
     """A board whose rails have no known voltage (VSUPPLY: no intent, no voltage in the name) gives
     the copper check nothing to solve. 'passed' with nothing checked would read as a clean board:
-    it fails with a need naming what to add instead."""
+    it says "not checked", with a need naming what to add, and is no failure of the board either."""
     sch, pcb = _proj(work, [_hdr("J1", "VSUPPLY"), _hdr("J2", "VSUPPLY")], {"J1": (110, 110), "J2": (130, 110)})
     add_track(pcb, [[110, 110], [130, 110]], width_mm=0.5, layer="F.Cu", net="VSUPPLY")
     res = _C().check_copper(sch, {})
-    assert not res["passed"] and not res["nets"], res
-    assert any(n["power_path"] and n["check"] == "rails" for n in res["needs"]), res["needs"]
+    assert not res["passed"] and res["status"] == "not checked" and not res["nets"], res
+    assert "no power net has a known voltage" in res["why"] and any(n["check"] == "rails" for n in res["needs"]), res
     # named, the same board is checked
     it = {"rails": {"VSUPPLY": {"nom": 5, "min": 4.75, "max": 5.25}}, "sources": ["VSUPPLY"],
           "loads": {"VSUPPLY": {"J2": 0.1}}, "copper": {"feeds": {"VSUPPLY": "J1"}}}
@@ -693,3 +731,19 @@ def test_a_connector_that_takes_a_lower_rail_out_again_is_still_the_way_in(work)
                                          feeds={"+5V": "J1", "+3V3": "U1"}, rails={"+5V": 5, "+3V3": 3.3}))
     worst = _worst(res, "track_current", "GND")
     assert worst["value"] >= 2.0 - 1e-6 and not worst["ok"] and not res["needs"], (worst, res["needs"])
+
+
+def test_a_neck_finer_than_the_raster_has_the_width_the_zone_allows():
+    """Two cells of one pour with nothing between them on the raster, 1 mm apart, in a zone of 0.25 mm least width: 4 squares of copper, not 1."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    c = object.__new__(_C()._Copper)
+    c.N, c.necks = SimpleNamespace(res=[]), 0
+    c._outline_at = lambda grid, xy: 0
+    mask = np.array([[True, False, True]])
+    grid = {"ids": np.array([[7, 0, 9]]), "xc": np.array([10.0, 10.5, 11.0]), "yc": np.array([5.0]), "rs": 0.0005,
+            "outs": [(SimpleNamespace(GetMinThickness=lambda: 250_000), None, None)]}
+    c._outlines(grid, mask, mask[:, :-1] & mask[:, 1:], np.zeros((0, 3), dtype=bool))
+    (a, b, ohm, _), = c.N.res
+    assert {a, b} == {7, 9} and abs(ohm - 0.0005 * 1.0 / 0.25) < 1e-9 and c.necks == 1, c.N.res

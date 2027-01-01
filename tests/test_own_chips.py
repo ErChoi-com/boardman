@@ -109,6 +109,21 @@ def test_the_example_chips_pass_their_own_tests(work):
         assert r["passed"] is True and r["tests_passed"] >= 5, (r.get("why"), r["tests_failed"], r.get("planted_faults"))
 
 
+def test_the_waveform_of_a_failure_shows_a_failure(work):
+    """SERV's tests failed by what its registers woke up with. The run that writes the waveform wakes up with other values, passed, and its
+    file was given as the failure's."""
+    chip = _chip(work / "wakes1", "module wakes1(input wire clk, input wire in, output wire one, output wire [30:0] many);\n"
+                 " reg [31:0] r;\n always @(posedge clk) if (in) r <= 0;\n assign {one, many} = r;\nendmodule\n", "wakes1")
+    tests = chip / C.TESTS
+    tests.write_text("def test_one(chip):\n    chip.run(3)\n    assert chip.get('one') == 0\n"
+                     "SEEN = []\ndef test_many(chip):\n    SEEN.append(chip.get('many'))\n    assert SEEN[1:] or SEEN[0] == 0\n", encoding="utf-8")
+    bad = {t["test"]: t for t in C.check(chip)["tests_failed"]}
+    text = Path(bad["test_one"]["waves"]).read_text(encoding="utf-8")
+    code = re.search(r"\$var wire\s+1 (\S+) one \$end", text)[1]
+    assert re.findall(rf"^([01]){re.escape(code)}$", text, re.M) == ["1"]
+    assert "waves" not in bad["test_many"] and not (chip / C.WAVES / "test_many.vcd").exists()
+
+
 def test_what_check_says_of_a_chip_that_is_wrong_or_untested(work):
     """Catches a failed, hanging, crashing or missing test that reads as success."""
     chip = _chip(work / "pass1", PASS1, "pass1")
@@ -628,3 +643,14 @@ def test_a_new_chip_from_an_example_works_under_its_own_name(work):
     assert c["part"] == "MYPAD8" and c["passed"] is True, c
     _fails(lambda: create_own_chip(str(work), "MyPad8", like="btn8"), FileExistsError)
     _fails(lambda: create_own_chip(str(work), "../x", like="btn8"), ValueError)
+
+
+def test_a_reset_that_the_board_holds_is_held_in_the_simulation(work):
+    """RST_N tied to ground keeps the chip in reset, tied to the supply it lets it go. Told the other way round, the chip ran where a real one stands still."""
+    from kicad_mcp.silicon.renode import wire
+    from kicad_mcp.sim.firmware import _Sch
+    built = build(load(QDEC16))
+    for net, held in (("GND", ["RSTN 0"]), ("+3V3", [])):
+        sch, _ = _board(work, "held" + net.strip("+"), {"U2": QDEC16}, {**_spi_nets("U2"), net: ["U2.RST_N"]})
+        lines = [line.strip() for line in wire(_Sch(sch, "U1"), "U2", built, None)["lines"]]
+        assert [line for line in lines if line.startswith("RSTN")] == held, (net, lines)

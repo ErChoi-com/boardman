@@ -13,8 +13,8 @@ from .sch_project_more import _Conn, _blocks, _cut_line, _is_power, _key, _on_se
 def _name_ok(name: str) -> str:
     from .sch_router import _NAME_OK
     _text(name, "net name", 200)
-    if not _NAME_OK.fullmatch(name) or "/" in name:
-        raise ValueError(f"Bad net name {name!r}: no spaces, slashes, quotes, braces, parentheses or backslashes")
+    if not _NAME_OK.fullmatch(name) or "/" in name or " " in name:
+        raise ValueError(f"Bad net name {name!r}: no spaces, slashes or quotes, and braces only as in ~{{RESET}}")
     return name
 
 
@@ -113,7 +113,7 @@ def _pin_number(sch: SC.Sch, pin: str) -> str:
     except KeyError:
         if "." not in pin:
             raise KeyError(f"No pin {pin!r}: give REF.number or REF.name (R1.2, U3.SDO)") from None
-        ref, name = pin.rsplit(".", 1)
+        ref, name = S.ref_pin(pin)
         hits = [p["pin"] for _, _, t in sch.find_units(ref) for p in SC._pin_positions(sch, t) if p["name"] == name]
         if len(hits) != 1:
             raise KeyError(f"No pin {pin!r}" + (f" (the name fits {hits})" if hits else "")) from None
@@ -129,12 +129,12 @@ def _base(name: str) -> str:
     return name.rsplit("/", 1)[-1]
 
 
-def _cut_at(sch: SC.Sch, pts: set) -> tuple[int, set]:
+def _cut_at(sch: SC.Sch, pts: set, ports: bool = False) -> tuple[int, set]:
     """Remove every wire with an end on one of the points, and the local labels, junctions,
-    no-connects and power symbols there. A straight wire that something joins along its middle (a
+    no-connects and power symbols there; ports: and the global and hierarchical labels, as many people set them straight on a pin. A straight wire that something joins along its middle (a
     junction tee or a label) is cut back only to the joint nearest the point, so the rest of the net
     keeps its wire. Returns (items removed, the far ends of the cut wires)."""
-    blocks = _blocks(sch.text, ("wire", "label", "no_connect", "junction"))
+    blocks = _blocks(sch.text, ("wire", "label", "no_connect", "junction", *(("global_label", "hierarchical_label") if ports else ())))
     joints = [_at(t) for _, _, h, t in blocks if h != "wire" and h != "no_connect"]
     cut, far = [], set()
     for s, e, h, t in blocks:
@@ -174,7 +174,7 @@ def _detach(sch: SC.Sch, pin: str) -> tuple[int, int]:
     power_pins = {n2 for _, n2, pw in c.pins if pw}
     if any(c.kinds[nd] == "pin" and nd != node and nd not in power_pins for nd in c.at.get(k, [])):
         raise ValueError(f"{pin} touches another pin directly; move one of the parts apart first")
-    n, frontier = _cut_at(sch, {k})
+    n, frontier = _cut_at(sch, {k}, ports=True)
     seen = set(frontier)
     while frontier:
         c = _Conn(sch, by_name=False)
@@ -277,7 +277,7 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
     path = str(sch.path)
     original = sch.text
     pin = _pin_number(sch, pin)
-    node = tuple(pin.rsplit(".", 1))
+    node = S.ref_pin(pin)
     before = _nets(path)
     old = next(n for n, ns in before.items() if node in ns)
     target = next((n for n in before if n == net), None)

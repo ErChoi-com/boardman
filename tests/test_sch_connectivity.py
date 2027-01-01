@@ -15,6 +15,7 @@ from kicad_mcp.sch import sch_graphics_variants as G
 from kicad_mcp.sch import sch_project_more as M
 from kicad_mcp.sch import sch_units_buses as U
 from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch.nets_kept import joins
 from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.app import KICAD_CLI
 
@@ -38,13 +39,16 @@ def _open_pins(sch: str) -> set:
 
 
 def _as_kicad(sch: str, pins: list[dict]):
-    """Every pin's net, asked for at the pin's end, has the pins KiCad puts on it; the open pins are ERC's."""
+    """Every pin's net, asked for at the pin's end, has the pins KiCad puts on it; the open pins are ERC's. And so has the reading of the
+    whole sheet by which a move, a redraw and a rename tell whether they changed a net."""
     want = _netlist(sch)
     assert {p["pin"] for p in pins} <= set(want), (pins, want)
     for p in pins:
         got = M.schematic_connections_at(sch, p["x_mm"], p["y_mm"])
         assert set(got["pins"]) == want[p["pin"]] == set(got["net_pins"]), (p["pin"], got, want[p["pin"]])
     assert {p["pin"] for p in M.list_unconnected_pins(sch)["pins"]} == _open_pins(sch)
+    read = {pin: pins for pins, _ in joins(SC.Sch(sch)) for pin in pins}
+    assert {pin: read.get(pin) for pin in want} == want
 
 
 def _edit(sch: str, change):
@@ -203,3 +207,23 @@ def test_parts_are_named_as_in_this_project_not_the_one_they_came_from(project):
 			)""")
     Path(sch).write_text(s.text[:a] + block + s.text[b:], encoding="utf-8")
     _as_kicad(sch, pins)
+
+
+def test_pins_stand_where_kicad_has_them_however_a_part_is_turned(project):
+    """A transistor turned and mirrored in all twelve ways KiCad knows, with a name on each pin at the place boardman gives: the
+    place is off by the part's size when one way is read as another, and its other pins may lie there."""
+    from kicad_mcp.design.sync import get_netlist
+    from kicad_mcp.sch.sch_project_more import get_symbol_info
+    sch = project["schematic"]
+    want = {}
+    for i, (turn, mirror) in enumerate((t, m) for t in (0, 90, 180, 270) for m in (None, "x", "y")):
+        ref = SC.add_symbol(sch, "Transistor_BJT:MMBT3904", 50.8 + 38.1 * (i % 4), 50.8 + 38.1 * (i // 4), rotation_deg=turn, mirror=mirror)["ref"]
+        assert SC._sym_summary(SC.Sch(sch).find_units(ref)[0][2])["mirror"] == mirror
+        for p in SC.get_symbol_pins(sch, ref):
+            name = f"{ref}_{p['name']}"
+            SC.add_label(sch, name, p["x_mm"], p["y_mm"])
+            want["/" + name] = [p["pin"]]
+    nets = {n["name"]: n["pins"] for n in get_netlist(sch)["nets"]}
+    assert len(want) == 36 and {k: nets.get(k) for k in want} == want
+    pins = [(p["number"], p["unit"]) for p in get_symbol_info("74xx:74LS00")["pins"]]
+    assert len(pins) == len(set(pins)) == 14        # its De Morgan drawing has them again

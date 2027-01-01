@@ -22,7 +22,7 @@ import pcbnew
 
 from .. import app
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..kicad.given import one_line as _text, to_number as _num
 from ..app import KICAD_SHARE, check_not_open, find_fp, load, mcp, save
 from ..calc.calculators import stacked_er, sublayers
@@ -424,7 +424,7 @@ def get_stackup_layers(board_path: str) -> dict:
     p = Path(board_path)
     if not p.is_file():
         raise FileNotFoundError(f"No board at {p}")
-    text = p.read_text(encoding="utf-8")
+    text = read_text(p)
     n = _copper_count_from_text(text)
     layers, finish, span, _ = _read_stackup(text)
     m = re.search(r"\(general\s*\(thickness\s+([-\d.eE]+)", text)
@@ -502,7 +502,7 @@ def set_stackup(board_path: str, copper_layers: int | None = None, dielectrics: 
                              "move or delete them first")
         b.SetCopperLayerCount(n)
         save(b, board_path)
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     old, finish, span, _ = _read_stackup(text)
     old_cu = [l for l in (old or []) if l["type"] == "copper"]
     if old is None or len(old_cu) != n:

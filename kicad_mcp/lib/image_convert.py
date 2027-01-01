@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from ..kicad import sexpr as S
-from ..kicad.files import write_bytes, write_text
+from ..kicad.files import read_text, write_bytes, write_text
 from ..app import mcp
 from ..calc.plane import inside
 
@@ -400,7 +400,7 @@ def image_to_symbol(image_path: str, lib_path: str, name: str, width_mm: float,
     if lib.suffix != ".kicad_sym":
         raise ValueError("lib_path must be a .kicad_sym file")
     q = S.q
-    text = lib.read_text(encoding="utf-8") if lib.exists() else \
+    text = read_text(lib) if lib.exists() else \
         '(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "kicad_mcp")\n\t(generator_version "10.0")\n)\n'
     if not text.lstrip().startswith("(kicad_symbol_lib"):
         raise ValueError(f"{lib} is not a KiCad symbol library")

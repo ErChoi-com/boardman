@@ -79,7 +79,7 @@ def _make_board(seed: int, d: Path) -> dict:
         add_via(b, vx, vy, "N1", size_mm=drill + 0.6, drill_mm=drill)
         vias.append((vx, vy, drill))
     add_track(b, [[vias[0][0], vias[0][1]], [vias[0][0] + 3, vias[0][1] - 3]], 0.25, layer="F.Cu", net="N1")
-    holes = [[ix0 + iw - 2, iy0 + ih - 2]][: rng.randint(0, 1)]
+    holes = [[ix0 + iw - 2, iy0 + ih - 2]][: max(rng.randint(0, 1), seed % 2)]      # no seed in use drew one by luck
     if holes:
         add_mounting_holes(b, holes)
     forget()
@@ -178,6 +178,7 @@ def test_drill_file_holds_every_hole(work):
     def holds(seed, got):
         want = _holes(_board(seed, work)["board"])
         assert got == want, f"drill files {got}, board {want}"
+        assert seed % 2 == 0 or any(not plated for _, plated in got), "a board with a mounting hole"
 
     P.postcondition(f, lambda rng: rng.choice(list(BOARD_SEEDS)), holds, seeds=BOARD_SEEDS)
 
@@ -195,7 +196,8 @@ def test_copper_flashes_every_pad_and_via(work):
         layers, bd = out
         forget(bd["board"])
         b = load(bd["board"])
-        pads = sum(1 for fp in b.GetFootprints() for p in fp.Pads() if p.IsOnLayer(pcbnew.F_Cu))
+        bare = lambda p: p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH and p.GetSize().x <= p.GetDrillSize().x       # a mounting hole: no copper
+        pads = sum(1 for fp in b.GetFootprints() for p in fp.Pads() if p.IsOnLayer(pcbnew.F_Cu) and not bare(p))
         vias = sum(1 for t in b.GetTracks() if t.GetClass() == "PCB_VIA")
         cu = layers["F.Cu"]
         assert cu["flashes"] == pads + vias, f"F.Cu flashes {cu['flashes']}, pads {pads} + vias {vias}"
@@ -447,6 +449,7 @@ def test_arcs_quadrant_modes(work):
     p.write_text(full, encoding="ascii")
     e = G.gerber_info(str(p))["files"][0]
     assert _close(e["path_ext"], [-5, -5, 5, 5], 0.01), e["path_ext"]
+    assert _close(e["ext"], [-5.05, -5.05, 5.05, 5.05], 0.01), e["ext"]       # of what is drawn, 0.1 mm wide
     q74 = HEAD + "D10*\nG74*\nX5000000Y0D02*\nG03*\nX0Y5000000I5000000J0D01*\nM02*\n"
     p.write_text(q74, encoding="ascii")
     e = G.gerber_info(str(p))["files"][0]
@@ -549,3 +552,13 @@ def test_hostile_input_refused(work):
         return "accepted"
 
     P.postcondition(f, _gen_hostile, lambda k, out: out == "refused", seeds=range(40))
+
+
+def test_the_layer_is_known_by_other_programs_names():
+    """Files of 90 makers: what Eagle, Altium and DipTrace call their layers was "other", so a picture of the set had no copper or outline.
+    A name that only contains such a word stays unknown."""
+    told = {"neo.topsilkscreen.ger": "F.SilkS", "silkscreen_bottom.gbr": "B.SilkS", "solderpaste_top.gbr": "F.Paste", "Bot_Silk.gbr": "B.SilkS",
+            "aaduino-v2.toplayer.ger": "F.Cu", "x-CopperBottom.gbr": "B.Cu", "ifusb_l.boardoutline.ger": "Edge.Cuts", "b.soldermask_top.gbr": "F.Mask",
+            "laptop_paste.gbr": "other", "desktop.gbr": "other", "myoutlines.gbr": "other", "x-F_Cu.gbr": "F.Cu", "top_silk-B_Mask.gbr": "B.Mask"}
+    assert {n: G.guess_layer(n, None) for n in told} == told
+    assert G.guess_layer("neo.topsilkscreen.ger", "Copper,L1,Top,Signal") == "F.Cu"

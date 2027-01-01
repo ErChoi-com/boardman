@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from . import schematic as SC
+from ..calc.plane import on_segment
 from ..kicad import sexpr as S
 from ..app import mcp
 from . import text_size as T
@@ -39,15 +40,25 @@ CLOSE = 4  # per step nearer to a reference or value than the style's text_gap
 SHORT_HOP = 12.7  # mm: with crossings=False, the longest wire that may still cross a power rail's wire
 SIGNAL_HOP = 10.16  # mm: and the longest that may cross any other wire
 MAX_EXPAND = 250_000
-_NAME_OK = re.compile(r"[^\s()\"{}\\]+")
+# what KiCad takes for a net's name: {...} only as the bar, the raised and the lowered letters of its markup, since a label with
+# others is a bus
+_WORD = r"(?:[~^_]\{(?:[^{}\"\s]|\{slash\})+\}|\{slash\}|[^\s\"{}])+"
+_NAME_OK = re.compile(rf"{_WORD}(?: {_WORD})*")
 
 
 def _c(v: float) -> int:
-    return int(round(v / G))
+    return SC._cell(v)
 
 
 def _mm(c: int) -> float:
     return round(c * G, 4)
+
+
+def _foot(p, a, b) -> tuple:
+    """The point of the line from a to b that is nearest to p."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t = min(max(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ((dx * dx + dy * dy) or 1), 0), 1)
+    return round(a[0] + t * dx, 4), round(a[1] + t * dy, 4)
 
 
 class _UF:
@@ -107,7 +118,7 @@ def _placed_shapes(sch, t, lib):
         lens = {p["number"]: p.get("length", 0) for p in SC._lib_pins(lib, info["unit"])}
         for p in SC._pin_positions(sch, t):
             ox, oy = (round(v) for v in p["outward"])
-            ln = float(lens.get(p["pin"].rsplit(".", 1)[1], 0) or 0)
+            ln = float(lens.get(S.ref_pin(p["pin"])[1], 0) or 0)
             ix, iy = p["x_mm"] - ox * ln, p["y_mm"] - oy * ln
             if ox < 0:
                 l = max(l, ix)
@@ -206,26 +217,35 @@ class _Model:
         self.pins: dict = {}            # 'R1.1' -> {'cell', 'out', 'node'}
         self.bounds = [10**9, 10**9, -10**9, -10**9]
         self.n = 0
+        self.beside: dict = {}          # cell -> [(node, (x, y))] of the ends that stand beside the grid point they count at
+        self.onto: dict = {}            # cell -> nodes that stand on it
+        self.slant: list = []           # (node, a, b) of the wires that run beside the grid
+        self.tips: set = set()          # ends of what was drawn since
+        apart: set = set()              # pins KiCad joins to nothing, whatever touches them (type "no connect")
         tree = sch.tree
         attach: set = set()
         wires = []
         for w in S.find(tree, "wire"):
-            pts = [(_c(float(p[1])), _c(float(p[2]))) for p in S.find(S.first(w, "pts"), "xy")]
-            for a, b in zip(pts, pts[1:]):
-                wires.append((a, b))
+            real = [(float(p[1]), float(p[2])) for p in S.find(S.first(w, "pts"), "xy")]
+            for u, v in zip(real, real[1:]):
+                a, b = (_c(u[0]), _c(u[1])), (_c(v[0]), _c(v[1]))
+                wires.append((a, b, u, v))
                 attach |= {a, b}
-        self._labels = []
+        self._labels, where = [], []
         for kind, head in (("L", "label"), ("G", "global_label"), ("H", "hierarchical_label")):
             for lb in S.find(tree, head):
                 at = S.first(lb, "at")
                 cell = (_c(float(at[1])), _c(float(at[2])))
                 self._labels.append((kind, str(lb[1]), cell))
+                where.append((float(at[1]), float(at[2])))
                 attach.add(cell)
         for j in S.find(tree, "junction"):
             at = S.first(j, "at")
             cell = (_c(float(at[1])), _c(float(at[2])))
             attach.add(cell)
-            self._put(cell, "junc", self._node("J"))
+            node = self._node("J")
+            self._put(cell, "junc", node)
+            self._stands(cell, node, float(at[1]), float(at[2]))
         for nc in S.find(tree, "no_connect"):
             at = S.first(nc, "at")
             self._put((_c(float(at[1])), _c(float(at[2]))), "nc", self._node("NC"))
@@ -242,20 +262,28 @@ class _Model:
             for p in SC._pin_positions(sch, t):
                 cell = (_c(p["x_mm"]), _c(p["y_mm"]))
                 ox, oy = p["outward"]
-                length = _c(libpins.get(p["pin"].rsplit(".", 1)[1], {}).get("length", 0))
+                length = _c(libpins.get(S.ref_pin(p["pin"])[1], {}).get("length", 0))
                 for k in range(1, length + 1):
                     self.geo.add((cell[0] - ox * k, cell[1] - oy * k))
                 node = self._node("P")
-                line = T.lead(p, libpins.get(p["pin"].rsplit(".", 1)[1], {}))
+                line = T.lead(p, libpins.get(S.ref_pin(p["pin"])[1], {}))
                 if line and not (info["ref"] or "").startswith("#"):
-                    for _, box in T.pin_texts(lib, line, p["pin"].rsplit(".", 1)[1], p["name"]):
+                    for _, box in T.pin_texts(lib, line, S.ref_pin(p["pin"])[1], p["name"]):
                         self.geo.update(_box_cells(box))
                 if (info["ref"] or "").startswith("#"):  # power symbol: a net by its value
                     if by_name and info["value"] != "PWR_FLAG":  # a flag marks a rail, it isn't one
-                        self.uf.union(node, ("PWR", info["value"]))
+                        self._called(node, "PWR", info["value"])
                 else:
-                    self.pins[p["pin"]] = {"cell": cell, "out": (ox, oy), "node": node}
+                    if (twin := self.pins.get(p["pin"])) and "no_connect" not in (p["type"], twin["type"]) \
+                            and "?" not in S.ref_pin(p["pin"])[0]:
+                        self.uf.union(node, twin["node"])       # one pin drawn twice, as a chip's heat pad on two sides
+                    self.pins[p["pin"]] = {"cell": cell, "out": (ox, oy), "node": node, "name": p["name"], "type": p["type"]}
+                    if p["type"] == "no_connect":
+                        apart.add(node)
+                    elif by_name and p["type"] == "power_in" and libpins.get(S.ref_pin(p["pin"])[1], {}).get("hidden"):
+                        self._called(node, "PWR", p["name"])
                 self._put(cell, "pin", node)
+                self._stands(cell, node, p["x_mm"], p["y_mm"])
                 attach.add(cell)
         # reference / value text: no wire runs through it
         d = TEXT_GAP - 0.01
@@ -281,14 +309,21 @@ class _Model:
                 out = (-1, 0) if len(pat) > 3 and float(pat[3]) == 180 else (1, 0)
                 self.pins[f"{name}.{sp[1]}"] = {"cell": cell, "out": out, "node": node}
                 self._put(cell, "pin", node)
+                self._stands(cell, node, float(pat[1]), float(pat[2]))
                 attach.add(cell)
-        for kind, text, cell in self._labels:
+        for (kind, text, cell), real in zip(self._labels, where):
             node = self._node("LB")
             if by_name:
-                self.uf.union(node, (kind, text))
+                self._called(node, kind, text)
             self._put(cell, "label", node)
-        for a, b in wires:
-            self._add_wire(a, b, attach)
+            self._stands(cell, node, *real)
+        runs = {}
+        for a, b, u, v in wires:
+            node = self._add_wire(a, b, attach)
+            runs[node] = u, v
+            beside = [self._stands(a, node, *u), self._stands(b, node, *v)]
+            if any(beside):
+                self.slant.append((node, u, v))
         # buses: never part of a wire net. A wire may cross one at right angles (no connection),
         # never run along it or end on it, exactly like another net's wire.
         for bus in S.find(tree, "bus"):
@@ -304,15 +339,70 @@ class _Model:
             for cell in (a, b):
                 self._put(cell, "entry", node)
                 attach.add(cell)
+        slanting = {node for node, _, _ in self.slant}
         for cell, items in self.occ.items():  # everything with a connection point at one cell joins
+            if cell in self.beside or slanting and any(n in slanting for _, n, _ in items):
+                self._join_by_place(cell, [x for x in items if x[1] not in apart], runs)
+                continue
             for kind, node, _ in items:
-                if kind in ("bend", "bint", "entry"):
+                if kind in ("bend", "bint", "entry") or node in apart:
                     continue
                 if kind != "wint" or cell in attach:
                     self.uf.union(node, ("C", cell))
         self.geo -= {p["cell"] for p in self.pins.values()}  # a pin end is always reachable
         for cell in list(self.occ) + list(self.geo):
             self._grow(cell)
+        self.tips.clear()
+
+    def _join_by_place(self, cell, items, runs) -> None:
+        """What joins at a cell where not everything is right on the grid point: what is at one place, and a wire that runs through it. The
+        cell itself stands for all of it when that is one net, else for what is on the grid point."""
+        here = (_mm(cell[0]), _mm(cell[1]))
+        nodes = {n for _, n, _ in items}
+        at = [(n, here) for n in self.onto.get(cell, ()) if n in nodes] + [(n, pt) for n, pt in self.beside.get(cell, ()) if n in nodes]
+        for i, (n, pt) in enumerate(at):
+            for n2, pt2 in at[:i]:
+                if math.dist(pt, pt2) < 0.01:
+                    self.uf.union(n, n2)
+            for kind, w, _ in items:
+                if (kind == "wint" or kind == "wend" and n[0] in ("LB", "J")) and on_segment(pt, *runs[w]):
+                    self.uf.union(n, w)
+        nets = {self.comp(n) for n, _ in at}
+        for n, pt in at:
+            if len(nets) == 1 or pt == here:
+                self.uf.union(n, ("C", cell))
+
+    def meets(self, cell, node) -> None:
+        """node has come to this cell and joins what is there, save another net that stands beside the grid point."""
+        beside = {n for n, _ in self.beside.get(cell, ())}
+        self.uf.union(node, ("C", cell))
+        for _, n, _ in self.occ.get(cell, []):
+            if n not in beside or self.comp(n) == self.comp(node):
+                self.uf.union(n, node)
+
+    def _stands(self, cell, node, x: float, y: float) -> bool:
+        """Notes whether what counts at this cell is on its grid point or beside it; True for beside."""
+        if beside := abs(x - _mm(cell[0])) > 1e-3 or abs(y - _mm(cell[1])) > 1e-3:
+            self.beside.setdefault(cell, []).append((node, (x, y)))
+        else:
+            self.onto.setdefault(cell, []).append(node)
+        return beside
+
+    def to_things(self) -> list[str]:
+        """The wires (and dots) from the ends of what was drawn to what they join there, where that stands beside the grid: a part that
+        another maker drew about its middle, a sheet on half steps. Without them a wire ends next to the pin."""
+        out = []
+        for cell in sorted(self.tips) if self.beside else ():
+            comp, here = self.comp(("C", cell)), (_mm(cell[0]), _mm(cell[1]))
+            if any(self.comp(n) == comp for n in self.onto.get(cell, ())):
+                continue
+            ends = sorted({pt for n, pt in self.beside.get(cell, ()) if self.comp(n) == comp})
+            feet = [] if ends else [f for n, a, b in self.slant if self.comp(n) == comp and math.dist(f := _foot(here, a, b), here) < G][:1]
+            for x, y in ends + feet:
+                turns = [here, (x, here[1]), (x, y)]
+                out += [SC._wire([a, b]) for a, b in zip(turns, turns[1:]) if math.dist(a, b) > 1e-3]
+            out += [SC._junction_block(f) for f in feet]
+        return out
 
     def _block_box(self, box, eps=1e-3):
         l, t, r, b = box
@@ -336,6 +426,11 @@ class _Model:
         self.label_boxes.append(box)
         self.geo.update(_label_cells(box))      # later wires keep off
 
+    def _called(self, node, kind: str, name: str) -> None:
+        """A name on a node: on one sheet KiCad joins what has one name, whichever kinds of label and supply symbol say it."""
+        self.uf.union(node, (kind, name))
+        self.uf.union(node, ("N", name))
+
     def _node(self, kind):
         self.n += 1
         return (kind, self.n)
@@ -352,6 +447,8 @@ class _Model:
         """Occupy the cells of a straight wire (or bus: kinds 'bend'/'bint', which take no part in
         wire connectivity: what taps a bus through an entry is still its own net)."""
         node = self._node("B" if bus else "W")
+        if not bus:
+            self.tips |= {a, b}
         end, mid = ("bend", "bint") if bus else ("wend", "wint")
         if a[0] != b[0] and a[1] != b[1]:  # diagonal: only its ends are known connection points
             self._put(a, end, node)
@@ -364,6 +461,13 @@ class _Model:
             cell = (a[0] + dx * k, a[1] + dy * k)
             self._put(cell, end if k in (0, n) else mid, node, orient)
         return node
+
+    def drawn(self, a, b):
+        """A wire from cell a, where it joins what is there, to b."""
+        node = self._add_wire(a, b)
+        for _, n, _ in self.occ.get(a, []):
+            self.uf.union(n, ("C", a))
+        self.uf.union(node, ("C", b))
 
     def comp(self, node):
         return self.uf.find(node)
@@ -489,13 +593,14 @@ def _compress(cells):
 
 
 # ----------------------------------------------------------------------------- validation
-def _check_nets(nets) -> dict:
+def _check_nets(nets, spaces: bool = False) -> dict:
+    """spaces: names that somebody has given already may have them; no new one does."""
     if not isinstance(nets, dict) or not nets:
         raise ValueError("nets must be a non-empty object {net name: [pin, pin, ...]}, e.g. {'VOUT': ['R1.2', 'C1.1']}")
     seen: dict = {}
     for name, pins in nets.items():
-        if not isinstance(name, str) or not _NAME_OK.fullmatch(name):
-            raise ValueError(f"Bad net name {name!r}: use letters, digits and _+-./ without spaces, quotes or brackets")
+        if not isinstance(name, str) or not _NAME_OK.fullmatch(name) or " " in name and not spaces:
+            raise ValueError(f"Bad net name {name!r}: no quotes or spaces, and braces only as in ~{{RESET}} (others make a bus)")
         if not isinstance(pins, (list, tuple)) or not all(isinstance(p, str) and "." in p for p in pins):
             raise ValueError(f"Net {name}: pins must be a list like ['R1.1', 'U1.3']")
         if len(set(pins)) != len(pins):
@@ -555,6 +660,7 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
             if p not in m.pins:
                 SC._pin_xy(sch, p)  # raises a KeyError naming the part's real pins
                 raise KeyError(f"No pin {p!r}")
+            SC._joinable(p, m.pins[p])
 
     def hpwl(pins):
         cs = [m.pins[p]["cell"] for p in pins]
@@ -586,8 +692,21 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
         sch = SC.Sch(schematic_path)
         for blk in blocks:
             sch.insert(blk)
+        cut = set(out["unrouted"])
+        checked(m, text0, sch, [set(ps) - cut for ps in nets.values()])
         sch.save()
     return out
+
+
+def checked(m: _Model, before: str, sch, asked: list[set]) -> None:
+    """Where something stands beside the grid, what was drawn is read again before it is kept: a ValueError when it joins other than asked."""
+    if not m.beside:
+        return
+    from .nets_kept import joins, other_than
+    from .sheet_nets import _sch_from_text
+    if wrong := other_than(joins(_sch_from_text(sch.path, before)), joins(sch), asked):
+        raise ValueError(f"this sheet is not drawn on the 1.27 mm grid, and the new wires would {wrong}; nothing was written. "
+                         "Give the pins a name instead (label_pin), or put the sheet on the grid first (snap_schematic_to_grid)")
 
 
 def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length=None,
@@ -646,10 +765,9 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                 blocks.append(SC._wire([(_mm(a[0]), _mm(a[1])), (_mm(c[0]), _mm(c[1]))]))
                 out["segments"].append([[_mm(a[0]), _mm(a[1])], [_mm(c[0]), _mm(c[1])]])
                 new_ends |= {a, c}
-            for cell in (pts[0], pts[-1]):  # the ends join whatever is there
-                for _, n, _ in m.occ.get(cell, []):
-                    m.uf.union(n, ("C", cell))
             m.uf.union(src["node"], tree)
+            for cell in (pts[0], pts[-1]):  # the ends join whatever is there
+                m.meets(cell, src["node"])
             tree = m.comp(tree)
             out["wired"] += 1
             if hopped:
@@ -761,6 +879,7 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
             blocks.append(f"(junction\n\t\t(at {S.fmt(_mm(cell[0]))} {S.fmt(_mm(cell[1]))})\n\t\t(diameter 0)\n"
                           f"\t\t(color 0 0 0 0)\n\t\t(uuid {S.q(SC._uuid())})\n\t)")
             out["junctions"].append([_mm(cell[0]), _mm(cell[1])])
+    blocks += m.to_things()
     if getattr(m, "_label_issues", None):
         out["label_compromises"] = m._label_issues
     return out, blocks, failed, cost
@@ -942,6 +1061,7 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
             cell = p["cell"]
             ang = SC._DIR_ANGLE.get(tuple(p["out"]), 0)
             at = cell
+            m.tips.add(cell)
         else:
             node = m._add_wire(cell, at)
             m.uf.union(node, p["node"])
