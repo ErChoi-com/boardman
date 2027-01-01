@@ -30,6 +30,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from . import answer
 from .kicad import cli as _kicad_cli
+from .kicad import older
 from .kicad.files import save_board
 from .kicad.paths import (FOOTPRINT_DIR, KICAD_BIN, KICAD_CLI, KICAD_CONFIG, KICAD_SHARE, SYMBOL_DIR,  # noqa: F401
                           check_not_open, config_dir, kicad_vars, open_in_gui, resolve_fp_lib)  # (most for the tools' modules)
@@ -519,6 +520,18 @@ class _Meta:
         return a if self._name else self._base.pre_parse_json(a)
 
     async def call_fn_with_arg_validation(self, fn, is_async, arguments, direct):
+        token = older.TOLD.set(told := [])
+        try:
+            got = await self._call(fn, is_async, arguments, direct)
+        finally:
+            older.TOLD.reset(token)
+        if told:
+            first = got[0] if isinstance(got, list) and got else got
+            if isinstance(first, dict):
+                first["brought_forward"] = older.said(told)
+        return got
+
+    async def _call(self, fn, is_async, arguments, direct):
         try:
             if self._name:
                 run, tools = functools.partial(call_family, self._name, **arguments), _members_of(self._name, arguments)

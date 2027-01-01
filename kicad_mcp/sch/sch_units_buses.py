@@ -19,6 +19,7 @@ from ..kicad import sexpr as S
 from ..app import mcp
 from .schematic import (GRID, Sch, _label_block, _lib_key, _lib_pins, _pin_positions, _prop, _resolve_symbol, _snap,
                         _sym_summary, _uuid, _wire, add_symbol)
+from .sheets import bus_aliases
 
 MAX_MEMBERS = 256
 _SIDES = {"right": (1, 0), "left": (-1, 0), "down": (0, 1), "up": (0, -1)}
@@ -243,39 +244,56 @@ def _stub_label(sch: Sch, p: dict, net: str, kind: str, stub: float):
 
 
 # ----------------------------------------------------------------------------- bus names
-_VEC = re.compile(r"^([^\s\[\]{}]*?)\[(\d+)\.\.(\d+)\]$")
-_GRP = re.compile(r"^([^\s\[\]{}]*)\{([^{}]*)\}$")
+_VEC = re.compile(r"^([^\s\[\]]*)\[(\d+)\.\.(\d+)\]([-+PN}]*)$")       # DQS[0..3]+ is DQS0+ ... DQS3+; any other ending is no bus to KiCad
+_GRP = re.compile(r"^((?:[^\s\[\]{}]|[~^_]\{[^{}]*\}|\{slash\})*)(?<![~^_])\{(?!slash\})(.*)\}$")
 
 
-def bus_members(text: str) -> list[str]:
+def _parts(body: str) -> list[str]:
+    """What a group lists, split at blanks and commas outside of braces: ~{RESET} is one name."""
+    out, depth = [""], 0
+    for c in body:
+        depth += (c == "{") - (c == "}")
+        if depth == 0 and (c.isspace() or c == ","):
+            out.append("")
+        else:
+            out[-1] += c
+    return [x for x in out if x]
+
+
+def bus_members(text: str, aliases: dict[str, list[str]] | None = None) -> list[str]:
     """Net names carried by a bus label: 'D[0..7]' -> D0..D7, '{SDA SCL}' -> SDA, SCL,
-    'I2C{SDA SCL}' -> I2C.SDA, I2C.SCL, '{D[0..1] CLK}' -> D0, D1, CLK. Raises ValueError otherwise."""
+    'I2C{SDA SCL}' -> I2C.SDA, I2C.SCL, '{D[0..1] CLK}' -> D0, D1, CLK. aliases: the project's names for lists of
+    members (sheets.bus_aliases), so that with GPIO -> A, B '{GPIO}' -> A, B. Raises ValueError for what is no bus."""
     t = _text(text, "bus label")
     m = _VEC.match(t)
     if m:
-        pre, a, b = m.group(1), int(m.group(2)), int(m.group(3))
+        pre, a, b, post = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
         if a == b:  # KiCad does not take a one-member vector as a bus
             raise ValueError(f"{t!r} has one member; a bus vector needs two or more, e.g. {pre}[{a}..{a + 1}]")
         if abs(a - b) + 1 > MAX_MEMBERS:
             raise ValueError(f"{t!r} has more than {MAX_MEMBERS} members")
         rng = range(a, b + 1) if a <= b else range(a, b - 1, -1)
-        return [f"{pre}{i}" for i in rng]
+        return [f"{pre}{i}{post}" for i in rng]
     m = _GRP.match(t)
     if m:
-        name, body = m.group(1), m.group(2)
-        out = []
-        for part in re.split(r"[\s,]+", body.strip()):
-            if not part:
-                continue
-            sub = bus_members(part) if _VEC.match(part) else [part]
-            if any(c in part for c in "{}") or (not _VEC.match(part) and any(c in part for c in "[]")):
-                raise ValueError(f"bad bus member {part!r} in {t!r}")
-            out += [f"{name}.{s}" if name else s for s in sub]
+        name, out = m.group(1), []
+
+        def take(parts: list[str], above: tuple) -> None:
+            for part in parts:
+                if _VEC.match(part):
+                    out.extend(bus_members(part))
+                elif part in (aliases or {}) and part not in above:
+                    take(aliases[part], (*above, part))
+                elif "[" in part or "]" in part or _GRP.match(part):
+                    raise ValueError(f"bad bus member {part!r} in {t!r}")
+                else:
+                    out.append(part)
+        take(_parts(m.group(2)), ())
         if not out:
             raise ValueError(f"bus group {t!r} has no members")
         if len(out) > MAX_MEMBERS or len(set(out)) != len(out):
             raise ValueError(f"bus group {t!r} has duplicate or too many members")
-        return out
+        return [f"{name}.{s}" if name else s for s in out]
     raise ValueError(f"{t!r} is not a bus name: use a vector 'D[0..7]' or a group '{{SDA SCL}}' / 'I2C{{SDA SCL}}'")
 
 
@@ -333,7 +351,7 @@ def add_bus_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rota
     bus label matches a sheet pin of the same name). Returns the member net names."""
     if kind not in ("local", "global", "hierarchical"):
         raise ValueError("kind must be local, global or hierarchical")
-    members = bus_members(text)
+    members = bus_members(text, bus_aliases(schematic_path))
     rot = _mm(rotation_deg, "rotation_deg") % 360
     if rot not in (0, 90, 180, 270):
         raise ValueError("rotation_deg must be 0, 90, 180 or 270")
@@ -359,7 +377,7 @@ def add_bus_fanout(schematic_path: str, bus: str, x_mm: float, y_mm: float, side
         raise ValueError(f"side must be one of {list(_SIDES)}")
     if label_kind not in ("local", "global", "hierarchical"):
         raise ValueError("label_kind must be local, global or hierarchical")
-    all_members = bus_members(bus)
+    all_members = bus_members(bus, bus_aliases(schematic_path))
     if members is None:
         members = all_members
     if not isinstance(members, (list, tuple)) or not members or not all(isinstance(m, str) for m in members):
@@ -416,7 +434,7 @@ def add_bus_fanout(schematic_path: str, bus: str, x_mm: float, y_mm: float, side
 @mcp.tool()
 def list_buses(schematic_path: str) -> dict:
     """Bus segments, bus entries and bus labels (with their member nets) in a schematic."""
-    tree = Sch(schematic_path).tree
+    tree, aliases = Sch(schematic_path).tree, bus_aliases(schematic_path)
     buses = [[[float(xy[1]), float(xy[2])] for xy in S.find(S.first(b, "pts"), "xy")] for b in S.find(tree, "bus")]
     entries = []
     for e in S.find(tree, "bus_entry"):
@@ -427,7 +445,7 @@ def list_buses(schematic_path: str) -> dict:
     for kind in ("label", "global_label", "hierarchical_label"):
         for l in S.find(tree, kind):
             try:
-                mem = bus_members(l[1])
+                mem = bus_members(l[1], aliases)
             except ValueError:
                 continue
             at = S.first(l, "at")

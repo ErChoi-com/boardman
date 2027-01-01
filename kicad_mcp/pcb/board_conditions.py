@@ -545,7 +545,7 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
             back = -1 if side else 1            # on the far side the search mirrors it once more
             bodies[-1].box, bodies[-1].at = (x0, y0, x1, y1) if back > 0 else (x0, -y1, x1, -y0), (i.d["x"], i.d["y"], 0, side)
             bodies[-1].pins = [(n, u, back * v) for n, x, y in bodies[-1].pins for u, v in (P.tf(x, back * y, i.d["rot"]),)]
-    bodies += rims(bd) if any(r.b[0][0] == "\0" for r in row) else []
+    bodies += rims(bd) if any(r.b[0].startswith("\0") for r in row) else []
     n = len(bodies)
     need, want = np.zeros((n, n)), np.zeros((n, n))
     loose = [i for i in bd.items if i.pads and (both or i.d.get("side") != "bottom")]

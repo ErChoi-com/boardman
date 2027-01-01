@@ -478,6 +478,8 @@ def _expression_nodes(body: list[str]) -> list[str]:
 
 
 def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: float, study: dict | None = None) -> dict:
+    if analysis_cmd == "op" and not any(ln[:1].isalpha() for ln in netlist[1:]):
+        return {"vectors": {}}          # no part that conducts: ngspice crashes on a circuit without one
     job = work / "job.json"
     out = work / "result.json"
     cm_dir = Path(KICAD_BIN).parent / "lib" / "ngspice"

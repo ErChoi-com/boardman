@@ -8,13 +8,11 @@ from __future__ import annotations
 import difflib
 import inspect
 import re
-import shutil
-import tempfile
 from pathlib import Path
 
 from ..sch import schematic as sc
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_bytes
 from ..app import check_not_open, mcp
 
 _OPS = {
@@ -101,6 +99,24 @@ def _run_op(path: str, op: dict, aliases: dict):
     return res
 
 
+def _sheets_kept(path: str):
+    """A function that puts every sheet of the project back as it is now, and takes away the sheet files that came since: an edit of one sheet can
+    change others (a sheet pin, a global name, the first edit of a KiCad 6 project)."""
+    from ..sch.sheets import tree
+    def files() -> set[Path]:
+        return {n["file"] for n in tree(start=path) if n["file"].is_file()} | {Path(path).resolve()}
+    was = {f: f.read_bytes() for f in files()}
+    there = {f for d in {f.parent for f in was} for f in d.glob("*.kicad_sch")}
+
+    def put_back() -> None:
+        for f in {g for d in {f.parent for f in was} for g in d.glob("*.kicad_sch")} - there:
+            f.unlink()
+        for f, data in was.items():
+            if not f.is_file() or f.read_bytes() != data:
+                write_bytes(f, data)
+    return put_back
+
+
 @mcp.tool()
 def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verify: bool = True) -> dict:
     """Apply a list of schematic edits in one go. All-or-nothing: if any op fails, the file is
@@ -118,16 +134,14 @@ def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verif
     touch the parts the batch changed, plus the ERC violation count."""
     path = str(schematic_path)
     check_not_open(path)
-    original = Path(path).read_text(encoding="utf-8")
-    backup = Path(tempfile.mkdtemp(prefix="sch_apply_")) / Path(path).name
-    shutil.copy(path, backup)
+    put_back = _sheets_kept(path)
     aliases: dict[str, str] = {}
     results = []
     try:
         for i, op in enumerate(ops):
             try:
                 results.append(_run_op(path, op, aliases))
-                S.parse(Path(path).read_text(encoding="utf-8"))  # file still well-formed
+                S.parse(read_text(path))  # file still well-formed
             except Exception as e:
                 hint = _EXAMPLES.get(op.get("op", ""), "")
                 raise RuntimeError(f"op #{i} {op} failed: {e}" + (f"\n  expected shape: {hint}" if hint else "")) from e
@@ -149,11 +163,11 @@ def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verif
             report["erc_violations"] = erc["violations"]
             report["erc_details"] = erc["details"]
         if dry_run:
-            write_text(path, original)
+            put_back()
             report["dry_run"] = "changes discarded"
         return report
     except Exception:
-        write_text(path, original)
+        put_back()
         raise
 
 

@@ -61,15 +61,64 @@ def check_not_open(path: str | Path):
             "(set KICAD_MCP_ALLOW_OPEN=1 to override).")
 
 
+# ----------------------------------------------------------------------------- the project a sheet belongs to
+_SHEET_FILE = re.compile(r'\(property\s+"Sheet ?file"\s+"((?:[^"\\]|\\.)+)"')
+_ABOVE = 3          # how many folders up a project that keeps its sheets in folders of their own is looked for
+_BELOW: dict = {}   # {(sheet file, its time and size): the files of the sheets on it}
+
+
+def _sheets_on(f: Path) -> list[Path]:
+    try:
+        st = f.stat()
+        key = (f, st.st_mtime_ns, st.st_size)
+        if key not in _BELOW:
+            if len(_BELOW) > 500:
+                _BELOW.clear()
+            _BELOW[key] = [Path(os.path.normpath(f.parent / n)) for n in _SHEET_FILE.findall(f.read_text(encoding="utf-8", errors="replace"))]
+        return _BELOW[key]
+    except OSError:
+        return []
+
+
+def _shows(root: Path, sheet: Path) -> bool:
+    """Is sheet somewhere below root, by the files as they are on the disk?"""
+    todo, seen = [root], set()
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        below = _sheets_on(f)
+        if sheet in below:
+            return True
+        todo += below
+    return False
+
+
+def project_root(path) -> Path:
+    """The root schematic of the project that a sheet belongs to: the one beside a .kicad_pro that shows the sheet, here or in a folder above,
+    also where the sheet has a .kicad_pro of its own (KiCad makes one when a sheet is opened by itself). A sheet that no project shows yet: the one
+    project in its folder, or the sheet itself."""
+    p = Path(path).resolve()
+    here = [r for pro in sorted(p.parent.glob("*.kicad_pro")) if (r := pro.with_suffix(".kicad_sch")).exists()]
+    if here == [p] or len(here) == 1 and not _sheets_on(here[0]):
+        return here[0]
+    for folder in (p.parent, *p.parents[1:_ABOVE + 1]):
+        for root in here if folder == p.parent else sorted(q.with_suffix(".kicad_sch") for q in folder.glob("*.kicad_pro")):
+            if root != p and root.exists() and _shows(root, p):
+                return root
+    return p if p in here or not here else here[0]
+
+
 # ----------------------------------------------------------------------------- library tables
-_DIR_VARS = {"fp": "FOOTPRINT", "sym": "SYMBOL"}      # ${KICAD10_FOOTPRINT_DIR}, ${KICAD9_SYMBOL_DIR} ...
+_DIR_VARS = {"fp": "FOOTPRINT", "sym": "SYMBOL"}      # ${KICAD10_FOOTPRINT_DIR}, ${KICAD6_SYMBOL_DIR} ...
 
 
 def expand_uri(uri: str, project_dir: Path | None = None, kinds=("fp", "sym"), environ: bool = True) -> Path:
-    """A library table uri with its ${VARS} filled in: KIPRJMOD, the stock library folders of KiCad 8 to 10
+    """A library table uri with its ${VARS} filled in: KIPRJMOD, the stock library folders of KiCad 6 to 10
     for these kinds, then (environ) the process environment; an unknown variable stays as written."""
     env = {"KIPRJMOD": str(project_dir or "")}
-    for v in ("10", "9", "8"):
+    for v in ("10", "9", "8", "7", "6"):        # KiCad 10 fills in the older names too
         for k in kinds:
             env[f"KICAD{v}_{_DIR_VARS[k]}_DIR"] = str(FOOTPRINT_DIR if k == "fp" else SYMBOL_DIR)
     return Path(re.sub(r"\$\{(\w+)\}", lambda m: env.get(m.group(1), os.environ.get(m.group(1), m.group(0))

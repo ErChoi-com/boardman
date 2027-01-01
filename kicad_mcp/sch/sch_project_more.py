@@ -31,7 +31,7 @@ from pathlib import Path
 from . import hierarchy as H
 from . import schematic as SC
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..kicad.given import number as _num, text as _text
 from ..kicad.paths import expand_uri, lib_table
 from ..answer import first
@@ -91,7 +91,7 @@ def _kind(kind) -> str:
 def _table_entries(path: Path, project_dir: Path | None, scope: str) -> list[dict]:
     if not path.exists():
         return []
-    tree = S.parse(path.read_text(encoding="utf-8"))
+    tree = S.parse(read_text(path))
     out = []
     for lib in S.find(tree, "lib"):
         g = lambda h: (S.first(lib, h) or [None, ""])[1]
@@ -206,7 +206,7 @@ def register_library(project: str, kind: str, name: str, path: str, description:
     if k == "fp" and not (p.is_dir() and p.suffix == ".pretty"):
         raise FileNotFoundError(f"No .pretty folder at {p}")
     if k == "sym":
-        S.parse(p.read_text(encoding="utf-8"))
+        S.parse(read_text(p))
     _add_entry(pd, k, name, _uri_for(pd, p), description)
     return {"name": name, "kind": k, "uri": _uri_for(pd, p)}
 
@@ -398,7 +398,7 @@ def copy_library_symbol(lib_id: str, project: str, dest_library: str, new_name: 
         _, dest = _project_lib(project, "sym", dest_library)
     except KeyError:
         dest = Path(create_library(project, "sym", dest_library)["path"])
-    text = dest.read_text(encoding="utf-8")
+    text = read_text(dest)
     blocks = []
     if flatten:
         blocks.append((new, _rename_block(SC._resolve_symbol(lib_id, pd), lib_id, new)))
@@ -458,7 +458,7 @@ def rename_library_symbol(project: str, library: str, name: str, new_name: str,
     pd, path = _project_lib(project, "sym", library)
     _item_name(name)
     _item_name(new_name, "new_name")
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     spans = {n: (s, e) for s, e, n in _symbols(text)}
     if name not in spans:
         raise KeyError(f"No symbol {name!r} in {library}")
@@ -476,7 +476,7 @@ def rename_library_symbol(project: str, library: str, name: str, new_name: str,
     old_id, new_id = f"{library}:{name}", f"{library}:{new_name}"
     if update_schematics:
         for f in _project_sheets(pd):
-            st = f.read_text(encoding="utf-8")
+            st = read_text(f)
             if S.q(old_id) not in st:
                 continue
             check_not_open(f)
@@ -505,7 +505,7 @@ def delete_library_symbol(project: str, library: str, name: str) -> dict:
     copies in schematics keep working (schematics embed their own copy)."""
     _, path = _project_lib(project, "sym", library)
     _item_name(name)
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     spans = {n: (s, e) for s, e, n in _symbols(text)}
     if name not in spans:
         raise KeyError(f"No symbol {name!r} in {library}")
@@ -532,7 +532,7 @@ def set_library_symbol_field(project: str, library: str, symbol: str, field: str
         _text(value, "value", 2000, empty=True)
     if visible is not None and not isinstance(visible, bool):
         raise TypeError("visible must be true, false or null")
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     spans = {n: (s, e) for s, e, n in _symbols(text)}
     if symbol not in spans:
         raise KeyError(f"No symbol {symbol!r} in {library}")
@@ -581,7 +581,7 @@ def validate_symbol_library(library: str, project: str | None = None) -> dict:
     duplicate pin numbers in one unit (errors); pins off the 1.27 mm grid, symbols without pins
     (warnings). Returns counts and the issues."""
     path = _sym_lib_path(library, project)
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     issues = []
     try:
         S.parse(text)
@@ -726,13 +726,13 @@ def copy_library_footprint(footprint: str, project: str, dest_library: str, new_
     out = dest / f"{new}.kicad_mod"
     if out.exists() and not overwrite:
         raise FileExistsError(f"{dest_library} already has {new!r} (overwrite=True replaces it)")
-    text = src.read_text(encoding="utf-8")
+    text = read_text(src)
     text = re.sub(r'^\((footprint|module)\s+(?:"(?:[^"\\]|\\.)*"|\S+)', lambda m: f"({m.group(1)} {S.q(new)}",
                   text, count=1)
     from ..output.fab import datasheet_of
     if not datasheet_of(text) and lib not in lib_table(pd / "fp-lib-table", pd):
         text = _name_source(text, footprint)  # drawn in a library elsewhere: say which, for fab_package
-    old = out.read_text(encoding="utf-8") if out.exists() else None
+    old = read_text(out) if out.exists() else None
     write_text(out, text)
     try:
         _check_fp_loads(dest, new)

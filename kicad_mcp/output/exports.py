@@ -32,7 +32,8 @@ import pcbnew
 from ..app import check_not_open, layer_id, load, mcp, read_board
 from ..app import cli as _app_cli
 from ..app import run_cli
-from ..kicad.files import write_bytes
+from ..kicad import older
+from ..kicad.files import held_back, read_text, write_bytes, write_text
 
 
 def cli(*args: str, timeout: int = 300) -> str:
@@ -962,7 +963,7 @@ def export_library_svg(library_path: str, item: str | None = None, output: str |
     tmp = None
     try:
         if src.suffix.lower() == ".kicad_sym":
-            names = _top_symbols(src.read_text(encoding="utf-8"))
+            names = _top_symbols(read_text(src))
             if item is not None and item not in names:
                 raise KeyError(f"no symbol {item!r} in {src.name}")
             args = ["sym", "export", "svg", *_build(_SYM_SVG, options, {"src": src})]
@@ -1030,12 +1031,32 @@ def _verify_loads(p: Path, kind: str, expect_fps: int | None) -> None:
                 raise RuntimeError(f"{f.name} does not load after the upgrade")
 
 
+def _older_schematic(src: Path, target: Path) -> dict:
+    """upgrade_files for a schematic that KiCad 6 or 7 wrote. kicad-cli converts one file at a time and loses what the files of a project
+    say of each other."""
+    was, files = _file_version(src), []
+    src = src.resolve()
+    sheets = older.whole_project(src)
+    if target.resolve() == src:
+        for f in sheets:
+            check_not_open(f)
+        with held_back():
+            for f, text in sheets.items():
+                write_text(f, text)
+                files.append(str(f))
+    else:
+        write_text(target, sheets[src])
+    return {"kind": "sch", "file": str(target), "upgraded": True, "version_before": was, "version_after": _file_version(target),
+            "files": files or [str(target)], "backup": str(src.parent / "outputs" / "upgrade_backup" / f"format_{was}") if files else None}
+
+
 @mcp.tool()
 def upgrade_files(path: str, force: bool = False, output: str | None = None, backup: bool = True) -> dict:
     """Upgrade a board (.kicad_pcb), schematic (.kicad_sch), symbol library (.kicad_sym) or footprint
     library (.pretty) to the KiCad 10 file format. Boards and schematics are rewritten in place after
-    a backup to <folder>/outputs/upgrade_backup/<time>/ (or, with output, a copy is upgraded and the
-    original left alone); libraries are written to output when given. force resaves files that are
+    a backup to <folder>/outputs/upgrade_backup/ (or, with output, a copy is upgraded and the
+    original left alone); a schematic from KiCad 6 or 7 with all sheets of its project, since the first sheet of KiCad 6
+    holds the references of them all; libraries are written to output when given. force resaves files that are
     already current. Checks the result loads (board: same footprint count) and restores the backup
     if it does not. Returns versions before/after and whether anything changed."""
     src = _input(path)
@@ -1070,6 +1091,8 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
     in_place = target == src
     if in_place:
         check_not_open(src)
+    if kind == "sch" and older.is_older(src, src.read_text(encoding="utf-8")[:400]):
+        return _older_schematic(src, target)
     before_ver = _file_version(src) if kind != "fp" else None
     expect_fps = len(read_board(str(src)).GetFootprints()) if kind == "pcb" else None
     bak = None
@@ -1082,6 +1105,7 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
         bak = src.parent / "outputs" / "upgrade_backup" / time.strftime("%Y%m%d-%H%M%S") / src.name
         shutil.copytree(src, bak)
     old_bytes = target.read_bytes() if target.is_file() else None
+    old_text = target.read_text(encoding="utf-8") if kind == "sch" else ""
     args = [kind, "upgrade"]
     if force or (not in_place and kind in ("sym", "fp")):
         args.append("--force")
@@ -1094,6 +1118,8 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
     try:
         if not target.exists():
             raise RuntimeError(f"kicad-cli did not write {target}: {msg}")
+        if old_text and (whole := older.with_aliases(now := target.read_text(encoding="utf-8"), old_text)) != now:
+            write_text(target, whole)
         _verify_loads(target, kind, expect_fps)
     except Exception:
         if bak is not None and in_place:

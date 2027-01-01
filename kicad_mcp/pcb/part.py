@@ -45,12 +45,19 @@ def is_power(net: str) -> bool:
     return bool(net) and not is_ground(net) and bool(POWER_RE.match(net))
 
 
+def _micro(v: str | None) -> str:
+    """The value with its micro sign as u: there are two of them, the Greek letter and the sign on a keyboard."""
+    return (v or "").replace("\u03bc", "u").replace("\u00b5", "u")
+
+
 def cap_farads(v: str) -> float | None:
-    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([pnuµm]?)(\d*)\s*F?", v or "", re.I)
+    if code := re.fullmatch(r"\s*(\d\d)([1-6])\s*[JKMZ]?\s*", v or ""):       # 104 is 100 nF, as it is printed on the part
+        return int(code[1]) * 10 ** int(code[2]) * 1e-12
+    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([pnum]?)(\d*)\s*F?", _micro(v), re.I)
     if not m:
         return None
     num = float(m.group(1) + ("." + m.group(3) if m.group(3) else ""))
-    mult = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1e-6}[m.group(2).lower() if m.group(2) else ""]
+    mult = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1e-6}[m.group(2).lower() if m.group(2) else ""]
     return num * mult
 
 
@@ -267,11 +274,11 @@ def ratsnest(parts, only_placed=False, skip_nets=()) -> float:
 
 def henries(v: str) -> float | None:
     """'33u', '4.7uH', '2u2', '100nH' -> henries; None for anything else (a '600R' ferrite bead)."""
-    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([pnuµm])(\d*)\s*H?\s*$", v or "", re.I)
+    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([pnum])(\d*)\s*H?\s*$", _micro(v), re.I)
     if not m:
         return None
     num = float(m.group(1) + ("." + m.group(3) if m.group(3) else ""))
-    return num * {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3}[m.group(2).lower()]
+    return num * {"p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3}[m.group(2).lower()]
 
 
 SIGNAL_PINS = {"input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter"}   # KiCad's pin types that feed nothing

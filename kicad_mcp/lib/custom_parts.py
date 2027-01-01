@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..app import load_footprint, mcp
 
 _PIN_TYPES = {"input", "output", "bidirectional", "tri_state", "passive", "free", "unspecified", "power_in",
@@ -156,7 +156,7 @@ def create_symbol(project: str, name: str, pins: list[dict] | str, library: str 
              f'(end {S.fmt(half_w)} {S.fmt(-half_h)})\n\t\t\t\t(stroke (width 0.254) (type default)) (fill (type background))\n\t\t\t)\n\t\t)\n'
              f'\t\t(symbol {q(name + "_1_1")}\n' + "\n".join(pin_txt) + '\n\t\t)\n\t\t(embedded_fonts no)\n\t)')
     lib_file = pd / f"{library}.kicad_sym"
-    text = lib_file.read_text(encoding="utf-8") if lib_file.exists() else \
+    text = read_text(lib_file) if lib_file.exists() else \
         '(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "kicad_mcp")\n\t(generator_version "10.0")\n)\n'
     for s, e in S.top_level_blocks(text, "symbol"):
         if text.startswith(f"(symbol {q(name)}", s):

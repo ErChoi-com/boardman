@@ -33,6 +33,7 @@ from pathlib import Path
 
 from ..answer import near
 from ..kicad import sexpr as S
+from ..kicad.files import read_text
 from ..kicad.given import finite as _finite
 from . import simulate as SIM
 from ..app import mcp
@@ -96,7 +97,7 @@ def _power_names(schematic_path: str) -> set:
     from ..sch.hierarchy import project_root
     names = set()
     for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = read_text(f)
         for m in re.finditer(r'\(lib_id "power:[^"]*"\).*?\(property "Value" "([^"]*)"', text, re.S):
             names.add(m.group(1))
     return names - {"PWR_FLAG"}
@@ -165,7 +166,7 @@ def _joined_inside(schematic_path: str) -> dict:
     from ..sch.symbol_stretch import MADE_FROM
     out: dict = {}
     for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
-        text = f.read_text(encoding="utf-8", errors="replace")
+        text = read_text(f)
         if "(jumper_pin_groups" not in text:
             continue
         tree = S.parse(text)

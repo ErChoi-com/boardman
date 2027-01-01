@@ -25,6 +25,7 @@ from ..answer import first
 from ..app import FOOTPRINT_DIR, cli, forget, iu, load, mcp, mm, save
 from ..pcb.fabs import fab as fab_entry, fabs, order
 from ..checks.verdict import unchecked, verdict
+from ..kicad.files import read_text
 from ..kicad.paths import lib_table
 
 DATA = Path(__file__).parents[1] / "data"
@@ -150,7 +151,7 @@ def unsourced_footprints(board, project_dir: Path) -> dict[str, list[str]]:
         f = libs[lib] / f"{name}.kicad_mod"
         if not f.exists():
             bad.setdefault(f"{lib}:{name} (library file missing)", []).append(fp.GetReference())
-        elif not datasheet_of(f.read_text(encoding="utf-8")):
+        elif not datasheet_of(read_text(f)):
             bad.setdefault(f"{lib}:{name}", []).append(fp.GetReference())
     return {k: sorted(v, key=_natkey) for k, v in sorted(bad.items())}
 

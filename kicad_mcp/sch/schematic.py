@@ -42,7 +42,7 @@ def _lib_file(lib: str, project_dir: Path | None) -> Path:
 
 @lru_cache(maxsize=32)
 def _lib_text(path: str) -> str:
-    return Path(path).read_text(encoding="utf-8")
+    return read_text(Path(path))
 
 
 @lru_cache(maxsize=32)

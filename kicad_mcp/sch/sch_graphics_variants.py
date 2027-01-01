@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import hierarchy as H
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..kicad.given import one_line as _text, to_number as _num
 from ..app import check_not_open, cli, mcp
 from .schematic import Sch, _lib_file, _lib_key, _lib_pins, _prop, _resolve_symbol, _uuid
@@ -359,7 +359,7 @@ def _all_variant_data(schematic_path: str) -> dict:
     project = H.project_root(schematic_path).stem
     out: dict = {}
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         for _, _, ps, _, ref in _instance_paths(text, project):
             for _, _, name, flags, fields in _variant_blocks(text, ps):
                 out.setdefault(name, {})[ref] = {"flags": flags, "fields": fields}
@@ -432,7 +432,7 @@ def set_variant_symbol(schematic_path: str, variant: str, refs: list[str], dnp: 
     want = set(refs)
     found, plans = set(), []
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         edits = []
         for _, _, ps, pe, ref in _instance_paths(text, project):
             if ref not in want:
@@ -506,7 +506,7 @@ def delete_variant(schematic_path: str, name: str) -> dict:
     project = H.project_root(schematic_path).stem
     plans = []
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         spans = [(vs, ve) for _, _, ps, _, _ in _instance_paths(text, project)
                  for vs, ve, n, _, _ in _variant_blocks(text, ps) if n == name]
         if spans:
@@ -621,7 +621,7 @@ def set_symbol_pin_type(schematic_path: str, symbol: str, pin: str, electrical_t
         lf = _lib_file(lib, sch.path.parent).resolve()
         if sch.path.parent.resolve() not in lf.parents:
             raise ValueError(f"{lib} is not a project library ({lf}); copy the symbol into one first")
-        lt = lf.read_text(encoding="utf-8")
+        lt = read_text(lf)
         for s, e in S.top_level_blocks(lt, "symbol"):
             if lt.startswith(f"(symbol {S.q(name)}", s):
                 lt2, m = _set_pin_type_in(lt, s, pin, electrical_type)
@@ -778,7 +778,7 @@ def set_fields_bulk(schematic_path: str, field: str, value: str, refs: list[str]
     want = set(refs or [])
     changed, unchanged, seen, plans = [], [], set(), []
     for f in _project_files(schematic_path):
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         edits = []
         for ss, se in S.top_level_blocks(text, "symbol"):
             t = S.parse(text[ss:se])

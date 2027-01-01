@@ -31,7 +31,7 @@ import shlex
 from collections import defaultdict
 from pathlib import Path
 
-from ..kicad.files import write_bytes, write_text
+from ..kicad.files import read_text, write_bytes, write_text
 from ..app import mcp, resolve_fp_lib
 from ..kicad.sexpr import GROUND, NEAR, one_by_one as _one_by_one
 from ..kicad.workers import run_all
@@ -351,7 +351,7 @@ def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path |
     if ":" not in full:             # a source of a simulation has no footprint
         return ""
     flib, fname = full.split(":", 1)
-    text = (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").read_text(encoding="utf-8")
+    text = read_text((resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod"))
     pads = set(re.findall(r'\(pad\s+"?([^"\s)]+)"?\s', text))
     lost = [n for q, net in pins.used.items() if net for r, _, n in [q.partition(".")]
             if r == ref and not pads & {m for x in (n, *stack.get(n, ())) for m in _one_by_one(x)}]
@@ -618,7 +618,7 @@ def _not_fillable(out: Path, name: str) -> str | None:
     if (out / f"{name}.kicad_pro").exists():
         if not (sch.exists() and pcb.exists()):
             return f"project {name} in {out} lacks its .kicad_sch or .kicad_pcb" + hint
-        if re.search(r"\((lib_id|sheet)\s", sch.read_text(encoding="utf-8")):
+        if re.search(r"\((lib_id|sheet)\s", read_text(sch)):
             return f"{sch.name} already has symbols or sheets" + hint
         if re.search(r"\(footprint\s", pcb.read_text(encoding="utf-8")):
             return f"{pcb.name} already has footprints" + hint
@@ -665,7 +665,7 @@ def _number_power(paths) -> None:
     """Sheets drawn apart each count their power symbols (#PWR01) from the first: number them through the design."""
     n = 0
     for path in paths:
-        text = Path(path).read_text(encoding="utf-8")
+        text = read_text(Path(path))
         new: dict = {}
         for r in re.findall(r'"Reference" "(#PWR\d+)"', text):
             if r not in new:

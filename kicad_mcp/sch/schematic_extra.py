@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import hierarchy as H
 from ..kicad import sexpr as S
-from ..kicad.files import write_text
+from ..kicad.files import read_text, write_text
 from ..calc.plane import on_segment as _on_segment
 from ..answer import first
 from ..app import check_not_open, mcp
@@ -158,7 +158,7 @@ def lint_schematic(schematic_path: str) -> dict:
     units = defaultdict(lambda: defaultdict(set))
     libs = defaultdict(set)
     for f in seen:
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         for s, e in S.top_level_blocks(text, "symbol"):
             t = S.parse(text[s:e])
             uid = S.first(t, "uuid")
@@ -202,7 +202,7 @@ def annotate_schematic(schematic_path: str, reset: bool = False, order: str = "x
             files.append(Path(n["file"]))
     for f in files:
         check_not_open(f)
-    texts = {f: f.read_text(encoding="utf-8") for f in files}
+    texts = {f: read_text(f) for f in files}
     todo, used = [], defaultdict(set)
     for fi, f in enumerate(files):
         text = texts[f]

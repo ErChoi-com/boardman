@@ -2,30 +2,22 @@
 Reading only; hierarchy.py makes and changes sheets."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 from ..kicad import sexpr as S
 from ..kicad.files import read_text
+from ..kicad.paths import project_root
 
 MADE_FROM = "Stretched from"     # the property in which a longer copy of a symbol (symbol_stretch) names what it is a copy of
 
 
 def _file_uuid(path: Path) -> str:
-    m = re.search(r'^\t\(uuid "([^"]+)"\)', read_text(path), re.M)
-    if not m:
-        raise ValueError(f"{path.name} has no top-level uuid")
-    return m.group(1)
-
-
-def project_root(path) -> Path:
-    """The project's root schematic: <name>.kicad_sch next to <name>.kicad_pro, else the file itself."""
-    p = Path(path).resolve()
-    for pro in p.parent.glob("*.kicad_pro"):
-        root = pro.with_suffix(".kicad_sch")
-        if root.exists():
-            return root
-    return p
+    text = read_text(path)
+    for s, e in S.top_level_blocks(text, "uuid"):
+        return str(S.parse(text[s:e])[1])
+    raise ValueError(f"{path.name} has no top-level uuid")
 
 
 def sheet_blocks(text: str) -> list[dict]:
@@ -64,6 +56,23 @@ def tree(root: Path | None = None, start=None) -> list[dict]:
             walk(child, f"{path}/{b['uuid']}", b["name"], depth + 1, seen + (child,))
 
     walk(root, "/" + _file_uuid(root), "Root", 0, (root,))
+    return out
+
+
+def bus_aliases(start) -> dict[str, list[str]]:
+    """{name: the members it stands for} of the project: in its .kicad_pro since KiCad 10, before that on its sheets."""
+    root, out = project_root(start), {}
+    for f in {n["file"] for n in tree(root)} | {Path(start).resolve()}:
+        if f.exists():
+            text = read_text(f)
+            for s, e in S.top_level_blocks(text, "bus_alias"):
+                t = S.parse(text[s:e])
+                out[t[1]] = [str(m) for m in S.first(t, "members")[1:]]
+    try:
+        named = json.loads(root.with_suffix(".kicad_pro").read_text(encoding="utf-8"))["schematic"]["bus_aliases"]
+        out |= {k: [str(m) for m in v] for k, v in named.items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
     return out
 
 
