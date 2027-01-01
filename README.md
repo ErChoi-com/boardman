@@ -54,14 +54,14 @@ half a minute.
 
 ```text
  10.0 ms  you push the left stick to 30 % of its track (the middle is 50 %)
- 11.5 ms    the PC receives X = 78
- 12.5 ms    the PC receives X = 77
+ 10.3 ms    the PC receives X = 82
+ 11.3 ms    the PC receives X = 77
  20.0 ms  you press A; its contacts bounce for 3 ms
- 28.5 ms    the PC receives A pressed
+ 28.3 ms    the PC receives A pressed
  40.0 ms  the PC asks for full rumble
- 42.0 ms    the firmware switches the motor on: up to 227 mA
+ 42.0 ms    the firmware switches the motor on: up to 230 mA
  42.0 ms    the 5 V rail dips from 4.97 to 4.71 V
- 42.5 ms    the PC receives Y = 128, RX = 127, RY = 128
+ 42.3 ms    the PC receives Y = 128, RX = 127, RY = 128
 ```
 
 - **The stick** reads 77 of 255, which is the 30 % it was pushed to.
