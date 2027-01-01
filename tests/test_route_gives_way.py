@@ -6,10 +6,12 @@ made at all ("no path even with every other connection ripped up"). Taken up and
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pcbnew
 
+from kicad_mcp._copper.pcb.core.types import Budget
 from kicad_mcp.pcb import board as B
 from kicad_mcp.pcb import guided_route as G
 from kicad_mcp.pcb import routing as R
@@ -252,6 +254,7 @@ def test_a_plane_is_cut_only_when_nothing_else_is_a_way_and_a_supplys_before_gro
     r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 10}})
     assert not r["failed"] and list(r["crosses_planes"]) == ["In2.Cu"], r
     assert list(r["crosses_planes"]["In2.Cu"]) == ["S"] and r["checkpoint"]
+    assert r["crosses_planes"]["In2.Cu"]["S"] < 5           # under the wall and up again, not the whole way
     assert r["percent"] == 100 and r["added"]["tracks"] >= 3 and r["nets"]["S"][0] > 25 and "[S]" not in str(r["drc"]), r
     with open(board, "wb") as f:
         f.write(was)
@@ -331,6 +334,34 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
     assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+
+
+def test_a_board_a_few_short_is_laid_afresh_from_another_start_and_the_best_stands(board):
+    """Of four runs of a drone, with the search's allowance a few per cent apart, two ended one and two connections short, after twelve minutes of taking
+    up what stood round them. Another start got there in three."""
+    _walled_in(board)
+    b = load(board)
+    had, asked, shut = {t.m_Uuid.AsString() for t in b.GetTracks()}, [], Path(board).read_bytes()
+    for t in [t for t in b.GetTracks() if t.GetLayer() == pcbnew.B_Cu]:
+        b.Delete(t)
+    save(b, board), forget(board)
+    G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 5}})
+    whole = Path(board).read_bytes()
+    Path(board).write_bytes(shut)
+
+    def afresh(start):
+        asked.append(start)
+        Path(board).write_bytes(whole if start == 2 else shut)
+        forget(board)
+        return {"written": True, "failed": []}
+    forget(board)
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2}
+    assert G._give_way(board, had, None, None, failed, afresh=afresh) == {} and not asked        # one of two connections is not a few
+    out = G._give_way(board, had, None, None, {**failed, "total": 100}, afresh=afresh)
+    assert asked == [1, 2] and out["unrouted_after"] == 0 and unconnected(board) == 0, out
+    assert [g["open_after"] for g in out["gave_way"] if "start" in g] == [1, 0]
+
+
 def test_every_distance_is_tried_before_it_stops(board, monkeypatch):
     """The search used to end once as much work as the run itself had gained nothing: one round, on a full board. An interface card kept three
     connections open that way. Then it ended after two rounds: a USB hub's last ground pin and one of a rover's two came with the ones after."""
@@ -387,7 +418,7 @@ def test_a_supply_that_gives_way_keeps_its_width(board, monkeypatch):
     assert seen[0]["ripup"] == "move" and "P" in seen[0]["nets"]
 
 
-def test_what_crosses_a_plane_without_need_is_brought_back(board):
+def test_what_crosses_a_plane_without_need_is_brought_back(board, monkeypatch):
     """Laid across the supply while the way outside was shut, and open again since: S goes back to the signal layers."""
     b = load(board)
     b.SetCopperLayerCount(4)
@@ -415,6 +446,11 @@ def test_what_crosses_a_plane_without_need_is_brought_back(board):
     whole = G._kept_whole(load(board), given)
     uid = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
     assert G._crossings(board, set()) and not G._back_from_planes(board, uid, whole, given, None, {})     # copper from before the run
+    with monkeypatch.context() as m:                        # no time left for it: three runs of this came back minutes after the limit
+        m.setattr(Budget, "stop_at", time.monotonic() + 50)
+        m.setattr(G, "_LASTED", {"back": 100.0})
+        as_it_was = Path(board).read_bytes()
+        assert not G._back_from_planes(board, set(), whole, given, None, {}) and Path(board).read_bytes() == as_it_was
     assert G._back_from_planes(board, set(), whole, given, None, {}) and unconnected(board) == 0
     assert not G._crossings(board, set())
 

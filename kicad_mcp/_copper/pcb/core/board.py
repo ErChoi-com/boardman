@@ -27,7 +27,7 @@ class Net:
 
 
 class Pad:
-    __slots__ = ("ref", "num", "net", "x", "y", "kind", "layers", "shapes", "cluster", "fn", "pt", "name")
+    __slots__ = ("ref", "num", "net", "x", "y", "kind", "layers", "shapes", "cluster", "fn", "pt", "name", "bare")
 
     def __init__(self):
         self.shapes = {}
@@ -87,6 +87,7 @@ class Board:
         self.ex = ex
         self.layers = list(ex["layers"])
         self.L = len(self.layers)
+        self.called_power = [n for n in ex.get("called_power") or () if n in self.layers[1:-1]]     # inner layers the board's setup has for planes
         r = dict(ex.get("rules") or {})
         dru = dru or {}
         self.rules = {
@@ -107,6 +108,9 @@ class Board:
         # names none, the thinnest any of its nets asks for
         self.rules["thinnest"] = max(r.get("track_width", 0.0), dru.get("track_width", 0.0)) \
             or min((n.width for n in self.nets.values()), default=self.rules["track_width"])
+        # the least via the board's own rules allow, (size, drill): for a pad whose neighbours leave no room for its net's own. None where they name none
+        size, drill = (max(r.get(k, 0.0), dru.get(d, 0.0)) for k, d in (("via", "via_diameter"), ("drill", "hole_size")))
+        self.rules["least_via"] = (round(max(size, drill + 2 * self.rules["annular"]), 4), drill) if size and drill else None
         self.net_by_id = {n.id: n for n in self.nets.values()}
         self.default_clr = max((self.rules["default"].get("clearance") or 0.2), self.rules["clearance"])
         self.shapes = []
@@ -147,7 +151,7 @@ class Board:
             p.net = net.id if net else 0
             p.layers = tuple(d.get("layers") or ())
             p.cluster = d.get("c", 0)
-            p.fn, p.pt = d.get("fn", ""), d.get("pt", "")
+            p.fn, p.pt, p.bare = d.get("fn", ""), d.get("pt", ""), bool(d.get("bare"))
             clr = d.get("clearance") or (net.clearance if net else self.default_clr)
             for lays, kind, g in d.get("shapes") or []:
                 if kind == "box":

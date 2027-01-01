@@ -10,6 +10,7 @@ deterministic work units (``time_budget_s`` x 200 000).
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -89,6 +90,7 @@ class ConnV2:
     pin_neck: float = 0.0                    # the least width of the stub out of a pad that ``width`` can't leave; 0 = none
     clearance: float = 0.0
     via: tuple[float, float] = (0.0, 0.0)    # (size, drill)
+    pin_via: tuple[float, float] | None = None      # a smaller one, for a pad beside which ``via`` has no room (way.fit_vias); None = none
     rank: tuple = ()                         # canonical order key
     tree_target: bool = True                 # may tee onto any same-net piece
 
@@ -195,6 +197,18 @@ class Budget:
     def late() -> bool:
         return Budget.stop_at is not None and time.monotonic() >= Budget.stop_at
 
+    @staticmethod
+    @contextmanager
+    def part(share: float):
+        """In here the time is up once this share of what is left now is; after it, when it was before."""
+        end, now = Budget.stop_at, time.monotonic()
+        mine = Budget.stop_at = end if end is None else now + max(0.0, end - now) * share
+        try:
+            yield
+        finally:
+            if Budget.stop_at == mine:
+                Budget.stop_at = end
+
     def __repr__(self):
         return f"Budget({self.used}/{self.total})"
 
@@ -234,6 +248,10 @@ class Others:
 
     def tidy(self, ctx) -> None:
         """Forget what was put since undone."""
+
+    def served(self, ctx, conn) -> bool:
+        """Has the pad of this pad-to-plane connection got its via?"""
+        return False
 
     def without(self, ctx, conn):
         """The pad of this pad-to-plane connection when it should have a via and has none, else None."""

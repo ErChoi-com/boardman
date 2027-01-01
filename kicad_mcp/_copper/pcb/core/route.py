@@ -13,7 +13,7 @@ Each connection first gets the cheapest way that is free (way.py). What is left 
 the prices rise round by round where two clash, what clashes is taken up and laid again; and to ripup.contest for the last few."""
 from __future__ import annotations
 
-from . import ripup, together
+from . import ripup, together, way
 from .board import Board
 from .limits import Limits, NetCfg
 from .oracle import Oracle
@@ -34,6 +34,7 @@ def limits(board: Board, nets: dict | None = None, **whole) -> Limits:
             setattr(c, k, None)
         c.name, c.width, c.clearance, c.via, c.drill = name, net.width, net.clearance, net.via, net.drill
         c.neck_widths, c.pin_neck, c.layers_ok, c.via_cost, c.max_vias, c.avoid = (), 0.0, tuple(range(board.L)), out.via_cost, None, ()
+        c.pin_via = board.rules["least_via"]
         for k, v in ((nets or {}).get(name) or {}).items():
             setattr(c, k, v)
     return out
@@ -51,8 +52,9 @@ def route(board: dict, connections, nets: dict | None = None, seconds: float = 6
         ends = [Terminal(e.x, e.y, tuple(e.layers), pad=e.name, cluster=e.cluster) for e in (p, r)]
         est = max(dx, dy) + 0.41421356 * min(dx, dy)
         conns.append(ConnV2(idx=i, net=c.name, a=ends[0], b=ends[1], est=est, width=c.width, neck=(c.neck_widths or (c.width,))[0], pin_neck=c.pin_neck,
-                            clearance=c.clearance, via=(c.via, c.drill), rank=(round(est, 3), i)))
+                            clearance=c.clearance, via=(c.via, c.drill), pin_via=c.pin_via, rank=(round(est, 3), i)))
     ctx = Ctx(board=b, cfg=lim, x=lim.x, oracle=orc, state=RouteState(orc, conns), conns=conns, **({"others": others} if others else {}))
+    way.fit_vias(ctx)
     work = Budget(int(seconds * WORK_PER_SECOND))
     for c in sorted(conns, key=ripup.rank):
         if not ripup.route(ctx, c, work)["ok"]:
