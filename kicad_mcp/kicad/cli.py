@@ -16,6 +16,7 @@ from . import paths
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 STOPPED = 0xC000013A
 SERIES_VAR = "COPPER_EXPECT_KICAD_SERIES"   # read by _copper/pcb/workers/_kiguard.py
+WORKER_VAR = "BOARDMAN_WORKER"              # set in a Python process that works for the server, read by app.activate
 KEPT = 8                                    # reports of checks: a few states of the board or two that are being worked on
 _SAID: OrderedDict = OrderedDict()          # (a check's command, the state of every file it reads) -> (what it did, its report)
 ROOT = str(Path(__file__).resolve().parents[2])   # the folder holding kicad_mcp
@@ -108,7 +109,7 @@ def python(args: list, env: dict | None = None, *, module: str | None = None, **
     kicad-cli series, so a worker with a pcbnew of another KiCad series refuses the board. module: run
     that module as `-m` would, with ROOT put on sys.path inside the child, because KiCad's Windows
     python ignores PYTHONPATH. Other keywords go to subprocess.run."""
-    env = dict(os.environ if env is None else env)
+    env = {**(os.environ if env is None else env), WORKER_VAR: "1"}
     if SERIES_VAR not in env and series():
         env[SERIES_VAR] = series()
     head = ["-c", f"import runpy, sys; sys.path.insert(0, {ROOT!r}); "

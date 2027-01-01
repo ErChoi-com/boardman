@@ -592,7 +592,10 @@ mcp._tool_manager.get_tool = _get_tool
 
 
 def activate(spec: str | None = None) -> int:
-    """Register the profile's tools (KICAD_MCP_TOOLS when spec is None). Returns how many are active."""
+    """Register the profile's tools (KICAD_MCP_TOOLS when spec is None). Returns how many are active. A worker process of ours
+    (kicad/cli.python) has no client to list them to: writing out 400 tools' arguments would be half of its start."""
+    if spec is None and os.environ.get(_kicad_cli.WORKER_VAR):
+        return 0
     _register(select(os.environ.get("KICAD_MCP_TOOLS", "all") if spec is None else spec))
     _ACTIVATED[0] = True
     return len(_ACTIVE)
