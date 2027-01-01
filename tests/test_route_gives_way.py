@@ -6,10 +6,12 @@ made at all ("no path even with every other connection ripped up"). Taken up and
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pcbnew
 
+from kicad_mcp._copper.pcb.core.types import Budget
 from kicad_mcp.pcb import board as B
 from kicad_mcp.pcb import guided_route as G
 from kicad_mcp.pcb import routing as R
@@ -416,7 +418,7 @@ def test_a_supply_that_gives_way_keeps_its_width(board, monkeypatch):
     assert seen[0]["ripup"] == "move" and "P" in seen[0]["nets"]
 
 
-def test_what_crosses_a_plane_without_need_is_brought_back(board):
+def test_what_crosses_a_plane_without_need_is_brought_back(board, monkeypatch):
     """Laid across the supply while the way outside was shut, and open again since: S goes back to the signal layers."""
     b = load(board)
     b.SetCopperLayerCount(4)
@@ -444,6 +446,11 @@ def test_what_crosses_a_plane_without_need_is_brought_back(board):
     whole = G._kept_whole(load(board), given)
     uid = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
     assert G._crossings(board, set()) and not G._back_from_planes(board, uid, whole, given, None, {})     # copper from before the run
+    with monkeypatch.context() as m:                        # no time left for it: three runs of this came back minutes after the limit
+        m.setattr(Budget, "stop_at", time.monotonic() + 50)
+        m.setattr(G, "_LASTED", {"back": 100.0})
+        as_it_was = Path(board).read_bytes()
+        assert not G._back_from_planes(board, set(), whole, given, None, {}) and Path(board).read_bytes() == as_it_was
     assert G._back_from_planes(board, set(), whole, given, None, {}) and unconnected(board) == 0
     assert not G._crossings(board, set())
 
