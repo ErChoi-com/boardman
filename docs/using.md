@@ -107,10 +107,15 @@ still answer, unlisted. [one-tool-per-job.md](one-tool-per-job.md) says which to
 
 - Boards stay loaded between calls (up to 4). A cached board is reused only while the board file and its .kicad_pro are unchanged on disk, so edits by KiCad, kicad-cli or another process force a reload; a tool that fails drops the cache. On KiCad's `video` demo (189 footprints, 8740 tracks) this saves a 0.63 s load per call.
 - `pcb_apply` loads and saves once for a whole list of edits (0.24 s save on that board), and writes nothing if any edit fails.
-- `run_drc` doesn't refill zones unless asked; DRC itself (kicad-cli, about 1 s) is the slowest common step.
-- For a DRC or ERC, kicad-cli gets a settings folder that lists only the libraries the design uses
-  (`kicad/lib_config.py`): the same report in about 0.9 s where reading every library took 3.3 s. Your own settings
-  are read, never written. `KICAD_MCP_FULL_LIBS=1` turns it off.
+- `run_drc` doesn't refill zones unless asked; DRC itself (kicad-cli, 1 to 5 s) is the slowest common step.
+- For a DRC or ERC, kicad-cli gets a settings folder whose libraries hold only the parts the design uses
+  (`kicad/lib_config.py`): the same report in 0.3 to 0.6 s for a schematic where reading every library took 4 s and more. Your own
+  settings are read, never written. `KICAD_MCP_FULL_LIBS=1` turns it off.
+- KiCad checks a design once for each state of the files the check reads (`kicad/cli.py`): a second check of the same board, an edit
+  tried with `pcb_apply` and the one after it take KiCad's word from before.
+- `check_board` has KiCad's DRC and the refill that finds old pours run beside the other checks.
+- KiCad's Python never gives back the memory of a board it has read, 6 to 30 MB each: a tool that only looks at a board uses the one that
+  is loaded (`load`), not a copy of its own (`read_board`).
 - `benchmarks/flow_bench.py` takes four boards from netlist to routed and scores them the same way each time (open nets,
   DRC errors, track length against the shortest possible, ground paths, vias, seconds): run it before and after a
   change to the placer or router. `benchmarks/sch_bench.py` does the same for schematics.
