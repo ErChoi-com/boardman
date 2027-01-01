@@ -1387,7 +1387,7 @@ def snap_schematic_to_grid(schematic_path: str, grid_mm: float = 1.27) -> dict:
     for s, e, new in sorted(edits, reverse=True):
         text = text[:s] + new + text[e:]
     if edits:
-        from .nets_kept import nets_must_stay
+        from .project_nets import nets_must_stay
         with nets_must_stay(schematic_path, f"putting this sheet on a {g:g} mm grid"):
             sch.text = text
             sch.save()

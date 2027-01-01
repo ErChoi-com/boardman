@@ -25,6 +25,7 @@ kicad_mcp/
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
     given.py             what a caller gave, checked: numbers and texts, with the errors that name them (stdlib only)
+    older.py             files that KiCad 5, 6 and 7 wrote, given as KiCad 10 would write them; the first edit brings the whole project forward
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
   bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
     equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named
@@ -51,7 +52,9 @@ kicad_mcp/
                          the project's own library
     text_size.py         how much room text takes, letter by letter, and where labels, names and pin numbers lie
     sch_scene.py         everything drawn on a sheet with its box, for the drawing check
-    nets_kept.py         reads a new drawing's nets back (KiCad's netlist) before it is written
+    nets_kept.py         reads a new drawing's nets back (KiCad's netlist) before it is written, and tells what an edit did to them
+    project_nets.py      a whole project's nets by KiCad's reading; a guard for tools that only change how a sheet looks
+    sch_move.py          move_schematic_symbol: what hangs on a part's pins goes with it, or nothing is written
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
     style.py             the project's drawing choices (kicad_mcp_style.json), which every drawing tool follows
     sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,

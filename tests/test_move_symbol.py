@@ -13,6 +13,7 @@ from quality import properties as P
 
 from kicad_mcp.design.project import create_project
 from kicad_mcp.design.sync import get_netlist
+from kicad_mcp.sch import sch_move as MV
 from kicad_mcp.sch import schematic as SC
 
 _n = itertools.count()
@@ -51,7 +52,7 @@ def test_a_wired_part_is_moved_and_turned_as_told(work):
         before = {"nets": _nets(sch), "pins": _pins(sch, "X1"), "labels": _labels(sch)}
         x, y = c["by"] if c["relative"] else [a + b for a, b in zip(c["at"], c["by"])]
         kw = {} if c["to"] is None else {"rotation_deg": c["to"]}
-        out = SC.move_schematic_symbol(sch, "X1", x, y, relative=c["relative"], **kw)
+        out = MV.move_schematic_symbol(sch, "X1", x, y, relative=c["relative"], **kw)
         return before, out, {"nets": _nets(sch), "labels": _labels(sch)}
 
     near = lambda a, b: abs(a[0] - b[0]) < 1e-3 and abs(a[1] - b[1]) < 1e-3  # noqa: E731
@@ -118,7 +119,7 @@ def test_what_touches_a_moved_parts_pins_stays_connected(work):
         SC.add_symbol(sch, "power:GND", 101.6, 91.44)
         SC.add_symbol(sch, "power:GND", 50.8, 124.46)
         before = _nets(sch)
-        out = SC.move_schematic_symbol(sch, c["who"], *c["by"], relative=True, **({} if c["turn"] is None else {"rotation_deg": c["turn"]}))
+        out = MV.move_schematic_symbol(sch, c["who"], *c["by"], relative=True, **({} if c["turn"] is None else {"rotation_deg": c["turn"]}))
         return before, _nets(sch), out
 
     def holds(c, r):
@@ -138,7 +139,7 @@ def test_a_wire_that_others_join_stays_to_the_joint(work):
     before = _nets(sch)
     assert frozenset(["R1.1", "R2.1", "R3.1"]) in before, before
     for by in ((7.62, 5.08), (-12.7, 2.54)):
-        SC.move_schematic_symbol(sch, "R1", *by, relative=True)
+        MV.move_schematic_symbol(sch, "R1", *by, relative=True)
         assert _nets(sch) == before
 
 
@@ -151,11 +152,11 @@ def test_a_move_that_would_join_two_nets_is_refused(work):
     SC.label_pin(sch, "R1.2", "OTHER")
     was = SC.Sch(sch).text
     with pytest.raises(ValueError, match=r"would join R\d\.\d to R\d\.\d.*nothing was written"):
-        SC.move_schematic_symbol(sch, "R2", 152.4, 80.01)
+        MV.move_schematic_symbol(sch, "R2", 152.4, 80.01)
     assert SC.Sch(sch).text == was
     # a part with nothing on it may be put on a wire's end: the answer says what it touches now
     sch = _sheet(work, [("R1", "Device:R", 101.6, 80.01), ("R2", "Device:R", 127, 80.01)], [[[101.6, 76.2], [152.4, 76.2]]])
-    out = SC.move_schematic_symbol(sch, "R2", 152.4, 80.01)
+    out = MV.move_schematic_symbol(sch, "R2", 152.4, 80.01)
     assert out["now_connected"] == {"R2.1": ["R1.1"]}, out
 
 
@@ -176,5 +177,5 @@ def test_a_part_between_the_grid_lines_is_read_as_it_is(work):
             want = {g for g in _nets(sch) if len(g) > 1}
             assert want == {frozenset(["R1.2", "R2.1"]), frozenset(["R2.2", "R3.2"])}, want
             assert {pins for pins, _ in joins(SC.Sch(sch)) if len(pins) > 1} == want, (dx, dy, joins(SC.Sch(sch)))
-            SC.move_schematic_symbol(sch, "R2", 7.62, 5.08, relative=True)
+            MV.move_schematic_symbol(sch, "R2", 7.62, 5.08, relative=True)
             assert {g for g in _nets(sch) if len(g) > 1} == want

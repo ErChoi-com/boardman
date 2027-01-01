@@ -7,7 +7,12 @@ What boardman leaves out or does differently than you might expect. Faults are i
   about 35 minutes and still failed DRC, where `route_board` took 42 s with no errors. That file says how to bring it back.
 - Pour planes before `route_board`: the router leaves nets with a zone to the pour and only connects the pads the pour can't reach. Zones added after routing leave those pads unconnected.
 - Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
-- `move_schematic_symbol` drags wires like Eeschema (stubs to labels / power symbols move rigidly, other wires get one bend); it doesn't avoid other symbols when re-drawing, so run `lint_schematic` or `run_erc` after big moves.
+- `move_schematic_symbol` drags wires like Eeschema (stubs to labels and power symbols go along, other wires are drawn anew with a bend
+  or two) and keeps every net: where no way of four does, nothing is written and the answer names the pins. It doesn't avoid other
+  symbols' bodies, so run `lint_schematic` after big moves.
+- Schematics, boards and libraries that KiCad 6 and 7 wrote are read as they are. The first edit writes the whole project in KiCad 10's
+  form, keeps the old files in `outputs/upgrade_backup` and says so (`brought_forward`). A KiCad 5 symbol library (`.lib`) is read and not
+  written; a KiCad 5 schematic (`.sch`) has to be saved in KiCad once, as kicad-cli can't convert it.
 - The schematic router routes nets one at a time, short nets first; when some can't be wired it routes the whole job again with those first (up to four rounds, the best kept), and a net still boxed in gets net labels instead of wires (reported as `labelled`, with the reason in `why_labelled`). Wires keep off symbol bodies, Reference / Value text and labels.
 - `auto_layout_schematic` keeps the gaps in the project's style and draws no wire across another net's wire: a net that
   finds no way within them is named instead (`now_named` in the answer of `redraw_schematic`). Defaults: 2.54 mm between

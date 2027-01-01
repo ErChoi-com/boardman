@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import kicad_mcp  # noqa: F401,E402
+from kicad_mcp.sch import sch_move as MV  # noqa: E402
 from kicad_mcp.sch import schematic as SC  # noqa: E402
 from kicad_mcp.sch import schematic_extra as SX  # noqa: E402
 from kicad_mcp.design.project import create_project  # noqa: E402
@@ -54,19 +55,19 @@ try:
     print("   nets:", [(n, len(k)) for k, n in before])
     check(not lint_bad(sch), "start: no dangling wires")
 
-    r = SC.move_schematic_symbol(sch, "R1", 12.7, 7.62, relative=True)
+    r = MV.move_schematic_symbol(sch, "R1", 12.7, 7.62, relative=True)
     print("   move R1:", {k: r[k] for k in ("x_mm", "y_mm", "wires_moved", "wires_rerouted")})
     check(nets(sch) == before, "netlist unchanged after moving R1")
     check(r["wires_moved"] >= 1 and r["wires_rerouted"] >= 1, "label stub moved rigidly, link wires rerouted")
     check(not lint_bad(sch), f"no dangling wires after move: {lint_bad(sch)[:3]}")
 
-    r = SC.move_schematic_symbol(sch, "C1", 139.7, 63.5)
+    r = MV.move_schematic_symbol(sch, "C1", 139.7, 63.5)
     check(nets(sch) == before, "netlist unchanged after moving C1 (power stub and label follow)")
-    r = SC.move_schematic_symbol(sch, "D1", 76.2, 101.6, rotation_deg=90)
+    r = MV.move_schematic_symbol(sch, "D1", 76.2, 101.6, rotation_deg=90)
     check(nets(sch) == before, "netlist unchanged after rotating D1")
     check(not lint_bad(sch), f"no dangling wires after rotate: {lint_bad(sch)[:3]}")
 
-    r = SC.move_schematic_symbol(sch, "R1", 25.4, 0, relative=True, drag_wires=False)
+    r = MV.move_schematic_symbol(sch, "R1", 25.4, 0, relative=True, drag_wires=False)
     check(nets(sch) != before, "drag_wires=False leaves the wires behind (connectivity changes)")
 finally:
     shutil.rmtree(work, ignore_errors=True)

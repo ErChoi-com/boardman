@@ -2,7 +2,6 @@
 
 Found by audits. None is known to be worse than `main`. Line numbers may have moved.
 
-1. below_ground judges a connector as a chip: jetson J12, "0 V below the chip's ground 3.3 V" (check_voltages). Likely false failure, older.
 2. VBAT on a connector [0, 3.6] feeding an MCU plus a 10k pull-up to a GPIO: "not checked", the hint says to list the pin's net under adc.
 3. VIN [0, 12] -> series Schottky -> 10k/10k -> ADC 3.3 V: "not checked", reaches about 5.8 V.
 4. Regulator behind a fuse or ferrite: stress fails "no voltage known for VF" although VBUS has a range (main too).
@@ -61,6 +60,8 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - sheets used more than once: pins are named by one of the copies
 - set_net_class patterns that match no net are not reported
 - update_symbol_from_library calls drawings with a name of their own "missing" and does not refresh them
+- redraw_schematic finds no room for a name on some dense foreign sheets (b-parasite, micro-bot) and takes over five minutes on a keyboard's
+- tidy(grid=...) refuses a sheet drawn on half steps, as putting it on 1.27 mm would join pins: it has no smaller grid of its own accord
 - 14 of 15 stock barrel jacks don't tell their mouth: boards stay "partly checked" until the footprint has a PCB Edge marker
 
 ## From the audit of 8bb0474

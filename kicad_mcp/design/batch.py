@@ -10,7 +10,7 @@ import inspect
 import re
 from pathlib import Path
 
-from ..sch import schematic as sc
+from ..sch import sch_move, schematic as sc
 from ..kicad import sexpr as S
 from ..kicad.files import read_text, write_bytes
 from ..app import check_not_open, mcp
@@ -29,7 +29,7 @@ _OPS = {
     "no_connect": (sc.add_no_connect, {}),
     "delete_no_connect": (sc.delete_no_connect, {}),
     "set_field": (sc.set_symbol_field, {}),
-    "move": (sc.move_schematic_symbol, {"at": None}),
+    "move": (sch_move.move_schematic_symbol, {"at": None}),
     "delete": (sc.delete_symbol, {}),
     "add_wire": (sc.add_wire, {"points": "points_mm"}),
     "add_label": (sc.add_label, {}),
