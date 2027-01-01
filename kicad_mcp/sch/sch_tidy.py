@@ -344,8 +344,8 @@ def _partition(scan: Scan) -> tuple[set, set]:
     nets: dict = defaultdict(set)
     ext: dict = defaultdict(set)
     for (pi, j), gi in pin_group.items():
-        p = scan.parts[pi]
-        nets[uf.find(gi)].add(f"{p.ref}.{p.pins[j]['number']}")
+        p, pin = scan.parts[pi], scan.parts[pi].pins[j]
+        nets[("alone", pi, j) if pin["type"] == "no_connect" else uf.find(gi)].add(f"{p.ref}.{pin['number']}")     # KiCad joins such a pin to nothing
     for gi, grp in enumerate(groups):
         for n in grp.names:
             if _net_key(n)[0] in ("G", "H"):

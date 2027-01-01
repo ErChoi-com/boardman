@@ -327,3 +327,25 @@ def test_one_name_is_one_net_on_a_sheet_whatever_says_it(work):
         assert any(both <= pins for pins, _ in joins(SC.Sch(sch))), (a, b)
         m = _Model(SC.Sch(sch))
         assert m.comp(m.pins["R1.1"]["node"]) == m.comp(m.pins["R2.1"]["node"]), (a, b)
+
+
+def test_no_connect_pins_on_one_point_are_apart(work):
+    """An M.2 socket's 18 unused pins are drawn on one point: to KiCad each stays alone, whatever touches it. Read as one net, a
+    part that a move put beside them was said to join them."""
+    from kicad_mcp.design.sync import get_netlist
+    from kicad_mcp.sch.nets_kept import joins
+    sch = create_project(str(Path(work) / "nc"), "t")["schematic"]
+    pin = '(pin {} line (at -5.08 {} 0) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    Path(sch).with_name("Mine.kicad_sym").write_text(
+        '(kicad_symbol_lib (version 20241209) (generator "t")\n(symbol "Sock" (property "Reference" "J" (at 0 6 0) (effects (font (size 1.27 1.27)))) '
+        '(property "Value" "Sock" (at 0 -6 0) (effects (font (size 1.27 1.27))))\n(symbol "Sock_1_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '
+        "(stroke (width 0) (type default)) (fill (type none)))\n" + "\n".join(
+            pin.format(kind, y, name, n) for kind, y, name, n in (("no_connect", 1.27, "NC", 1), ("no_connect", 1.27, "NC", 2), ("passive", -1.27, "A", 3), ("passive", -1.27, "A", 4)))
+        + ")))", encoding="utf-8")
+    Path(sch).with_name("sym-lib-table").write_text(
+        '(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    SC.add_symbol(sch, "Mine:Sock", 76.2, 76.2, ref="J1")
+    SC.add_label(sch, "N", 71.12, 74.93)
+    want = [["J1.1"], ["J1.2"], ["J1.3", "J1.4"]]
+    assert sorted(sorted(n["pins"]) for n in get_netlist(sch)["nets"]) == want
+    assert sorted(sorted(pins) for pins, _ in joins(SC.Sch(sch)) if pins) == want
