@@ -25,10 +25,10 @@ from pathlib import Path
 
 try:  # as part of the package; run as a script (the ngspice worker) there is no package
     from ..answer import near
-    from ..app import KICAD_BIN, cli, mcp
+    from ..app import KICAD_BIN, mcp
     _tool = mcp.tool
 except ImportError:
-    KICAD_BIN = cli = mcp = None
+    KICAD_BIN = mcp = None
 
     def _tool(*a, **k):
         return lambda f: f
@@ -430,15 +430,12 @@ def _analysis_cmd(analysis: str, params: dict) -> str:
 _NO_MODEL = re.compile(r"^\s*(\S+)\s+__\S*\s*$")  # kicad-cli's line for a part with no SPICE model
 
 
-def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> list[str]:
+def _netlist(schematic_path: str, skipped: list | None = None) -> list[str]:
     sch = Path(schematic_path)
     if not sch.exists() or sch.suffix != ".kicad_sch":
         raise FileNotFoundError(f"No schematic at {sch}")
-    from ..sch.hierarchy import project_root
-    root = Path(project_root(str(sch)))
-    out = work / "circuit.cir"
-    cli("sch", "export", "netlist", "--format", "spice", "-o", str(out), str(root))
-    lines = out.read_text(encoding="utf-8", errors="replace").splitlines()
+    from ..sch.netlist import exported
+    lines = exported(str(sch), "spice").splitlines()
     body, in_ctl = [], False
     for ln in lines:  # drop .control blocks and old analysis lines: the analysis is ours to run
         if _UNSAFE.match(ln):
@@ -718,7 +715,7 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
     with tempfile.TemporaryDirectory(prefix="kicad_sim_") as tmp:
         work = Path(tmp)
         skipped: list[str] = []
-        netlist = _netlist(schematic_path, work, skipped)
+        netlist = _netlist(schematic_path, skipped)
         if analysis == "noise":
             cmd = _noise_cmd(params or {}, node_names(netlist))
         res = _run_worker(netlist, cmd, work, float(timeout_s))

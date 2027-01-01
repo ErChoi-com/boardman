@@ -534,11 +534,11 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
 
     with tempfile.TemporaryDirectory(prefix="kicad_vchk_") as tmp:
         work = Path(tmp)
-        parts, knets = parts_and_nets(schematic_path, fresh=True)
+        parts, knets = parts_and_nets(schematic_path)
         power = _power_names(schematic_path)
         skipped: list[str] = []
         try:
-            body = SIM._netlist(schematic_path, work, skipped)
+            body = SIM._netlist(schematic_path, skipped)
         except ValueError:  # nothing simulatable at all
             body = [".title kicad-mcp", ".end"]
         body, dropped = _board_lines(body, parts)

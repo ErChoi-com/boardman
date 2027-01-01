@@ -327,7 +327,7 @@ def test_ground_symbol_follows_the_project_style(work):
         SC.connect_power(sch, "R1.2", "GND")
         SC.connect_power(sch, "R1.1", "+3V3")
         libs = re.findall(r'\(lib_id "(power:[^"]+)"\)', Path(sch).read_text(encoding="utf-8"))
-        nets = parts_and_nets(sch, fresh=True)[1]
+        nets = parts_and_nets(sch)[1]
         return libs, nets
 
     def holds(c, out):
