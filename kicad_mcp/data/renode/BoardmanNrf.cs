@@ -239,6 +239,35 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public Func<string, uint> Setting = _ => 0xFFFFFFFF;       // a word of UICR
         public INrfLink Link;
         public readonly Dictionary<uint, INrfLink> Domains = new Dictionary<uint, INrfLink>();     // DPPI controllers by the blocks' address region
+        public readonly Dictionary<string, NrfRegs> Bridges = new Dictionary<string, NrfRegs>();   // between those regions
+        private readonly Dictionary<(uint Region, uint Channel), List<(NrfRegs Block, NrfTask Task)>> listeners = new Dictionary<(uint, uint), List<(NrfRegs, NrfTask)>>();
+
+        public static uint Region(uint address) => address & 0xFFFC0000;
+
+        public void Listen(NrfRegs block, NrfTask task)
+        {
+            if((task.Subscribe.Value & 0x80000000) == 0)
+            {
+                return;
+            }
+            var key = (Region(block.Base), task.Subscribe.Value & 0xFF);
+            if(!listeners.TryGetValue(key, out var l))
+            {
+                listeners[key] = l = new List<(NrfRegs, NrfTask)>();
+            }
+            l.RemoveAll(x => x.Task.Subscribe.Value != (0x80000000 | key.Item2));
+            if(!l.Any(x => x.Task == task))
+            {
+                l.Add((block, task));
+            }
+        }
+
+        // every task that is on this channel now
+        public IEnumerable<(NrfRegs, NrfTask)> Listeners(uint region, uint channel)
+        {
+            return listeners.TryGetValue((region, channel), out var l) ? l.Where(x => x.Task.Subscribe.Value == (0x80000000 | channel)) : Enumerable.Empty<(NrfRegs, NrfTask)>();
+        }
+
         public bool Crystal;                    // the 32 MHz crystal runs: RADIO needs it
         public event Action LowClockChanged;
         public string ResetCause;               // why the next reset happens; null: firmware asked for it
@@ -361,6 +390,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             Base = (uint)layout["base"];
             Options = (layout["options"] as JObject) ?? new JObject();
+            slots = new object[Math.Max(0x400, ((JObject)layout["regs"]).Properties().Select(r => (int)r.Value[0] / 4 + 1).DefaultIfEmpty(0).Max())];
             foreach(var t in ((JObject)layout["tasks"]).Properties())
             {
                 var task = new NrfTask { Name = t.Name, Offset = (uint)t.Value };
@@ -397,9 +427,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             var groups = (JArray)layout["ints"] ?? new JArray();
             enables = new uint[groups.Count];
+            lines = groups.Select(g => (int)(g["line"] ?? 0)).ToArray();
+            level = new bool[irqs.Length];
             for(var i = 0; i < groups.Count; i++)
             {
-                foreach(var k in new[] { "set", "clr", "inten" })
+                foreach(var k in new[] { "set", "clr", "inten", "pend" })
                 {
                     if(groups[i][k] != null)
                     {
@@ -435,6 +467,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 if(l.Name.StartsWith("SUBSCRIBE_") && Tasks.TryGetValue(l.Name.Substring(10), out var task))
                 {
                     task.Subscribe = reg;
+                    reg.OnWrite = (_, __) => Chip.Listen(this, task);
                 }
                 else if(l.Name.StartsWith("PUBLISH_") && Events.TryGetValue(l.Name.Substring(8), out var ev))
                 {
@@ -474,7 +507,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public void Event(string name)
         {
-            Event(Events[name]);
+            if(Events.TryGetValue(name, out var e))         // not every chip has each of them
+            {
+                Event(e);
+            }
         }
 
         // An event happens. flag: its register shows it; link: PPI sees it (RTC decides both by its own enables).
@@ -574,7 +610,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
-        public bool Enabled(string ev) => Events[ev].Interrupts.Any(i => (enables[i.Group] & i.Bit) != 0);
+        public bool Enabled(string ev) => Events.TryGetValue(ev, out var e) && e.Interrupts.Any(i => (enables[i.Group] & i.Bit) != 0);
 
         // ------------------------------------------------------------------ the bus
         public uint Read(long offset)
@@ -588,7 +624,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 case NrfEventReg e:
                     return e.Flag && Chip.Now >= e.Since + Seen ? 1u : 0u;
                 case Inten i:
-                    return enables[i.Group];
+                    return i.Kind == "pend" ? Pending(i.Group) : enables[i.Group];
                 case NrfTask _:
                     return 0;
                 default:
@@ -630,6 +666,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     }
                     Update();
                     break;
+                case Inten i when i.Kind == "pend":
+                    break;
                 case Inten i:
                     value &= intMask.TryGetValue(i.Group, out var m) ? m : 0xFFFFFFFF;
                     enables[i.Group] = i.Kind == "set" ? enables[i.Group] | value : i.Kind == "clr" ? enables[i.Group] & ~value : value;
@@ -662,44 +700,49 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public int Order(uint offset) => (slots[offset / 4] as NrfTask)?.Order ?? 0;
 
-        // a channel of a DPPI controller fires: every task that listens to it
-        public IEnumerable<NrfTask> Listeners(uint channel)
+        private uint Pending(int g)
         {
-            return Tasks.Values.Where(t => t.Subscribe != null && t.Subscribe.Value == (0x80000000 | channel));
+            var on = 0u;
+            if(enables[g] != 0)
+            {
+                foreach(var e in Events.Values)
+                {
+                    if(e.Flag)
+                    {
+                        foreach(var i in e.Interrupts)
+                        {
+                            on |= i.Group == g ? enables[g] & i.Bit : 0;
+                        }
+                    }
+                }
+            }
+            return on;
         }
 
         public void Update()
         {
+            Array.Clear(level, 0, level.Length);
             for(var g = 0; g < enables.Length; g++)
             {
-                var level = false;
-                if(enables[g] != 0)
+                if(lines[g] < level.Length)
                 {
-                    foreach(var e in Events.Values)
-                    {
-                        if(e.Flag)
-                        {
-                            foreach(var i in e.Interrupts)
-                            {
-                                level |= i.Group == g && (enables[g] & i.Bit) != 0;
-                            }
-                        }
-                    }
+                    level[lines[g]] |= Pending(g) != 0;
                 }
-                if(g < Irqs.Length)
-                {
-                    Irqs[g].Set(level);
-                }
+            }
+            for(var i = 0; i < level.Length; i++)
+            {
+                Irqs[i].Set(level[i]);
             }
         }
 
+        public long Size => (slots.Length + 0x3FF) / 0x400 * 0x1000;
         public readonly NrfChip Chip;
         public readonly IPeripheral Owner;
         public readonly string Name;
         public readonly uint Base;
         public readonly JObject Options;
         public readonly GPIO[] Irqs;
-        public INrfLink Domain;
+        public INrfLink Domain => Chip.Domains.TryGetValue(NrfChip.Region(Base), out var d) ? d : null;
         public Action EnablesChanged;
         public readonly Dictionary<string, NrfTask> Tasks = new Dictionary<string, NrfTask>();
         public readonly Dictionary<string, NrfEventReg> Events = new Dictionary<string, NrfEventReg>();
@@ -711,10 +754,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private int epoch;
         private readonly uint[] enables;
+        private readonly int[] lines;           // which interrupt a group of enables belongs to
+        private readonly bool[] level;
         private readonly Dictionary<int, uint> intMask = new Dictionary<int, uint>();
         private readonly NrfReg shorts;
         private readonly JObject layout;
-        private readonly object[] slots = new object[0x400];
+        private readonly object[] slots;
         private readonly HashSet<string> told = new HashSet<string>();
 
         private sealed class Inten
@@ -732,7 +777,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             IRQ = new GPIO();
             IRQ1 = new GPIO();
-            regs = new NrfRegs(machine, this, data, block, new[] { IRQ, IRQ1 }, place);
+            IRQ2 = new GPIO();
+            IRQ3 = new GPIO();
+            regs = new NrfRegs(machine, this, data, block, new[] { IRQ, IRQ1, IRQ2, IRQ3 }, place);
             chip = regs.Chip;
         }
 
@@ -745,9 +792,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public virtual void WriteDoubleWord(long offset, uint value) => regs.Write(offset, value);
 
-        public long Size => 0x1000;
+        public long Size => regs.Size;
         public GPIO IRQ { get; }
         public GPIO IRQ1 { get; }
+        public GPIO IRQ2 { get; }
+        public GPIO IRQ3 { get; }
         public NrfRegs Registers => regs;
 
         protected readonly NrfRegs regs;
@@ -1163,7 +1212,27 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     }
 
     // ------------------------------------------------------------------------------------------------ CLOCK and POWER, one address
-    public class BoardmanNrfClockPower : NrfBlock
+    // the block that people ask for a record of everything that happens in the chip
+    public abstract class NrfTraced : NrfBlock
+    {
+        protected NrfTraced(IMachine machine, string data, string block) : base(machine, data, block)
+        {
+        }
+
+        // every task and event of the chip from here on, with its time; WriteTrace: "nanoseconds name" lines
+        public bool Trace
+        {
+            get => chip.Trace != null;
+            set => chip.Trace = value ? new List<(ulong, string)>() : null;
+        }
+
+        public void WriteTrace(string file)
+        {
+            File.WriteAllLines(file, (chip.Trace ?? new List<(ulong At, string What)>()).Select(t => $"{t.At / 1000} {t.What}"));
+        }
+    }
+
+    public class BoardmanNrfClockPower : NrfTraced
     {
         public BoardmanNrfClockPower(IMachine machine, string data, string block = "CLOCK") : base(machine, data, block)
         {
@@ -1341,17 +1410,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
-        // every task and event of the chip from here on, with its time; WriteTrace: "nanoseconds name" lines
-        public bool Trace
-        {
-            get => chip.Trace != null;
-            set => chip.Trace = value ? new List<(ulong, string)>() : null;
-        }
-
-        public void WriteTrace(string file)
-        {
-            File.WriteAllLines(file, (chip.Trace ?? new List<(ulong At, string What)>()).Select(t => $"{t.At / 1000} {t.What}"));
-        }
 
         // USB power comes and goes (volts at VBUS)
         public void SetVbus(double volts)

@@ -14,13 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_tests as T  # noqa: E402
 
 
-def pair(seconds, elfs, step_us="10", work=None, loss=None, do=(), chip="nrf52840", uart="uart0", trace=False, before=()):
+def pair(seconds, elfs, step_us="10", work=None, loss=None, do=(), chip="nrf52840", uart=None, trace=False, before=()):
     work = Path(work or tempfile.mkdtemp(prefix="nrf_pair_"))
     work.mkdir(parents=True, exist_ok=True)
     chips = [e.split(":", 1) if re.match(r"^nrf\w+:", e) else [chip, e] for e in elfs]
-    lines, seen = [], []
+    lines, seen, console = [], [], {}
     for c, _ in chips:
         repl, files = T.platform(c, "ours", work, "pair")
+        console[c] = uart or next(u for u in ("uart0", "uart20") if f"{u}: " in repl.read_text(encoding="utf-8"))
         seen += [f for f in files if f not in seen]
     lines += [f"include @{f}" for f in seen] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', 'emulation CreateBoardmanAir "air"']
     lines += [f"air LossPercent {loss}"] if loss else []
@@ -30,7 +31,7 @@ def pair(seconds, elfs, step_us="10", work=None, loss=None, do=(), chip="nrf5284
         log.unlink(missing_ok=True)
         logs.append(log)
         lines += [f'mach create "chip{i}"', f"machine LoadPlatformDescription @{work / f'pair.{c}.repl'}", f"sysbus LoadELF @{Path(elf).resolve()}",
-                  f"{uart} CreateFileBackend @{log} true", "connector Connect sysbus.radio air", *before]
+                  f"{console[c]} CreateFileBackend @{log} true", "connector Connect sysbus.radio air", *before]
     now = 0.0
     for at, line in sorted(do):
         lines += [f'emulation RunFor "{at - now:.6f}"', *line.split("; ")]

@@ -364,7 +364,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     }
                 };
             }
-            regs.Reg("DATAWHITEIV").OnWrite = (_, v) => regs.Reg("DATAWHITEIV").Value = v | 0x40;
+            white = regs.Has("DATAWHITEIV") ? regs.Reg("DATAWHITEIV") : regs.Reg("DATAWHITE");
+            white.OnWrite = (_, v) => white.Value = v | 0x40;
             pcnf0 = new[] { "LFLEN", "S0LEN", "S1LEN", "S1INCL" }.ToDictionary(f => f, f => regs.Field("PCNF0", f));
             pcnf1 = new[] { "MAXLEN", "STATLEN", "BALEN", "ENDIAN", "WHITEEN" }.ToDictionary(f => f, f => regs.Field("PCNF1", f));
         }
@@ -401,7 +402,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             going++;
             transmit = tx;
             mode = Mode();
-            var fast = regs.Field("MODECNF0", "RU").On;
+            var fast = regs.Field("MODECNF0", "RU").On || regs.Field("TIMING", "RU").On;
             var shorts = regs.Reg("SHORTS").Value;
             var tifs = regs.Field("TIFS", "TIFS").Value;
             var byShortcut = lastDisabled == chip.Now && (shorts >> (tx ? 2 : 3) & 1) != 0 && (shorts >> 1 & 1) != 0;
@@ -624,7 +625,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             NrfBits.Add(bits, CrcOf(bits, head.Count), CrcBits, true);
             if(pcnf1["WHITEEN"].On)
             {
-                var w = NrfBits.Whitening(regs.Reg("DATAWHITEIV").Value, bits.Count - head.Count);
+                var w = NrfBits.Whitening(white.Value & 0x7F, bits.Count - head.Count);
                 for(var i = 0; i < w.Length; i++)
                 {
                     bits[head.Count + i] ^= w[i];
@@ -691,7 +692,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             receiving = new Reception { Packet = p, Address = n, Late = Delay("rx_end", p.Mode) };
             if(pcnf1["WHITEEN"].On)
             {
-                receiving.White = NrfBits.Whitening(regs.Reg("DATAWHITEIV").Value, 2200);
+                receiving.White = NrfBits.Whitening(white.Value & 0x7F, 2200);
             }
             going++;
             regs.Reg("RXMATCH").Value = (uint)match;
@@ -913,8 +914,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             get
             {
-                var v = (sbyte)(byte)regs.Reg("TXPOWER").Value;
-                return v;
+                var v = regs.Reg("TXPOWER").Value;
+                return regs.Options["tx_dbm"]?[v.ToString()] is JToken t ? (double)t : (sbyte)(byte)v;
             }
         }
 
@@ -948,6 +949,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private AirPacket sending;
         private Reception receiving;
         private readonly Dictionary<string, NrfField> pcnf0, pcnf1;
+        private readonly NrfReg white;
         private readonly IMachine machine;
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<NrfChip, BoardmanNrfRadio> radioOf = new System.Collections.Concurrent.ConcurrentDictionary<NrfChip, BoardmanNrfRadio>();
 

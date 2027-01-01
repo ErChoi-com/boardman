@@ -489,6 +489,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             get
             {
+                if(regs.Has("PRESCALER"))
+                {
+                    return (ulong)(8e6 * Math.Max(1, regs.Reg("PRESCALER").Value) / regs.Option("mhz", 16));
+                }
                 var f = regs.Reg("FREQUENCY").Value;
                 return (ulong)(8e12 / (f == 0x0A000000 ? 16e6 : f == 0x14000000 ? 32e6 : Rate("FREQUENCY")));
             }
@@ -730,18 +734,18 @@ namespace Antmicro.Renode.Peripherals.I2C
     // One address with I2C and SPI masters, as the chip has it; ENABLE chooses. Parts attach as I2C devices by address or as the SPI device.
     public class BoardmanNrfSerial : NrfShared, IRegisterablePeripheral<II2CPeripheral, NumberRegistrationPoint<int>>, IRegisterablePeripheral<ISPIPeripheral, NullRegistrationPoint>
     {
-        public BoardmanNrfSerial(IMachine machine, string data, int number, bool i2c = true) : this(machine, data, number, i2c, new Parts())
+        public BoardmanNrfSerial(IMachine machine, string data, string number, bool i2c = true) : this(machine, data, number, i2c, new Parts())
         {
         }
 
-        private BoardmanNrfSerial(IMachine machine, string data, int number, bool i2c, Parts parts) : base(machine, data, null, Make(machine, data, number, i2c, parts))
+        private BoardmanNrfSerial(IMachine machine, string data, string number, bool i2c, Parts parts) : base(machine, data, null, Make(machine, data, number, i2c, parts))
         {
             this.machine = machine;
             this.parts = parts;
             parts.Owner = this;
         }
 
-        private static (uint, INrfFunction)[] Make(IMachine machine, string data, int n, bool i2c, Parts p)
+        private static (uint, INrfFunction)[] Make(IMachine machine, string data, string n, bool i2c, Parts p)
         {
             var spim = new NrfSpim(machine, p, data, $"SPIM{n}", p.Irq, () => p.Spi);
             p.Spis.Add(spim);
@@ -756,7 +760,10 @@ namespace Antmicro.Renode.Peripherals.I2C
             {
                 II2CPeripheral Find(int a) => p.I2c.TryGetValue(a, out var x) ? x : null;
                 all.Add((6, new NrfTwim(machine, p, data, $"TWIM{n}", p.Irq, Find)));
-                all.Add((5, new NrfTwi(machine, p, data, $"TWI{n}", p.Irq, Find)));
+                if(NrfChip.Of(machine, data).Data["blocks"][$"TWI{n}"] != null)
+                {
+                    all.Add((5, new NrfTwi(machine, p, data, $"TWI{n}", p.Irq, Find)));
+                }
             }
             return all.ToArray();
         }
@@ -875,7 +882,7 @@ namespace Antmicro.Renode.Peripherals.UART
     [AllowedTranslations(AllowedTranslation.ByteToDoubleWord | AllowedTranslation.WordToDoubleWord)]
     public class BoardmanNrfUart : UARTBase, IDoubleWordPeripheral, IKnownSize, INrfTasks
     {
-        public BoardmanNrfUart(IMachine machine, string data, int number) : base(machine)
+        public BoardmanNrfUart(IMachine machine, string data, string number) : base(machine)
         {
             this.machine = machine;
             IRQ = new GPIO();

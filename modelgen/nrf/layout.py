@@ -85,11 +85,11 @@ def peripherals(svd):
         while regs is None and source.get("derivedFrom"):
             source = every[source.get("derivedFrom")]
             regs = source.find("registers")
-        irq = next((num(get(i, "value")) for i in p.findall("interrupt")), None)
-        yield name, num(get(p, "baseAddress")), irq, list(registers(regs, reset=reset)) if regs is not None else []
+        irqs = [num(get(i, "value")) for i in p.findall("interrupt")]
+        yield name, num(get(p, "baseAddress")), irqs, list(registers(regs, reset=reset)) if regs is not None else []
 
 
-INT = re.compile(r"^INTEN(SET|CLR|)(\d*)$")
+INT = re.compile(r"^INT(EN|ENSET|ENCLR|PEND)(\d*)$")
 
 
 def plain(name):
@@ -97,9 +97,9 @@ def plain(name):
     return re.sub(r"[\[\]. ]", "", name)
 
 
-def block(name, base, irq, regs):
+def block(name, base, irqs, regs):
     """One block as data. Names of tasks and events lose their TASKS_ / EVENTS_ in front."""
-    out = {"base": base, "irq": irq, "tasks": {}, "events": {}, "shorts": {}, "regs": {}}
+    out = {"base": base, "irq": irqs[0] if irqs else None, "tasks": {}, "events": {}, "shorts": {}, "regs": {}}
     links, ints, unresolved = {}, {}, []
     for r in regs:
         n = r["name"]
@@ -118,7 +118,9 @@ def block(name, base, irq, regs):
             links[n] = r["offset"]
         elif m:
             g = ints.setdefault(m[2], {"bits": {}})
-            g[{"SET": "set", "CLR": "clr", "": "inten"}[m[1]]] = r["offset"]
+            if m[2]:                                              # INTENSET1: interrupt 1. INTENSET10: interrupt 1, first word of events
+                g["line"] = int(m[2][0])
+            g[{"ENSET": "set", "ENCLR": "clr", "EN": "inten", "PEND": "pend"}[m[1]]] = r["offset"]
             for f, (bit, _) in r["fields"].items():
                 if plain(f) in events:
                     g["bits"][events[plain(f)]] = bit
@@ -137,11 +139,27 @@ def block(name, base, irq, regs):
             mode = {"read-only": "r", "write-only": "w"}.get(r["access"], "rw")
             out["regs"][n] = [r["offset"], r["reset"], mode, {f: list(b) for f, b in r["fields"].items()}]
     out["ints"] = [ints[k] for k in sorted(ints, key=lambda k: int(k or 0))]
+    if len(irqs) > 1:
+        out["irqs"] = irqs
     if links:
         out["links"] = links
     if unresolved:
         out["unresolved"] = sorted(set(unresolved))
     return out
+
+
+def renamed(b, names):
+    """The block with the names of an older chip for what is the same thing: {"DMA.RX.PTR": "RXD.PTR"}."""
+    def new(n):
+        front = next((f for f in ("SUBSCRIBE_", "PUBLISH_") if n.startswith(f)), "")
+        return front + names.get(n[len(front):], n[len(front):])
+    for k in ("tasks", "events", "regs", "links"):
+        if k in b:
+            b[k] = {new(n): v for n, v in b[k].items()}
+    b["shorts"] = {bit: [new(e), new(t)] for bit, (e, t) in b["shorts"].items()}
+    for g in b["ints"]:
+        g["bits"] = {new(e): bit for e, bit in g["bits"].items()}
+    return b
 
 
 def chip(svd, only=None):

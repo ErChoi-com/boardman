@@ -20,7 +20,14 @@ using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
-    public class BoardmanNrfNvmc : NrfBlock
+    // the controller that a memory asks about each write of the processor
+    public interface INrfMemoryGuard : IPeripheral
+    {
+        BoardmanNrfFlash Flash { get; set; }
+        bool Write(uint old, uint value, int bytes, string where, out uint kept);
+    }
+
+    public class BoardmanNrfNvmc : NrfBlock, INrfMemoryGuard
     {
         public BoardmanNrfNvmc(IMachine machine, string data, string block = "NVMC") : base(machine, data, block)
         {
@@ -129,7 +136,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Flash?.OverTheBus(false);
         }
 
-        public BoardmanNrfFlash Flash;
+        public BoardmanNrfFlash Flash { get; set; }
         public BoardmanNrfUicr Uicr;
 
         private bool Busy => chip.Now < ready;
@@ -186,7 +193,7 @@ namespace Antmicro.Renode.Peripherals.Memory
 {
     public class BoardmanNrfFlash : IMemory, IMapped, IMultibyteWritePeripheral
     {
-        public BoardmanNrfFlash(IMachine machine, long size, BoardmanNrfNvmc nvmc)
+        public BoardmanNrfFlash(IMachine machine, long size, INrfMemoryGuard nvmc)
         {
             this.machine = machine;
             this.nvmc = nvmc;
@@ -199,11 +206,14 @@ namespace Antmicro.Renode.Peripherals.Memory
                 if(state.CurrentState == MachineStateChangedEventArgs.State.Started && !placed)
                 {
                     placed = true;
-                    for(var i = 0; i < program.Length; i++)
+                    // Renode can watch 1024 pages. In a larger memory the ones right above the program go without: what is written there skips the controller.
+                    var watched = 1024 - program.Count(p => p);
+                    for(var i = program.Length - 1; i >= 0 && watched > 0; i--)
                     {
                         if(!program[i])
                         {
                             Bus(i, true);
+                            watched--;
                         }
                     }
                 }
@@ -251,7 +261,7 @@ namespace Antmicro.Renode.Peripherals.Memory
             }
             else if(nvmc.Write(bytes == 4 ? inner.ReadDoubleWord(offset) : 0, value, bytes, $"0x{offset:X}", out var kept))
             {
-                inner.WriteDoubleWord(offset, kept);
+                inner.WriteBytes(offset, BitConverter.GetBytes(kept), 0, bytes);
             }
         }
 
@@ -295,6 +305,6 @@ namespace Antmicro.Renode.Peripherals.Memory
         private readonly bool[] program;
         private readonly MappedMemory inner;
         private readonly IMachine machine;
-        private readonly BoardmanNrfNvmc nvmc;
+        private readonly INrfMemoryGuard nvmc;
     }
 }

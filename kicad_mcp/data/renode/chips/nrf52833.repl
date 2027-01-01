@@ -176,33 +176,33 @@ pwm3: Miscellaneous.BoardmanNrfPwm @ sysbus 0x4002d000
 
 uart0: UART.BoardmanNrfUart @ sysbus 0x40002000
     data: "{data}"
-    number: 0
+    number: "0"
     IRQ -> nvic@2
 
 uart1: UART.BoardmanNrfUart @ sysbus 0x40028000
     data: "{data}"
-    number: 1
+    number: "1"
     IRQ -> nvic@40
 
 twi0: I2C.BoardmanNrfSerial @ sysbus 0x40003000
     data: "{data}"
-    number: 0
+    number: "0"
     IRQ -> nvic@3
 
 twi1: I2C.BoardmanNrfSerial @ sysbus 0x40004000
     data: "{data}"
-    number: 1
+    number: "1"
     IRQ -> nvic@4
 
 spi2: I2C.BoardmanNrfSerial @ sysbus 0x40023000
     data: "{data}"
-    number: 2
+    number: "2"
     i2c: false
     IRQ -> nvic@35
 
 spi3: I2C.BoardmanNrfSerial @ sysbus 0x4002f000
     data: "{data}"
-    number: 3
+    number: "3"
     i2c: false
     IRQ -> nvic@47
 

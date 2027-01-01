@@ -5,6 +5,7 @@
 <mdk folder>: bsp/stable/mdk of NordicSemiconductor/nrfx, which has every chip's SVD. The JSON holds what the models run on: each block's layout, read by layout.py,
 and the recipe's own figures. In the .repl, {data} stands for that file's path; boardman fills it in.
 """
+import copy
 import json
 import sys
 from pathlib import Path
@@ -14,16 +15,17 @@ sys.path.insert(0, str(HERE))
 import layout  # noqa: E402
 
 OUT = HERE.parents[1] / "kicad_mcp" / "data" / "renode" / "chips"
-NOT_OPTIONS = ("svd", "model", "with", "source", "lines", "from", "space", "window", "alone")
+NOT_OPTIONS = ("svd", "model", "with", "source", "lines", "from", "space", "window", "alone", "names", "line", "irq")
 
 
-def merged(blocks):
+def merged(blocks, names):
     """Two functions on one address that are on together (CLOCK and POWER): one block with the registers of both."""
     first = blocks[0]
-    for b in blocks[1:]:
+    for i, b in enumerate(blocks[1:], 1):
         for k in ("tasks", "events", "regs", "shorts", "links"):
             if b.get(k):
-                first.setdefault(k, {}).update(b[k])
+                have = first.setdefault(k, {})
+                have.update({f"{names[i]}.{n}" if n in have else n: v for n, v in b[k].items()})
         for mine, more in zip(first["ints"], b["ints"]):
             mine["bits"].update(more["bits"])
         first["ints"] += b["ints"][len(first["ints"]):]
@@ -48,31 +50,37 @@ def build(recipe, mdk):
     blocks, text = {}, []
     for at, size in ((m[1], m[2]) for m in recipe["memory"]):
         int(at, 0), int(size, 0)
-    prefix = recipe.get("svd_prefix", "{}")
+    prefix = recipe.get("svd_prefix", ["{}"])
+
+    def find(n):
+        return next(svd[p.format(n)] for p in prefix if p.format(n) in svd)
     for name, b in recipe["blocks"].items():
         names = [b["svd"]] if isinstance(b["svd"], str) else b["svd"]
-        one = merged([svd[prefix.format(n)] for n in names])
+        one = copy.deepcopy(merged([find(n) for n in names], names))
+        if "names" in b:
+            layout.renamed(one, recipe["names"][b["names"]])
         one["options"] = {k: v for k, v in b.items() if k not in NOT_OPTIONS}
         for to, source in b.get("from", {}).items():                     # factory copies of another block's reset values
-            other = svd[prefix.format(source.split(".")[0])]
+            other = find(source.split(".")[0])
             one["options"].setdefault("values", {}).update(
                 {r: other["regs"][r[len(to):]][1] for r in one["regs"] if r.startswith(to) and r[len(to):] in other["regs"]})
-        if "base" in b:
-            one["base"] = int(b["base"], 0)
+        one["irq"] = b.get("irq", one["irq"])
         blocks[names[0]] = one
         for extra in b.get("with", []):
-            blocks[extra] = svd[prefix.format(extra)]
+            blocks[extra] = copy.deepcopy(find(extra))
+            if "names" in b:
+                layout.renamed(blocks[extra], recipe["names"][b["names"]])
             blocks[extra]["options"] = one["options"]
         at = f"<{one['base'] + b['window'][0]:#x}, +{b['window'][1]:#x}>" if "window" in b else f"{one['base']:#x}"
         lines = [f"{name}: {b.get('space', 'Miscellaneous')}.{b['model']} @ sysbus {at}", '    data: "{data}"']
         if "with" not in b and not b.get("alone"):                # the model finds its blocks itself
             lines.append(f'    block: "{names[0]}"')
         lines += [f"    {x}" for x in b.get("lines", [])]
-        if one["irq"] is not None:
-            lines.append(f"    IRQ -> nvic@{one['irq']}")
+        if one["irq"] is not None and b.get("line", True):
+            lines += [f"    IRQ{i or ''} -> nvic@{n}" for i, n in enumerate(one.get("irqs", [one["irq"]]))]
         text.append("\n".join(lines))
     unresolved = {n: b.pop("unresolved") for n, b in blocks.items() if b.get("unresolved")}
-    core = [f"nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n    priorityMask: {recipe.get('priority_mask', '0xE0')}\n    systickFrequency: {recipe['mips'] * 1000000}\n    IRQ -> cpu@0",
+    core = [f"nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n    priorityMask: {recipe.get('priority_mask', '0xE0')}\n    systickFrequency: {recipe.get('clock_mhz', recipe['mips']) * 1000000}\n    IRQ -> cpu@0",
             f"cpu: CPU.CortexM @ sysbus\n    cpuType: \"{recipe['core']}\"\n    nvic: nvic\n    PerformanceInMips: {recipe['mips']}"]
     memory = ["\n    ".join([f"{n}: Memory.{(more or ['MappedMemory'])[0]} @ sysbus {at}", f"size: {size}", *more[1:]]) for n, at, size, *more in recipe["memory"]]
     head = f"// {recipe['chip']}, made by modelgen/nrf/build.py from Nordic's SVD ({recipe['svd']}) and recipes/{recipe['chip'].lower()}.json. Don't edit."

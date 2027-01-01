@@ -8,6 +8,8 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 
+using Newtonsoft.Json.Linq;
+
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Core.Structure;
 using Antmicro.Renode.Logging;
@@ -22,7 +24,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     {
         public static NrfPins Of(NrfChip chip) => all.GetValue(chip, c => new NrfPins());
 
-        public const int Count = 64;
+        public const int Count = 96;
 
         // a block takes a pin over from the GPIO registers (GPIOTE, PWM, a serial block), or gives it back with null
         // level null: an input, whatever DIR says
@@ -101,8 +103,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public static int Number(NrfReg psel) => (psel.Value & 0x80000000) != 0 ? -1 : (int)(psel.Value & 0x3F);
 
         public event Action<int, bool> Changed;
-        public Action Detected;                 // DETECT of a port rose
-        public readonly BoardmanNrfGpio[] ports = new BoardmanNrfGpio[2];
+        public Action<int> Detected;            // DETECT of this port rose
+        public readonly BoardmanNrfGpio[] ports = new BoardmanNrfGpio[Count / 32];
         private readonly object[] owners = new object[Count];
         private readonly bool?[] driven = new bool?[Count];
         private readonly bool?[] outside = new bool?[Count];
@@ -147,8 +149,13 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     }
                 }
             };
-            pins.Detected = () =>
+            var ports = (regs.Options["ports"] as JArray)?.Select(p => (int)p).ToArray();      // null: all of them
+            pins.Detected += port =>
             {
+                if(ports != null && !ports.Contains(port))
+                {
+                    return;
+                }
                 if(chip.WakeUp != null)
                 {
                     chip.WakeUp();
@@ -795,6 +802,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             pins = NrfPins.Of(chip);
             pins.ports[port] = this;
             first = 32 * port;
+            start = (long)regs.Option("start", 0x500);
             output = regs.Reg("OUT");
             direction = regs.Reg("DIR");
             latch = regs.Reg("LATCH");
@@ -842,8 +850,8 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             chip.WakesAlready = () => detect || (others != null && others());
         }
 
-        public uint ReadDoubleWord(long offset) => regs.Read(offset + 0x500);
-        public void WriteDoubleWord(long offset, uint value) => regs.Write(offset + 0x500, value);
+        public uint ReadDoubleWord(long offset) => regs.Read(offset + start);
+        public void WriteDoubleWord(long offset, uint value) => regs.Write(offset + start, value);
 
         public override void OnGPIO(int number, bool value)
         {
@@ -936,7 +944,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
             if(now && !detect)
             {
                 detect = true;
-                pins.Detected?.Invoke();
+                pins.Detected?.Invoke(first / 32);
             }
             detect = now;
         }
@@ -967,6 +975,7 @@ namespace Antmicro.Renode.Peripherals.GPIOPort
         private uint sensed;
         private bool detect;
         private readonly int first;
+        private readonly long start;             // where the block's window begins in its registers
         private readonly NrfReg output, direction, latch;
         private readonly NrfReg[] cnf;
         private readonly NrfRegs regs;
