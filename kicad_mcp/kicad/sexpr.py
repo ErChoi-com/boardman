@@ -49,24 +49,29 @@ def copy_tree(node: list) -> list:
     return [copy_tree(c) if isinstance(c, list) else c for c in node]
 
 
-_parse_block = lru_cache(maxsize=4096)(parse)
+_parse_block = lru_cache(maxsize=16384)(parse)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=8)
 def _parse_file(text: str):
-    """parse by way of the file's own items, so that after an edit only the item that changed is read again."""
+    """parse by way of the text's own items, so that after an edit only the item that changed is read again."""
     out, pos = [], text.find("(") + 1
     for s, e in _items(text):
         out += _parse_block(f"({text[pos:s]})") if text[pos:s].strip() else []
-        out.append(_parse_block(text[s:e]))
+        out.append(_parsed(text[s:e]))
         pos = e
     return out + (_parse_block(f"({text[pos:text.rfind(')')]})") if text[pos:text.rfind(")")].strip() else [])
+
+
+def _parsed(text: str):
+    """The tree of a sheet or of its library parts by their items, of anything else as it is."""
+    return (_parse_file if text.startswith(("(kicad_sch", "(lib_symbols")) else _parse_block)(text)
 
 
 def parse_again(text: str):
     """parse for text that comes round again and again, such as each symbol of a sheet being drawn: the same text
     is read once, and each caller gets a tree of its own to change."""
-    tree = (_parse_block if len(text) < 20_000 else _parse_file)(text)
+    tree = _parsed(text)
     return copy_tree(tree) if isinstance(tree, list) else tree
 
 
