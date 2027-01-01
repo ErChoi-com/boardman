@@ -375,6 +375,7 @@ class _Run:
         kept = getattr(self.x, "kept", None)
         if kept:            # on from a routed board: a supply pad still without its via chooses first, then the copper there was stands as far
             #                 as it may, and the stages after that lay what is open
+            _module("kept").put(ctx, kept)
             self.stage("power", lambda b: _module("power").run(ctx, b), total.sub(STAGE_SHARE["power"]), "legal")
             self.stage("kept", lambda b: _module("kept").lay(ctx, kept, b), total.sub(STAGE_SHARE["power"]), "legal")
         for name in () if kept else ("power",):
@@ -408,14 +409,9 @@ class _Run:
         def together():
             # a floor of its own: what is open now is open because the stages before found no way within theirs
             if sum(1 for i in self._failed_ids() if not _is_open_conn(ctx, i)) >= (1 if kept else CONTEST_MIN):
-                end, now = Budget.stop_at, time.monotonic()
-                mine = Budget.stop_at = end if end is None else now + max(0.0, end - now) * TOGETHER_OF_TIME
-                try:
+                with Budget.part(TOGETHER_OF_TIME):
                     self.stage("together", lambda b: _module("together").run(ctx, b, CONTEST_SHARE * total.total),
                                Budget(int(TOGETHER_SHARE * total.total), parent=total), "score")
-                finally:
-                    if Budget.stop_at == mine:
-                        Budget.stop_at = end
 
         for step in (together, joins, ladder):
             step()

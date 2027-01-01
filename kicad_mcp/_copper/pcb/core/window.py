@@ -231,7 +231,7 @@ def allowed_layers(ctx: Ctx, conn: ConnV2) -> tuple[int, ...]:
 # ── LRU ───────────────────────────────────────────────────────────────────
 _CACHES = weakref.WeakKeyDictionary()      # oracle -> OrderedDict(key -> Window)
 _STILL = weakref.WeakKeyDictionary()       # oracle -> OrderedDict(key -> _Still): the part of a window that a rip-up search meets again
-KEEP_CELLS = 60_000_000                    # states kept that way at most, 12 bytes each
+KEEP_CELLS = 20_000_000                    # states kept that way at most, 12 bytes each: with three times as many a big board took 400 MB more and no less time
 STATS = {"builds": 0, "hits": 0}
 
 

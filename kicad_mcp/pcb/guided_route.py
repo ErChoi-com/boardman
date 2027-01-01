@@ -51,6 +51,8 @@ ASIDE = 10              # times the length: what a pair's middle line pays withi
 MOVES = 4               # of going on with all of this run's copper movable, at most, before any is taken up (_give_way)
 GIVE_WAY = (5, 10, 7, 15)       # lanes: how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left; twice through at most
+GIVE_WAY_OF_TIME = 0.5  # of the time that is left, where there is a limit and a plane could still be crossed: on a board of 745 connections that gave
+#                          off at 53 open after half an hour, 16 of them went across its supply plane within a second, and were never tried
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
 FINISH = 16             # times one look at the board (fill and DRC): what is kept back of time_limit_s to clean up and check what the search leaves
 DETOUR_LIMIT = 2.0      # a net this many times as long as its pads need is named in the answer (_long_ways)
@@ -103,7 +105,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
     time_budget_s is one search's; a full board with something open takes several (up to eight rounds, and as many again).
     time_limit_s: seconds by the clock for all of it. When they are up the best board so far is cleaned up, checked and kept, and the answer says so
-      (time_limit) and what is still open. Half of the time left is the most that planning all tracks together may take;
+      (time_limit) and what is still open. Half of the time left is the most that planning all tracks together may take, and the
+      tries before one across a plane;
       a run that needs less is the same with and without a limit. Without one a big, full board can take an hour.
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
     unrouted, also where the board is too full and what to try. A net whose track goes a long way round is named (long_way_round: net, track_mm,
@@ -156,7 +159,9 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out["total"] += before["closed"]
         forget(board_path)
         if out.get("written"):
-            out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current"), how))
+            # where the limit won't do for both, going on with what the board allows so far leaves as much time for going across a plane
+            with Budget.part(GIVE_WAY_OF_TIME if whole else 1.0):
+                out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current"), how))
         if not dry_run and (out.get("failed") or out.get("unrouted_after")) and not Budget.late():
             if late := _thin_at_last(board_path, had, plan, asked, nets, out):
                 out.update(late)

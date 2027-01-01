@@ -16,7 +16,8 @@ from .types import Budget, Ctx, StageReport
 FIRST = 0.2             # what a crossing is worth in the first round, in vias (ripup.via_worth): next to nothing
 GROW = (1.3, 1.2, 1.4)  # ... this much more in each round after it. Who ends up where hangs on small things, so a board that isn't finished is tried
                         # again from the start with the next one, and the best stands. (At 1.5 the ways set before they had spread out)
-                        # and never more than the way round the board: no track goes further to spare one crossing
+TOP = 12.0              # ... and never more than this many vias, nor than the way round the board: a track that went further to spare one crossing
+                        # lay in the way of several others
 HEAT_GROWS = 0.01       # a spot gets ripup.HEAT dearer for good each time two lay across there, and by this share of a crossing's price
 STALL = 5               # rounds without a better board until what still lies across something looks twice as far to the side
 EFFORT = 12.0           # these searches may look at this many times as much as the first ones did
@@ -184,7 +185,7 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
     state, mem = ctx.state, rp.memory(ctx)
     may, reach, heat, shut, cold = set(signals), {}, {}, {}, list(ctx.history.get("points") or ())
     x0, y0, x1, y1 = ctx.board.bbox
-    spot, near, far, top = rp.SPOT * rp.lane(ctx), rp.via_worth(ctx), max(x1 - x0, y1 - y0), x1 - x0 + y1 - y0
+    spot, near, far, top = rp.SPOT * rp.lane(ctx), rp.via_worth(ctx), max(x1 - x0, y1 - y0), min(x1 - x0 + y1 - y0, TOP * rp.via_worth(ctx))
     # how far a search looks to the side of the direct way: as far as a via is worth, and twice as far each time it finds none, up to the whole board
 
     reach.update((i, far) for i in signals if is_open(mem.conn(ctx, i).b))      # (their search looks further out by itself)

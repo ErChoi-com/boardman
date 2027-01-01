@@ -6,6 +6,7 @@ the router kept off two of six layers because ground is poured on them, though t
 layers: 51 connections stayed open, its maker had half of all tracks there."""
 from __future__ import annotations
 
+from kicad_mcp._copper.pcb.core import together
 from kicad_mcp._copper.pcb.core.board import Board
 from kicad_mcp._copper.pcb.core.oracle import Oracle
 from kicad_mcp._copper.pcb.core.pieces import RouteState
@@ -47,6 +48,24 @@ def test_no_via_is_smaller_than_the_board_allows():
     board, pairs = _array(4, 0.6, 0.3)
     got = route(board, pairs, seconds=3)
     assert {a for a, _ in got["open"]} == {"U5", "U6", "U9", "U10"} and all(v[3] == 0.6 for v in got["vias"])
+
+
+def test_no_crossing_costs_more_than_a_dozen_vias(monkeypatch):
+    """The price of a crossing went up to the way round the whole board. On a board of 586 connections tracks then went that far round to spare one,
+    and lay in the way of others: 55 were still in each other's way where it is 45 with this limit."""
+    one = lambda *ends: [_pad(n, n[0], x, y) for n, x, y in ends]  # noqa: E731
+    board = {"layers": ["T"], "rules": {"clearance": 0.1, "track_width": 0.1}, "nets": {"A": RULE, "B": RULE},
+             "outline": {"polys": [{"o": [[0, 0], [20, 0], [20, 20], [0, 20]]}]},
+             "pads": one(("A1", 0.5, 10), ("A2", 19.5, 10), ("B1", 10, 0.5), ("B2", 10, 19.5))}         # one of the two always lies across the other
+    pairs = [("A1", "A2"), ("B1", "B2")]
+    asked, lay = [], together.rp.route
+
+    def watched(ctx, conn, budget, **how):
+        asked.extend(filter(None, (how["soft_cost"](p) for p in ctx.state.pieces() if p.net != conn.net)) if how.get("over") else ())
+        return lay(ctx, conn, budget, **how)
+    monkeypatch.setattr(together.rp, "route", watched)
+    route(board, pairs, seconds=20, via_cost=2.0)
+    assert asked and max(asked) == together.TOP * 2.0
 
 
 def test_a_small_via_goes_back_to_its_nets_size_where_there_is_room():

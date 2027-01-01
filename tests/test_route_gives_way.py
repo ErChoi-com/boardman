@@ -331,6 +331,40 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
     assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+
+
+def test_a_supply_pads_via_gives_way_when_a_routed_board_is_gone_on_from(board):
+    """S has one way, a lane on the front, and the via of a ground pad beside it stands in the middle. It used to stay there: what was poured
+    was left out of what may move, and on an FPGA board seven balls stayed shut in between such vias."""
+    from kicad_mcp._copper.pcb.guided import session
+    for ref, x, y, turn in (("R1", 120, 118.0, 90), ("R2", 108, 120, 0), ("R3", 132, 120, 0)):
+        B.place_footprint(board, R0603, ref, "1k", x, y, rotation_deg=turn)
+    at = {f.GetReference(): {p.GetNumber(): p.GetPosition() for p in f.Pads()} for f in load(board).GetFootprints()}
+    near = "1" if at["R1"]["1"].y > at["R1"]["2"].y else "2"
+    R.assign_net(board, "S", ["R2.2", "R3.1"])
+    R.assign_net(board, "GND", [f"R1.{near}", "R2.1"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=False)
+    b, pad = load(board), at["R1"][near]
+    y = pad.y / 1e6
+    for lid, corners in ((pcbnew.F_Cu, [(112, 99), (128, 99), (128, 119.6), (122.4, 119.6), (122.4, y - 0.7), (117.6, y - 0.7), (117.6, 119.6), (112, 119.6)]),
+                         (pcbnew.F_Cu, [(112, 120.4), (128, 120.4), (128, 141), (112, 141)]), (pcbnew.B_Cu, [(112, 99), (128, 99), (128, 141), (112, 141)])):
+        z = pcbnew.ZONE(b)
+        z.SetIsRuleArea(True), z.SetLayer(lid), z.SetDoNotAllowTracks(True), z.SetDoNotAllowVias(False), z.SetDoNotAllowPads(False)
+        z.SetDoNotAllowFootprints(False), z.SetDoNotAllowZoneFills(False)
+        z.AddPolygon(pcbnew.VECTOR_VECTOR2I([pt(*c) for c in corners]))
+        b.Add(z)
+    gnd, stub, via = b.FindNet("GND"), pcbnew.PCB_TRACK(b), pcbnew.PCB_VIA(b)
+    stub.SetStart(pad), stub.SetEnd(pcbnew.VECTOR2I(pad.x, pt(0, 120).y)), stub.SetLayer(pcbnew.F_Cu), stub.SetWidth(300000), stub.SetNet(gnd)
+    via.SetPosition(pcbnew.VECTOR2I(pad.x, pt(0, 120).y)), via.SetWidth(600000), via.SetDrill(300000), via.SetNet(gnd)
+    b.Add(stub), b.Add(via)
+    save(b, board), forget(board)
+    assert unconnected(board) == 2
+    out = session.route(G._pr(board), ripup="move", nets=["S", "GND"], plan={"global": {"time_budget_s": 10}})
+    forget(board)
+    vias = [t.GetPosition() for t in load(board).GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "GND"]
+    assert unconnected(board) == 0 and vias and all(abs(v.y - pt(0, 120).y) > 200000 for v in vias), (out["failed"], vias)
+
+
 def test_every_distance_is_tried_before_it_stops(board, monkeypatch):
     """The search used to end once as much work as the run itself had gained nothing: one round, on a full board. An interface card kept three
     connections open that way. Then it ended after two rounds: a USB hub's last ground pin and one of a rover's two came with the ones after."""

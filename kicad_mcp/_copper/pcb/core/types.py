@@ -10,6 +10,7 @@ deterministic work units (``time_budget_s`` x 200 000).
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -195,6 +196,18 @@ class Budget:
     @staticmethod
     def late() -> bool:
         return Budget.stop_at is not None and time.monotonic() >= Budget.stop_at
+
+    @staticmethod
+    @contextmanager
+    def part(share: float):
+        """In here the time is up once this share of what is left now is; after it, when it was before."""
+        end, now = Budget.stop_at, time.monotonic()
+        mine = Budget.stop_at = end if end is None else now + max(0.0, end - now) * share
+        try:
+            yield
+        finally:
+            if Budget.stop_at == mine:
+                Budget.stop_at = end
 
     def __repr__(self):
         return f"Budget({self.used}/{self.total})"

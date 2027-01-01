@@ -16,6 +16,7 @@ from ...mcp.registry import ToolError
 from .. import board as boardmod, boardfile as F
 from . import model, plan as planmod
 from ..core.types import WORK_PER_SECOND, Budget
+from ..v2.kept import stubs
 
 
 def load_board(pr, ripup: str = "none", nets: list[str] | None = None, with_before: bool = False):
@@ -91,6 +92,9 @@ def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] 
         nets = [*nets, *still] if nets and still else nets
         ripup, rip_nets = "nets", sorted(rip)
         kept = {"tracks": [t for t in ex["tracks"] if t[0] in rip and not t[8]], "vias": [v for v in ex["vias"] if v[0] in rip and not v[8]]}
+        poured = {n for n, nc in cfg.nets.items() if not nc.skip and n in b.nets and b.nets[n].has_pour}
+        kept["stubs"] = stubs(b, ex, poured)
+        rip_nets += [row for s in kept["stubs"] for row in (*s["tracks"], s["via"])]
     if ripup != "none":
         b, ex, _, ripped = load_board(pr, ripup, rip_nets)
         cfg = planmod.resolve(b, plan)

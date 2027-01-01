@@ -468,3 +468,15 @@ def test_a_supply_pad_far_from_its_pour_finds_its_way_among_the_tracks(crowded):
     R.add_zone(crowded, "+5V", layer="F.Cu", polygon_mm=[[118, 134.5], [126, 134.5], [126, 137.5], [118, 137.5]])
     out = route_board(crowded, plan=PLAN)
     assert not out["failed"] and not run_drc(crowded)["unconnected"], out["failed"]
+
+
+def test_the_tries_before_a_plane_is_crossed_leave_time_to_cross_it(crowded, monkeypatch):
+    """On a board of 745 connections they took all of the half hour and left 53 open. 16 of those went across its supply plane within a second, once
+    that was tried."""
+    from kicad_mcp.pcb import guided_route
+    left = {}
+    for step in ("_give_way", "_across_planes"):
+        monkeypatch.setattr(guided_route, step, lambda *a, step=step, **k: left.setdefault(step, Budget.stop_at - time.monotonic()) and {"unrouted_after": 1})
+    monkeypatch.setattr(guided_route, "_kept_whole", lambda b, plan: plan)
+    route_board(crowded, plan=PLAN, time_limit_s=10_000)
+    assert 4_000 < left["_give_way"] <= 5_000 < 9_000 < left["_across_planes"]
