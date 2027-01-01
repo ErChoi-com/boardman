@@ -91,8 +91,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
+        // Delivery takes the other machine's locks, so it is done with ours free.
         public void Send(AirPacket p)
         {
+            BoardmanNrfRadio[] to;
             lock(sync)
             {
                 packets.Add(p);
@@ -104,19 +106,17 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                         packets.RemoveAll(q => q.Sender != null && q.Bits != null && q.End + 20000 * NrfChip.Us < p.Start);
                     }
                 }
-                foreach(var r in radios)
+                to = radios.Where(r => r != p.Sender && !Lost(p, r)).ToArray();
+            }
+            foreach(var r in to)
+            {
+                if(p.Sender == null)
                 {
-                    if(r != p.Sender && !Lost(p, r))
-                    {
-                        if(p.Sender == null)
-                        {
-                            r.Chip.Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ => r.Hear(p));
-                        }
-                        else
-                        {
-                            r.Chip.Machine.HandleTimeDomainEvent(r.Hear, p, TimeDomainsManager.Instance.GetEffectiveVirtualTimeStamp());
-                        }
-                    }
+                    r.Chip.Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ => r.Hear(p));
+                }
+                else
+                {
+                    r.Chip.Machine.HandleTimeDomainEvent(r.Hear, p, TimeDomainsManager.Instance.GetEffectiveVirtualTimeStamp());
                 }
             }
         }
@@ -124,15 +124,17 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         // the sender has read its packet out of memory: a partner that answers it can be planned
         public void Filled(AirPacket p)
         {
+            Step[] next;
             lock(sync)
             {
                 var n = log.IndexOf(p);
-                foreach(var s in script.Where(s => s.AfterHeard == n).ToArray())
-                {
-                    script.Remove(s);
-                    s.Packet.Start = p.End + (ulong)(s.Us * NrfChip.Us);
-                    Send(s.Packet);
-                }
+                next = script.Where(s => s.AfterHeard == n).ToArray();
+                script.RemoveAll(s => s.AfterHeard == n);
+            }
+            foreach(var s in next)
+            {
+                s.Packet.Start = p.End + (ulong)(s.Us * NrfChip.Us);
+                Send(s.Packet);
             }
         }
 

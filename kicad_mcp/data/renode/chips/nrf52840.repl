@@ -10,8 +10,9 @@ cpu: CPU.CortexM @ sysbus
     nvic: nvic
     PerformanceInMips: 64
 
-flash: Memory.MappedMemory @ sysbus 0x0
+flash: Memory.BoardmanNrfFlash @ sysbus 0x0
     size: 0x100000
+    nvmc: nvmc
 
 ram: Memory.MappedMemory @ sysbus 0x20000000
     size: 0x40000
@@ -19,6 +20,15 @@ ram: Memory.MappedMemory @ sysbus 0x20000000
 ficr: Miscellaneous.BoardmanNrfFicr @ sysbus 0x10000000
     data: "{data}"
     block: "FICR"
+
+nvmc: Miscellaneous.BoardmanNrfNvmc @ sysbus 0x4001e000
+    data: "{data}"
+    block: "NVMC"
+
+uicr: Miscellaneous.BoardmanNrfUicr @ sysbus 0x10001000
+    data: "{data}"
+    block: "UICR"
+    nvmc: nvmc
 
 clock: Miscellaneous.BoardmanNrfClockPower @ sysbus 0x40000000
     data: "{data}"

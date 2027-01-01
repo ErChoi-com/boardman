@@ -60,7 +60,7 @@ def build(recipe, mdk):
     unresolved = {n: b.pop("unresolved") for n, b in blocks.items() if b.get("unresolved")}
     core = [f"nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n    priorityMask: {recipe.get('priority_mask', '0xE0')}\n    systickFrequency: {recipe['mips'] * 1000000}\n    IRQ -> cpu@0",
             f"cpu: CPU.CortexM @ sysbus\n    cpuType: \"{recipe['core']}\"\n    nvic: nvic\n    PerformanceInMips: {recipe['mips']}"]
-    memory = [f"{n}: Memory.MappedMemory @ sysbus {at}\n    size: {size}" for n, at, size in recipe["memory"]]
+    memory = ["\n    ".join([f"{n}: Memory.{(more or ['MappedMemory'])[0]} @ sysbus {at}", f"size: {size}", *more[1:]]) for n, at, size, *more in recipe["memory"]]
     head = f"// {recipe['chip']}, made by modelgen/nrf/build.py from Nordic's SVD ({recipe['svd']}) and recipes/{recipe['chip'].lower()}.json. Don't edit."
     repl = "\n\n".join([head, *core, *memory, *text, *recipe.get("renode", [])]) + "\n"
     return {"chip": recipe["chip"], "blocks": blocks}, repl, unresolved

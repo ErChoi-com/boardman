@@ -44,7 +44,7 @@ def platform(chip, on, work, tag):
     text = (CS / "chips" / f"{chip}.repl").read_text(encoding="utf-8")
     repl = work / f"{tag}.{chip}.repl"
     repl.write_text(text.replace("{data}", (CS / "chips" / f"{chip}.json").as_posix()), encoding="utf-8")
-    return repl, sorted(CS.glob("BoardmanNrf*.cs"), key=lambda p: (len(p.name), p.name))
+    return repl, sorted(CS.glob("BoardmanNrf*.cs"), key=lambda p: (p.stem != "BoardmanNrf", p.name))
 
 
 def planted(files, plant, work, tag):
@@ -221,7 +221,7 @@ def main(argv):
         for r in pool.map(lambda n: run(n, work=work, **opts), names):
             total = [total[0] + r["good"], total[1] + len(r["bad"]), total[2] + r["not_known"]]
             print(f"{r['name']:12} {r['good']:4} passed {len(r['bad']):4} failed {r['not_known']:3} not known  {'; '.join(r['notes'])}")
-            if "-v" in argv:
+            if "-v" in argv and not any(n.startswith("Renode stopped") for n in r["notes"]):
                 print("\n".join("    " + b for b in r["bad"]))
                 print("\n".join("    log: " + b[:220] for b in r["log"]))
     print(f"{total[0]} passed, {total[1]} failed, {total[2]} not known")

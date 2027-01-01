@@ -223,8 +223,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             return blocks.TryGetValue(address & ~0xFFFu, out var b) ? b.Order(address & 0xFFF) : 0;
         }
 
+        // whether the processor is doing this access, or something outside the chip (a loader, a script)
+        public static bool FromProcessor(IMachine machine) => machine.SystemBus.TryGetCurrentCPU(out _);
+
         public readonly IMachine Machine;
         public readonly JObject Data;
+        public Func<string, uint> Setting = _ => 0xFFFFFFFF;       // a word of UICR
         public INrfLink Link;
         public readonly Dictionary<uint, INrfLink> Domains = new Dictionary<uint, INrfLink>();     // DPPI controllers by the blocks' address region
         public bool Crystal;                    // the 32 MHz crystal runs: RADIO needs it
@@ -1157,11 +1161,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             });
             regs.On("LFCLKSTART", () =>
             {
-                if(regs.Reg("LFCLKRUN").Value != 0)
+                var source = regs.Reg("LFCLKSRC").Value & 3;
+                // running already: nothing, unless another source was chosen. Nordic's own drivers start on the RC oscillator and then start the crystal this way.
+                if(regs.Reg("LFCLKRUN").Value != 0 && regs.Reg("LFCLKSRCCOPY").Value == source)
                 {
                     return;
                 }
-                var source = regs.Reg("LFCLKSRC").Value & 3;
                 regs.Reg("LFCLKRUN").Value = 1;
                 regs.Reg("LFCLKSRCCOPY").Value = source;
                 var mine = ++lf;
