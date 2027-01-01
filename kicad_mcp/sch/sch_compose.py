@@ -166,11 +166,14 @@ class Drawing:
 class Shape:
     """A part's outline, pins and texts for one turn of it, relative to its origin."""
 
-    def __init__(self, part, rot, mirror):
+    def __init__(self, part, rot, mirror, nets=()):
+        """nets: {pin number: its net}."""
         self.part, self.rot, self.mirror = part, rot, mirror
-        pins = part.geom(rot, mirror)
-        self.pins = pins            # number -> (x, y, (outward))
-        pts = [SC._xform(px, py, 0, 0, rot, mirror) for box in R._shape_boxes(part.lib, part.unit) for px, py in box]
+        self.off, pins = self.on_grid(part.geom(rot, mirror))       # everything here is measured from a point where the pins fit the grid
+        ax, ay = -self.off[0], -self.off[1]
+        self.stubs = self.to_grid(pins, nets)       # [(number, corners from the pin's end to where a wire can meet it, net)]
+        self.pins = pins | {n: (*way[-1], pins[n][2]) for n, way, _ in self.stubs}        # number -> (x, y, (outward))
+        pts = [SC._xform(px, py, ax, ay, rot, mirror) for box in R._shape_boxes(part.lib, part.unit) for px, py in box]
         self.leads, self.numbers = [], []
         for q in part.libpins:
             x, y, o = pins[q["number"]]
@@ -190,15 +193,46 @@ class Shape:
         self.body = (l, t, max(l, r), max(t, b))
         self.beyond = []
         for box in R._shape_boxes(part.lib, part.unit):
-            xy = [SC._xform(px, py, 0, 0, rot, mirror) for px, py in box]
+            xy = [SC._xform(px, py, ax, ay, rot, mirror) for px, py in box]
             q = (min(p[0] for p in xy), min(p[1] for p in xy), max(p[0] for p in xy), max(p[1] for p in xy))
             if q[0] < l - 0.01 or q[1] < t - 0.01 or q[2] > r + 0.01 or q[3] > b + 0.01:
                 self.beyond.append(q)
 
+    @staticmethod
+    def on_grid(pins: dict) -> tuple:
+        """((dx, dy) from the symbol's own middle to the nearest point that has most pins on the grid, the pins from there)."""
+        count: dict = {}
+        for x, y, _ in pins.values():
+            k = tuple(round(v - math.floor(v / G + 1e-4) * G, 4) for v in (x, y))
+            count[k] = count.get(k, 0) + 1
+        dx, dy = max(count, key=lambda k: (count[k], k == (0, 0), k), default=(0, 0))
+        return (dx, dy), {n: (round(x - dx, 4), round(y - dy, 4), o) for n, (x, y, o) in pins.items()} if dx or dy else pins
+
+    @staticmethod
+    def to_grid(pins: dict, nets) -> list:
+        """A symbol of somebody's own may have a pin between the grid lines the others stand on, where no wire gets to: a short
+        wire takes it to the next one."""
+        taken, out = {(round(x, 3), round(y, 3)) for x, y, _ in pins.values()}, []
+
+        def line(v, way):        # the grid line next to v, the way the pin points
+            k = v / G
+            return round((round(k) if abs(k - round(k)) < 1e-3 else math.ceil(k) if way > 0 else math.floor(k)) * G, 4)
+        for n, (x, y, o) in pins.items():
+            if n not in nets or abs(x - line(x, 1)) + abs(y - line(y, 1)) < 1e-3:
+                continue
+            for side in (1, -1):
+                to = (line(x, o[0] or side), line(y, o[1] or side))
+                bend = (to[0], y) if o[0] else (x, to[1])
+                if (round(to[0], 3), round(to[1], 3)) not in taken:
+                    taken.add((round(to[0], 3), round(to[1], 3)))
+                    out.append((n, list(dict.fromkeys([(x, y), bend, to])), nets[n]))
+                    break
+        return out
+
     def draw(self, d: Drawing, x: float, y: float, spots: dict) -> dict:
         """Put the part at (x, y) with its Reference and Value centred at `spots`; {pin number: [its boxes]}."""
         p = self.part
-        d.parts[p.key] = (x, y, self.rot, self.mirror, spots)
+        d.parts[p.key] = (round(x - self.off[0], 4), round(y - self.off[1], 4), self.rot, self.mirror, spots)
         mv = lambda b: (b[0] + x, b[1] + y, b[2] + x, b[3] + y)  # noqa: E731
         body = d.take(mv(self.body), BODY, p.key)
         mine = [body] + [d.take(mv(q), BODY, p.key) for q in self.beyond]
@@ -207,6 +241,8 @@ class Shape:
             own.setdefault(n, []).append(d.take(mv(b), LEAD if self.pins[n][2][1] == 0 else LEAD + UPRIGHT, p.key))
         for n, b in self.numbers:
             own.setdefault(n, []).append(d.take(mv(b), NUM if self.pins[n][2][1] == 0 else NUM + UPRIGHT))
+        for n, way, net in self.stubs:
+            own.setdefault(n, []).extend(d.path([(round(a + x, 4), round(b + y, 4)) for a, b in way], net))
         for name, (sx, sy) in spots.items():
             d.take(T.field_box(p.ref if name == "Reference" else p.value, sx, sy), TEXT)
         for n, (px, py, _) in self.pins.items():
@@ -286,7 +322,8 @@ class Sheet:
     def shape(self, part, rot, mirror=None) -> Shape:
         k = (part.key, rot, mirror)
         if k not in self._shapes:
-            self._shapes[k] = Shape(part, rot, mirror)
+            on = {n: net for n in part.geom(rot, mirror) if (net := self.on.get(f"{part.ref}.{n}") or self.rail.get(f"{part.ref}.{n}"))}
+            self._shapes[k] = Shape(part, rot, mirror, on)
         return self._shapes[k]
 
     def forget(self, part) -> None:
@@ -843,6 +880,13 @@ class Sheet:
             self._alone[key] = best_block(self, self.by_key[key])[0]
         return self._alone[key]
 
+    def by_themselves(self, st, hung) -> list:
+        """What should hang on a stem, drawn away from it: on a line of the net's own, or each part alone with names at its pins."""
+        try:
+            return [(self.rail_line(st["net"], hung, 1) if st["rail"] else self.line(st["net"], hung, 1, True))[0]]
+        except NoRoom:
+            return [self.on_its_own(k) for k, _ in hung]
+
     @staticmethod
     def cross(d: Drawing, at):
         d.nc.append(at)
@@ -1035,18 +1079,24 @@ class Sheet:
                 out.append(last)
         return out
 
-    def block(self, anchor, order: int, bunch: int, early: bool = False) -> tuple:
-        """The anchor with everything hung on it: (score, drawing, [pieces that found no room, drawn on their own])."""
+    def block(self, anchor, order: int, bunch: int, early: bool = False, bare: bool = False) -> tuple:
+        """The anchor with everything hung on it: (score, drawing, [pieces that found no room, drawn on their own]). bare: all
+        of them on their own."""
         sh = self.shape(anchor, anchor.rot, anchor.mirror)
         d = Drawing()
         own = sh.draw(d, 0.0, 0.0, self.head_texts(sh))
-        easy, hard = [], []
-        ties = [(tied, {}, {}) for tied in self.ties.get(anchor.key, ())]
+        easy, hard, lost = [], [], []
+        ties = [(tied, {}, {}) for tied in self.ties.get(anchor.key, ()) if not bare]
+        if bare:
+            lost += [self.on_its_own(tied[0]) for tied in self.ties.get(anchor.key, ())]
         for st in self.stems(sh):
             if st["net"] is None:
                 self.cross(d, st["at"][0])
                 continue
             hung = [x for n in st["pins"] for x in self.hung.get((anchor.key, n), ())]
+            if bare:
+                lost += [x for i in range(0, len(hung), bunch) for x in self.by_themselves(st, hung[i:i + bunch])]
+                hung = []
             touch = [i for n in st["pins"] for i in own.get(n, ())]
             o, at = st["out"], st["at"]
             if len(at) > 1:             # neighbours on one net: joined a little way out, one wire goes on
@@ -1067,7 +1117,6 @@ class Sheet:
                 tied[2][st["pins"][0]] = (st, touch, at, keep)
             else:
                 (hard if hung else easy).append((st, hung, touch, at, keep))
-        lost: list = []
         total, tangled = 0.0, 0
         # names first (each straight out of its pin), then ground and supply signs, then all that carries parts
         easy.sort(key=lambda e: e[0]["rail"])
@@ -1137,7 +1186,7 @@ class Sheet:
         for i in sorted(joined(d, net, at)):
             l, t, r, b = d.box[i]
             for p in ((round(l, 4), round(t, 4)), (round(r, 4), round(b, 4))):
-                if p not in seen:
+                if p not in seen and all(abs(v - snap(v)) < 1e-3 for v in p):       # (a pin between the grid lines is no start)
                     seen.add(p)
                     meet = self.touching(d, p, True)
                     taken = {w for j in meet if d.kind[j] % UPRIGHT in (WIRE, LEAD) for w in self.sides_of(d.box[j], p)}
@@ -1182,7 +1231,7 @@ class Sheet:
                     total += got[0]
                     told = True
                 else:
-                    lost.append(self.line(net, some, 1, True)[0])
+                    lost += self.by_themselves(st, some)
             return total if told else total + self.name_it(d, st, at, touch)
         total, signed = 0.0, False
         for i in range(0, len(hung), bunch):
@@ -1193,7 +1242,7 @@ class Sheet:
                 total += got[0]
                 signed = True
             else:
-                lost.append(self.rail_line(net, some, 1)[0])
+                lost += self.by_themselves(st, some)
         return total if signed else total + self.sign_it(d, st, at, touch, lost)
 
     def fasten_near(self, d, starts, net, pieces, st, some):
@@ -1242,17 +1291,15 @@ def best_block(sheet: Sheet, anchor) -> tuple:
     anchor.stretch(())
     sheet.forget(anchor)
     best, why = tried(sheet, anchor)
-    if best and not any(best[0][:3]) or anchor.units > 1:
-        if best is None:
-            raise why
+    if best and not any(best[0][:3]) or best and anchor.units > 1:
         return best[1:3]
     wants = sheet.wants(anchor)
-    seen = {()}
-    for wide, tall in STRETCH:
+    seen = {(): 0}
+    for wide, tall in STRETCH if anchor.units == 1 else ():
         cuts = least_cuts(wants, {"x": wide, "y": tall})
         if cuts in seen:
             continue
-        seen.add(cuts)
+        seen[cuts] = 0
         anchor.stretch(cuts)
         sheet.forget(anchor)
         got, no = tried(sheet, anchor)
@@ -1260,6 +1307,13 @@ def best_block(sheet: Sheet, anchor) -> tuple:
         if got and (best is None or got[0][:3] < best[0][:3]):
             best = (*got, cuts)
         if best and not any(best[0][:3]):
+            break
+    for cuts in seen if best is None else ():        # too crowded for its parts: those stand on their own, joined to it by name
+        anchor.stretch(cuts)
+        sheet.forget(anchor)
+        got, _ = tried(sheet, anchor, True)
+        if got:
+            best = (*got, cuts)
             break
     if best is None:
         raise why
@@ -1280,8 +1334,9 @@ def least_cuts(wants, share) -> tuple:
     return tuple(cuts)
 
 
-def tried(sheet: Sheet, anchor) -> tuple:
-    """((score, drawing, pieces left out) or None, why nothing fitted) of the best order to draw a block in."""
+def tried(sheet: Sheet, anchor, bare: bool = False) -> tuple:
+    """((score, drawing, pieces left out) or None, why nothing fitted) of the best order to draw a block in. bare: with nothing
+    hung on the part."""
     best, why = None, None
     most = max((sum(len(sheet.hung.get((anchor.key, n), ())) for n in st["pins"])
                 for st in sheet.stems(sheet.shape(anchor, anchor.rot, anchor.mirror)) if st["net"]), default=0)
@@ -1289,7 +1344,7 @@ def tried(sheet: Sheet, anchor) -> tuple:
         for early in (False, True):
             for order in range(ORDERS):
                 try:
-                    score, d, lost = sheet.block(anchor, order, bunch, early)
+                    score, d, lost = sheet.block(anchor, order, bunch, early, bare)
                 except NoRoom as e:
                     why = why or e
                     continue

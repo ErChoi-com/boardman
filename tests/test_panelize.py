@@ -289,3 +289,22 @@ def test_hostile_input_never_crashes(work):
     forget()
     b = load(src)  # the source board survived all of that untouched
     assert len(list(b.GetFootprints())) == 2
+
+
+def test_a_board_with_groups_is_panelled(work):
+    """Catches the server's end on a board whose drawings are grouped: what was deleted stayed in its group, and the group was asked for it."""
+    b = pcbnew.LoadBoard(_source(work))
+    g = pcbnew.PCB_GROUP(b)
+    b.Add(g)
+    for x in (b.GetFootprints()[0], *(t for t in b.GetDrawings())):
+        g.AddItem(x)
+    pcb = str(work / "grouped.kicad_pcb")
+    pcbnew.SaveBoard(pcb, b)
+    first = b.GetFootprints()[0]
+    b.Delete(b.GetFootprints()[1])
+    b.Delete(g)
+    assert first.GetParentGroup() is None
+    forget(pcb)
+    out = str(work / "panel.kicad_pcb")
+    M.panelize(pcb, out, rows=1, cols=2)
+    assert len(pcbnew.LoadBoard(out).GetFootprints()) >= 2 * len(pcbnew.LoadBoard(pcb).GetFootprints())

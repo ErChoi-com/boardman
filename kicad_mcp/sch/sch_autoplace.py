@@ -187,6 +187,10 @@ def _check(schematic_path, nets, power, no_connect, anchors, seed, own=()):
     for p in seen:
         if p not in have:
             raise KeyError(f"No pin {p!r} on this sheet")
+    for part in parts:
+        for lp in part.libpins:
+            if seen.get(q := f"{part.ref}.{lp['number']}", "no_connect") != "no_connect":
+                SC._joinable(q, lp)
     sch.asked = seen
     refs = {part.ref for part in parts}
     for ref in anchors:
@@ -428,7 +432,7 @@ def _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, s
         for k, d in drawn.items():
             if k[0] in anchors and k in d.parts:
                 x, y = anchors[k[0]]
-                fixed[k] = (round(_snap(x) - d.parts[k][0], 4), round(_snap(y) - d.parts[k][1], 4))
+                fixed[k] = (round(_snap(x - d.parts[k][0]), 4), round(_snap(y - d.parts[k][1]), 4))
         entries = {p.key for p in plugs if feeds(p)} | ({("row", 0)} if any(
             feeds(by_key[k]) and by_key[k].made_from.startswith("Connector") for k in alone) else set())
         entries &= set(drawn)

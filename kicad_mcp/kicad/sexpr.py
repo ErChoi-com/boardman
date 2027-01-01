@@ -147,8 +147,8 @@ def top_level_blocks(text: str, head: str, container_start: int = 0):
 
 
 def fmt(v: float) -> str:
-    v = round(float(v), 4)
-    return f"{v:g}" if v != 0 else "0"
+    """A length as KiCad writes it: to its own step of 0.0001 mm, however large (153.6698, never 153.67)."""
+    return f"{round(float(v), 4) + 0.0:.4f}".rstrip("0").rstrip(".")
 
 
 def one_by_one(number: str) -> list[str]:

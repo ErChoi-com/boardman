@@ -257,7 +257,7 @@ class _Model:
                     if by_name and info["value"] != "PWR_FLAG":  # a flag marks a rail, it isn't one
                         self.uf.union(node, ("PWR", info["value"]))
                 else:
-                    self.pins[p["pin"]] = {"cell": cell, "out": (ox, oy), "node": node}
+                    self.pins[p["pin"]] = {"cell": cell, "out": (ox, oy), "node": node, "name": p["name"], "type": p["type"]}
                 self._put(cell, "pin", node)
                 attach.add(cell)
         # reference / value text: no wire runs through it
@@ -558,6 +558,7 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
             if p not in m.pins:
                 SC._pin_xy(sch, p)  # raises a KeyError naming the part's real pins
                 raise KeyError(f"No pin {p!r}")
+            SC._joinable(p, m.pins[p])
 
     def hpwl(pins):
         cs = [m.pins[p]["cell"] for p in pins]

@@ -418,3 +418,27 @@ def test_a_sheet_taken_over_from_another_project_is_read_by_its_own_names(work):
     s.save()
     redraw_schematic(sch)
     assert {"R1.1", "R2.1"} in [set(n["pins"]) for n in get_netlist(sch)["nets"]]
+
+
+def test_pins_between_the_grid_lines_are_wired(work):
+    """A jack drawn about its middle has every pin half a step off the grid, and another maker's part one pin alone: the wires
+    ended beside them, and the whole redraw was refused."""
+    sch = _new(work)
+    pin = '(pin passive line (at {} {} {}) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    parts = {"Jack": [(5.08, -1.905, 180), (5.08, 0.635, 180), (5.08, -0.635, 180), (5.08, 1.905, 180)],
+             "Odd": [(5.08, 2.54, 180), (5.08, 0.635, 180), (5.08, -2.54, 180), (-5.08, 0, 0)]}
+    Path(sch).with_name("Mine.kicad_sym").write_text('(kicad_symbol_lib (version 20241209) (generator "t")\n' + "\n".join(
+        f'(symbol "{n}" (property "Reference" "J" (at 0 6 0) (effects (font (size 1.27 1.27)))) (property "Value" "{n}" (at 0 -6 0) '
+        f'(effects (font (size 1.27 1.27))))\n(symbol "{n}_1_1" (rectangle (start -2.54 3.81) (end 2.54 -3.81) (stroke (width 0) '
+        f'(type default)) (fill (type none)))\n' + "\n".join(pin.format(x, y, a, i, i) for i, (x, y, a) in enumerate(ps, 1)) + "))"
+        for n, ps in parts.items()) + ")", encoding="utf-8")
+    table = Path(sch).with_name("sym-lib-table")
+    table.write_text('(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    for i, n in enumerate(("Jack", "Odd")):
+        SC.add_symbol(sch, f"Mine:{n}", 76.2 + 76.2 * i, 76.2, ref=f"J{i + 1}")
+    nets = {f"N{k}": [f"J1.{k}", f"J2.{k}"] for k in (1, 2, 3)}
+    got = A.auto_layout_schematic(sch, nets, {"GND": ["J1.4", "J2.4"]})
+    assert got["placed"] == 2
+    read = {n["name"].lstrip("/"): sorted(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert read["GND"] == ["J1.4", "J2.4"] and set(map(tuple, nets.values())) <= set(map(tuple, read.values())), read
+    assert not _kinds(sch) - {"off_grid"}        # J2.2 itself

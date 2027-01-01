@@ -24,6 +24,19 @@ import pcbnew  # noqa: E402
 # server stood still until somebody closed it. KiCad goes on after one either way.
 wx.DisableAsserts()
 
+
+def _delete(container, item, native=pcbnew.BOARD_ITEM_CONTAINER.Delete) -> None:
+    """KiCad's Delete leaves a deleted thing in the group it was in, and a deleted group in its things: the next one to ask there
+    ended the whole server ("pure virtual method called")."""
+    if isinstance(item, pcbnew.PCB_GROUP):
+        item.RemoveAll()
+    elif (group := item.GetParentGroup()) is not None:
+        group.RemoveItem(item)
+    native(container, item)
+
+
+pcbnew.BOARD_ITEM_CONTAINER.Delete = _delete
+
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError

@@ -681,6 +681,11 @@ def _clear_stub_end(sch: "Sch", pin: str, p: dict, net: str, stub_mm: float) -> 
     return (p["x_mm"], p["y_mm"])  # no clear stub: the label sits on the pin's end itself
 
 
+def _joinable(pin: str, info: dict) -> None:
+    if info.get("type") == "no_connect":
+        raise ValueError(f"{pin} ({info.get('name')}) is a no-connect pin: KiCad never connects it to a net")
+
+
 @mcp.tool()
 def label_pin(schematic_path: str, pin: str, net: str, kind: str = "local", stub_mm: float = 2.54) -> dict:
     """Attach a pin to a named net: draws a short wire stub out of the pin and puts a net label on it
@@ -689,6 +694,7 @@ def label_pin(schematic_path: str, pin: str, net: str, kind: str = "local", stub
     Every pin labelled with the same net name is connected. Simplest way to wire a schematic."""
     sch = Sch(schematic_path)
     p = _pin_xy(sch, pin)
+    _joinable(pin, p)
     ox, oy = p["outward"]
     end = _clear_stub_end(sch, pin, p, net, stub_mm)
     if end != (p["x_mm"], p["y_mm"]):
@@ -711,8 +717,7 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
     lib_id = power if ":" in power else f"power:{power}"
     rail_value = None
     pinfo = _pin_xy(Sch(schematic_path), pin)
-    if pinfo.get("type") == "no_connect":
-        raise ValueError(f"{pin} ({pinfo.get('name')}) is a no-connect pin: KiCad never connects it to a net")
+    _joinable(pin, pinfo)
     if not lib_id.endswith("PWR_FLAG"):
         from .sch_power import _rail_value, join_rail, drawn_symbol
         rail_value = _rail_value(lib_id, Path(schematic_path).parent)

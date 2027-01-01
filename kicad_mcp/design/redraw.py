@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..app import check_not_open, mcp
-from ..kicad.files import write_bytes
+from ..kicad.files import read_text, write_bytes
 
 
 def _plain(name: str) -> str:
@@ -83,7 +83,7 @@ def redraw_sheet(spec: dict) -> dict:
     path = spec["path"]
     was = spec.get("was") or read_sheet(path)
     s = SC.Sch(path)
-    s.text, _ = strip(s.text, WIRING)
+    s.text, _ = strip(s.text, (*WIRING, "bus", "bus_entry"))     # (what a bus joined is drawn net by net)
     s.save()
     return draw_sheet({**was, "path": path})
 
@@ -103,10 +103,11 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
     sheets: the names of the sheet files to redraw ("mcu" or "mcu.kicad_sch"; default all). Notes and graphics stay where
     they are. KiCad's netlist is compared before and after, and every file is put back when a connection changed.
     Returns the drawing check's faults on each sheet before and after; drawn_longer: chips drawn with more room between
-    their pins; now_named: nets that had no name and got one where a wire no longer joins them (sync_pcb_from_schematic
+    their pins; left_alone: sheets that stay as they were, and why; now_named: nets that had no name and got one where a wire no longer joins them (sync_pcb_from_schematic
     carries it to the board)."""
     import os
     import tempfile
+    from ..kicad import sexpr as S
     from ..kicad.workers import run_all
     from ..sch import hierarchy as H, sch_drawing_check as D
     from .sync import get_netlist
@@ -126,10 +127,15 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
     netlist = get_netlist(str(root))["nets"]
     work = {f: read_sheet(f, netlist) for f in files}
     drawn = [f for f in files if work[f]["parts"]]
-    twice = [Path(f).name for f in drawn if len(H.instance_paths(Path(f))[1]) > 1]
-    if twice:
-        raise ValueError(f"{', '.join(twice)} is placed more than once in the design: redraw_schematic can't hold each "
-                         f"copy's connections; name the other sheets")
+    left = {}       # sheets that can't be drawn so
+    for f in drawn:
+        if any(S.find(box, "pin") for box in S.find(S.parse(read_text(f)), "sheet")):
+            left[f] = "it has boxes of other sheets with pins on them, and what goes to such a box is not drawn here; tidy(grid=...) and move(schematic_symbol=...) are"
+        elif len(H.instance_paths(Path(f))[1]) > 1:
+            left[f] = "it is placed more than once in the design, and each copy's connections can't be held"
+    if left and (sheets is not None or len(left) == len(drawn)):
+        raise ValueError("; ".join(f"{Path(f).name}: {why}" for f, why in left.items()))
+    drawn = [f for f in drawn if f not in left]
     faults = {f: len(D._sheet(Path(f))) for f in drawn}
     nets = _joined(root)
     try:
@@ -152,5 +158,5 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
     from ..sch.sch_autoplace import keep_longer
     longer = keep_longer(str(root))
     return {"sheets": {Path(f).stem: {"parts": work[f]["parts"], "faults_before": faults[f], "faults_after": len(D._sheet(Path(f)))}
-                       for f in drawn}, "netlist": "same as before", **({"drawn_longer": longer} if longer else {}), **({"now_named": sorted(new)} if (new := [
+                       for f in drawn}, "netlist": "same as before", **({"left_alone": {Path(f).stem: why for f, why in left.items()}} if left else {}), **({"drawn_longer": longer} if longer else {}), **({"now_named": sorted(new)} if (new := [
                 now[p] for p, n in nets.items() if n is None and now[p] is not None]) else {})}

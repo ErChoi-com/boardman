@@ -70,14 +70,18 @@ def unlike(before, after) -> tuple[str, dict]:
 
 
 def _own_joins(scan) -> list[tuple]:
-    """What is joined with nothing drawn: a part's own pins on one point, and hidden supply pins, by their name."""
+    """What is joined with nothing drawn: a part's own pins on one point (but for those of type 'not connected', which KiCad joins
+    to nothing at all), and hidden supply pins, by their name."""
     at, named = defaultdict(list), defaultdict(list)
     for p in scan.parts:
         if p.power:
             continue
+        lib = T.SC._lib_pins(p.lib, p.unit)
+        loose = {pin["number"] for pin in lib if pin["type"] == "no_connect"}
         for pin in p.pins:
-            at[(p.i, pin["lx"], pin["ly"])].append(f"{p.ref}.{pin['number']}")
-        for pin in T.SC._lib_pins(p.lib, p.unit):
+            if pin["number"] not in loose:
+                at[(p.i, pin["lx"], pin["ly"])].append(f"{p.ref}.{pin['number']}")
+        for pin in lib:
             if pin["hidden"] and pin["type"] == "power_in":
                 named[pin["name"]].append(f"{p.ref}.{pin['number']}")
     return [(None, pins) for pins in at.values()] + list(named.items())
