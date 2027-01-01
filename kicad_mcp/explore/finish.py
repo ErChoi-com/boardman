@@ -40,7 +40,7 @@ OPTIONS = {
                               "pour beside them"),
     "fine_share": (0.375, 0.1, 0.5, "track and gap where pins are too close for KiCad's own 0.2 mm, as a share of their "
                                     "pitch: half would fill it, a quarter less leaves the router's grid room"),
-    "route_s": (90, 5, 600, "seconds the router may take on one try"),
+    "route_s": (0, 0, 600, "seconds one search of the router may take; 0: by the number of connections, as route_board has it"),
     "via_as_mm": (2.0, 0, 100, "a via counts as this much track when clean boards are compared: about its own length "
                                "through a 1.6 mm board"),
 }
@@ -67,6 +67,14 @@ def _finest_pitch(b) -> float:
 def _options(given: dict | None) -> dict:
     """OPTIONS with the caller's values in place of the defaults."""
     return chosen(OPTIONS, given, "options", ("placement", "route", "net_class"))
+
+
+def _route_s(b) -> float:
+    """What route_board gives one search by itself: so much for each connection, and a least."""
+    from .._copper.pcb.guided.plan import BUDGET_EACH_S, BUDGET_S
+    poured = {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea()} | {""}
+    pads = Counter(p.GetNetname() for p in b.GetPads() if p.GetNetname() not in poured)
+    return min(max(BUDGET_S, BUDGET_EACH_S * sum(n - 1 for n in pads.values())), OPTIONS["route_s"][2])
 
 
 def _size_for(b, opt: dict, part: float = 1.0, sides: str = "top") -> tuple[float, float]:
@@ -806,6 +814,7 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
     steer: auto_place's constraints, rules and keep, for every try."""
     at_once = min(tries, max(1, (os.cpu_count() or 2) - 1))
     t0, rows, grown, room, opt = time.time(), [], 1.0, {}, opt or _options(None)
+    route_s = opt["route_s"] or _route_s(load(base))
     ways = [w for _, w in E.variants(X.SIDE, "route")]          # to route a placement that stays as it is
     sizing = did.get("picked") and place
     while len(rows) < tries and (not rows or time.time() - t0 < seconds):
@@ -818,7 +827,7 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
             specs.append({"worker": "kicad_mcp.explore.finish:layout_worker", "name": name, "seed": i, "place": place, "sides": sides,
                           "fab": fab, "placement": opt.get("placement") or {}, "until": until,
                           "route": {**({} if place else ways[i % len(ways)]), **(opt.get("route") or {})},
-                          "route_s": opt["route_s"], "timeout": 900 + 10 * opt["route_s"],
+                          "route_s": route_s, "timeout": 900 + 10 * route_s,
                           "pcb": str(E.copy_design(stuck["pcb"] if mend else base, work / name))})
             if steer or mend:
                 specs[-1] |= {"steer": _mend(stuck, steer or {}, room) if mend else steer, "mend": bool(mend)}

@@ -142,7 +142,8 @@ kicad_mcp/
     conditions.py        the list itself: quantities, bounds, reading and checking, ranges that only narrow
     board_conditions.py  a board as that list and as bodies: which capacitor serves which pin, what belongs where, by the formulas in bounds.py
     arrange/             the core, which knows nothing of circuits: rest.py (push and pull), setdown.py (the largest first), redo.py (lift a few
-                         and set them down better, over and over), grow.py (more room round what many wires cross), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
+                         and set them down better, over and over), grow.py (more room round what many wires cross),
+                         nudge.py (the last mm of a missed limit, on a finer grid), layout.py (what a layout costs, a body's best free place), data.py (what goes in and out)
     pairs.py             which nets are the two lines of a pair, and the parts that stand in both alike
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
     choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps

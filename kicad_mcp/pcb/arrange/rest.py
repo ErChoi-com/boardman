@@ -57,6 +57,7 @@ class Field:
         self.net = np.array([r[3] for r in rows], int)
         self.size = np.bincount(self.net, minlength=len(nets)).astype(float)
         self.first = np.concatenate([[0], np.cumsum(self.size)[:-1]]).astype(int)
+        self.heavy = np.array([pb.heavy.get(k, 1.0) for k in nets])
         at = {b.name: i for i, b in enumerate(bs)}
         own = [(at[r.a[0]], at[r.b[0]], r) for r in pb.rules]
         self.tie = np.array([(a, b) for a, b, _ in own], int).reshape(-1, 2)
@@ -74,7 +75,7 @@ class Field:
         n, w = self.n, np.zeros((self.n, self.n))
         for k in range(len(self.size)):
             of = np.unique(self.pin[self.net == k])
-            w[np.ix_(of, of)] += 1 / (len(of) - 1)          # a net of many holds each of them less
+            w[np.ix_(of, of)] += self.heavy[k] / (len(of) - 1)          # a net of many holds each of them less
         for a, b in self.tie[np.isfinite(self.upper)]:      # what only has to stay apart isn't joined
             w[a, b] += 1
             w[b, a] += 1
@@ -103,7 +104,7 @@ class Field:
             s = np.add.reduceat(e, self.first, axis=1)
             mean = np.add.reduceat(v * e, self.first, axis=1) / s
             pull -= sign * e * (1 + (v - mean[:, self.net]) / smooth) / s[:, self.net]
-        return pull
+        return pull * self.heavy[self.net][:, None]
 
     def overlap(self, at, half):
         """([start] the area that overlaps, [start, body, 2] how each body is pushed out of it)"""

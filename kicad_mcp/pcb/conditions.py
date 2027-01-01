@@ -33,6 +33,7 @@ class Condition:
     hard: bool = True
     why: str = ""
     by: str = "user"                # formula, factory, user or agent ("from" in the file)
+    level: bool = False             # both on one side of the board as well: the track between them may take no via
     limit: str = ""                 # the name placement_guide explains it under, where it is one of the board's own
 
     def __str__(self):
@@ -174,6 +175,7 @@ class Range:
     upper: float = math.inf
     low: Condition | None = None
     high: Condition | None = None
+    level: bool = False
 
     def row(self, bd, mm) -> dict:
         """Its value, bounds and margin, in its own unit."""
@@ -193,6 +195,7 @@ def overlap(conditions) -> list[Range]:
         if q.on == "area":
             continue
         r = got.setdefault((c.quantity, tuple(sorted(c.of)), c.hard), Range(c))
+        r.level |= c.level
         if c.lower is not None and (r.low is None or c.lower > r.lower):
             r.lower, r.low = c.lower, c
         if c.upper is not None and (r.high is None or c.upper < r.upper):
