@@ -338,7 +338,7 @@ class Layout:
         b, pb, step = self.pb.bodies[i], self.pb, self.pb.step
         mine, area = tuple(self.box[i][2 * turn + side].tolist()), b.inside or pb.box
         back = tuple(self.back[i][2 * turn + side].tolist()) if b.back else None
-        feet = tuple(box_at(f, turn, side) for f in b.feet) if b.hangs or b.lines or any(on == side for on, _ in pb.bare) else ()
+        feet = tuple(box_at(f, turn, side) for f in b.feet) if b.hangs or b.lines or any(on == side or back for on, _ in pb.bare) else ()
         rim = feet if b.hangs else (mine,)
         reach = tuple(f(r[k] for r in rim) for k, f in enumerate((min, min, max, max)))
         key = mine, back, feet, b.hangs, area, b.lines, turn, side
@@ -368,7 +368,7 @@ class Layout:
                     if back and on in (None, 1 - side):
                         _shut(free, xs, ys, back, box, 0)
                 for on, box in pb.bare if feet else ():
-                    for foot in feet if on == side else ():
+                    for foot in feet if on == side or back else ():        # its pins come out on the other side too
                         _shut(free, xs, ys, foot, box, 0)
                 got.append((xs, ys, free))
             pb.grids[key] = got

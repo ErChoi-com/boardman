@@ -423,6 +423,15 @@ def _flat(i) -> bool:
     return i.fixed and not i.pads and not i.d.get("courtyard") and not i.hole
 
 
+def frames(bd, out) -> list:
+    """Parts that stay and are no solid body, though their pins reach round half the board: the headers of an Arduino shield drawn as one part. What tells
+    them: no courtyard is drawn, and with their whole box taken, the parts that still need a place would fill more of what is left than parts ever do."""
+    wide = lambda b: max(b[2] - b[0], 0) * max(b[3] - b[1], 0)      # noqa: E731
+    loose = sum(wide(i.box) for i in bd.items if i.pads and not i.fixed)
+    inner = lambda b: (max(b[0], out[0]), max(b[1], out[1]), min(b[2], out[2]), min(b[3], out[3]))     # noqa: E731
+    return [i for i in bd.items if i.fixed and len(i.pads) > 1 and not i.d.get("courtyard") and bd.fig["room_fill_ratio"] * (wide(out) - wide(inner(_set_down(i, i.box)))) < loose]
+
+
 def fair(sizes, area, share) -> float:
     """The gap all bodies could have alike: sum of (w + g)(h + g) = share x area."""
     a, b, c = len(sizes), sum(w + h for w, h in sizes), sum(w * h for w, h in sizes) - share * area
@@ -517,7 +526,8 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
         if r not in bd.by:
             raise ValueError(f"no part {r!r} on this board")
         bd.by[r].fixed = True           # a logo has no pads and stays all the same
-    bare = [(int(i.d.get("side") == "bottom"), _set_down(i, i.box)) for i in bd.items if _flat(i)]
+    off = bd.tech["clearance"]          # a logo may be bare copper
+    bare = [(int(i.d.get("side") == "bottom"), _set_down(i, (i.box[0] - off, i.box[1] - off, i.box[2] + off, i.box[3] + off))) for i in bd.items if _flat(i)]
     bd.items = [i for i in bd.items if not _flat(i)]
     ol = snapshot["outline"]
     out, tech = ol["bbox"], bd.tech
@@ -543,6 +553,7 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
     for g, group in enumerate(together):
         for r in group:
             joined[r].append((f"\0together{g}", (bd.by[r].box[0] + bd.by[r].box[2]) / 2, (bd.by[r].box[1] + bd.by[r].box[3]) / 2))
+    hollow = frames(bd, out)
     bodies, pegs, wired = [], [], lambda n: live(n) and not P.is_ground(n) and n not in tech.get("planes", ())
     for i in bd.items:
         side = int(i.d.get("side") == "bottom")
@@ -560,7 +571,10 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
         got = V.Under(P.Part(i.d), tech)        # a grid of balls gets its inner ones out by vias, whose places the other side should leave open
         if got.want:
             bodies[-1].open, bodies[-1].clear = tuple(got.places[k] for k in sorted(got.useful)), got.near
-        if i.fixed and i.d.get("rot", 0) % 90:          # it stands askew: its box as it lies there
+        if i in hollow:             # all its pins shut their own spots, and nothing else of it is in the way
+            pegs += [(s, _set_down(i, _foot(p, bd.tech["clearance"]))) for p in i.pads for s in ((0, 1) if p.get("type") in ("tht", "npth") or p.get("far") else (side,))]
+            bodies[-1].box, bodies[-1].back = (*_xy(i.pads[0]), *_xy(i.pads[0])), None
+        elif i.fixed and i.d.get("rot", 0) % 90:          # it stands askew: its box as it lies there
             x0, y0, x1, y1 = (v - i.d["xy"[k % 2]] for k, v in enumerate(_set_down(i, i.box)))
             back = -1 if side else 1            # on the far side the search mirrors it once more
             bodies[-1].box, bodies[-1].at = (x0, y0, x1, y1) if back > 0 else (x0, -y1, x1, -y0), (i.d["x"], i.d["y"], 0, side)
@@ -575,6 +589,8 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
     pins = [B.side_pins(i) for i in bd.items]
     for a, i in enumerate(bd.items):
         for b, j in enumerate(bd.items[:a]):
+            if i in hollow or j in hollow:
+                continue
             need[a, b] = need[b, a] = max(0.0, bd.gap(i, j) - i.skin - j.skin)
             own = bd.served.get(i.ref, (0,))[0] is j or bd.served.get(j.ref, (0,))[0] is i
             use = 0.0 if not i.pads or not j.pads else min(even, bd.beside(i, j)) if own else min(even, B.of_use(pins[a], pins[b], tech, bd.fig["label_mm"]))
@@ -628,6 +644,8 @@ def too_much(pb: Problem) -> list[str]:
         sides = {s for b in there for s in ((0, 1) if b.back else b.sides)}
         needs = sum(wide(b.box) + (wide(b.back) if b.back else 0) for b in there)
         if needs > wide(box) * len(sides):
+            most = max(there, key=lambda b: wide(b.box))
             out.append(f"{len(there)} parts take {needs:.0f} mm² and have to stand in {wide(box) * len(sides):.0f} mm²"
-                       + (f" ({', '.join(b.name for b in there[:6])}{' ...' if len(there) > 6 else ''}: their area condition)" if area else f" ({'both sides' if len(sides) > 1 else 'one side'} of the board)"))
+                       + (f" ({', '.join(b.name for b in there[:6])}{' ...' if len(there) > 6 else ''}: their area condition)" if area else f" ({'both sides' if len(sides) > 1 else 'one side'} of the board)")
+                       + (f". {most.name} alone takes {wide(most.box):.0f}: if the board is made to its shape, lock it where it belongs" if 2 * wide(most.box) > wide(box) else ""))
     return out

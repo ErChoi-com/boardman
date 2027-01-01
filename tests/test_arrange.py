@@ -14,7 +14,7 @@ from kicad_mcp.pcb import board_conditions as BC
 from kicad_mcp.pcb import bounds as B
 from kicad_mcp.pcb import conditions as C
 from kicad_mcp.pcb.arrange import Body, Problem, Rule, arrange
-from kicad_mcp.pcb.arrange.data import box_at, moved
+from kicad_mcp.pcb.arrange.data import box_at, gap, moved
 from test_place_stages import _board, _two
 
 CORE = Path(kicad_mcp.__file__).parent / "pcb" / "arrange"
@@ -523,3 +523,30 @@ def test_what_is_level_is_never_torn_apart():
     there = lambda level, sides=(0, 1): Layout(Problem((0, 0, 60, 40), [chip, replace(small, sides=sides)], [Rule(("chip", 0), ("small", 0), upper=2, level=level)], shut=shut), [chip.at, None]).best(1, [0])  # noqa: E731
     assert there(False)[3] == 0 and there(True)[3] == 1
     assert there(True, (0,))[3] == 0          # it has no other side: then that one
+
+
+def test_parts_stand_between_the_headers_of_a_shield():
+    """Catches: an Arduino shield whose headers are one part without a courtyard, its box the whole board: 14 parts of 14 found no place."""
+    pad = lambda n, x, y: {"num": str(n), "lx": x, "ly": y, "w": 1.7, "h": 1.7, "type": "tht", "net": f"P{n}"}      # noqa: E731
+    pins = [pad(n, 2.54 * n, y) for n, y in enumerate([0] * 14 + [36] * 14) for n in (n % 14,)]
+    shield = {**_fp("SH1", 3, 2, [-1, -1, 34.1, 37], pins, locked=True), "courtyard": False}
+    end = lambda n, x, net: {"num": n, "lx": x, "ly": 0, "w": 1, "h": 1, "type": "smd", "net": net}      # noqa: E731
+    small = [_fp(f"R{k}", 60, 5 * k, [-3, -2, 3, 2], [end("1", -2, f"P{k}"), end("2", 2, f"P{k + 1}")]) for k in range(8)]
+    pb = BC.problem(_snap([shield, *small], size=39))
+    got = arrange(pb)
+    assert got["left"] == [] and not got["off"]
+    for name, (x, y, turn, side) in got["at"].items():
+        body = next(b for b in pb.bodies if b.name == name)
+        if name != "SH1":
+            box = moved(box_at(body.box, turn, side), x, y)
+            assert all(gap(box, (3 + p["lx"] - .85, 2 + p["ly"] - .85, 3 + p["lx"] + .85, 2 + p["ly"] + .85)) > 0 for p in pins), name
+    assert BC.frames(BC.Board(_snap([{**shield, "courtyard": True}, *small], size=39)), (0, 0, 39, 39)) == []
+
+
+def test_pins_that_go_through_keep_off_a_logo_on_the_other_side():
+    """Catches: a fuse holder's pins through the bare copper of a logo on the back: three shorts on a shield made by people."""
+    from kicad_mcp.pcb.arrange.layout import Layout
+    b = Body("fuse", (-4, -2, 4, 2), [("a", -3, 0), ("b", 3, 0)], back=(-3.5, -.5, 3.5, .5), turns=(0,), feet=((-3.5, -.5, -2.5, .5), (2.5, -.5, 3.5, .5)))
+    for back, free in ((b.back, False), (None, True)):
+        lay = Layout(Problem((0, 0, 20, 20), [Body("fuse", b.box, b.pins, back=back, turns=(0,), feet=b.feet)], bare=[(1, (11, 8, 15, 12))]), [None])
+        assert bool(lay.best(0, [], goal=(10, 10, 0, 0), known=None)[:2] == (10, 10)) is free
