@@ -22,6 +22,17 @@ TESTS = HERE / "tests"
 CS = HERE.parents[1] / "kicad_mcp" / "data" / "renode"
 SECONDS = {"clock": 1.5, "timer": 1.4, "pwm": 1.7, "wdt": 1.0, "nvmc": 1.5, "power": 1.5, "usbd": 2.0, "rtc": 1.0, "contract": 1.0}
 DONE = 0x52F0D0D0
+EXES = ("renode", "Renode.exe", "renode.exe", "bin/Renode.exe")
+
+
+def at(path):
+    """A file for Renode's monitor, which takes forward slashes and no bare space."""
+    return "@" + Path(path).resolve().as_posix().replace(" ", "\\ ")
+
+
+def program():
+    there = Path(os.environ["RENODE"])
+    return there if there.is_file() else next((there / n for n in EXES if (there / n).is_file()), there / EXES[0])
 
 
 def words(name):
@@ -89,7 +100,7 @@ def steps(exp, seconds):
 def renode(resc, work):
     """Renode on a script, and what it printed. Its input stays open: at the end of it Renode's console reads on for ever and fills the memory."""
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out:
-        p = subprocess.Popen([str(Path(os.environ["RENODE"]) / "renode"), "--disable-gui", "--plain", "--console", str(resc)], stdin=subprocess.PIPE, stdout=out,
+        p = subprocess.Popen([str(program()), "--disable-gui", "--plain", "--console", "-e", f"include {at(resc)}"], stdin=subprocess.PIPE, stdout=out,
                              stderr=subprocess.STDOUT, text=True, cwd=work)
         try:
             p.stdin.write("quit\n")             # after a script that failed
@@ -118,32 +129,32 @@ def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, e
     files = planted(files, plant, work, tag)
     air = "send" in exp and on == "ours"
     heard = work / f"{tag}.heard.json"
-    lines = [f"include @{f}" for f in files] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription @{repl}",
-                                                f"sysbus LoadELF @{elf}"]
+    lines = [f"include {at(f)}" for f in files] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription {at(repl)}",
+                                                f"sysbus LoadELF {at(elf)}"]
     if air:
-        lines += ['emulation CreateBoardmanAir "air"', "connector Connect sysbus.radio air", f'air Play "{TESTS / (name + ".expected.json")}"']
+        lines += ['emulation CreateBoardmanAir "air"', "connector Connect sysbus.radio air", f'air Play "{(TESTS / (name + ".expected.json")).as_posix()}"']
     if on == "ours":
         if exp.get("i2c"):
-            lines += [f'twi0 Partners "{TESTS / (name + ".expected.json")}"']
+            lines += [f'twi0 Partners "{(TESTS / (name + ".expected.json")).as_posix()}"']
         if exp.get("usb"):
-            lines += [f'usbd Script "{TESTS / (name + ".expected.json")}"']
+            lines += [f'usbd Script "{(TESTS / (name + ".expected.json")).as_posix()}"']
         if exp.get("supply"):
             lines += [f"clock HighVoltage {'true' if exp['supply'].get('vddh') != exp['supply'].get('vdd') else 'false'}"]
         if exp.get("pins"):
             lines += ["gpio0 Record true"]
         if exp.get("uart0"):
-            lines += [f"uart0 CreateFileBackend @{work / (tag + '.uart')} true"]
+            lines += [f"uart0 CreateFileBackend {at(work / (tag + '.uart'))} true"]
             (work / (tag + ".uart")).unlink(missing_ok=True)
         if exp.get("spim0"):
             lines += ["twi0 RecordMosi"]
     lines += list(extra) + steps(exp, SECONDS.get(name, 0.6))
     lines += [f"sysbus ReadDoubleWord {0x20000400 + 4 * i:#x}" for i in range(len(names))]
     if air:
-        lines.append(f'air WriteHeard "{heard}"')
+        lines.append(f'air WriteHeard "{heard.as_posix()}"')
     if on == "ours":
-        lines += [f'gpio0 WriteEdges "{work / (tag + ".edges")}"'] if exp.get("pins") else []
-        lines += [f'twi0 WriteMosi "{work / (tag + ".mosi")}"'] if exp.get("spim0") else []
-        lines += [f'usbd WriteScript "{work / (tag + ".usb.json")}"'] if exp.get("usb") else []
+        lines += [f'gpio0 WriteEdges "{(work / (tag + ".edges")).as_posix()}"'] if exp.get("pins") else []
+        lines += [f'twi0 WriteMosi "{(work / (tag + ".mosi")).as_posix()}"'] if exp.get("spim0") else []
+        lines += [f'usbd WriteScript "{(work / (tag + ".usb.json")).as_posix()}"'] if exp.get("usb") else []
     lines.append("quit")
     resc = work / f"{tag}.resc"
     resc.write_text("\n".join(lines) + "\n", encoding="utf-8")
