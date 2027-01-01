@@ -28,18 +28,32 @@ and want to find the mistakes before they pay for the board.
 
 ## Install
 
+You need Ubuntu (24.04 or newer) or Windows, git, and any Python from 3.9 on.
+
 ```bash
 git clone --depth 1 https://github.com/ErChoi-com/boardman && cd boardman
 python3 install.py            # on Windows: py install.py
 ```
 
 <!-- from dependencies.json, by scripts/write_setup.py -->
-It downloads about 290 MB on Ubuntu (1.5 GB on the disk) and 1.0 GB on Windows. KiCad 10 is 250 MB and 970 MB of that.
+**Everyone needs** [KiCad 10](https://www.kicad.org), ngspice and a few Python packages. The script gets them: 290 MB to download on Ubuntu
+(1.5 GB on the disk) and 1.0 GB on Windows, most of it KiCad (250 MB and 970 MB).
+
+**Only some work needs** one of these. Boardman asks when yours first does, and installs it after your yes. Downloads on Ubuntu, and on Windows in brackets:
+
+- **Running STM32 firmware:** Renode, the simulator, 73 MB (117 MB)
+- **Compiling for STM32:** Arm's compiler, 147 MB (298 MB)
+- **Raspberry Pi Pico:** Arm's compiler and, beside it, the Pico SDK, CMake and rp2040js, 39 MB more (79 MB)
+- **ATmega and ATtiny:** avr-gcc and avr8js, 40 MB (85 MB)
+- **Arduino sketches:** arduino-cli, 82 MB (100 MB)
+- **Your own chips in Verilog, also on an FPGA:** Verilator, Yosys and the FPGA tools, 149 MB (590 MB)
+- **Laying such a chip out for a chip maker:** LibreLane, a chip kit and KLayout, 992 MB (Linux only)
+
+**To work on boardman itself,** `python3 install.py dev` gets what its tests need: 657 MB (1.3 GB).
 <!-- end of what is written from dependencies.json -->
 
-It asks before it installs anything, leaves what you have as it is, and ends with the command that adds boardman to Claude Code.
-Compilers, simulators and the rest come when your work first needs one: boardman says which and how large it is, and installs it after your yes.
-To work on boardman itself, `python3 install.py dev` gets everything its tests need. [All of it, with sizes](docs/setup.md).
+The script asks before it installs anything, leaves what you have as it is, and ends with the command that adds boardman to Claude Code.
+[Everything it can install, with versions and sizes](docs/setup.md).
 
 ## Try it
 

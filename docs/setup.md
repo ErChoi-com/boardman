@@ -73,7 +73,7 @@ On Windows KiCad's installer has the 3D models in it, so `models3d` is there alr
 | macOS | Not possible yet: KiCad for the Mac brings Python 3.9 (seen with 10.0.8), and the `mcp` package needs 3.10 or newer |
 
 Two of the versions have a reason: `mcp` stays below 2, which renamed FastMCP, and the Python environment is made with the Python that
-KiCad's `pcbnew` was compiled for, because no other can import it.
+KiCad's `pcbnew` and `wx` were compiled for, because no other can import both.
 
 ## Changing the list
 
@@ -108,6 +108,8 @@ An item says what it is, how to find it, and how to get it:
 | `venv` with `from`, `must`, `pip` | a Python environment, made with the first of these Pythons that can run `must`, and packages in it |
 | `copy` with `to`; `run` | files that are missing there; commands |
 | `then` | commands after any of these |
+
+`jobs` is README's list of what only some work needs: the `job`, what `brings` it about, its `items`, and what it is counted `beside`.
 
 `{names}` in curly brackets are the `folders` at the top of the file, or where another item was found: `{renode}`, and `{kicad:dir}` for the
 folder that KiCad's program is in. A folder with several places means any of them; with `first`, only the first one that applies.
