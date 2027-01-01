@@ -191,6 +191,7 @@ class Board:
         self.ldos: dict = {}            # a modelled regulator's output net -> (its input net, the input's volts, its own)
         self.vdda = None
         self.fed: set = set()           # the nodes with a source
+        self.assumed: list = []         # supplies that stand for a part without a model, in words
         self.usb_out = None             # the net a module's own USB socket puts 5 V on
         self.module = False             # the MCU part is a board of its own with a regulator (a Pico)
         self.pins: dict = {}            # MCU pin -> {node, net, ...}
@@ -200,7 +201,7 @@ class Board:
         self.instruments: dict = {}     # net -> (the source that turns it on, the one that sets its volts)
         for net, v in (self.intent.get("rails") or {}).items():
             try:
-                self.rails[net.lstrip("/")] = float(v)
+                self.rails[net.lstrip("/")] = float(v.get("nom") if isinstance(v, dict) else v)
             except (TypeError, ValueError):
                 pass
         for ref in sorted(self.parts, key=_ref_key):
@@ -210,6 +211,15 @@ class Board:
                 self._supply(net, volts)
         elif self.module:               # a Pico makes its 3V3 itself, whatever else is plugged in
             self._supply(self.vdd_net, self.nominal(plan.get("vcc")))
+        else:
+            for net in (str(n).lstrip("/") for n in self.intent.get("sources") or []):          # a battery that the intent says is there
+                if net in self.rails and _node(net) not in self.fed | {"0"} and any(n.lstrip("/") == net for n in nets):
+                    self._supply(net, self.rails[net])
+            # USB is there, but what makes the MCU's supply from it has no model (a battery charger)
+            for net, volts in self._feeds(plan.get("vcc")).items():
+                if _node(net) not in self.fed and (maker := self._unmodelled_maker(net)):
+                    self._supply(net, volts)
+                    self.assumed.append(f"{net} is held at {volts:g} V, as {maker}, which makes it, has no model")
         if self.usb_out and _node(self.usb_out) not in self.fed | {"0"}:
             self._supply(self.usb_out, MODULE_USB[0])
         for i, net in enumerate(sorted({n.lstrip("/") for n in instruments})):
@@ -236,6 +246,10 @@ class Board:
         out.update({i: v for i, v in needs.items() if i not in self.ldos and i not in out})
         return {n: v for n, v in out.items() if _node(n) != "0"}
 
+    def _unmodelled_maker(self, net: str) -> str | None:
+        """The part left out of the circuit whose output this net is."""
+        return next((ref for ref, _ in self.skipped for d in (self.parts[ref].get("pins") or {}).values() if d.get("type") == "power_out" and d["net"].lstrip("/") == net), None)
+
     def nominal(self, vcc: float | None) -> float:
         """The volts the MCU's rail is meant to have. vcc: the plan's, which may be no more than the chip's usual one."""
         net = self.vdd_net or ""
@@ -261,7 +275,7 @@ class Board:
     def _by_name(self, p: dict) -> dict:
         out = {}
         for _num, (name, net) in self._pins(p).items():
-            out.setdefault(name.upper(), net)
+            out.setdefault(re.sub(r"_\{(\w+)\}", r"\1", name.upper()), net)        # V_{OUT} is VOUT
         return out
 
     def _src(self, name: str, value: float = 0.0, pwl: bool = False) -> str:
@@ -687,6 +701,8 @@ class Cosim:
                            ("MCU pins the circuit and the firmware don't share", b.unconnected)):
             if rows:
                 self.bench.add_note(f"Co-simulation: {what}: " + "; ".join(f"{ref} ({why})" for ref, why in rows) + ".")
+        for why in b.assumed:
+            self.bench.add_note(f"Co-simulation: {why}.")
 
     @staticmethod
     def _level_shape(v: float) -> tuple:

@@ -210,6 +210,19 @@ def test_an_analog_pin_follows_a_supply_above_nominal(monkeypatch):
     assert c.bench.sets["PA0"] <= 5.24867
 
 
+def test_a_charger_without_a_model_still_powers_the_board(monkeypatch):
+    """USB and a cell go into a charger that has no model; its output feeds the 3.3 V regulator. Catches: the whole board at 0 V because of one
+    missing part, rails given as {nom, min, max} not read, a regulator's V_{OUT} not known for an output."""
+    charger = part("Battery_Management:BQ24075RGT", "BQ24075", {"1": ("IN", "VBUS"), "2": ("OUT", "VSYS"), "3": ("BAT", "CELL+"), "4": ("VSS", "GND")})
+    charger["pins"]["2"]["type"] = "power_out"
+    use(monkeypatch, {"U1": mcu(), "U2": charger, "J1": part("Connector:USB_C_Receptacle", "usb", {"1": ("VBUS", "VBUS"), "2": ("GND", "GND")}),
+                      "U3": part("Regulator_Linear:ME6211C33M5", "ME6211C33", {"1": ("V_{IN}", "VSYS"), "2": ("V_{SS}", "GND"), "5": ("V_{OUT}", "+3V3")})})
+    intent = {"rails": {"VSYS": {"nom": 4.4, "min": 3.3, "max": 5.25}, "CELL+": {"nom": 3.7}, "+3V3": 3.3}, "sources": ["VBUS", "CELL+"]}
+    b = C.Board("x.kicad_sch", plan(), intent)
+    assert b.values[f"supply_{C._node('VSYS')}"] == 4.4 and b.values[f"supply_{C._node('CELL+')}"] == 3.7 and b.ldos["+3V3"][2] == 3.3, b.values
+    assert f"supply_{C._node('VBUS')}" not in b.values and b.assumed == ["VSYS is held at 4.4 V, as U2, which makes it, has no model"]
+
+
 def test_the_two_clocks_do_not_drift(monkeypatch):
     """Slices of the circuit that end 1.3 us late, for a second. Catches: the time a slice overran taken from the firmware and never
     given back, 2.6 ms after a second."""
