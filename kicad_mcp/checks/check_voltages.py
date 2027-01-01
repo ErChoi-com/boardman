@@ -542,7 +542,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         skipped: list[str] = []
         try:
             body = SIM._netlist(schematic_path, work, skipped)
-        except ValueError:  # nothing simulatable at all
+        except SIM.NothingToSimulate:
             body = [".title kicad-mcp", ".end"]
         body, dropped = _board_lines(body, parts)
         # a part naming a model nobody defined: a diode / LED gets a stated generic one, anything

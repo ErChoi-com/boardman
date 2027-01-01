@@ -10,7 +10,10 @@ check plus a kicad-cli export: few seeds.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import pytest
 
 from quality import properties as P
 
@@ -798,3 +801,14 @@ def test_a_rail_drawn_on_a_sheet_below_is_a_rail(work):
     SC.connect_power(child, "R2.1", "+3V3")
     SC.connect_power(child, "R2.2", "GND")
     assert M._power_names(sch) == M._power_names(child) == {"+5V", "+3V3", "GND"}
+
+
+def test_parts_with_no_number_yet_are_named(work):
+    """Two resistors still called R? ended in ngspice's "circuit not parsed"."""
+    sch = create_project(str(work / "q"), "q")["schematic"]
+    for ref, x in (("R1", 50.8), ("R2", 101.6)):
+        SC.add_symbol(sch, "Device:R", x, 76.2, ref=ref, value="1k")
+        SC.connect_power(sch, f"{ref}.1", "+5V"), SC.connect_power(sch, f"{ref}.2", "GND")
+    Path(sch).write_text(re.sub(r'"R[12]"(?=[\s)])', '"R?"', Path(sch).read_text(encoding="utf-8")), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"no number yet \(R\?\).*annotate"):
+        M.check_voltages(sch)
