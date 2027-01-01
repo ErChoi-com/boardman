@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..app import check_not_open, mcp
 from ..kicad.files import read_text, write_bytes
+from ..kicad.own_names import called_otherwise
 
 
 def _plain(name: str) -> str:
@@ -60,6 +61,9 @@ def read_sheet(path: str, netlist: list | None = None) -> dict:
         name = _plain(n["name"].rsplit("/", 1)[-1])
         name = rails.get(name, known.get(name, name))
         on = {full.find(("P", q)) for q in ps}
+        said = lambda t: any(full.find(("N", kind, t)) in on for kind in ("power", "global", "local"))
+        if (name in rails.values() or name in known.values()) and not said(name):       # a name of another sheet, here of another net
+            name = next((t for t in sorted({*rails.values(), *known.values()}) if said(t)), "")
         out_by = [t for t in sorted(shape) if full.find(("N", "global", t)) in on]
         if out_by and name not in shape and name not in rails.values():        # KiCad names a net by the sheet above; here it goes by its way out
             name = out_by[0]
@@ -143,6 +147,8 @@ def redraw_schematic(schematic_path: str, sheets: list[str] | None = None) -> di
             left[f] = "a bus goes from it to other sheets, and here every net is drawn by itself"
         elif len(H.instance_paths(Path(f))[1]) > 1:
             left[f] = "it is placed more than once in the design, and each copy's connections can't be held"
+        elif called_otherwise(f, read_text(f), root):
+            left[f] = "it lies outside the project's folder, and some of its parts have another name in this design than the one written on them"
     if left and (sheets is not None or len(left) == len(drawn)):
         raise ValueError("; ".join(f"{Path(f).name}: {why}" for f, why in left.items()))
     drawn = [f for f in drawn if f not in left]

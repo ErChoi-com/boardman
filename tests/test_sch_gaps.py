@@ -575,3 +575,24 @@ def test_what_new_wires_did_is_told_with_a_pin_drawn_twice():
     assert K.other_than(before, before, [{"R1.1", "R2.1"}]) == "leave R1.1 and R2.1 apart"
     assert K.other_than(before, joined, []) == "join R1.1 to R2.1"
     assert K.other_than(before, before, [{"R1.1", ("G", "VCC")}, {"Sub.OUT", "R2.1"}]) == "leave VCC and R1.1 apart"
+
+
+def test_a_chain_of_sheets_with_the_same_labels_is_redrawn(work):
+    """The data of one converter goes into the next: KiCad calls the second one's SDI net "/one/SDO", and the redraw took it for the
+    second one's own SDO."""
+    from kicad_mcp.sch.hierarchy import add_sheet, add_sheet_pin
+    root = _new(work)
+    for i, name in enumerate(("one", "two")):
+        add_sheet(root, name, x_mm=50.8 + 76.2 * i)
+        sub = str(Path(root).with_name(f"{name}.kicad_sch"))
+        for k, label in enumerate(("SDI", "SDO")):
+            ref = f"R{1 + k + 2 * i}"
+            SC.add_symbol(sub, "Device:R", 50.8 + 50.8 * k, 76.2, ref=ref, value="1k")
+            SC.label_pin(sub, f"{ref}.1", label, kind="hierarchical")
+            add_sheet_pin(root, name, label)
+    SC.connect_pins(root, "one.SDO", "two.SDI")
+    nets = {n["name"]: sorted(n["pins"]) for n in get_netlist(root)["nets"]}
+    assert nets["/one/SDO"] == ["R2.1", "R3.1"] and nets["/two/SDO"] == ["R4.1"], nets
+    assert read_sheet(str(Path(root).with_name("two.kicad_sch")))["nets"] == {"SDI": ["R3.1"], "SDO": ["R4.1"]}
+    redraw_schematic(root)
+    assert {n["name"]: sorted(n["pins"]) for n in get_netlist(root)["nets"]} == nets

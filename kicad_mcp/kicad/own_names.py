@@ -71,3 +71,11 @@ def own_names(path: Path, text: str) -> str:
             _MEMORY.clear()
         _MEMORY[key] = _with_own(text, {f"/{top}{at}" for at in places.get(path, [""])})
     return _MEMORY[key]
+
+
+def called_otherwise(path: Path, text: str, design: Path) -> bool:
+    """Whether the design with this root sheet has another name for a part of the sheet than the text says: a sheet in a folder that
+    several projects draw from belongs to none of them, and is read as its last save left it."""
+    root, places, texts = older.project(Path(design).resolve())
+    top = older.uuid_of(texts[root])
+    return _with_own(text, {f"/{top}{at}" for at in places.get(Path(path).resolve(), [])}) != text

@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from kicad_mcp.design.project import create_project
+from kicad_mcp.design.redraw import redraw_schematic
 from kicad_mcp.design.sync import get_netlist
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.sch.hierarchy import add_sheet
@@ -47,3 +50,17 @@ def test_numbering_leaves_numbered_parts_alone(work):
     root, psu = _design(work)
     assert annotate_schematic(root)["renamed"] == 0 and set(_nets(root)) == {"/psu/ONE", "/psu/TWO"}
     assert SC.add_symbol(psu, "Device:R", 152.4, 50.8)["ref"] == "R3"
+
+
+def test_a_redraw_leaves_a_sheet_of_several_projects_whose_names_differ(work):
+    """A sheet in a folder that five keyboards draw from: the redraw ended in "KeyError: 'J2.T'", a name of the last save."""
+    root, psu = _design(work)
+    shared = work / "shared" / "psu.kicad_sch"
+    shared.parent.mkdir()
+    Path(psu).rename(shared)
+    Path(root).write_text(Path(root).read_text(encoding="utf-8").replace('"psu.kicad_sch"', '"../shared/psu.kicad_sch"'), encoding="utf-8")
+    assert _nets(root) == {"/psu/ONE": ["R1.1"], "/psu/TWO": ["R2.1"]}
+    before = shared.read_bytes()
+    with pytest.raises(ValueError, match="psu.kicad_sch: .*another name in this design"):
+        redraw_schematic(root)
+    assert shared.read_bytes() == before
