@@ -60,6 +60,7 @@ ADC_TABLE_CPUS = ("stm32f0", "stm32f042", "stm32f072", "stm32f103", "stm32f4", "
 # net names that say a line is digital, for boards with no pin file (an ADC-capable pin is otherwise an analog input)
 DIGITAL_NET = re.compile(r"(^|[_\-/])(SW|BTN|BUTTON|KEY|PUSH|PWM|LED|TX|RX|EN|CS|NSS|SCK|SCL|SDA|MOSI|MISO|INT|IRQ|"
                          r"N?RST|RESET|DIR|STEP|CLK|BOOT|DE|RE|CTS|RTS)\d*($|[_\-/])", re.I)
+STICK_NET = re.compile(r"(^|[_\-/])(STICK|JOY(STICK)?)[_\-]?R[XY]\d*($|[_\-/])", re.I)      # STICK_RX: the right stick's X, no receive line
 PASSIVE_HEADS = ("R", "C", "L", "FB", "TP", "JP", "NT")
 SWITCHED_LOAD_HEADS = {"M": "motor", "MOT": "motor", "BZ": "buzzer", "LS": "speaker", "SP": "speaker",
                        "K": "relay", "RL": "relay", "LED": "led", "H": "heater", "FAN": "fan"}
@@ -385,7 +386,7 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
             continue
         if fw["pins"] and not re.search(r"ADC|ANALOG", p["function"] or "", re.I):
             continue                    # a pin file says what each pin is: only its analog ones (ADC1_IN0, GPIO_Analog) get a voltage
-        if not fw["pins"] and DIGITAL_NET.search(p["net"]):
+        if not fw["pins"] and DIGITAL_NET.search(p["net"]) and not STICK_NET.search(p["net"]):
             continue                    # no pin file: a net named as a switch, PWM, bus or LED line is digital
         owner = p["parts"][0] if p["parts"] else None
         analog.append({"id": p["net"], "pin": pin, "net": p["net"], "channel": p["adc_channel"], "part": owner})
