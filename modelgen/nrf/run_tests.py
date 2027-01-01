@@ -44,7 +44,7 @@ def platform(chip, on, work, tag):
     text = (CS / "chips" / f"{chip}.repl").read_text(encoding="utf-8")
     repl = work / f"{tag}.{chip}.repl"
     repl.write_text(text.replace("{data}", (CS / "chips" / f"{chip}.json").as_posix()), encoding="utf-8")
-    return repl, sorted(CS.glob("BoardmanNrf*.cs"), key=lambda p: (p.stem != "BoardmanNrf", p.name))
+    return repl, [CS / "BoardmanUsbDevice.cs"] + sorted(CS.glob("BoardmanNrf*.cs"), key=lambda p: (p.stem != "BoardmanNrf", p.name))
 
 
 def planted(files, plant, work, tag):
@@ -128,10 +128,21 @@ def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, e
             lines += [f'usbd Script "{TESTS / (name + ".expected.json")}"']
         if exp.get("supply"):
             lines += [f"clock HighVoltage {'true' if exp['supply'].get('vddh') != exp['supply'].get('vdd') else 'false'}"]
+        if exp.get("pins"):
+            lines += ["gpio0 Record true"]
+        if exp.get("uart0"):
+            lines += [f"uart0 CreateFileBackend @{work / (tag + '.uart')} true"]
+            (work / (tag + ".uart")).unlink(missing_ok=True)
+        if exp.get("spim0"):
+            lines += ["twi0 RecordMosi"]
     lines += list(extra) + steps(exp, SECONDS.get(name, 0.6))
     lines += [f"sysbus ReadDoubleWord {0x20000400 + 4 * i:#x}" for i in range(len(names))]
     if air:
         lines.append(f'air WriteHeard "{heard}"')
+    if on == "ours":
+        lines += [f'gpio0 WriteEdges "{work / (tag + ".edges")}"'] if exp.get("pins") else []
+        lines += [f'twi0 WriteMosi "{work / (tag + ".mosi")}"'] if exp.get("spim0") else []
+        lines += [f'usbd WriteScript "{work / (tag + ".usb.json")}"'] if exp.get("usb") else []
     lines.append("quit")
     resc = work / f"{tag}.resc"
     resc.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -157,8 +168,55 @@ def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, e
         more, ok = on_air(exp, json.loads(heard.read_text()) if heard.is_file() else [])
         bad += more
         good += ok
+    if on == "ours":
+        more, ok = outside(exp, work, tag)
+        bad += more
+        good += ok
     return {"name": name, "good": good, "bad": bad, "not_known": open_, "notes": notes, "values": values,
             "log": sorted(set(re.findall(r"\[(?:WARNING|ERROR)\] ([^\n]*)", out)))[:12]}
+
+
+def outside(exp, work, tag):
+    """What the chip did on its pins, serial lines and USB."""
+    bad, ok = [], 0
+
+    def read(end):
+        p = work / (tag + end)
+        return p.read_bytes() if p.is_file() else b""
+    if exp.get("uart0"):
+        sent, want = read(".uart").hex(), exp["uart0"]["hex"]
+        if sent == want:
+            ok += 1
+        else:
+            bad.append(f"uart0 sent {len(sent) // 2} bytes {sent[:80]}, expected {len(want) // 2}")
+    if exp.get("spim0"):
+        sent = read(".mosi").decode()
+        if sent.startswith(exp["spim0"]["mosi_starts"]):
+            ok += 1
+        else:
+            bad.append(f"MOSI {sent[:80]}, expected {exp['spim0']['mosi_starts']}")
+    edges = [tuple(int(x) for x in e.split()) for e in read(".edges").decode().splitlines()]
+    for pin, w in exp.get("pins", {}).items():
+        mine = [(t / 1000, v) for t, p, v in edges if p == int(pin[3:]) and w["from_us"] <= t / 1000 <= w["to_us"]]
+        up = [t for t, v in mine if v]
+        hz = (len(up) - 1) * 1e6 / (up[-1] - up[0]) if len(up) > 1 else 0
+        high = sum(b[0] - a[0] for a, b in zip(mine, mine[1:]) if a[1] and up and up[0] <= a[0] < up[-1])
+        duty = high / (up[-1] - up[0]) if len(up) > 1 else 0
+        for what, v, lim in (("Hz", hz, w["freq_hz"]), ("high of 1", duty, w["duty"])):
+            if lim["min"] <= v <= lim["max"]:
+                ok += 1
+            else:
+                bad.append(f"{pin}: {v:.4g} {what}, expected {lim}")
+    if exp.get("usb"):
+        steps_ = json.loads(read(".usb.json") or b"[]")
+        for i, s in enumerate(steps_):
+            if s["ok"]:
+                ok += 1
+            else:
+                bad.append(f"usb step {i}: {s['why'][:200]}  {json.dumps(exp['usb'][i])[:160]}")
+        if len(steps_) < len(exp["usb"]):
+            bad.append(f"usb: only {len(steps_)} of {len(exp['usb'])} steps were reached")
+    return bad, ok
 
 
 def on_air(exp, heard):

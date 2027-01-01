@@ -134,35 +134,86 @@ egu5: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40019000
     block: "EGU5"
     IRQ -> nvic@25
 
+gpio0: GPIOPort.BoardmanNrfGpio @ sysbus <0x50000500, +0x300>
+    data: "{data}"
+    block: "P0"
+    port: 0
+
+gpio1: GPIOPort.BoardmanNrfGpio @ sysbus <0x50000800, +0x300>
+    data: "{data}"
+    block: "P1"
+    port: 1
+
+gpiote: Miscellaneous.BoardmanNrfGpiote @ sysbus 0x40006000
+    data: "{data}"
+    block: "GPIOTE"
+    IRQ -> nvic@6
+
+saadc: Miscellaneous.BoardmanNrfSaadc @ sysbus 0x40007000
+    data: "{data}"
+    block: "SAADC"
+    IRQ -> nvic@7
+
+pwm0: Miscellaneous.BoardmanNrfPwm @ sysbus 0x4001c000
+    data: "{data}"
+    block: "PWM0"
+    IRQ -> nvic@28
+
+pwm1: Miscellaneous.BoardmanNrfPwm @ sysbus 0x40021000
+    data: "{data}"
+    block: "PWM1"
+    IRQ -> nvic@33
+
+pwm2: Miscellaneous.BoardmanNrfPwm @ sysbus 0x40022000
+    data: "{data}"
+    block: "PWM2"
+    IRQ -> nvic@34
+
+pwm3: Miscellaneous.BoardmanNrfPwm @ sysbus 0x4002d000
+    data: "{data}"
+    block: "PWM3"
+    IRQ -> nvic@45
+
+uart0: UART.BoardmanNrfUart @ sysbus 0x40002000
+    data: "{data}"
+    number: 0
+    IRQ -> nvic@2
+
+uart1: UART.BoardmanNrfUart @ sysbus 0x40028000
+    data: "{data}"
+    number: 1
+    IRQ -> nvic@40
+
+twi0: I2C.BoardmanNrfSerial @ sysbus 0x40003000
+    data: "{data}"
+    number: 0
+    IRQ -> nvic@3
+
+twi1: I2C.BoardmanNrfSerial @ sysbus 0x40004000
+    data: "{data}"
+    number: 1
+    IRQ -> nvic@4
+
+spi2: I2C.BoardmanNrfSerial @ sysbus 0x40023000
+    data: "{data}"
+    number: 2
+    i2c: false
+    IRQ -> nvic@35
+
+spi3: I2C.BoardmanNrfSerial @ sysbus 0x4002f000
+    data: "{data}"
+    number: 3
+    i2c: false
+    IRQ -> nvic@47
+
+usbd: USB.BoardmanNrfUsbd @ sysbus 0x40027000
+    data: "{data}"
+    block: "USBD"
+    IRQ -> nvic@39
+
 ppi: Miscellaneous.BoardmanNrfPpi @ sysbus 0x4001f000
     data: "{data}"
     block: "PPI"
-
-uart0: UART.NRF52840_UART @ sysbus 0x40002000
-    easyDMA: true
-    -> nvic@2
-
-uart1: UART.NRF52840_UART @ sysbus 0x40028000
-    easyDMA: true
-    -> nvic@40
-
-twi0: I2C.NRF52840_I2C @ sysbus 0x40003000
-    -> nvic@3
-
-twi1: I2C.NRF52840_I2C @ sysbus 0x40004000
-    -> nvic@4
-
-spi2: SPI.NRF52840_SPI @ sysbus 0x40023000
-    -> nvic@35
-
-gpio0: GPIOPort.NRF52840_GPIO @ sysbus 0x50000500
-
-gpio1: GPIOPort.NRF52840_GPIO @ sysbus 0x50000800
-
-gpiote: GPIOPort.NRF52840_GPIOTasksEvents @ sysbus 0x40006000
-    port0: gpio0
-    port1: gpio1
-    -> nvic@6
 
 i2s: Sound.NRF52840_I2S @ sysbus 0x40025000
     -> nvic@37

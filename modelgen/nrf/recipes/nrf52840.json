@@ -42,6 +42,19 @@
   "wdt": {"svd": "WDT", "model": "BoardmanNrfWdt"},
   "egu0": {"svd": "EGU0", "model": "BoardmanNrfEgu"}, "egu1": {"svd": "EGU1", "model": "BoardmanNrfEgu"}, "egu2": {"svd": "EGU2", "model": "BoardmanNrfEgu"},
   "egu3": {"svd": "EGU3", "model": "BoardmanNrfEgu"}, "egu4": {"svd": "EGU4", "model": "BoardmanNrfEgu"}, "egu5": {"svd": "EGU5", "model": "BoardmanNrfEgu"},
+  "gpio0": {"svd": "P0", "model": "BoardmanNrfGpio", "space": "GPIOPort", "window": [1280, 768], "lines": ["port: 0"]},
+  "gpio1": {"svd": "P1", "model": "BoardmanNrfGpio", "space": "GPIOPort", "window": [1280, 768], "lines": ["port: 1"]},
+  "gpiote": {"svd": "GPIOTE", "model": "BoardmanNrfGpiote"},
+  "saadc": {"svd": "SAADC", "model": "BoardmanNrfSaadc", "pins": [2, 3, 4, 5, 28, 29, 30, 31], "reference_v": 0.6, "convert_us": 2, "calibrate_us": 100,
+    "source": "PS 7.2 pin assignments AIN0 to AIN7; PS 6.23.11: conversion under 2 us, internal reference 0.6 V. calibrate_us is an assumption: the manual gives none"},
+  "pwm0": {"svd": "PWM0", "model": "BoardmanNrfPwm"}, "pwm1": {"svd": "PWM1", "model": "BoardmanNrfPwm"}, "pwm2": {"svd": "PWM2", "model": "BoardmanNrfPwm"}, "pwm3": {"svd": "PWM3", "model": "BoardmanNrfPwm"},
+  "uart0": {"svd": "UARTE0", "with": ["UART0"], "model": "BoardmanNrfUart", "space": "UART", "lines": ["number: 0"]},
+  "uart1": {"svd": "UARTE1", "model": "BoardmanNrfUart", "space": "UART", "lines": ["number: 1"], "alone": true},
+  "twi0": {"svd": "TWIM0", "with": ["TWI0", "SPIM0", "SPI0"], "model": "BoardmanNrfSerial", "space": "I2C", "lines": ["number: 0"]},
+  "twi1": {"svd": "TWIM1", "with": ["TWI1", "SPIM1", "SPI1"], "model": "BoardmanNrfSerial", "space": "I2C", "lines": ["number: 1"]},
+  "spi2": {"svd": "SPIM2", "with": ["SPI2"], "model": "BoardmanNrfSerial", "space": "I2C", "lines": ["number: 2", "i2c: false"]},
+  "spi3": {"svd": "SPIM3", "model": "BoardmanNrfSerial", "space": "I2C", "lines": ["number: 3", "i2c: false"], "alone": true},
+  "usbd": {"svd": "USBD", "model": "BoardmanNrfUsbd", "space": "USB", "ready_us": 30, "wakeup_allowed_us": 30, "source": "assumptions: the manual gives no times for READY and USBWUALLOWED"},
   "ppi": {"svd": "PPI", "model": "BoardmanNrfPpi", "fixed": {
      "20": ["TIMER0.COMPARE0", "RADIO.TXEN"], "21": ["TIMER0.COMPARE0", "RADIO.RXEN"], "22": ["TIMER0.COMPARE1", "RADIO.DISABLE"],
      "23": ["RADIO.BCMATCH", "AAR.START"], "24": ["RADIO.READY", "CCM.KSGEN"], "25": ["RADIO.ADDRESS", "CCM.CRYPT"],
@@ -50,14 +63,6 @@
     "source": "PS 6.16 pre-programmed channels"}
  },
  "renode": [
-  "uart0: UART.NRF52840_UART @ sysbus 0x40002000\n    easyDMA: true\n    -> nvic@2",
-  "uart1: UART.NRF52840_UART @ sysbus 0x40028000\n    easyDMA: true\n    -> nvic@40",
-  "twi0: I2C.NRF52840_I2C @ sysbus 0x40003000\n    -> nvic@3",
-  "twi1: I2C.NRF52840_I2C @ sysbus 0x40004000\n    -> nvic@4",
-  "spi2: SPI.NRF52840_SPI @ sysbus 0x40023000\n    -> nvic@35",
-  "gpio0: GPIOPort.NRF52840_GPIO @ sysbus 0x50000500",
-  "gpio1: GPIOPort.NRF52840_GPIO @ sysbus 0x50000800",
-  "gpiote: GPIOPort.NRF52840_GPIOTasksEvents @ sysbus 0x40006000\n    port0: gpio0\n    port1: gpio1\n    -> nvic@6",
   "i2s: Sound.NRF52840_I2S @ sysbus 0x40025000\n    -> nvic@37",
   "pdm: Sound.NRF52840_PDM @ sysbus 0x4001D000\n    -> nvic@29"
  ]

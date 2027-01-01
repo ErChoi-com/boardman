@@ -242,7 +242,21 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public bool Crystal;                    // the 32 MHz crystal runs: RADIO needs it
         public event Action LowClockChanged;
         public string ResetCause;               // why the next reset happens; null: firmware asked for it
-        public Action WakeUp;
+        public Action WakeUp;                   // set while the chip is in System OFF
+        public Func<bool> WakesAlready;
+
+        // the reason of the reset that is going on, whichever block asks first
+        public string Why => ResetCause ?? (Machine.ClockSource.CurrentValue.Ticks == reasonAt ? reason : null);
+
+        public void ReasonTaken(string why)
+        {
+            ResetCause = null;
+            reason = why;
+            reasonAt = Machine.ClockSource.CurrentValue.Ticks;
+        }
+
+        private string reason;
+        private ulong reasonAt = ulong.MaxValue;
 
         public event Action<bool> Slept;        // the processor goes to sleep (true) or wakes
         public bool Asleep { get; private set; }
@@ -582,6 +596,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     return 0;
             }
         }
+
+        public bool Knows(long offset) => offset >= 0 && offset / 4 < slots.Length && slots[offset / 4] != null;
 
         // the same, for a function that isn't switched on: registers it hasn't got are no fault
         public void WriteQuietly(long offset, uint value)
@@ -1294,7 +1310,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var keep = regs.Reg("RESETREAS").Value;
             var retained = new[] { "GPREGRET", "GPREGRET2" }.ToDictionary(r => r, r => regs.Reg(r).Value);
             var why = chip.ResetCause ?? (started ? "SREQ" : null);
-            chip.ResetCause = null;
+            chip.ReasonTaken(why);
             base.Reset();
             if(why != null)
             {
@@ -1325,7 +1341,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
-        // USB power comes and goes (volts at VBUS)
         // every task and event of the chip from here on, with its time; WriteTrace: "nanoseconds name" lines
         public bool Trace
         {
@@ -1338,6 +1353,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             File.WriteAllLines(file, (chip.Trace ?? new List<(ulong At, string What)>()).Select(t => $"{t.At / 1000} {t.What}"));
         }
 
+        // USB power comes and goes (volts at VBUS)
         public void SetVbus(double volts)
         {
             var on = volts >= 4.35;
@@ -1374,7 +1390,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 cpu.IsHalted = true;
             }
-            if(WakesAlready != null && WakesAlready())
+            if(chip.WakesAlready != null && chip.WakesAlready())
             {
                 Wake("OFF");
             }
@@ -1396,7 +1412,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             machine.RequestReset();
         }
 
-        public Func<bool> WakesAlready;
         public bool HighVoltage { get; set; }            // supplied through VDDH
         public bool IsOff => off;
 
@@ -1661,7 +1676,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public override void Reset()
         {
             // a soft reset doesn't stop a running watchdog
-            if(running && !biting && chip.ResetCause != "DOG" && chip.ResetCause != "RESETPIN" && chip.ResetCause != "OFF")
+            if(running && !biting && !(chip.Why is "DOG" or "RESETPIN" or "OFF"))
             {
                 var kept = new[] { "CRV", "RREN", "CONFIG", "RUNSTATUS" }.ToDictionary(n => n, n => regs.Reg(n).Value);
                 base.Reset();
@@ -1741,6 +1756,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public override void Reset()
         {
             active = null;
+            enable = 0;
             foreach(var f in functions)
             {
                 f.Function.Enable(false);
@@ -1750,7 +1766,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public override uint ReadDoubleWord(long offset)
         {
-            return offset == 0x500 ? enable : (active ?? functions[0].Function).Registers.Read(offset);
+            return offset == 0x500 ? enable : (active ?? functions.Select(f => f.Function).FirstOrDefault(f => f.Registers.Knows(offset)) ?? functions[0].Function).Registers.Read(offset);
         }
 
         public override void WriteDoubleWord(long offset, uint value)

@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 import layout  # noqa: E402
 
 OUT = HERE.parents[1] / "kicad_mcp" / "data" / "renode" / "chips"
-NOT_OPTIONS = ("svd", "model", "with", "source", "lines", "from")
+NOT_OPTIONS = ("svd", "model", "with", "source", "lines", "from", "space", "window", "alone")
 
 
 def merged(blocks):
@@ -50,8 +50,9 @@ def build(recipe, mdk):
         for extra in b.get("with", []):
             blocks[extra] = svd[prefix.format(extra)]
             blocks[extra]["options"] = one["options"]
-        lines = [f"{name}: {b.get('space', 'Miscellaneous')}.{b['model']} @ sysbus {one['base']:#x}", '    data: "{data}"']
-        if "with" not in b:
+        at = f"<{one['base'] + b['window'][0]:#x}, +{b['window'][1]:#x}>" if "window" in b else f"{one['base']:#x}"
+        lines = [f"{name}: {b.get('space', 'Miscellaneous')}.{b['model']} @ sysbus {at}", '    data: "{data}"']
+        if "with" not in b and not b.get("alone"):                # the model finds its blocks itself
             lines.append(f'    block: "{names[0]}"')
         lines += [f"    {x}" for x in b.get("lines", [])]
         if one["irq"] is not None:
