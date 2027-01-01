@@ -659,7 +659,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private void Begin(AirPacket p)
         {
-            if(state != State.Rx || receiving != null || p.Mhz != Mhz || !SameMode(p.Mode) || p.Start < listening + offset
+            if(state != State.Rx || receiving != null || p.Mhz != Mhz || !SameMode(p.Mode) || p.TimeOf(0) < listening + offset + Delay("rx_preamble")
                 || air == null || air.Level(p, this) < Limit(p.Mode) || (p.Cut != ulong.MaxValue && p.Cut < p.TimeOf(p.AddressBits)))
             {
                 return;
