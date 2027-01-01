@@ -49,7 +49,7 @@ def _lib_text(path: str) -> str:
 
 @lru_cache(maxsize=32)
 def _read_lib(path: str, mtime_ns: int, size: int) -> str:
-    return Path(path).read_text(encoding="utf-8")
+    return read_text(path)
 
 
 @lru_cache(maxsize=32)
