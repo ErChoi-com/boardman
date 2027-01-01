@@ -307,7 +307,7 @@ def told(tmp_path, cases) -> list[int]:
             for c in renode_chip.load_models(models, renode_exe()):
                 r.cmd(c, 60)
             r.cmd("mach create")
-            r.cmd(f"machine LoadPlatformDescription @{(d / f"{cpu}.repl").as_posix()}", 60)
+            r.cmd(f"machine LoadPlatformDescription @{(d / cpu).as_posix()}.repl", 60)
             r.cmd("cpu IsHalted true")
             r.cmd('emulation RunFor "0.000001"')
             at = rcc_address(chip_of([part[cpu]]).facts["series"])

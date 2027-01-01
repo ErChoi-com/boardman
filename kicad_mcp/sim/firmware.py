@@ -961,7 +961,8 @@ def run_script(name: str, **given) -> str:
     def spelt(x):                       # any text, a path with quotes, too
         return x if isinstance(x, int) else f"u''.join(map(unichr, {[ord(c) for c in x]}))"
     sets = [f"{k} = {spelt(v)}" for k, v in given.items()]
-    return f"python \"{'; '.join([*sets, f'execfile({spelt(str((Path(__file__).parents[1] / "data" / "renode" / name).resolve()))})'])}\""
+    script = str((Path(__file__).parents[1] / "data" / "renode" / name).resolve())
+    return 'python "' + "; ".join([*sets, f"execfile({spelt(script)})"]) + '"'
 
 
 LOADED = run_script("loaded.py")       # the monitor command to give once a program is loaded into a machine
