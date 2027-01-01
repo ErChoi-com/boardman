@@ -16,6 +16,7 @@ import math
 
 import numpy as np
 
+from ..kicad import sexpr as S
 from . import schematic as SC
 from . import text_size as T
 from . import sch_router as R
@@ -584,7 +585,7 @@ class Sheet:
         if pts:
             root.append(d.take((min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts),
                                 max(p[1] for p in pts)), SIGN))
-        at = next((SC.S.first(p, "at") for p in SC.S.find(lib, "property") if p[1] == "Value" and not T.hidden(p)), None)
+        at = next((S.first(p, "at") for p in S.find(lib, "property") if p[1] == "Value" and not T.hidden(p)), None)
         if at is not None:
             d.take(T.field_box(value, *SC._xform(float(at[1]), float(at[2]), 0, 0, 0, None)), TEXT)
         self._signs[rail] = d, (0, 1) if down else (0, -1), 0, root

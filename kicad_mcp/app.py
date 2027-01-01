@@ -44,6 +44,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from . import answer
 from .kicad import cli as _kicad_cli
 from .kicad import older
+from .kicad import sexpr as S
 from .kicad.files import save_board
 from .kicad.paths import (FOOTPRINT_DIR, KICAD_BIN, KICAD_CLI, KICAD_CONFIG, KICAD_SHARE, SYMBOL_DIR,  # noqa: F401
                           check_not_open, config_dir, kicad_vars, open_in_gui, resolve_fp_lib)  # (most for the tools' modules)
