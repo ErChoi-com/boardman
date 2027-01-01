@@ -1,4 +1,4 @@
-"""Writes what is said elsewhere about boardman's dependencies from dependencies.json: how much the usual install takes in README, the
+"""Writes what is said elsewhere about boardman's dependencies from dependencies.json: what README says is needed, the
 groups and the whole table in docs/setup.md, requirements.txt and requirements-test.txt. Run it after a change to that file; tests/test_install.py checks that it was.
 
     python scripts/write_setup.py
@@ -57,8 +57,22 @@ def usual(d: dict, *system) -> tuple[Dependencies, list[dict]]:
 def in_readme(d: dict) -> str:
     """What the usual install takes, in a sentence."""
     (down, mb), (windows, _), kicad = sizes(usual(d, *UBUNTU)[1]), sizes(usual(d, *WINDOWS)[1]), [sizes([i for i in usual(d, *s)[1] if i["name"] == "kicad"])[0] for s in (UBUNTU, WINDOWS)]
-    return (f"It downloads about {size(round(down, -1))} on Ubuntu ({size(mb)} on the disk) and {size(windows)} on Windows. "
-            f"KiCad 10 is {size(round(kicad[0], -1))} and {size(round(kicad[1], -1))} of that.")
+    return (f"**Everyone needs** [KiCad 10](https://www.kicad.org), ngspice and a few Python packages. The script gets them: {size(round(down, -1))} to download on Ubuntu\n"
+            f"({size(mb)} on the disk) and {size(windows)} on Windows, most of it KiCad ({size(round(kicad[0], -1))} and {size(round(kicad[1], -1))}).\n\n"
+            "**Only some work needs** one of these. Boardman asks when yours first does, and installs it after your yes. Downloads on Ubuntu, and on Windows in brackets:\n\n"
+            + "\n".join(f"- **{j['job']}:** {j['brings']}, {takes(d, j['items'], j.get('beside'))}" for j in d["jobs"])
+            + f"\n\n**To work on boardman itself,** `python3 install.py dev` gets what its tests need: {takes(d, ['dev'])}.")
+
+
+def takes(d: dict, items: list[str], beside: list[str] | None = None) -> str:
+    """What these download on top of the usual install, and of what is there `beside` it, on both systems."""
+    said = []
+    for system in (UBUNTU, WINDOWS):
+        deps, there = usual(d, *system)
+        have = {"git", *(i["name"] for i in [*there, *(deps.chosen(beside) if beside else [])])}        # git: boardman came with it
+        new = [i for i in deps.chosen(items) if i["name"] not in have]
+        said.append(size(sizes(new)[0]) if all({"packages", "comes_with"} & set(i) or i.get("get") for i in new) else "Linux only")
+    return f"{said[0]}{' more' if beside else ''} ({said[1]})"
 
 
 def groups_table(d: dict) -> str:

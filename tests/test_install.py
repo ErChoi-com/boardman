@@ -134,6 +134,14 @@ def test_the_environment_is_made_with_a_python_that_has_all_of_kicads_modules():
         assert kicads <= set(re.findall(r"\w+", code.split(";")[0])), code
 
 
+def test_readme_names_what_each_job_needs():
+    """Catches a job whose item has gone, and one that README lists though the usual install brings it."""
+    usual = {i["name"] for names in SYSTEMS.values() for i in I.Dependencies(LIST, names, {}).chosen([])}
+    assert all(set(j) <= {"job", "brings", "items", "beside"} and {*j["items"], *j.get("beside", [])} <= set(LIST["items"]) - usual for j in LIST["jobs"])
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert all(f"**{j['job']}:** {j['brings']}, " in readme for j in LIST["jobs"])
+
+
 def test_the_usual_install_stays_small():
     """Without a name it brings what boards need; the rest is installed when a call needs it. Catches a download that grows unseen."""
     for system, names in SYSTEMS.items():
