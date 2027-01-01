@@ -35,8 +35,9 @@ import threading
 import time
 from pathlib import Path
 
+from . import renode_chip
 from .backend import Backend, Snapshot
-from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty  # noqa: F401  (used from here too)
+from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty, timer_hz  # noqa: F401  (used from here too)
 from .fwsim import chip_for
 from .usb_overlay import Summary, output_report
 from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode, p_channel,
@@ -89,50 +90,39 @@ def repl_info(cpu: str, folder: Path | None = None) -> dict:
     {periph: {name: {type, addr, props}}, timer_af: {(port, pin, af): (timer, channel)}}."""
     folder = folder or renode_platform_dir()
     info = {"periph": {}, "timer_af": {}}
-
-    def read(path: Path, seen: set):
-        if path in seen or not path.is_file():
-            return
-        seen.add(path)
-        cur = kind = None
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            m = re.match(r'^using\s+"(.+)"', line)
-            if m:
-                inc = m.group(1)
-                read((path.parent / inc).resolve() if inc.startswith(".") else folder.parent.parent / inc, seen)
-                continue
-            m = _PERIPH.match(line)
-            if m:
-                cur = m.group(1)
-                info["periph"][cur] = {"type": m.group(2), "addr": int(m.group(3), 0), "props": {}}
-                continue
-            m = _PERIPH_AT.match(line)
-            if m:
-                cur, kind = m.groups()
-                continue
-            m = kind and _AT.match(line)
-            if m:
-                info["periph"][cur] = {"type": kind, "addr": int(m.group(1), 0), "props": {}}
-                kind = None
-                continue
-            m = _EXTEND.match(line)
-            if m:
-                cur, kind = m.group(1), None
-                continue
-            if not line.strip() or not line[:1].isspace():
-                cur = None if line.strip() else cur
-                continue
-            if cur is None:
-                continue
-            m = _CONN.match(line)
-            if m and cur.startswith("timer"):
-                for port, pin, af in _AF.findall(m.group(2)):
-                    info["timer_af"][(port, int(pin), int(af))] = (cur, int(m.group(1)))
-                continue
-            m = _PROP.match(line)
-            if m and cur in info["periph"]:
-                info["periph"][cur]["props"][m.group(1)] = m.group(2)
-    read(folder / f"{cpu}.repl", set())
+    cur = kind = None
+    for line in renode_chip.lines(cpu, folder):
+        m = _PERIPH.match(line)
+        if m:
+            cur = m.group(1)
+            info["periph"][cur] = {"type": m.group(2), "addr": int(m.group(3), 0), "props": {}}
+            continue
+        m = _PERIPH_AT.match(line)
+        if m:
+            cur, kind = m.groups()
+            continue
+        m = kind and _AT.match(line)
+        if m:
+            info["periph"][cur] = {"type": kind, "addr": int(m.group(1), 0), "props": {}}
+            kind = None
+            continue
+        m = _EXTEND.match(line)
+        if m:
+            cur, kind = m.group(1), None
+            continue
+        if not line.strip() or not line[:1].isspace():
+            cur = None if line.strip() else cur
+            continue
+        if cur is None:
+            continue
+        m = _CONN.match(line)
+        if m and cur.startswith("timer"):
+            for port, pin, af in _AF.findall(m.group(2)):
+                info["timer_af"][(port, int(pin), int(af))] = (cur, int(m.group(1)))
+            continue
+        m = _PROP.match(line)
+        if m and cur in info["periph"]:
+            info["periph"][cur]["props"][m.group(1)] = m.group(2)
     return info
 
 
@@ -209,8 +199,9 @@ def _rail_leds(S: _Sch, gpio_leds: set) -> list:
 
 
 def _switched_loads(S: _Sch, pin: str, net: str) -> list:
-    """Loads a transistor switches from this pin: pin -> (series R) -> gate/base of Q -> its drain or
-    collector net -> the motor / buzzer / relay on it. on: the pin's level that turns it on."""
+    """Loads a transistor switches from this pin: pin -> (series R) -> gate/base of Q -> the net it switches (its drain's, or a
+    high-side NMOS's source's) -> the motor / buzzer / relay on it. on: the pin's level that turns it on; to: where it pulls that net."""
+    from .firmware import _ground
     out = []
     for n, _ in S.through_r(net):
         for q, p in S.nets.get(n, []):
@@ -219,10 +210,13 @@ def _switched_loads(S: _Sch, pin: str, net: str) -> list:
             pins = S.parts[q].get("pins", {})
             if pins.get(p, {}).get("name", "").upper() not in ("G", "B"):
                 continue
-            for qp, d in pins.items():
-                if d.get("name", "").upper() not in ("D", "C"):
+            main = {d.get("name", "").upper(): d.get("net", "").lstrip("/") for d in pins.values()}
+            for drain, source in ((main.get("D"), main.get("S")), (main.get("C"), main.get("E"))):
+                fixed = drain is not None and S.supply(drain)
+                dnet, other = (source, drain) if fixed else (drain, source)
+                if dnet is None or fixed and S.supply(dnet):
                     continue
-                dnet = d.get("net", "").lstrip("/")
+                to = "low" if other and _ground(other) else "high" if other and S.supply(other) or p_channel(S.parts[q]) else "low"
                 for r, _ in S.nets.get(dnet, []):
                     if r == q or _passive(r):
                         continue
@@ -234,8 +228,39 @@ def _switched_loads(S: _Sch, pin: str, net: str) -> list:
                     if kind is None:
                         continue
                     out.append({"ref": r, "kind": kind, "value": info.get("value", ""), "via": q, "pin": pin,
-                                "on": "low" if p_channel(S.parts[q]) else "high"})
+                                "on": "low" if p_channel(S.parts[q]) else "high", "net": dnet, "to": to})
     return out
+
+
+def _as_loads(S: _Sch, switched: list) -> list:
+    """One entry for each load, with all the transistors on it (`by`). A part of more than two pins, a connector, is one load for each of its nets."""
+    from .firmware import _ground
+    out: dict = {}
+    for d in switched:
+        ends = S.two_pin(d["ref"])
+        several = not ends and len({x["net"] for x in switched if x["ref"] == d["ref"]}) > 1
+        ref = f"{d['ref']} {d['net']}" if several else d["ref"]
+        ld = out.setdefault(ref, {**{k: d[k] for k in ("kind", "value", "via", "pin", "on")}, "ref": ref, "by": [], "ends": []})
+        if {k: d[k] for k in ("via", "pin", "on", "to", "net")} not in ld["by"]:
+            ld["by"].append({k: d[k] for k in ("via", "pin", "on", "to", "net")})
+        ld["ends"] = [[n, "low" if _ground(n) else "high" if S.supply(n) else None] for n in ends or ()]
+    return list(out.values())
+
+
+def load_drive(ld: dict, on_time: dict) -> float:
+    """How much of the time current flows through a load, by the share of time {transistor: 0 to 1} that each is on: 1 always, negative
+    from its second end to its first (an H-bridge's other direction). Two switches in series are taken as on together."""
+    def pulls(net, to, rail=None):
+        return max([on_time[d["via"]] for d in ld["by"] if d["net"] == net and d["to"] == to] + [float(rail == to)])
+    if len(ld["ends"]) != 2 or ld["ends"][0][0] == ld["ends"][1][0]:
+        return max(on_time.values(), default=0.0)
+    (a, at_a), (b, at_b) = ld["ends"]
+    known = {d["net"] for d in ld["by"]} | {n for n, rail in ld["ends"] if rail}
+    if {a, b} - known:                              # its other end goes somewhere that isn't followed: taken as the supply that it needs
+        return max(on_time.values())
+    forth = min(pulls(a, "high", at_a), pulls(b, "low", at_b))
+    back = min(pulls(b, "high", at_b), pulls(a, "low", at_a))
+    return forth if forth >= back else -back
 
 
 def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: str | None = None, chips=None) -> dict:
@@ -283,7 +308,7 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             "timer_could": _f1_timers(S, board["pins"], set(periph)) if gpio_layout == "f1" else {},
             "uarts": uarts + ([ex["usb"]] if ex["usb"] else []),
             "firmware_uarts": ex["uarts"] + ([ex["usb"]] if ex["uarts"] and ex["usb"] else []),
-            "not_simulated": not_simulated, "clock_hz": fw.get("sysclk_hz") or ex["systick_hz"], **(own := _board_parts(S, ex["attached"])),
+            "not_simulated": not_simulated, "clock_hz": fw.get("sysclk_hz"), **(own := _board_parts(S, ex["attached"])),
             **around(S, board, own["parts"]), **board}
 
 
@@ -369,7 +394,7 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
              "value": S.parts[ref].get("value", ""), "path": f"sysbus.{place(d['pin'])[0]}.{_ident(ref)}"}
             for ref, d in sorted(ex_leds.items())]
     rail_leds = _rail_leds(S, set(ex_leds))
-    loads = [ld for pin, p in pins.items() for ld in _switched_loads(S, pin, p["net"])]
+    loads = _as_loads(S, [ld for pin, p in pins.items() for ld in _switched_loads(S, pin, p["net"])])
 
     # analog: ADC pins grouped by the part they read; a group of two is a stick, its digital pin its push
     analog, groups = [], {}
@@ -562,15 +587,18 @@ class Bench:
             leds[led["ref"]] = {"on": True, "colour": led["colour"], "pin": None, "rail": True}
         loads = {}
         for ld in p["loads"]:
-            q = pins.get(ld["pin"], {})
-            if q.get("mode") in ("out", "af") and q.get("duty") is not None:
-                drive = q["duty"]
-            elif q.get("mode") == "out":
-                drive = float(q.get("level", 0))
-            else:
-                drive = None            # nothing drives the gate: off
-            drive = 0.0 if drive is None else 1 - drive if ld["on"] == "low" else drive
-            loads[ld["ref"]] = {"kind": ld["kind"], "drive": round(drive, 4), "pin": ld["pin"], "via": ld["via"]}
+            on_time = {}
+            for by in ld["by"]:
+                q = pins.get(by["pin"], {})
+                if q.get("mode") in ("out", "af") and q.get("duty") is not None:
+                    high = q["duty"]
+                elif q.get("mode") == "out":
+                    high = float(q.get("level", 0))
+                else:
+                    high = None             # nothing drives the gate: off
+                on_time[by["via"]] = 0.0 if high is None else 1 - high if by["on"] == "low" else high
+            drive = load_drive(ld, on_time)
+            loads[ld["ref"]] = {"kind": ld["kind"], "drive": round(abs(drive), 4), **({"reversed": True} if drive < 0 else {}), "pin": ld["pin"], "via": ld["via"]}
         buttons = {b["id"]: {"pressed": self.pressed[b["id"]], "pin": b["pin"],
                              "level": pins.get(b["pin"], {}).get("level")} for b in p["buttons"]}
         return {**({"screens": self.screens} if self.screens else {}), "t": round(self.t, 6), "pins": pins, "leds": leds, "loads": loads, "buttons": buttons,
@@ -647,9 +675,8 @@ class Bench:
         key = str(name).strip()
         pn = pin_name(key) or key
         if "button" in kinds:
-            for b in p["buttons"]:
-                if key in (b["id"], b["net"], b["pin"]) or key.upper() == str(b["label"]).upper():
-                    return "button", b
+            if b := by_name(p["buttons"], key, "button", "id", "net", "pin", label="label"):
+                return "button", b
         if "analog" in kinds:
             for a in p["analog"]:
                 if key in (a["id"], a["net"]) or pn == a["pin"]:
@@ -676,11 +703,11 @@ class Bench:
 
     def set(self, name: str, value):
         """An analog input to `value` volts, or a pin to 'high' / 'low' / 'auto' (follow the pulls),
-        or a button to pressed (True) / released (False)."""
+        or a button to pressed (True) / released (False), which 'high' or 'low' say by the level that it then gives."""
         kind, d = self._find(name)
         with self._turn():
             if kind == "button":
-                self.pressed[d["id"]] = _truthy(value)
+                self.pressed[d["id"]] = is_pressed(d, value)
             elif kind == "analog" and str(value).lower() in ("auto", "none", "release", "pull", "high", "low"):
                 self._analog_level(d, str(value).lower())
             elif kind == "analog":
@@ -729,10 +756,10 @@ class Bench:
             return self.backend.read_many(places)
 
     def pwm_hz(self, timer: str | None) -> float | None:
-        """A timer's PWM frequency from its registers, with the firmware's clock taken as the timer's; None where neither is known."""
+        """A timer's PWM frequency from its registers, and the clock it counts at; None where neither is known."""
         r = self.regs.get((timer or "").split(" ")[0], {})
-        clock = self.plan.get("clock_hz")
-        return clock / ((r["PSC"] + 1) * (r["ARR"] + 1)) if clock and "ARR" in r else None
+        clock = r.get("HZ") or self.plan.get("clock_hz")
+        return timer_hz(r, clock, timer) if clock and "ARR" in r else None
 
     def _part(self, ref: str) -> dict:
         for d in self.plan.get("parts", ()):
@@ -826,7 +853,11 @@ class Bench:
             self.errors = []
             self._boot()
             if port:                    # the same port again: whoever was attached has to attach anew
-                self.usbip_port = self.backend.usbip(port)
+                self.usbip_port = None
+                try:
+                    self.usbip_port = self.backend.usbip(port)
+                except ValueError as e:
+                    self.add_error(f"after the restart {e}")
         if was and not self._closed:
             self.resume()
 
@@ -896,10 +927,29 @@ def make_bench(schematic: str, elf: str, firmware: str | None = None, pcb: str |
     return Bench(schematic, elf, firmware, pcb, mcu, mips, work_dir, chips)
 
 
-def _truthy(v) -> bool:
-    if isinstance(v, str):
-        return v.strip().lower() in ("1", "true", "yes", "pressed", "press", "down", "on")
-    return bool(v)
+def by_name(rows: list, name: str, what: str, *keys, label: str | None = None) -> dict | None:
+    """The row whose ref, net or pin (keys) is this name, else the one whose label is; a label that several have says nothing."""
+    for r in rows:
+        if name in [str(r.get(k)) for k in keys]:
+            return r
+    same = [r for r in rows if label and str(r.get(label)).upper() == name.upper()]
+    if len(same) > 1:
+        raise KeyError(f"{len(same)} {what}s are labelled {name!r}: give one of {', '.join(str(r[keys[0]]) for r in same)}")
+    return same[0] if same else None
+
+
+PRESSED = {"pressed": True, "press": True, "yes": True, "down": True, "closed": True, "on": True, "true": True, "1": True, "1.0": True,
+           "released": False, "up": False, "open": False, "off": False, "false": False, "0": False, "0.0": False, "none": False, "auto": False}
+
+
+def is_pressed(button: dict, value) -> bool:
+    """What a value says of a button: pressed or not in words, or the level that its pin is to have."""
+    word = str(value).strip().lower()
+    if word in ("high", "low"):
+        return word == button["pressed_level"]
+    if word not in PRESSED:
+        raise ValueError(f"{button['id']}: give pressed or released, or high or low for its pin's level, not {value!r}")
+    return PRESSED[word]
 
 
 def find_files(path: str, elf: str | None, firmware: str | None, pcb: str | None):

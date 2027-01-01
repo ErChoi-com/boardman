@@ -13,7 +13,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .bench import _truthy
+from .bench import is_pressed
 from .bench_circuit import STRETCH_S, CircuitRun
 from .bench_elements import FOLDER, Kinds
 from .bench_layout import FILE, Layout, addresses
@@ -262,7 +262,7 @@ class Desk:
         a, word = self.here.address_of(name), str(value).lower()
         level = {"high": True, "low": False, "1": True, "0": False, "true": True, "false": False, "h": True, "l": False, "on": True, "off": False}
         if a.startswith("button:"):
-            return self.give({a: _truthy(value)})
+            return self.give({a: is_pressed(self.bench._find(name, ("button",))[1], value)})
         if a.startswith("pin:"):
             if word not in level and word not in LET_GO:
                 raise ValueError(f"{name}: give high, low or auto, not {value!r}")

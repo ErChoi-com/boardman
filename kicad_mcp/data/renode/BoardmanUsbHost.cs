@@ -199,9 +199,11 @@ namespace Antmicro.Renode.Peripherals.USB
             {
                 Advance(current);
             }
+            // a HID driver listens once it has read what the reports are
+            var unread = requests.Any(t => t.Name == ReportDescriptor) || current?.Name == ReportDescriptor;
             foreach(var p in ins.ToArray())
             {
-                if(tick >= p.Next)
+                if(tick >= p.Next && !(unread && p.Class == ClassHid))
                 {
                     p.Next = tick + (p.Type == Interrupt ? (ulong)p.Interval * Ms(1) : 1);
                     PollIn(p);
@@ -248,10 +250,12 @@ namespace Antmicro.Renode.Peripherals.USB
             }
         }
 
-        // which output reports a report descriptor declares (HID 1.11 6.2.2: items of 0, 1, 2 or 4 data bytes)
-        private static void OutputReports(Hid h, List<byte> d)
+        // which output reports a report descriptor declares, and how long its input reports are (HID 1.11 6.2.2: items of 0, 1, 2 or 4 data bytes)
+        private static void ReadReports(Hid h, List<byte> d)
         {
             var id = (byte)0;
+            int size = 0, count = 0;
+            var pushed = new Stack<Tuple<byte, int, int>>();
             for(var i = 0; i < d.Count;)
             {
                 if(d[i] == 0xFE)                // a long item: its size is the next byte
@@ -269,8 +273,46 @@ namespace Antmicro.Renode.Peripherals.USB
                     h.HasOutput = true;
                     h.OutputIds.Add(id);
                 }
-                i += 1 + ((d[i] & 3) == 3 ? 4 : d[i] & 3);
+                var bytes = (d[i] & 3) == 3 ? 4 : d[i] & 3;
+                var value = d.Skip(i + 1).Take(bytes).Select((b, n) => b << 8 * n).Sum();
+                switch(d[i] & 0xFC)
+                {
+                case 0x74:
+                    size = value;
+                    break;
+                case 0x94:
+                    count = value;
+                    break;
+                case 0xA4:
+                    pushed.Push(Tuple.Create(id, size, count));
+                    break;
+                case 0xB4:
+                    if(pushed.Count > 0)
+                    {
+                        (id, size, count) = (pushed.Peek().Item1, pushed.Peek().Item2, pushed.Pop().Item3);
+                    }
+                    break;
+                case 0x80:
+                    h.InputBits[id] = (h.InputBits.TryGetValue(id, out var bits) ? bits : 0) + size * count;
+                    break;
+                }
+                i += 1 + bytes;
             }
+        }
+
+        // a report longer than a packet comes in several, the last one shorter or the one that makes it whole (USB 2.0 5.7.3)
+        private byte[] Whole(Pipe p, byte[] packet)
+        {
+            p.Part.AddRange(packet);
+            var h = hids.FirstOrDefault(x => x.Number == p.Interface);
+            var id = h != null && h.HasIds && p.Part.Count > 0 ? p.Part[0] : (byte)0;
+            if(packet.Length == p.Size && h != null && h.InputBits.TryGetValue(id, out var bits) && p.Part.Count < (bits + 7) / 8 + (h.HasIds ? 1 : 0))
+            {
+                return null;
+            }
+            var all = p.Part.ToArray();
+            p.Part.Clear();
+            return all;
         }
 
         private void PollIn(Pipe p)
@@ -306,6 +348,11 @@ namespace Antmicro.Renode.Peripherals.USB
                 else
                 {
                     ReportCount++;
+                    data = Whole(p, data);
+                    if(data == null)
+                    {
+                        return;
+                    }
                     var hex = Hex(data);
                     if(hex != p.Last)       // a device may send the same report every millisecond
                     {
@@ -612,8 +659,8 @@ namespace Antmicro.Renode.Peripherals.USB
                     var hid = new Hid { Number = number };
                     hids.Add(hid);
                     Control(0x21, 0x0A, 0, number, new byte[0], "set_idle", null);       // a device may stall this one
-                    Control(0x81, 6, 0x2200, number, new byte[config[i + 7] | (config[i + 8] << 8)], "report_descriptor",
-                            t => OutputReports(hid, t.Got));
+                    Control(0x81, 6, 0x2200, number, new byte[config[i + 7] | (config[i + 8] << 8)], ReportDescriptor,
+                            t => ReadReports(hid, t.Got));
                 }
                 else if(type == 5 && config[i] >= 7)
                 {
@@ -665,6 +712,10 @@ namespace Antmicro.Renode.Peripherals.USB
         // ------------------------------------------------------------------ the log
         private void Log(string kind, string fields)
         {
+            if(machine.SystemBus.TryGetCurrentCPU(out var cpu) && cpu.OnPossessedThread)
+            {
+                cpu.SyncTime();         // Renode's clock moves once per slice of time
+            }
             var t = machine.ElapsedVirtualTime.TimeElapsed.TotalSeconds;
             lock(events)
             {
@@ -699,6 +750,7 @@ namespace Antmicro.Renode.Peripherals.USB
 
         private static ulong Ms(int ms) => (ulong)ms * TicksPerSecond / 1000;
 
+        private const string ReportDescriptor = "report_descriptor";
         private const ulong TicksPerSecond = 8000;      // one try per endpoint every 125 us
         private const int NewAddress = 5, SilentTries = 24, Bulk = 2, Interrupt = 3;
         private const int ClassCdc = 2, ClassHid = 3, ClassCdcData = 10;
@@ -729,6 +781,7 @@ namespace Antmicro.Renode.Peripherals.USB
             public int Number;
             public bool HasOutput, HasIds;
             public readonly HashSet<byte> OutputIds = new HashSet<byte>();
+            public readonly Dictionary<byte, int> InputBits = new Dictionary<byte, int>();      // of each report ID's input report
         }
 
         private class Pipe
@@ -738,6 +791,7 @@ namespace Antmicro.Renode.Peripherals.USB
             public bool Data1;
             public string Last;
             public readonly Queue<byte[]> Queue = new Queue<byte[]>();
+            public readonly List<byte> Part = new List<byte>();         // of a report whose other packets are still to come
         }
 
         private class Transfer
