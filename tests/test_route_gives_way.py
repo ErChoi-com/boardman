@@ -366,6 +366,32 @@ def test_a_supply_pads_via_gives_way_when_a_routed_board_is_gone_on_from(board):
     assert unconnected(board) == 0 and vias and all(abs(v.y - pt(0, 120).y) > 200000 for v in vias), (out["failed"], vias)
 
 
+def test_a_board_a_few_short_is_laid_afresh_from_another_start_and_the_best_stands(board):
+    """Of four runs of a drone, with the search's allowance a few per cent apart, two ended one and two connections short, after twelve minutes of taking
+    up what stood round them. Another start got there in three."""
+    _walled_in(board)
+    b = load(board)
+    had, asked, shut = {t.m_Uuid.AsString() for t in b.GetTracks()}, [], Path(board).read_bytes()
+    for t in [t for t in b.GetTracks() if t.GetLayer() == pcbnew.B_Cu]:
+        b.Delete(t)
+    save(b, board), forget(board)
+    G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 5}})
+    whole = Path(board).read_bytes()
+    Path(board).write_bytes(shut)
+
+    def afresh(start):
+        asked.append(start)
+        Path(board).write_bytes(whole if start == 2 else shut)
+        forget(board)
+        return {"written": True, "failed": []}
+    forget(board)
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2}
+    assert G._give_way(board, had, None, None, failed, afresh=afresh) == {} and not asked        # one of two connections is not a few
+    out = G._give_way(board, had, None, None, {**failed, "total": 100}, afresh=afresh)
+    assert asked == [1, 2] and out["unrouted_after"] == 0 and unconnected(board) == 0, out
+    assert [g["open_after"] for g in out["gave_way"] if "start" in g] == [1, 0]
+
+
 def test_every_distance_is_tried_before_it_stops(board, monkeypatch):
     """The search used to end once as much work as the run itself had gained nothing: one round, on a full board. An interface card kept three
     connections open that way. Then it ended after two rounds: a USB hub's last ground pin and one of a rover's two came with the ones after."""

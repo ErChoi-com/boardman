@@ -480,3 +480,19 @@ def test_the_tries_before_a_plane_is_crossed_leave_time_to_cross_it(crowded, mon
     monkeypatch.setattr(guided_route, "_kept_whole", lambda b, plan: plan)
     route_board(crowded, plan=PLAN, time_limit_s=10_000)
     assert 4_000 < left["_give_way"] <= 5_000 < 9_000 < left["_across_planes"]
+
+
+def test_what_is_kept_back_to_clean_up_grows_with_the_board(crowded, monkeypatch):
+    """A look at the board took a second when it was bare and sixteen when it was full, and the cleaning up takes as many looks either way: with what
+    was kept back for it measured at the start, a run of half an hour came back up to five minutes late."""
+    from kicad_mcp.pcb import guided_route
+    now = time.monotonic()
+    monkeypatch.setattr(guided_route, "_CLOCK", [now + 5_000, now + 10_000])
+    monkeypatch.setattr(Budget, "stop_at", now + 10_000)
+    guided_route._look(crowded, None, {})
+    first = Budget.stop_at
+    assert now + 5_000 < first < now + 10_000
+    check = guided_route._drc_json
+    monkeypatch.setattr(guided_route, "_drc_json", lambda p: (time.sleep(3), check(p))[1])
+    guided_route._look(crowded, None, {})
+    assert Budget.stop_at <= now + 10_000 - 3 * guided_route.FINISH and Budget.stop_at <= first

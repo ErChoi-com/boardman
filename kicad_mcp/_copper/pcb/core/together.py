@@ -14,10 +14,12 @@ from .pieces import is_open
 from .types import Budget, Ctx, StageReport
 
 FIRST = 0.2             # what a crossing is worth in the first round, in vias (ripup.via_worth): next to nothing
+STARTS = (1.0, 1.5, 2.0)        # ... times this, by the plan's ``start``: another beginning, another end
 GROW = (1.3, 1.2, 1.4)  # ... this much more in each round after it. Who ends up where hangs on small things, so a board that isn't finished is tried
                         # again from the start with the next one, and the best stands. (At 1.5 the ways set before they had spread out)
 TOP = 12.0              # ... and never more than this many vias, nor than the way round the board: a track that went further to spare one crossing
                         # lay in the way of several others
+FEW = 0.03              # of all connections: with more than that open after one try the board lacks the room, and the others end no better
 HEAT_GROWS = 0.01       # a spot gets ripup.HEAT dearer for good each time two lay across there, and by this share of a crossing's price
 STALL = 5               # rounds without a better board until what still lies across something looks twice as far to the side
 EFFORT = 12.0           # these searches may look at this many times as much as the first ones did
@@ -173,6 +175,8 @@ def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
             low, best = left(), (state.snapshot(), ctx.others.save(ctx))
         state.restore(start[0])
         ctx.others.back(ctx, start[1])
+        if low[0] > FEW * len(ctx.conns):
+            break                       # there is no room for so many, whatever the beginning
     state.restore(best[0])
     ctx.others.back(ctx, best[1])
     rep.data["after"] = low[0]
@@ -198,7 +202,7 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
 
     todo = missing()
     low = len(todo), _cut_off(ctx)
-    best, price, effort, since, wider, at = (state.snapshot(), ctx.others.save(ctx)), FIRST * near, getattr(ctx.cfg, "effort", 1.0), 0, 0, 0
+    best, price, effort, since, wider, at = (state.snapshot(), ctx.others.save(ctx)), FIRST * STARTS[getattr(ctx.x, "start", 0)] * near, getattr(ctx.cfg, "effort", 1.0), 0, 0, 0
     ctx.cfg.effort = effort * EFFORT
     try:
         while todo and at < ROUNDS and not budget.spent_out():

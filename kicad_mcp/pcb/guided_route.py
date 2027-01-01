@@ -51,10 +51,12 @@ ASIDE = 10              # times the length: what a pair's middle line pays withi
 MOVES = 4               # of going on with all of this run's copper movable, at most, before any is taken up (_give_way)
 GIVE_WAY = (5, 10, 7, 15)       # lanes: how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left; twice through at most
+AFRESH = 2.5            # times the main run: how long one such start with its moves may take, where there is a limit
 GIVE_WAY_OF_TIME = 0.5  # of the time that is left, where there is a limit and a plane could still be crossed: on a board of 745 connections that gave
 #                          off at 53 open after half an hour, 16 of them went across its supply plane within a second, and were never tried
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
-FINISH = 16             # times one look at the board (fill and DRC): what is kept back of time_limit_s to clean up and check what the search leaves
+FINISH = 18             # times one look at the board (fill and DRC): what is kept back of time_limit_s to clean up and check what the search leaves
+_CLOCK: list = []       # of a run with a limit: when half of it is over, and when all is
 DETOUR_LIMIT = 2.0      # a net this many times as long as its pads need is named in the answer (_long_ways)
 _ADVICE = ("portfolio", "judge", "stages", "passes")
 
@@ -127,8 +129,9 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     begun_at = time.monotonic()
     try:
         if time_limit_s:
+            _CLOCK[:] = begun_at + time_limit_s / 2, begun_at + time_limit_s
+            Budget.stop_at = _CLOCK[1]
             _look(board_path, nets, {})
-            Budget.stop_at = begun_at + max(time_limit_s - FINISH * (time.monotonic() - begun_at), time_limit_s / 2)
         clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
         cool = _heat_first(board_path, plan, nets, how) if pour_vias is not False and ripup == "none" and not dry_run else {}
         old = {t.GetNetname() for t in load(board_path).GetTracks()} & set(wide.get("widths_for_current") or {})
@@ -142,9 +145,19 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         if way.get("nets"):
             # what moves is counted again by the main run; a net with copper from before this call doesn't move
             first["closed"] = n_old - len(_look(board_path, sorted(old), {})[0]) if old else 0
-            out = _clean(session.route(_pr(board_path), plan=plan, ripup="move", **way))
-        else:
-            out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
+        bare, t_main = Path(board_path).read_bytes(), time.monotonic()
+
+        def main(start: int = 0) -> dict:
+            steer = {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "start": start}} if start else plan
+            how = {"ripup": "move", **way} if way.get("nets") else {"ripup": ripup, "nets": nets, "dry_run": dry_run}
+            return _clean(session.route(_pr(board_path), plan=steer, **how))
+
+        def afresh(start: int) -> dict:
+            write_bytes(board_path, bare)
+            forget(board_path)
+            return main(start)
+        out = main()
+        t_main = time.monotonic() - t_main
         if ripup == "move" and out.get("written"):
             opens, bad = _look(board_path, nets, out)
             if len(opens) > len(begun[0]) or bad > begun[1]:
@@ -161,7 +174,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         if out.get("written"):
             # where the limit won't do for both, going on with what the board allows so far leaves as much time for going across a plane
             with Budget.part(GIVE_WAY_OF_TIME if whole else 1.0):
-                out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current"), how))
+                out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current"), how, afresh if ripup == "none" else None, t_main))
         if not dry_run and (out.get("failed") or out.get("unrouted_after")) and not Budget.late():
             if late := _thin_at_last(board_path, had, plan, asked, nets, out):
                 out.update(late)
@@ -210,6 +223,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         forget(board_path)
         _labels(os.urandom(16))
         late, Budget.stop_at = Budget.late(), None
+        _CLOCK.clear()
     if late:
         out["time_limit"] = {"seconds": time_limit_s, "took": round(time.monotonic() - begun_at), "note": "the time was up before the search was done: "
                              "this is the best board it had by then. More time, or ripup='move' on this board, goes on from it"}
@@ -585,10 +599,13 @@ def _look(board_path: str, nets: list[str] | None, out: dict, but: set = frozens
     """(what is open now of what this run is to route, DRC errors but these types), the pours filled.
     (The router itself asks whether a bridged mask opening is new, or one that was so before a track came: new_markers.)"""
     from .routing import _fill
+    begun = time.monotonic()
     skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
     boardmod.filled(Path(board_path), lambda: _fill(board_path))
     forget(board_path)
     d = _drc_json(board_path)
+    if _CLOCK and Budget.stop_at is not None:           # (the fuller the board, the longer it takes, and so does the cleaning up)
+        Budget.stop_at = min(Budget.stop_at, max(_CLOCK[0], _CLOCK[1] - FINISH * (time.monotonic() - begun)))
     # a line that isn't whole yet is too short beside the rest of its bus: that is the open connection again, not an error of its own
     loose = {n for u in _still_open(d, None, set()) for n in u["nets"]}
     short = lambda v: v.get("type") in ("skew_out_of_range", "length_out_of_range") and loose & {  # noqa: E731
@@ -596,10 +613,13 @@ def _look(board_path: str, nets: list[str] | None, out: dict, but: set = frozens
     return _still_open(d, nets, skipped), sum(v.get("severity") == "error" and v.get("type") not in but and not short(v) for v in d.get("violations", []))
 
 
-def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None, how: dict | None = None) -> dict:
+def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None, how: dict | None = None,
+              afresh=None, took: float = 0.0) -> dict:
     """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
     crowded board it can take a pad's only way out. So, while something is open, the router first goes on with all that this run laid,
-    movable (MOVES, and so after each round below that closed something), the nets with a stated current too: they keep their width. Then: this run's copper round the ends of
+    movable (MOVES, and so after each round below that closed something), the nets with a stated current too: they keep their width. A board that is a few
+    connections short even so is laid once more from nothing, from another start (afresh(1), afresh(2); took: how long the first time took), and the best
+    of them stands. Then: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
     more DRC errors. Not taken up: copper that was there before the run (had), the vias in a chip's exposed pad, and in the first round a crystal's or a
     pair's nets, unless one is open itself; later also those that stand right at an open end, and always whole: a pair
@@ -607,6 +627,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
     at an open end goes, and unless the round before gained nothing they are laid again first and at full width: a
     supply taken up with the crowd came back thin. Over when nothing is open, or
     once every distance of GIVE_WAY in turn brought no gain."""
+    from .._copper.pcb.core import together
     from .._copper.pcb.guided import session
     from .pour_vias import cooling
     if not (out.get("unrouted_after") or out.get("failed")):
@@ -632,6 +653,22 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             opens, errors, failed = now, bad, new.get("failed") or []
             got = {**got, "failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens)}
     all_may_move()
+    for start in (1, 2) if afresh and len(opens) <= together.FEW * out["total"] else ():
+        if not opens or Budget.late() or Budget.stop_at is not None and time.monotonic() + AFRESH * took > Budget.stop_at:
+            break
+        was, stands = Path(board_path).read_bytes(), (opens, errors, failed, got)
+        new = afresh(start)
+        opens, errors = _look(board_path, nets, out)
+        failed = new.get("failed") or []
+        got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),
+               **({"diff_pairs": new["diff_pairs"]} if new.get("diff_pairs") else {})}
+        rounds.append({"start": start, "open_before": len(stands[0]), "open_after": len(opens)})
+        if new.get("written") and errors <= stands[1]:
+            all_may_move()
+        if not new.get("written") or errors > stands[1] or len(opens) >= len(stands[0]):
+            write_bytes(board_path, was)
+            forget(board_path)
+            opens, errors, failed, got = stands
     lane = _lane(load(board_path))
     for mm in (n * lane for n in GIVE_WAY * 2):
         if not opens or idle == len(GIVE_WAY) or Budget.late():
