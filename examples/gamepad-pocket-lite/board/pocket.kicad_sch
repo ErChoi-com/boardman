@@ -1,0 +1,264 @@
+(kicad_sch
+	(version 20250114)
+	(generator "kicad_mcp")
+	(uuid "a9a9855a-bf14-482d-80fa-97442ef188ee")
+	(paper "A4")
+	(lib_symbols)
+	(sheet
+		(at 30.48 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "77c0a31b-36bb-49ab-b97a-c4609f2850b0")
+		(property "Sheetname" "power"
+			(at 30.48 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "power.kicad_sch"
+			(at 30.48 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "pocket"
+				(path "/a9a9855a-bf14-482d-80fa-97442ef188ee"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 74.93 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "b6dfa5c2-f46b-4ae3-87db-83159e198228")
+		(property "Sheetname" "radio"
+			(at 74.93 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "radio.kicad_sch"
+			(at 74.93 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "pocket"
+				(path "/a9a9855a-bf14-482d-80fa-97442ef188ee"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 119.38 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "797f4125-95da-4c0c-b691-9a9d8a50fef5")
+		(property "Sheetname" "sticks"
+			(at 119.38 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "sticks.kicad_sch"
+			(at 119.38 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "pocket"
+				(path "/a9a9855a-bf14-482d-80fa-97442ef188ee"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 165.1 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "f7599110-1f8c-4353-8676-d0e731ea3359")
+		(property "Sheetname" "triggers"
+			(at 165.1 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "triggers.kicad_sch"
+			(at 165.1 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "pocket"
+				(path "/a9a9855a-bf14-482d-80fa-97442ef188ee"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 30.48 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "4d9284db-046c-489f-a7ed-236634936e44")
+		(property "Sheetname" "buttons"
+			(at 30.48 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "buttons.kicad_sch"
+			(at 30.48 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "pocket"
+				(path "/a9a9855a-bf14-482d-80fa-97442ef188ee"
+					(page "6")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 74.93 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "5be33067-7589-4ceb-b684-d82806b62e9d")
+		(property "Sheetname" "rumble"
+			(at 74.93 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "rumble.kicad_sch"
+			(at 74.93 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "pocket"
+				(path "/a9a9855a-bf14-482d-80fa-97442ef188ee"
+					(page "7")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+)

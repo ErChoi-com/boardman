@@ -1,0 +1,59 @@
+# The cheaper pocket gamepad's program
+
+For Zephyr 4.2.0 and the ready-made "Pro Micro nRF52840" radio board. It has never run on real hardware: what follows comes from
+simulators or is only built. It is the program of `../../gamepad-pocket/firmware` for other pins, without motion, and with its sticks and
+triggers read through one switch chip.
+
+## Put it on the radio board
+
+Do this while the board is still loose: **the program it comes with switches every pin on and off once a second**, and some of those pins
+end at ground once it is soldered in.
+
+1. Plug the radio board into a computer.
+2. Touch RST to GND twice within half a second (a bent paper clip will do). A drive called NICENANO shows up.
+3. Open `INFO_UF2.TXT` on it. S140 version 6: copy `zephyr.uf2` onto the drive. Version 7: copy `zephyr-s140-7.uf2`, the same program for a place
+   4 KB further on. The drive goes away by itself.
+4. The computer should now see a gamepad, "Boardman Pad". While a computer listens by cable the radio is silent, so for the next look plug it
+   into a phone charger: now "Boardman Pad" should be in a phone's list of new Bluetooth devices. If not, that radio board is faulty: some are.
+
+Later ones: hold HOME while the cable goes in, and the drive comes back.
+
+## Use
+
+| Do | Get |
+|---|---|
+| press HOME | on |
+| HOME for 3 s | off. It also goes off after 10 min without a touch, 5 min without a host, or at 3.2 V |
+| HOME + START for 3 s | a new phone or computer may pair, for 3 minutes. The old one is sent away meanwhile |
+| hold while switching on: A / B | Bluetooth as a standard gamepad / as SInput for Steam and SDL 3.4 (stronger rumble control). Remembered |
+| hold while switching on: X / Y | cable as a plain gamepad for phones / the Xbox way for computers. Remembered |
+| hold while switching on: d-pad right | show it which way the sticks lie: the light stays on, push each stick right, let go, push it up, let go. Remembered |
+| hold while switching on: SELECT | forget what the sticks and triggers learned (after swapping a stick) |
+
+Light: slow blink = looking for a known host, quick blink = a new host may pair, 2 s on = connected, two short ones every 3 s = battery low.
+On a charger alone: a second on, a second off = charging, steady = full. It also lights whenever HOME is down, because both share one line.
+
+Do the d-pad-right one once on every new gamepad. Nobody has measured yet which way these sticks count, and the program only guesses until it
+is shown. It also forgets what it learned while the board lay open on the bench.
+
+Which way a trigger's reading goes is learned at the first pull.
+
+## Files
+
+- `pins_to_overlay.py`: makes every pin from `../design/pins.py` at each build, and stops if anything quick is on a pin beside the radio
+- `src/logic.c`: buttons, button pairs, sticks, triggers, battery, rumble, without hardware. `src/report.c`: the three report formats
+- `src/analog.c`: the switch chip and the voltmeter: eight inputs in about 0.4 ms
+- `src/ble.c`, `usb.c`, `power.c`: the chip's side. `src/main.c`: the loop, once a millisecond
+
+## Build and test
+
+```
+west build -b pocket_pad .            # gives build/zephyr/zephyr.uf2, for S140 version 6
+west build -b pocket_pad . -d build7 -- -DEXTRA_DTC_OVERLAY_FILE=s140-7.overlay      # for version 7
+sh test/run.sh                        # the logic, plain gcc
+west build -b native_sim/native/64 test/usb -d build-usb      # the cable side as a Linux program
+python3 test/usb/check.py build-usb/zephyr/zephyr.exe [xpad.c]  # asks it what Windows and Linux ask
+```
+The last one needs a network card "zeth" with the address 198.51.100.2 (Zephyr's `net-setup.sh`, root).
+
+The program starts at 0x26000 (or 0x27000), where the radio board's own start program looks for it (Zephyr's layout `nrf52840_partition_uf2_sdv6`).

@@ -1,0 +1,5 @@
+/* For radio boards whose start program comes with Nordic's S140 version 7 (INFO_UF2.TXT on the drive says so): programs start 4 KB later.
+ * west build -b pocket_pad . -- -DEXTRA_DTC_OVERLAY_FILE=s140-7.overlay */
+&program {
+	reg = <0x27000 0xc5000>;
+};
