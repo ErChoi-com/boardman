@@ -21,6 +21,7 @@ from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.sch import sch_autoplace as A
 from kicad_mcp.sch import sch_compose as C
+from kicad_mcp.sch import sch_router as R
 from kicad_mcp.sch import symbol_stretch as L
 from kicad_mcp.sch import text_size as T
 from kicad_mcp.sch.sch_drawing_check import _sheet
@@ -420,9 +421,8 @@ def test_a_sheet_taken_over_from_another_project_is_read_by_its_own_names(work):
     assert {"R1.1", "R2.1"} in [set(n["pins"]) for n in get_netlist(sch)["nets"]]
 
 
-def test_pins_between_the_grid_lines_are_wired(work):
-    """A jack drawn about its middle has every pin half a step off the grid, and another maker's part one pin alone: the wires
-    ended beside them, and the whole redraw was refused."""
+def _between_the_lines(work) -> str:
+    """A sheet with a jack J1 whose pins all stand half a step off the grid and a part J2 with one such pin."""
     sch = _new(work)
     pin = '(pin passive line (at {} {} {}) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
     parts = {"Jack": [(5.08, -1.905, 180), (5.08, 0.635, 180), (5.08, -0.635, 180), (5.08, 1.905, 180)],
@@ -436,12 +436,52 @@ def test_pins_between_the_grid_lines_are_wired(work):
     table.write_text('(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
     for i, n in enumerate(("Jack", "Odd")):
         SC.add_symbol(sch, f"Mine:{n}", 76.2 + 76.2 * i, 76.2, ref=f"J{i + 1}")
+    return sch
+
+
+def test_pins_between_the_grid_lines_are_wired(work):
+    """A jack drawn about its middle has every pin half a step off the grid, and another maker's part one pin alone: the wires
+    ended beside them, and the whole redraw was refused."""
+    sch = _between_the_lines(work)
     nets = {f"N{k}": [f"J1.{k}", f"J2.{k}"] for k in (1, 2, 3)}
     got = A.auto_layout_schematic(sch, nets, {"GND": ["J1.4", "J2.4"]})
     assert got["placed"] == 2
     read = {n["name"].lstrip("/"): sorted(n["pins"]) for n in get_netlist(sch)["nets"]}
     assert read["GND"] == ["J1.4", "J2.4"] and set(map(tuple, nets.values())) <= set(map(tuple, read.values())), read
     assert not _kinds(sch) - {"off_grid"}        # J2.2 itself
+
+
+def test_a_wire_reaches_a_pin_that_stands_beside_the_grid(work):
+    """connect_pins and connect_power ended on the nearest grid point, next to the pin, and answered that it was wired."""
+    sch = _between_the_lines(work)
+    groups = lambda: {frozenset(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1}
+    assert SC.connect_pins(sch, "J1.1", "J2.1")["wired"]
+    assert SC.connect_pins(sch, "J1.2", "J2.2")["wired"]
+    assert groups() == {frozenset({"J1.1", "J2.1"}), frozenset({"J1.2", "J2.2"})}
+    SC.connect_power(sch, "J1.3", "+3V3")
+    SC.connect_power(sch, "J2.3", "+3V3")
+    SC.label_pin(sch, "J1.4", "N4")
+    SC.label_pin(sch, "J2.4", "N4")
+    assert groups() == {frozenset({f"J1.{k}", f"J2.{k}"}) for k in (1, 2, 3, 4)}
+
+
+def test_a_new_wire_joins_one_that_runs_beside_the_grid(work):
+    sch = _between_the_lines(work)
+    a, b = (next(p for p in SC.get_symbol_pins(sch, r) if p["pin"] == r + ".2") for r in ("J1", "J2"))
+    SC.add_wire(sch, [[a["x_mm"], a["y_mm"]], [b["x_mm"], a["y_mm"]], [b["x_mm"], b["y_mm"]]])
+    SC.connect_pins(sch, "J2.4", "J1.2")
+    assert {frozenset(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1} == {frozenset({"J1.2", "J2.2", "J2.4"})}
+
+
+def test_wires_that_would_join_something_else_beside_the_grid_are_not_written(work, monkeypatch):
+    """What is drawn on a sheet beside the grid is read again before it is saved."""
+    sch = _between_the_lines(work)
+    monkeypatch.setattr(R._Model, "to_things", lambda self: [])
+    before = Path(sch).read_text(encoding="utf-8")
+    for do in (lambda: SC.connect_pins(sch, "J1.1", "J2.1"), lambda: SC.connect_power(sch, "J1.3", "+3V3")):
+        with pytest.raises(ValueError, match="nothing was written"):
+            do()
+        assert Path(sch).read_text(encoding="utf-8") == before
 
 
 def test_a_pin_number_or_name_with_a_dot_is_found(work):
@@ -496,3 +536,30 @@ def test_a_sheets_ways_out_survive_a_redraw(work):
     assert {"R1.1", "R2.1", "R4.1", "R5.1"} in was and {"R3.1", "R6.1"} in was, was
     got = redraw_schematic(root)
     assert set(got["sheets"]) == {"psu", "load"} and joined() == was, got
+
+
+def test_a_point_given_on_something_beside_the_grid_stays_on_it(work):
+    """add_wire, add_label and add_junction moved every point to the grid, away from the very pin or wire whose place had been given."""
+    sch = _between_the_lines(work)
+    at = {p["pin"]: (p["x_mm"], p["y_mm"]) for r in ("J1", "J2") for p in SC.get_symbol_pins(sch, r)}
+    a, b = at["J1.2"], at["J2.2"]
+    SC.add_wire(sch, [a, (b[0], a[1]), b])
+    mid = (round((a[0] + b[0]) / 2, 1), a[1])
+    SC.add_wire(sch, [mid, (mid[0], 63.5)])
+    SC.add_junction(sch, *mid)
+    SC.add_label(sch, "A_NAME", *mid)
+    SC.add_label(sch, "A_NAME", *at["J1.4"])
+    SC.add_wire(sch, [(63.6, 63.4), (mid[0], 63.5)])
+    (net,) = [n for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1]
+    assert net["name"].endswith("A_NAME") and sorted(net["pins"]) == ["J1.2", "J1.4", "J2.2"]
+    ends = [[tuple(map(float, q[1:3])) for q in S.find(S.first(w, "pts"), "xy")] for w in S.find(SC.Sch(sch).tree, "wire")]
+    assert all(p[0] == q[0] or p[1] == q[1] for p, q in ends) and ends[-1][0] == (63.5, 63.5)
+
+
+def test_a_stub_out_of_a_pin_beside_the_grid_is_straight(work):
+    sch = _between_the_lines(work)
+    for k in (1, 2, 3, 4):
+        SC.label_pin(sch, f"J1.{k}", f"N{k}")
+    for w in S.find(SC.Sch(sch).tree, "wire"):
+        (_, x0, y0), (_, x1, y1) = S.find(S.first(w, "pts"), "xy")
+        assert y0 == y1 and x0 != x1

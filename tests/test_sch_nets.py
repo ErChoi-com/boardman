@@ -19,6 +19,7 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch.sch_router import _Model
 from kicad_mcp.sch import sch_nets as N
 from kicad_mcp.design.project import create_project
 from kicad_mcp.sch.netlist import read as _read_netlist
@@ -315,7 +316,6 @@ def test_one_name_is_one_net_on_a_sheet_whatever_says_it(work):
     from kicad_mcp.design.sync import get_netlist
     from kicad_mcp.sch.hierarchy import add_sheet
     from kicad_mcp.sch.nets_kept import joins
-    from kicad_mcp.sch.sch_router import _Model
     for i, (a, b) in enumerate(itertools.combinations(("local", "global", "hierarchical", "power"), 2)):
         root = create_project(str(Path(work) / f"n{i}"), "t")["schematic"]
         sch = add_sheet(root, "Sub", x_mm=152.4, y_mm=50.8)["file"]
@@ -340,12 +340,40 @@ def test_no_connect_pins_on_one_point_are_apart(work):
         '(kicad_symbol_lib (version 20241209) (generator "t")\n(symbol "Sock" (property "Reference" "J" (at 0 6 0) (effects (font (size 1.27 1.27)))) '
         '(property "Value" "Sock" (at 0 -6 0) (effects (font (size 1.27 1.27))))\n(symbol "Sock_1_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '
         "(stroke (width 0) (type default)) (fill (type none)))\n" + "\n".join(
-            pin.format(kind, y, name, n) for kind, y, name, n in (("no_connect", 1.27, "NC", 1), ("no_connect", 1.27, "NC", 2), ("passive", -1.27, "A", 3), ("passive", -1.27, "A", 4)))
+            pin.format(kind, y, name, n) for kind, y, name, n in (("no_connect", 1.27, "NC", 1), ("no_connect", 1.27, "NC", 2), ("passive", -1.27, "A", 3), ("passive", -1.27, "A", 4),
+                                                              ("passive", 2.54, "P", 7), ("passive", -2.54, "P", 7), ("passive", 0, "B", 8)))
         + ")))", encoding="utf-8")
     Path(sch).with_name("sym-lib-table").write_text(
         '(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
     SC.add_symbol(sch, "Mine:Sock", 76.2, 76.2, ref="J1")
     SC.add_label(sch, "N", 71.12, 74.93)
-    want = [["J1.1"], ["J1.2"], ["J1.3", "J1.4"]]
-    assert sorted(sorted(n["pins"]) for n in get_netlist(sch)["nets"]) == want
-    assert sorted(sorted(pins) for pins, _ in joins(SC.Sch(sch)) if pins) == want
+    SC.add_wire(sch, [[71.12, 73.66], [68.58, 73.66], [68.58, 76.2], [71.12, 76.2]])      # the first drawing of pad 7 to pin 8
+    want = [["J1.1"], ["J1.2"], ["J1.3", "J1.4"], ["J1.7", "J1.8"]]
+    open7 = [["J1.7"]]      # its other drawing has no wire: two nets to KiCad, one pad to the grid new wires are laid on
+    assert sorted(sorted(n["pins"]) for n in get_netlist(sch)["nets"]) == sorted(want + open7)
+    assert sorted(sorted(pins) for pins, _ in joins(SC.Sch(sch)) if pins) == sorted(want + open7)
+    m, grid = _Model(SC.Sch(sch)), {}
+    for q, p in m.pins.items():
+        grid.setdefault(m.comp(p["node"]), []).append(q)
+    assert sorted(map(sorted, grid.values())) == want
+
+
+def test_hidden_supply_pins_are_one_net_to_new_wires_too(work):
+    """Two old logic chips whose hidden VCC pins meet by name alone: a wire between them was drawn, though KiCad has them joined."""
+    from kicad_mcp.design.sync import get_netlist
+    sch = create_project(str(Path(work) / "hid"), "t")["schematic"]
+    pin = '(pin {} line (at -5.08 {} 0) (length 2.54) {} (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    Path(sch).with_name("Mine.kicad_sym").write_text(
+        '(kicad_symbol_lib (version 20241209) (generator "t")\n(symbol "Old" (property "Reference" "U" (at 0 6 0) (effects (font (size 1.27 1.27)))) '
+        '(property "Value" "Old" (at 0 -6 0) (effects (font (size 1.27 1.27))))\n(symbol "Old_1_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54) '
+        "(stroke (width 0) (type default)) (fill (type none)))\n" + pin.format("power_in", 1.27, "(hide yes)", "VCC", 1)
+        + pin.format("power_in", -1.27, "", "VCC", 2) + ")))", encoding="utf-8")
+    Path(sch).with_name("sym-lib-table").write_text(
+        '(sym_lib_table (version 7)\n  (lib (name "Mine")(type "KiCad")(uri "${KIPRJMOD}/Mine.kicad_sym")(options "")(descr ""))\n)', encoding="utf-8")
+    SC.add_symbol(sch, "Mine:Old", 76.2, 76.2, ref="U1")
+    SC.add_symbol(sch, "Mine:Old", 127, 76.2, ref="U2")
+    m, grid = _Model(SC.Sch(sch)), {}
+    for q, p in m.pins.items():
+        grid.setdefault(m.comp(p["node"]), set()).add(q)
+    kicad = {frozenset(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert set(map(frozenset, grid.values())) == kicad and frozenset({"U1.1", "U2.1"}) in kicad

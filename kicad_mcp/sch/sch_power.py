@@ -57,9 +57,9 @@ def _commit(m, sch, cells, src_node, blocks, new_ends):
         m.uf.union(node, src_node)
         blocks.append(SC._wire([(R._mm(a[0]), R._mm(a[1])), (R._mm(c[0]), R._mm(c[1]))]))
         new_ends |= {a, c}
-    for cell in (pts[0], pts[-1]):
-        for _, n, _ in m.occ.get(cell, []):
-            m.uf.union(n, ("C", cell))
+    m.meets(pts[0], src_node)
+    for _, n, _ in m.occ.get(pts[-1], []):
+        m.uf.union(n, ("C", pts[-1]))
 
 
 def _junctions(m, new_ends, blocks):
@@ -131,8 +131,10 @@ def join_rail(schematic_path: str, pin: str, rail: str, reach_cells: int = 6) ->
     blocks, ends = [], set()
     _commit(m, sch, cells, src["node"], blocks, ends)
     _junctions(m, ends, blocks)
-    for b in blocks:
+    was = sch.text
+    for b in blocks + m.to_things():
         sch.insert(b)
+    R.checked(m, was, sch, [{pin, ("G", rail)}])
     sch.save()
     return {"segments": [[list(map(R._mm, a)), list(map(R._mm, b))] for a, b in zip(R._compress(cells), R._compress(cells)[1:])]}
 

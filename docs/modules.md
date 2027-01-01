@@ -91,6 +91,8 @@ kicad_mcp/
     sch_nets.py          name_net / name_nets (name a wired net), reconnect_pin (move a pin onto another net),
                          each checked against kicad-cli's netlist and undone when wrong
     sch_tidy.py          tidy_schematic, arrange_symbols, untangle_labels
+    symbol_read.py       one placed symbol and its drawing as plain values: pins, place, fields
+    sheet_nets.py        the nets of one sheet as drawn, read without kicad-cli; what an edit compares before and after
   pcb/                 boards
     courtyard.py         footprint courtyards, for the overlap checks and the placement
     track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it, tails and scraps that

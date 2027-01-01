@@ -13,6 +13,8 @@ from pathlib import Path
 
 from ..kicad import sexpr as S
 from . import text_size
+from .symbol_read import _lib_key, _lib_pins, _pk, _prop, _sym_summary, _xform
+from ..calc.plane import on_segment
 from ..kicad.files import read_text, write_text
 from ..kicad.paths import lib_tables
 from ..answer import first
@@ -21,8 +23,20 @@ from ..app import SYMBOL_DIR, check_not_open, mcp
 GRID = 1.27
 
 
+def _cell(v: float) -> int:
+    """The grid line nearest to v; halfway between two, always the upper one (Python's round takes the even one, so two pins one step
+    apart on a sheet drawn on half steps fell on one line)."""
+    return math.floor(v / GRID + 0.5 + 1e-6)
+
+
 def _snap(v: float) -> float:
-    return round(round(v / GRID) * GRID, 4)
+    return round(_cell(v) * GRID, 4)
+
+
+def _stub_end(p: dict, mm: float) -> tuple:
+    """Where a stub of this length out of a pin ends: on a grid line the way it goes, straight on across it, so that the stub of a pin
+    beside the grid doesn't slant (onto its neighbour's, where two pins stand half a step off)."""
+    return tuple(_snap(v + o * mm) if o else v for v, o in zip((p["x_mm"], p["y_mm"]), p["outward"]))
 
 
 def _uuid() -> str:
@@ -125,39 +139,6 @@ def flat_block(lib_text: str, name: str, below: tuple = ()) -> str:
     return body.replace(f"(symbol {old}_", f"(symbol {new}_").replace(f'(symbol {old}"', f'(symbol {new}"', 1)
 
 
-def _lib_pins(block_tree, unit: int) -> list[dict]:
-    pins = []
-    for sub in S.find(block_tree, "symbol"):
-        m = re.search(r"_(\d+)_(\d+)$", sub[1])
-        u = int(m.group(1)) if m else 0
-        if u not in (0, unit) or (m and int(m.group(2)) > 1):  # body style 2 = De Morgan alternate
-            continue
-        for p in S.find(sub, "pin"):
-            at = S.first(p, "at")
-            num = S.first(p, "number")
-            nm = S.first(p, "name")
-            pins.append({"number": num[1] if num else "", "name": nm[1] if nm else "",
-                         "type": str(p[1]), "x": float(at[1]), "y": float(at[2]),
-                         "angle": float(at[3]) if len(at) > 3 else 0.0,
-                         "hidden": any(c == "hide" or isinstance(c, list) and c[:2] == ["hide", "yes"] for c in p[3:]),
-                         "length": float(S.first(p, "length")[1]) if S.first(p, "length") else 0.0})
-    return pins
-
-
-def _xform(lx: float, ly: float, sx: float, sy: float, rot: float, mirror: str | None):
-    """Library point (Y up) -> schematic point (Y down) for a symbol at (sx, sy, rot).
-    Rotation is applied first, then the mirror, in screen space (mirror before rotation only
-    agrees with KiCad at 0/180 degrees)."""
-    r = math.radians(rot)
-    x = lx * math.cos(r) - ly * math.sin(r)
-    y = -(lx * math.sin(r) + ly * math.cos(r))  # to screen, Y down
-    if mirror == "x":
-        y = -y
-    elif mirror == "y":
-        x = -x
-    return round(sx + x, 4), round(sy + y, 4)
-
-
 # ----------------------------------------------------------------------------- schematic file
 class Sch:
     def __init__(self, path: str):
@@ -250,29 +231,6 @@ class Sch:
         if not out:
             raise KeyError(f"No symbol {ref!r} in {self.path.name}. Use list_schematic_symbols.")
         return out
-
-
-def _prop(tree, name: str):
-    for p in S.find(tree, "property"):
-        if p[1] == name:
-            return p[2]
-    return None
-
-
-def _lib_key(t) -> str:
-    """The name a placed symbol's drawing has in the sheet's own lib_symbols: its lib_name, which KiCad writes when the
-    drawing is not the library's (the pins of a simulation model, an older version), else its lib_id."""
-    return str((S.first(t, "lib_name") or S.first(t, "lib_id"))[1])
-
-
-def _sym_summary(t) -> dict:
-    at = S.first(t, "at")
-    mir = S.first(t, "mirror")
-    return {"ref": _prop(t, "Reference"), "value": _prop(t, "Value"), "lib_id": S.first(t, "lib_id")[1],
-            "footprint": _prop(t, "Footprint") or None, "x_mm": float(at[1]), "y_mm": float(at[2]),
-            "rotation_deg": float(at[3]) if len(at) > 3 else 0.0,
-            "mirror": str(mir[1]) if mir else None,
-            "unit": int(S.first(t, "unit")[1]) if S.first(t, "unit") else 1}
 
 
 def _is_power(sch: Sch, t) -> bool:
@@ -591,11 +549,38 @@ def _wire(points) -> str:
             f"\t\t(uuid {S.q(_uuid())})\n\t)")
 
 
+def _spots(sch: "Sch", points) -> list[tuple]:
+    """These points on the grid, save those that are right on something which itself stands beside it (a pin, a wire, a label, a dot): moved
+    to the grid they would miss it. The other points of one call keep in line with such a one, so a wire stays straight."""
+    pts = [(float(x), float(y)) for x, y in points]
+    at = [(_snap(x), _snap(y)) for x, y in pts]
+    if all(math.dist(p, q) < 1e-3 for p, q in zip(pts, at)):
+        return at
+    from .sch_router import _foot
+    tree = sch.tree
+    marks = [(p["x_mm"], p["y_mm"]) for _, _, t in sch.placed() for p in _pin_positions(sch, t)]
+    marks += [tuple(map(float, S.first(x, "at")[1:3])) for h in ("label", "global_label", "hierarchical_label", "junction")
+              for x in S.find(tree, h)]
+    marks += [tuple(map(float, S.first(x, "at")[1:3])) for sh in S.find(tree, "sheet") for x in S.find(sh, "pin")]
+    lines = [[(float(q[1]), float(q[2])) for q in S.find(S.first(w, "pts"), "xy")] for w in S.find(tree, "wire")]
+
+    def on(p):
+        """The point of the sheet that p is right on."""
+        near = [q for q in marks + [q for l in lines for q in l] if math.dist(p, q) < 0.02]
+        if near:
+            return min(near, key=lambda q: math.dist(p, q))
+        return next((_foot(p, a, b) for l in lines for a, b in zip(l, l[1:]) if on_segment(p, a, b)), None)
+
+    kept = [on(p) for p in pts]
+    rows = [sorted({round(k[i], 4) for k in kept if k}) for i in (0, 1)]
+    return [k or tuple(next((r for r in rows[i] if abs(r - p[i]) < 0.02), q[i]) for i in (0, 1)) for k, p, q in zip(kept, pts, at)]
+
+
 @mcp.tool()
 def add_wire(schematic_path: str, points_mm: list[list[float]]) -> str:
-    """Draw wire segments through [[x,y],[x,y],...] (snapped to the 1.27 mm grid)."""
+    """Draw wire segments through [[x,y],[x,y],...] (snapped to the 1.27 mm grid, or to what stands beside it there)."""
     sch = Sch(schematic_path)
-    pts = [(_snap(x), _snap(y)) for x, y in points_mm]
+    pts = _spots(sch, points_mm)
     for a, b in zip(pts, pts[1:]):
         if a != b:
             sch.insert(_wire([a, b]))
@@ -643,7 +628,7 @@ def add_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rotation
     if kind not in ("local", "global", "hierarchical"):
         raise ValueError("kind must be local, global or hierarchical")
     sch = Sch(schematic_path)
-    sch.insert(_label_block(kind, text, _snap(x_mm), _snap(y_mm), rotation_deg))
+    sch.insert(_label_block(kind, text, *_spots(sch, [(x_mm, y_mm)])[0], rotation_deg))
     sch.save()
     return f"Added {kind} label {text!r}"
 
@@ -660,11 +645,11 @@ def _clear_stub_end(sch: "Sch", pin: str, p: dict, net: str, stub_mm: float) -> 
     from . import sch_router as _R
     ox, oy = (round(v) for v in p["outward"])
     stub = max(1, int(round(stub_mm / GRID)))
-    plain = (_snap(p["x_mm"] + ox * stub_mm), _snap(p["y_mm"] + oy * stub_mm))
+    plain = _stub_end(p, stub_mm)
     if (ox, oy) == (0, 0) or p.get("sheet"):
         return plain
     m = _R._Model(sch, by_name=True)
-    c0 = (round(p["x_mm"] / GRID), round(p["y_mm"] / GRID))
+    c0 = (_cell(p["x_mm"]), _cell(p["y_mm"]))
     own = {m.comp(n) for kind, n, _ in m.occ.get(c0, []) if kind == "pin"}
     own |= {m.comp((k, net)) for k in ("L", "G", "H", "PWR") if (k, net) in m.uf.p}
 
@@ -677,7 +662,7 @@ def _clear_stub_end(sch: "Sch", pin: str, p: dict, net: str, stub_mm: float) -> 
 
     for k in range(stub, stub + 9):
         if not any(foreign((c0[0] + ox * i, c0[1] + oy * i), i == k) for i in range(1, k + 1)):
-            return (_snap(p["x_mm"] + ox * k * GRID), _snap(p["y_mm"] + oy * k * GRID))
+            return _stub_end(p, k * GRID)
     return (p["x_mm"], p["y_mm"])  # no clear stub: the label sits on the pin's end itself
 
 
@@ -726,8 +711,9 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
             return {"pin": pin, "power": lib_id, "symbol": None, "joined": True, "segments": j["segments"]}
         lib_id = drawn_symbol(lib_id, rail_value, ground_symbol, schematic_path)
     from .sch_power import power_spot
-    from .sch_router import _mm
+    from .sch_router import _mm, _Model, checked
     sch = Sch(schematic_path)
+    was = sch.text
     p = _pin_xy(sch, pin)
     stub = max(1, int(round(stub_mm / GRID)))
     spot = None if p.get("sheet") else power_spot(schematic_path, pin, lib_id, stub)
@@ -735,17 +721,22 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
     if spot:
         cells, rot, junction = spot
         pts = [(_mm(c[0]), _mm(c[1])) for c in cells]
+        m = _Model(sch, by_name=False)
+        for u, v in zip(cells, cells[1:]):
+            m.drawn(u, v)
         for u, v in zip(pts, pts[1:]):
             sch.insert(_wire([u, v]))
         a, end = pts[0], pts[-1]
         if junction:
             sch.insert(_junction_block(a))
+        for block in m.to_things():
+            sch.insert(block)
     else:  # no clear spot: a plain stub out of the pin, the symbol still upright (ground down, supply up)
         from .sch_power import _rot_for, _natural
         from . import sch_router as _R
         ox, oy = (round(v) for v in p["outward"])
         nat = _natural(lib_id)
-        c0 = (round(p["x_mm"] / GRID), round(p["y_mm"] / GRID))
+        c0 = (_cell(p["x_mm"]), _cell(p["y_mm"]))
         if (ox, oy) == (-nat[0], -nat[1]):  # facing away from it: out, then aside, so it hangs clear
             # far enough out that the symbol and its text, hanging back toward the part, clear its body
             steps = [(ox, oy)] * (stub + 3) + [(1, 0)] * 2
@@ -757,17 +748,26 @@ def connect_power(schematic_path: str, pin: str, power: str = "GND", stub_mm: fl
             path.append(c)
         m = _R._Model(sch, by_name=False)
         if any(c in m.occ for c in path):  # the stub would land on someone else's wire or pin: no stub
-            end = (p["x_mm"], p["y_mm"])
+            end = (_mm(c0[0]), _mm(c0[1]))
         else:
             pts = [c0] + [path[i] for i in range(len(path)) if i == len(path) - 1 or steps[i] != steps[i + 1]]
             pts = [(_snap(q[0] * GRID), _snap(q[1] * GRID)) for q in pts]
-            pts[0] = (p["x_mm"], p["y_mm"])
             for u, v in zip(pts, pts[1:]):
                 sch.insert(_wire([u, v]))
             end = pts[-1]
+        m.tips.add(c0)
+        for block in m.to_things():
+            sch.insert(block)
         rot = _rot_for(lib_id, nat)
     sch.save()
     sym = add_symbol(schematic_path, lib_id, end[0], end[1], value=rail_value, rotation_deg=rot)
+    sch = Sch(schematic_path)
+    try:
+        checked(_Model(sch), was, sch, [{pin, ("G", rail_value)}] if rail_value else [])
+    except ValueError:
+        sch.text = was
+        sch.save()
+        raise
     return {"pin": pin, "power": lib_id, "net": rail_value, "symbol": sym["ref"], "at": list(end),
             **({} if spot else {"note": f"no clear room round {pin}: the symbol may lie on the part or on its neighbours"})}
 
@@ -793,8 +793,7 @@ def add_no_connect(schematic_path: str, pin: str) -> str:
 def add_junction(schematic_path: str, x_mm: float, y_mm: float) -> str:
     """Add a junction dot where wires cross and should connect."""
     sch = Sch(schematic_path)
-    sch.insert(f"(junction\n\t\t(at {S.fmt(_snap(x_mm))} {S.fmt(_snap(y_mm))})\n\t\t(diameter 0)\n"
-               f"\t\t(color 0 0 0 0)\n\t\t(uuid {S.q(_uuid())})\n\t)")
+    sch.insert(_junction_block(_spots(sch, [(x_mm, y_mm)])[0]))
     sch.save()
     return "Added junction"
 
@@ -874,11 +873,6 @@ def _shift_block(block: str, dx: float, dy: float, rotation: float | None = None
         return f"(at {S.fmt(x)} {S.fmt(y)}" + (f" {S.fmt(float(r))}" if r is not None else "") + ")"
 
     return _AT_RE.sub(shift, block)
-
-
-def _pk(x, y):
-    """A point as KiCad compares it, in its own unit of 0.0001 mm: rounded to 0.01, a pin at 169.545 and the symbol on it came out as .54 and .55."""
-    return (round(float(x), 4), round(float(y), 4))
 
 
 @mcp.tool()

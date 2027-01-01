@@ -7,7 +7,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from . import sch_tidy as T
+from . import sheet_nets as T
 from ..app import cli
 from ..kicad import sexpr as S
 
@@ -69,6 +69,31 @@ def unlike(before, after) -> tuple[str, dict]:
     return "", said
 
 
+def other_than(before, after, asked: list[set]) -> str:
+    """What new wires did to a sheet's nets other than to join each set of asked (pins, and ("G", name) for a rail), as 'leave A and B apart'
+    or 'join A to B'; '' when they did just that."""
+    if before is None or after is None:
+        return ""
+    uf = T._UF()
+    read = {q for pins, _ in before for q in pins}          # a sub-sheet's pin is none of these
+    for group in [*(pins | names for pins, names in before), *({q for q in g if q in read or not isinstance(q, str)} for g in asked)]:
+        for q in group:
+            uf.union(min(group, key=str), q)
+    want: dict = defaultdict(set)
+    for q in [*uf.p]:
+        want[uf.find(q)].add(q)
+    now = {q: pins | names for pins, names in after for q in pins | names}
+    say = lambda q: q if isinstance(q, str) else q[1]
+    for group in want.values():
+        for q in sorted(group, key=str):
+            got = now.get(q, frozenset({q}))
+            if lost := sorted(group - got, key=str):
+                return f"leave {say(q)} and {say(lost[0])} apart"
+            if extra := sorted((x for x in got - group if x in uf.p), key=str):
+                return f"join {say(q)} to {say(extra[0])}"
+    return ""
+
+
 def _own_joins(scan) -> list[tuple]:
     """What is joined with nothing drawn: a part's own pins on one point (but for those of type 'not connected', which KiCad joins
     to nothing at all), and hidden supply pins, by their name."""
@@ -76,7 +101,7 @@ def _own_joins(scan) -> list[tuple]:
     for p in scan.parts:
         if p.power:
             continue
-        lib = T.SC._lib_pins(p.lib, p.unit)
+        lib = T._lib_pins(p.lib, p.unit)
         loose = {pin["number"] for pin in lib if pin["type"] == "no_connect"}
         for pin in p.pins:
             if pin["number"] not in loose:

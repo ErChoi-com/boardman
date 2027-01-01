@@ -1026,7 +1026,7 @@ def move_label(schematic_path: str, name: str, x_mm: float, y_mm: float, relativ
     for s, e, h, t in reversed(hits):
         at = S.first(t, "at")
         ox, oy = float(at[1]), float(at[2])
-        dx, dy = (SC._snap(tx), SC._snap(ty)) if relative else (SC._snap(tx) - ox, SC._snap(ty) - oy)
+        dx, dy = (SC._snap(tx), SC._snap(ty)) if relative else (v - o for v, o in zip(SC._spots(sch, [(tx, ty)])[0], (ox, oy)))
         rot = None if rotation_deg is None else float(rotation_deg) % 360
         block = SC._shift_block(text[s:e], dx, dy, rot)
         text = text[:s] + block + text[e:]
@@ -1714,7 +1714,7 @@ def add_netclass_directive(schematic_path: str, net_class: str, pin: str | None 
     else:
         if x_mm is None or y_mm is None:
             raise ValueError("Give pin, or both x_mm and y_mm")
-        x, y = SC._snap(_num(x_mm, "x_mm")), SC._snap(_num(y_mm, "y_mm"))
+        x, y = SC._spots(sch, [(_num(x_mm, "x_mm"), _num(y_mm, "y_mm"))])[0]
         out = (0, -1)
     ang = SC._DIR_ANGLE.get(out, 90)
     ox, oy = {0: (2.54, -0.7), 90: (0.7, -3.3), 180: (-2.54, -0.7), 270: (0.7, 3.3)}[ang]

@@ -196,7 +196,8 @@ def test_copper_flashes_every_pad_and_via(work):
         layers, bd = out
         forget(bd["board"])
         b = load(bd["board"])
-        pads = sum(1 for fp in b.GetFootprints() for p in fp.Pads() if p.IsOnLayer(pcbnew.F_Cu))
+        bare = lambda p: p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH and p.GetSize().x <= p.GetDrillSize().x       # a mounting hole: no copper
+        pads = sum(1 for fp in b.GetFootprints() for p in fp.Pads() if p.IsOnLayer(pcbnew.F_Cu) and not bare(p))
         vias = sum(1 for t in b.GetTracks() if t.GetClass() == "PCB_VIA")
         cu = layers["F.Cu"]
         assert cu["flashes"] == pads + vias, f"F.Cu flashes {cu['flashes']}, pads {pads} + vias {vias}"

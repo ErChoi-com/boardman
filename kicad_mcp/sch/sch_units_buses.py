@@ -17,7 +17,7 @@ import re
 
 from ..kicad import sexpr as S
 from ..app import mcp
-from .schematic import (GRID, Sch, _label_block, _lib_key, _lib_pins, _pin_positions, _prop, _resolve_symbol, _snap,
+from .schematic import (GRID, Sch, _label_block, _lib_key, _lib_pins, _pin_positions, _prop, _resolve_symbol, _snap, _stub_end,
                         _sym_summary, _uuid, _wire, add_symbol)
 from .sheets import bus_aliases
 
@@ -236,9 +236,9 @@ def label_unit_pin(schematic_path: str, pin: str, net: str, kind: str = "local",
 
 def _stub_label(sch: Sch, p: dict, net: str, kind: str, stub: float):
     ox, oy = p["outward"]
-    end = (_snap(p["x_mm"] + ox * stub), _snap(p["y_mm"] + oy * stub))
+    end = _stub_end(p, stub)
     if end == (p["x_mm"], p["y_mm"]):
-        end = (_snap(p["x_mm"] + ox * GRID), _snap(p["y_mm"] + oy * GRID))
+        end = _stub_end(p, GRID)
     sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
     sch.insert(_label_block(kind, net, end[0], end[1], {(1, 0): 0, (0, -1): 90, (-1, 0): 180, (0, 1): 270}.get((ox, oy), 0)))
 
