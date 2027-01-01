@@ -83,17 +83,23 @@ def lib_table(path: Path, project_dir: Path | None = None, kind: str = "fp", env
     return {name: expand_uri(uri, project_dir, (kind,), environ) for name, uri in _listed(path).items()}
 
 
+def stamp(f: str | Path) -> tuple:
+    """Another one each time the file is written. Its time alone isn't: Windows' clock stands still for 15 ms at a time, but what we
+    write is a new file put in the old one's place (files.write_bytes)."""
+    st = os.stat(f)
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
 def _listed(table: Path) -> dict[str, str]:
     """{nickname: uri as written} of a library table."""
     try:
-        st = table.stat()
+        return _read_table(table, stamp(table))
     except OSError:
         return {}
-    return _read_table(table, st.st_mtime_ns, st.st_size)
 
 
 @lru_cache(maxsize=32)
-def _read_table(table: Path, mtime_ns: int, size: int) -> dict[str, str]:
+def _read_table(table: Path, _stamp: tuple) -> dict[str, str]:
     return dict(re.findall(r'\(lib\s+\(name\s+"([^"]+)"\).*?\(uri\s+"([^"]+)"\)', table.read_text(encoding="utf-8")))
 
 

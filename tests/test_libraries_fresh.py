@@ -4,6 +4,7 @@ Why: what has been read of a library is kept, and a design would otherwise get t
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from kicad_mcp import app
@@ -13,9 +14,14 @@ from kicad_mcp.sch import schematic as SC
 
 
 def _edit(file: Path, old: str, new: str) -> None:
+    """A file put in the old one's place with the old one's time, as two quick edits have on Windows, where the clock stands still
+    for 15 ms at a time."""
+    was = file.stat()
     text = file.read_text(encoding="utf-8")
     assert old in text
-    file.write_text(text.replace(old, new), encoding="utf-8")
+    (other := file.with_suffix(".new")).write_text(text.replace(old, new), encoding="utf-8")
+    os.utime(other, ns=(was.st_atime_ns, was.st_mtime_ns))
+    os.replace(other, file)
 
 
 def test_a_symbol_and_a_footprint_changed_outside_come_as_they_are_now(project):

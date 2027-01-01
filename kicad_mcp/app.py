@@ -884,8 +884,8 @@ run_cli, cli, cli_env = _kicad_cli.run, _kicad_cli.output, _kicad_cli.cli_env
 
 # ----------------------------------------------------------------------------- footprint libs
 @functools.lru_cache(maxsize=500)
-def _footprint(lib: str, name: str, mtime_ns: int, size: int):
-    """A library's footprint, to make copies of as KiCad does: it reads the whole library for each one."""
+def _footprint(lib: str, name: str, text: bytes):
+    """A library's footprint, to make copies of as KiCad does: it reads the whole library for each one. text: what its file holds."""
     return pcbnew.FootprintLoad(lib, name)
 
 
@@ -896,10 +896,10 @@ def load_footprint(lib_and_name: str, project_dir: Path | None = None):
     lib, name = lib_and_name.split(":", 1)
     at = resolve_fp_lib(lib, project_dir)
     try:
-        st = (Path(at) / f"{name}.kicad_mod").stat()
+        text = (Path(at) / f"{name}.kicad_mod").read_bytes()
     except OSError:
         raise FileNotFoundError(f"{name} not in {lib}. Try search_footprints.") from None
-    fp = _footprint(str(at), name, st.st_mtime_ns, st.st_size)
+    fp = _footprint(str(at), name, text)
     if fp is None:
         raise FileNotFoundError(f"{name} not in {lib}. Try search_footprints.")
     fp = fp.Duplicate(False).Cast()

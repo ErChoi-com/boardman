@@ -15,7 +15,7 @@ from pathlib import Path
 from ..kicad import sexpr as S
 from . import text_size
 from ..kicad.files import read_text, write_text
-from ..kicad.paths import listed_lib
+from ..kicad.paths import listed_lib, stamp
 from ..answer import first
 from ..app import SYMBOL_DIR, check_not_open, mcp
 
@@ -43,12 +43,11 @@ def _lib_file(lib: str, project_dir: Path | None) -> Path:
 
 def _lib_text(path: str) -> str:
     """A symbol library as its file says now: KiCad's own editor can have it open too."""
-    st = os.stat(path)
-    return _read_lib(path, st.st_mtime_ns, st.st_size)
+    return _read_lib(path, stamp(path))
 
 
 @lru_cache(maxsize=32)
-def _read_lib(path: str, mtime_ns: int, size: int) -> str:
+def _read_lib(path: str, _stamp: tuple) -> str:
     return read_text(path)
 
 
@@ -417,12 +416,11 @@ _SYMBOL_NAME = re.compile(r'^\t\(symbol "([^"]+)"', re.M)
 def _said_of_symbols(lib: Path) -> tuple[tuple[str, str, str, str], ...]:
     """(Lib:Name, description, default footprint, all of it to search in) of each symbol of a library, read again when its file
     has changed: KiCad's own libraries are 200 files, and a design is a dozen searches."""
-    st = lib.stat()
-    return _read_symbols(lib, st.st_mtime_ns, st.st_size)
+    return _read_symbols(lib, stamp(lib))
 
 
 @lru_cache(maxsize=1000)
-def _read_symbols(lib: Path, mtime_ns: int, size: int) -> tuple:
+def _read_symbols(lib: Path, _stamp: tuple) -> tuple:
     text, out = lib.read_text(encoding="utf-8"), []
     for m in _SYMBOL_NAME.finditer(text):
         head = text[m.start(): m.start() + 4000]
