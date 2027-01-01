@@ -643,3 +643,14 @@ def test_a_new_chip_from_an_example_works_under_its_own_name(work):
     assert c["part"] == "MYPAD8" and c["passed"] is True, c
     _fails(lambda: create_own_chip(str(work), "MyPad8", like="btn8"), FileExistsError)
     _fails(lambda: create_own_chip(str(work), "../x", like="btn8"), ValueError)
+
+
+def test_a_reset_that_the_board_holds_is_held_in_the_simulation(work):
+    """RST_N tied to ground keeps the chip in reset, tied to the supply it lets it go. Told the other way round, the chip ran where a real one stands still."""
+    from kicad_mcp.silicon.renode import wire
+    from kicad_mcp.sim.firmware import _Sch
+    built = build(load(QDEC16))
+    for net, held in (("GND", ["RSTN 0"]), ("+3V3", [])):
+        sch, _ = _board(work, "held" + net.strip("+"), {"U2": QDEC16}, {**_spi_nets("U2"), net: ["U2.RST_N"]})
+        lines = [line.strip() for line in wire(_Sch(sch, "U1"), "U2", built, None)["lines"]]
+        assert [line for line in lines if line.startswith("RSTN")] == held, (net, lines)
