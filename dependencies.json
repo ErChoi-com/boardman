@@ -28,6 +28,15 @@
   "dev": {"with": ["boards", "simulation", "firmware", "avr", "pico", "projects", "extras", "chips", "fpga"], "for": "working on boardman itself: all but `models3d` and `layout`, and what only its tests need"},
   "browser": {"for": "the tests of the demo page, on a computer without Chrome"}
  },
+ "jobs": [
+  {"job": "Running STM32 firmware", "brings": "Renode, the simulator", "items": ["renode"]},
+  {"job": "Compiling for STM32", "brings": "Arm's compiler", "items": ["arm-gcc"]},
+  {"job": "Raspberry Pi Pico", "brings": "Arm's compiler and, beside it, the Pico SDK, CMake and rp2040js", "items": ["pico-sdk", "rp2040js"], "beside": ["arm-gcc"]},
+  {"job": "ATmega and ATtiny", "brings": "avr-gcc and avr8js", "items": ["avr-gcc", "avr8js"]},
+  {"job": "Arduino sketches", "brings": "arduino-cli", "items": ["arduino-cli"]},
+  {"job": "Your own chips in Verilog, also on an FPGA", "brings": "Verilator, Yosys and the FPGA tools", "items": ["verilator", "fpga-ice40", "fpga-ecp5"]},
+  {"job": "Laying such a chip out for a chip maker", "brings": "LibreLane, a chip kit and KLayout", "items": ["librelane", "chip-kit", "klayout"]}
+ ],
  "items": {
   "kicad": {
    "title": "KiCad 10 (`kicad-cli` and the `pcbnew` Python module)", "group": "boards", "for": "everything", "tested": "10.0.9", "min": "10.0", "below": "11",
@@ -45,12 +54,12 @@
    "on": {"debian": {"down": 2, "mb": 3, "file": ["/usr/lib/python3*/ensurepip/__init__.py"], "get": [{"apt": ["python3-venv"]}]}}},
   "python": {
    "title": "Python environment in `.venv`, on the Python that KiCad's `pcbnew` is built for", "group": "boards", "for": "everything",
-   "needs": ["kicad", "venv-module"], "path": false, "version": ["--version"], "code": "import pcbnew, pip; assert pcbnew.Version().startswith('10.')",
+   "needs": ["kicad", "venv-module"], "path": false, "version": ["--version"], "code": "import wx, pcbnew, pip; assert pcbnew.Version().startswith('10.')",
    "on": {
     "linux": {"tested": "3.12", "mb": 18, "program": "{here}/.venv/bin/python",
-     "get": [{"venv": "{here}/.venv", "from": ["/usr/bin/python3", "/usr/bin/python3.[0-9][0-9]"], "system_packages": true, "must": "import pcbnew"}]},
+     "get": [{"venv": "{here}/.venv", "from": ["/usr/bin/python3", "/usr/bin/python3.[0-9][0-9]"], "system_packages": true, "must": "import wx, pcbnew"}]},
     "windows": {"mb": 15, "program": "{here}/.venv/Scripts/python.exe",
-     "get": [{"venv": "{here}/.venv", "from": ["{kicad:dir}/python.exe"], "system_packages": true, "must": "import pcbnew"}]}
+     "get": [{"venv": "{here}/.venv", "from": ["{kicad:dir}/python.exe"], "system_packages": true, "must": "import wx, pcbnew"}]}
    }},
   "packages": {
    "title": "Python packages", "group": "boards", "for": "everything", "needs": ["python"], "requirements": "requirements.txt", "down": 33, "mb": 135,

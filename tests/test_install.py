@@ -125,6 +125,23 @@ def test_what_a_message_says_to_install_is_on_the_list():
     assert len(named) > 8 and named <= {*LIST["groups"], *LIST["items"]}, named - {*LIST["groups"], *LIST["items"]}
 
 
+def test_the_environment_is_made_with_a_python_that_has_all_of_kicads_modules():
+    """Catches .venv made with a newer Python beside the system's own, which finds pcbnew but not wx, so that no module of boardman starts."""
+    kicads = {"wx", "pcbnew"}
+    assert kicads <= set(re.findall(r"^import (\w+)", (ROOT / "kicad_mcp" / "app.py").read_text(encoding="utf-8"), re.M))
+    item = LIST["items"]["python"]
+    for code in (item["code"], *(way["must"] for on in item["on"].values() for way in on["get"])):
+        assert kicads <= set(re.findall(r"\w+", code.split(";")[0])), code
+
+
+def test_readme_names_what_each_job_needs():
+    """Catches a job whose item has gone, and one that README lists though the usual install brings it."""
+    usual = {i["name"] for names in SYSTEMS.values() for i in I.Dependencies(LIST, names, {}).chosen([])}
+    assert all(set(j) <= {"job", "brings", "items", "beside"} and {*j["items"], *j.get("beside", [])} <= set(LIST["items"]) - usual for j in LIST["jobs"])
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert all(f"**{j['job']}:** {j['brings']}, " in readme for j in LIST["jobs"])
+
+
 def test_the_usual_install_stays_small():
     """Without a name it brings what boards need; the rest is installed when a call needs it. Catches a download that grows unseen."""
     for system, names in SYSTEMS.items():
