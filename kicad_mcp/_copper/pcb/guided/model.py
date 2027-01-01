@@ -2,6 +2,7 @@
 nets are named as a pair."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -17,18 +18,24 @@ def local_overrides_from_file(pcb_path) -> dict:
     """What the worker's extract does not carry, read from the .kicad_pcb text (stdlib only):
 
         {'mask_margin': mm, 'mask_web': mm,                      board setup (0.0 when absent)
+         'mask_gap': mm,                                         what else the project keeps between a mask opening and other nets' copper
          'fp_clearance': {ref: mm}, 'pad_clearance': {(ref, pad number): mm},
          'fp_mask_margin': {ref: mm}, 'pad_mask_margin': {(ref, pad number): mm}}
 
     KiCad resolves a pad's clearance override as pad value, else footprint value (the extract only has the
     pad's own); the solder-mask margin as pad, else footprint, else board. Hand the dict to ``Oracle(overrides=)``."""
-    out = {"mask_margin": 0.0, "mask_web": 0.0, "fp_clearance": {}, "pad_clearance": {}, "fp_mask_margin": {},
+    out = {"mask_margin": 0.0, "mask_web": 0.0, "mask_gap": 0.0, "fp_clearance": {}, "pad_clearance": {}, "fp_mask_margin": {},
            "pad_mask_margin": {}}
     try:
         with open(pcb_path, encoding="utf-8", errors="replace") as f:
             txt = f.read()
     except OSError:
         return out
+    try:
+        rules = json.loads(Path(pcb_path).with_suffix(".kicad_pro").read_text(encoding="utf-8"))["board"]["design_settings"]["rules"]
+        out["mask_gap"] = max(float(rules.get("solder_mask_to_copper_clearance") or 0.0), 0.0)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass                                # no project beside it, or one of another make: KiCad's own 0
 
     def num(pos):
         m = _NUM.match(txt, pos)
