@@ -1,0 +1,47 @@
+{
+ "title": "USBee32-S2",
+ "short": "ESP32-S2 board with USB-A and USB-C",
+ "group": "routed",
+ "what": "A development board with an ESP32-S2, a USB-A plug and a USB-C socket.",
+ "maker": "dhairyashah1",
+ "maker_short": "dhairyashah1",
+ "licence": "MIT, Copyright (c) 2021 dhairyashah1",
+ "licence_short": "MIT",
+ "licence_from": "The project's LICENSE holds it.",
+ "source": "https://github.com/dhairyashah1/USBee32-S2/blob/7df962fd468293ca736b9269ad6fd7c3352ca15b/USBee32-S2/USBee32-S2.kicad_pcb",
+ "source_name": "dhairyashah1/USBee32-S2, USBee32-S2/USBee32-S2.kicad_pcb, commit 7df962fd46",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 140,
+ "first_run": "6 / 0",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [
+  "A draw: both are finished without an error. In its first run boardman left 6 connections open, at the USB-C socket."
+ ],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 0.5,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 1076,
+   "vias": 100
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 1.4,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 1157,
+   "vias": 82
+  }
+ },
+ "size_mm": [
+  28.2,
+  68.3
+ ],
+ "layers": 4,
+ "parts": 47
+}

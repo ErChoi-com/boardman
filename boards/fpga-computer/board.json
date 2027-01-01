@@ -1,0 +1,41 @@
+{
+ "group": "own",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Every rule error counts, also those that the maker's own parts bring along.",
+ "own": "boardman's own design, under the [MIT licence](https://github.com/ErChoi-com/boardman/blob/main/LICENSE) of boardman.",
+ "title": "FPGA computer, placed by Claude",
+ "short": "Small computer with an FPGA, HDMI and memory",
+ "what": "The circuit of the [FPGA computer](https://github.com/ErChoi-com/boardman/tree/main/examples/fpga-computer) in boardman's examples, with its parts placed anew.",
+ "notes": [
+  "The same circuit with its parts placed step by step for the example, routed by the same router, also ended at 0 open connections and 0 errors, with 3,732 mm of track.",
+  "Claude missed two distance limits: the protection chips of USB-C and HDMI stand 22.7 and 14.7 mm from their plugs, 10 mm is wanted."
+ ],
+ "versions": {
+  "agent": {
+   "router": "84a7c60",
+   "minutes": 85,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 3346,
+   "vias": 526
+  },
+  "alone": {
+   "router": "84a7c60",
+   "minutes": 32,
+   "open": 1,
+   "errors": 3,
+   "error_types": {
+    "diff_pair_gap_out_of_range": 1,
+    "skew_out_of_range": 2
+   },
+   "track_mm": 3508,
+   "vias": 570
+  }
+ },
+ "size_mm": [
+  72.1,
+  50.1
+ ],
+ "layers": 8,
+ "parts": 184
+}

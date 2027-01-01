@@ -1,0 +1,48 @@
+{
+ "title": "USBI2C01",
+ "short": "USB to I2C converter",
+ "group": "routed",
+ "what": "A converter from USB to I2C for sensors, with a CP2112.",
+ "maker": "MLAB",
+ "maker_short": "MLAB",
+ "licence": "GNU General Public License v3 (GPL-3.0)",
+ "licence_short": "GPL-3.0",
+ "licence_from": "The project's LICENSE holds it.",
+ "source": "https://github.com/mlab-modules/USBI2C01/blob/8fc108913f407128495c47fdca671d2adf68268c/hw/sch_pcb/USBI2C01.kicad_pcb",
+ "source_name": "mlab-modules/USBI2C01, hw/sch_pcb/USBI2C01.kicad_pcb, commit 8fc108913f",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 53,
+ "first_run": "0 / 0",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 0.2,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 363,
+   "vias": 15
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 2.3,
+   "open": 1,
+   "errors": 5,
+   "error_types": {
+    "solder_mask_bridge": 4,
+    "starved_thermal": 1
+   },
+   "track_mm": 372,
+   "vias": 6
+  }
+ },
+ "size_mm": [
+  30.0,
+  40.2
+ ],
+ "layers": 2,
+ "parts": 26
+}

@@ -1,0 +1,47 @@
+{
+ "title": "Glasgow Interface Explorer",
+ "short": "Tool for talking to other electronics",
+ "group": "routed",
+ "what": "A tool that speaks to all kinds of chips, revision C3.",
+ "maker": "the Glasgow Interface Explorer contributors",
+ "maker_short": "Glasgow contributors",
+ "licence": "Apache License 2.0 (the project also offers 0-clause BSD)",
+ "licence_short": "Apache 2.0",
+ "licence_from": "The project's manual and licence files say so, for its design files too.",
+ "source": "https://github.com/GlasgowEmbedded/glasgow/blob/dea426cd629db21d567ed5848f4a2f2320ba2c26/hardware/boards/glasgow/revC3/glasgow.kicad_pcb",
+ "source_name": "GlasgowEmbedded/glasgow, hardware/boards/glasgow/revC3/glasgow.kicad_pcb, commit dea426cd62",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 745,
+ "first_run": "out of time",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [
+  "Not finished by either. This design is hard for both: many connections between fine chips on four layers."
+ ],
+ "versions": {
+  "boardman": {
+   "router": "5898fe2",
+   "minutes": 30.7,
+   "open": 87,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 2651,
+   "vias": 404
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 30.1,
+   "open": 111,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 2706,
+   "vias": 383
+  }
+ },
+ "size_mm": [
+  80.1,
+  49.1
+ ],
+ "layers": 4,
+ "parts": 264
+}

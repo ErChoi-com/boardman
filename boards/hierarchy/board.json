@@ -1,0 +1,37 @@
+{
+ "title": "Piezo driver",
+ "short": "High-voltage amplifier, two channels",
+ "group": "placed",
+ "what": "An amplifier that drives piezo actuators, KiCad's demo named complex hierarchy.",
+ "maker": "the KiCad project",
+ "maker_short": "KiCad demo",
+ "licence": "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
+ "licence_short": "CC BY-SA 4.0",
+ "licence_from": "KiCad's [LICENSE.README](https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/LICENSE.README) says so for all its demo designs.",
+ "source": "https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/demos/complex_hierarchy/complex_hierarchy.kicad_pcb",
+ "source_name": "KiCad 10.0.9, demos/complex_hierarchy/complex_hierarchy.kicad_pcb",
+ "date": "29 December 2026",
+ "changed": "plugs, buttons, holes and the like stayed where the maker put them. All other parts, all tracks and all copper areas were taken off and made anew. Home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Every rule error counts, also those that the maker's own parts bring along.",
+ "notes": [
+  "This board was used while boardman's placing was being improved, so it is no test of a board it had never met."
+ ],
+ "versions": {
+  "alone": {
+   "router": "edf2f3d",
+   "minutes": 1.3,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 1538,
+   "vias": 0
+  }
+ },
+ "size_mm": [
+  100.9,
+  80.2
+ ],
+ "layers": 2,
+ "parts": 68,
+ "order": 1
+}

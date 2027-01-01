@@ -1,0 +1,47 @@
+{
+ "title": "Test tube photometer",
+ "short": "Arduino Nano board for measuring cells",
+ "group": "routed",
+ "what": "A board that carries an Arduino Nano and connects the measuring cells of a low-cost photometer.",
+ "maker": "vektorious and the Test Tube Photometer project",
+ "maker_short": "vektorious",
+ "licence": "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
+ "licence_short": "CC BY-SA 4.0",
+ "licence_from": "The project's LICENSE.md holds it.",
+ "source": "https://github.com/vektorious/test_tube_photometer/blob/0feb89c329b34f3dec3726c6c817441fb5919b5f/hardware/pcb/tt_nano_HAT_b2/tt_nano_HAT_b2.kicad_pcb",
+ "source_name": "vektorious/test_tube_photometer, hardware/pcb/tt_nano_HAT_b2/tt_nano_HAT_b2.kicad_pcb, commit 0feb89c329",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 40,
+ "first_run": "0 / 0",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 0.1,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 565,
+   "vias": 2
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 0.2,
+   "open": 0,
+   "errors": 4,
+   "error_types": {
+    "starved_thermal": 4
+   },
+   "track_mm": 573,
+   "vias": 0
+  }
+ },
+ "size_mm": [
+  34.2,
+  59.2
+ ],
+ "layers": 2,
+ "parts": 25
+}

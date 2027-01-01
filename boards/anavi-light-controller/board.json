@@ -1,0 +1,47 @@
+{
+ "title": "ANAVI Light Controller",
+ "short": "12 V RGB LED strip controller",
+ "group": "routed",
+ "what": "A controller for a 12 V RGB LED strip, with sockets for up to three sensors.",
+ "maker": "ANAVI Technology",
+ "maker_short": "ANAVI Technology",
+ "licence": "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
+ "licence_short": "CC BY-SA 4.0",
+ "licence_from": "The project's README says so.",
+ "source": "https://github.com/AnaviTechnology/anavi-light-controller/blob/3bff476cb1ed6a5c04941490ce7d65e39f6ce685/anavi-light-controller.kicad_pcb",
+ "source_name": "AnaviTechnology/anavi-light-controller, anavi-light-controller.kicad_pcb, commit 3bff476cb1",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 45,
+ "first_run": "0 / 0",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 0.1,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 531,
+   "vias": 18
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 0.3,
+   "open": 0,
+   "errors": 2,
+   "error_types": {
+    "starved_thermal": 2
+   },
+   "track_mm": 595,
+   "vias": 15
+  }
+ },
+ "size_mm": [
+  75.1,
+  40.8
+ ],
+ "layers": 2,
+ "parts": 26
+}

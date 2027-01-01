@@ -1,0 +1,47 @@
+{
+ "title": "ColdFire 5213 kit",
+ "short": "Development kit with a ColdFire chip",
+ "group": "placed",
+ "what": "A development kit for a ColdFire 5213 processor, one of KiCad's demo designs.",
+ "maker": "the KiCad project",
+ "maker_short": "KiCad demo",
+ "licence": "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
+ "licence_short": "CC BY-SA 4.0",
+ "licence_from": "KiCad's [LICENSE.README](https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/LICENSE.README) says so for all its demo designs.",
+ "source": "https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb",
+ "source_name": "KiCad 10.0.9, demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb",
+ "date": "29 December 2026",
+ "changed": "plugs, buttons, holes and the like stayed where the maker put them. All other parts, all tracks and all copper areas were taken off and made anew. Home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Every rule error counts, also those that the maker's own parts bring along.",
+ "notes": [
+  "Claude raised two clearances. boardman alone ran into its time limit in every try.",
+  "Claude's version misses 9 of boardman's own limits for how far parts may stand apart, mostly capacitors from their chips.",
+  "For comparison, the maker's own placement routed by the same router ended at 8 open connections and 0 rule errors. The maker's own finished board has all its tracks; this only says how far boardman's router gets."
+ ],
+ "versions": {
+  "agent": {
+   "router": "edf2f3d",
+   "minutes": 155,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 7291,
+   "vias": 540
+  },
+  "alone": {
+   "router": "edf2f3d",
+   "minutes": 33,
+   "open": 9,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 7199,
+   "vias": 556
+  }
+ },
+ "size_mm": [
+  157.9,
+  91.8
+ ],
+ "layers": 4,
+ "parts": 160
+}

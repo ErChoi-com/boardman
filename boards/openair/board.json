@@ -1,0 +1,58 @@
+{
+ "title": "AirGradient Open Air Max",
+ "short": "Outdoor air quality monitor",
+ "group": "placed",
+ "what": "The board of an outdoor air quality monitor.",
+ "maker": "AirGradient; this copy comes with KiCad's demo designs",
+ "maker_short": "AirGradient",
+ "licence": "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
+ "licence_short": "CC BY-SA 4.0",
+ "licence_from": "The design's own folder holds it.",
+ "source": "https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/demos/openair-max/One-Air-Max.kicad_pcb",
+ "source_name": "KiCad 10.0.9, demos/openair-max/One-Air-Max.kicad_pcb",
+ "date": "29 December 2026",
+ "changed": "plugs, buttons, holes and the like stayed where the maker put them. All other parts, all tracks and all copper areas were taken off and made anew. Home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Every rule error counts, also those that the maker's own parts bring along.",
+ "notes": [
+  "Not a like for like comparison: Claude made the smallest hole that the board allows smaller, from 0.508 to 0.3 mm, and mended some of the parts' drawings and the nets of three pads.",
+  "The 4 errors of Claude's version are a fuse that the maker drew in copper. 48 of the 54 connections left open by boardman alone belong to a second ground that it didn't pour then.",
+  "Claude's version misses 3 of boardman's own limits for how far parts may stand apart, mostly capacitors from their chips.",
+  "For comparison, the maker's own placement routed by the same router ended at 48 open connections and 31 rule errors. The maker's own finished board has all its tracks; this only says how far boardman's router gets."
+ ],
+ "versions": {
+  "agent": {
+   "router": "edf2f3d",
+   "minutes": 90,
+   "open": 0,
+   "errors": 4,
+   "error_types": {
+    "solder_mask_bridge": 2,
+    "clearance": 2
+   },
+   "track_mm": 3130,
+   "vias": 421
+  },
+  "alone": {
+   "router": "edf2f3d",
+   "minutes": 17,
+   "open": 54,
+   "errors": 33,
+   "error_types": {
+    "solder_mask_bridge": 10,
+    "padstack_invalid": 4,
+    "copper_edge_clearance": 2,
+    "clearance": 10,
+    "hole_clearance": 2,
+    "annular_width": 5
+   },
+   "track_mm": 2121,
+   "vias": 323
+  }
+ },
+ "size_mm": [
+  99.5,
+  72.1
+ ],
+ "layers": 4,
+ "parts": 204
+}

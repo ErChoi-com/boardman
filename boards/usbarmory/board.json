@@ -1,0 +1,49 @@
+{
+ "title": "USB armory Mk II LAN",
+ "short": "A secure computer as a USB stick",
+ "group": "routed",
+ "what": "A computer on a USB stick, in its version with a network socket.",
+ "maker": "the USB armory authors (Andrea Barisani, Andrej Rosano, Daniele Bianco and others). Copyright (c) The USB armory authors",
+ "maker_short": "USB armory authors",
+ "licence": "CERN Open Hardware Licence v2, Strongly Reciprocal (CERN-OHL-S 2.0)",
+ "licence_short": "CERN-OHL-S 2.0",
+ "licence_from": "The board's own folder holds it. Some of its part drawings come from SnapEDA, under CC BY-SA 4.0 with its design exception.",
+ "source": "https://github.com/inversepath/usbarmory/blob/aea8b3cf06d7a0a6899621ddeee1b11f8cd7da56/hardware/mark-two-lan/armory.kicad_pcb",
+ "source_name": "inversepath/usbarmory, hardware/mark-two-lan/armory.kicad_pcb, commit aea8b3cf06",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 451,
+ "first_run": "out of time",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [
+  "Not finished: 51 connections are still open. Freerouting left fewer, 31, with 4 rule errors."
+ ],
+ "versions": {
+  "boardman": {
+   "router": "391dd10",
+   "minutes": 32.3,
+   "open": 51,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 1818,
+   "vias": 328
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 30.2,
+   "open": 31,
+   "errors": 4,
+   "error_types": {
+    "clearance": 4
+   },
+   "track_mm": 2428,
+   "vias": 359
+  }
+ },
+ "size_mm": [
+  75.5,
+  19.7
+ ],
+ "layers": 6,
+ "parts": 205
+}

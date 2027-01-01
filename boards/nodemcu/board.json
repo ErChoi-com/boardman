@@ -1,0 +1,47 @@
+{
+ "title": "NodeMCU CO2",
+ "short": "CO2 sensor board for a NodeMCU",
+ "group": "routed",
+ "what": "A board for a NodeMCU that measures CO2.",
+ "maker": "nerdyscout",
+ "maker_short": "nerdyscout",
+ "licence": "CERN Open Hardware Licence v1.2",
+ "licence_short": "CERN-OHL 1.2",
+ "licence_from": "The board's own folder holds it.",
+ "source": "https://github.com/nerdyscout/NodeMCU/blob/c270c5d489bf80618f0e62e25ca7cf8e2eec90f6/CO2/CO2.kicad_pcb",
+ "source_name": "nerdyscout/NodeMCU, CO2/CO2.kicad_pcb, commit c270c5d489",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 47,
+ "first_run": "0 / 0",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 0.7,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 516,
+   "vias": 24
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 0.4,
+   "open": 1,
+   "errors": 2,
+   "error_types": {
+    "starved_thermal": 2
+   },
+   "track_mm": 549,
+   "vias": 21
+  }
+ },
+ "size_mm": [
+  26.8,
+  49.0
+ ],
+ "layers": 2,
+ "parts": 31
+}

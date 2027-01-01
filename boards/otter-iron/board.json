@@ -1,0 +1,49 @@
+{
+ "title": "Otter-Iron",
+ "short": "New electronics for a TS100 soldering iron",
+ "group": "routed",
+ "what": "A replacement board for the TS100 soldering iron, powered over USB-C.",
+ "maker": "Jana-Marie",
+ "maker_short": "Jana-Marie",
+ "licence": "GNU General Public License v3 (GPL-3.0)",
+ "licence_short": "GPL-3.0",
+ "licence_from": "The project's LICENSE holds it.",
+ "source": "https://github.com/Jana-Marie/Otter-Iron/blob/30869804de5b9dcf258fdd8d01b7f5dc086b3656/KiCAD/Otter-Iron/TS100C.kicad_pcb",
+ "source_name": "Jana-Marie/Otter-Iron, KiCAD/Otter-Iron/TS100C.kicad_pcb, commit 30869804de",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 129,
+ "first_run": "1 / 0",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [
+  "Not finished: 2 connections are still open, both at supply pins that other tracks shut in."
+ ],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 14.0,
+   "open": 2,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 647,
+   "vias": 104
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 19.2,
+   "open": 12,
+   "errors": 9,
+   "error_types": {
+    "solder_mask_bridge": 9
+   },
+   "track_mm": 629,
+   "vias": 48
+  }
+ },
+ "size_mm": [
+  84.2,
+  10.2
+ ],
+ "layers": 4,
+ "parts": 64
+}

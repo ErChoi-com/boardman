@@ -1,0 +1,8 @@
+#VRML V2.0 utf8
+# simple body for USB_C_Receptacle_HRO_TYPE-C-31-M-12, made by create_3d_model
+Shape {
+  appearance Appearance { material Material {
+    diffuseColor 0.780 0.780 0.800 specularColor 0.2 0.2 0.2 shininess 0.3 } }
+  geometry IndexedFaceSet { solid TRUE
+    coord Coordinate { point [ -2.10433 -1.64370 0.00000, 2.10433 -1.64370 0.00000, 2.10433 2.08465 0.00000, -2.10433 2.08465 0.00000, -2.10433 -1.64370 1.25984, 2.10433 -1.64370 1.25984, 2.10433 2.08465 1.25984, -2.10433 2.08465 1.25984 ] }
+    coordIndex [ 3 2 1 0 -1 4 5 6 7 -1 0 1 5 4 -1 1 2 6 5 -1 2 3 7 6 -1 3 0 4 7 -1 ] } }

@@ -1,0 +1,47 @@
+{
+ "title": "Balthazar Unifying PCB",
+ "short": "Main board of an open laptop",
+ "group": "routed",
+ "what": "The board that joins the modules of the Balthazar laptop.",
+ "maker": "the Balthazar project (balthazar.space)",
+ "maker_short": "Balthazar",
+ "licence": "CERN Open Hardware Licence v2, Strongly Reciprocal (CERN-OHL-S 2.0)",
+ "licence_short": "CERN-OHL-S 2.0",
+ "licence_from": "The project's LICENSE.md holds it. Its README names the weaker form W instead; the stricter one is followed here.",
+ "source": "https://github.com/balthazar-space/Unifying-PCB/blob/c5344fdb39664979a36273fda187564dc22f19cb/kicad/Unifying.kicad_pcb",
+ "source_name": "balthazar-space/Unifying-PCB, kicad/Unifying.kicad_pcb, commit c5344fdb39",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 482,
+ "first_run": "out of time",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 23.3,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 6636,
+   "vias": 581
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 12.7,
+   "open": 1,
+   "errors": 10,
+   "error_types": {
+    "solder_mask_bridge": 10
+   },
+   "track_mm": 6622,
+   "vias": 381
+  }
+ },
+ "size_mm": [
+  121.0,
+  78.8
+ ],
+ "layers": 4,
+ "parts": 127
+}

@@ -1,0 +1,27 @@
+{
+ "group": "own",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Every rule error counts, also those that the maker's own parts bring along.",
+ "own": "boardman's own design, under the [MIT licence](https://github.com/ErChoi-com/boardman/blob/main/LICENSE) of boardman.",
+ "title": "Flight controller, new tracks",
+ "short": "Drone controller, parts on both sides",
+ "what": "The [flight controller](https://github.com/ErChoi-com/boardman/tree/main/examples/flight-controller) in boardman's examples, with its tracks laid anew by a later router.",
+ "notes": [
+  "The stress check still fails on the same 10 points as the example; they come from the circuit, not from the tracks."
+ ],
+ "versions": {
+  "boardman": {
+   "router": "6389465",
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 2001,
+   "vias": 397
+  }
+ },
+ "size_mm": [
+  36.1,
+  36.1
+ ],
+ "layers": 6,
+ "parts": 158
+}

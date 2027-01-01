@@ -1,0 +1,45 @@
+{
+ "title": "PSLab",
+ "short": "Pocket science lab",
+ "group": "routed",
+ "what": "An instrument in pocket size: oscilloscope, waveform generator, frequency counter and supply.",
+ "maker": "FOSSASIA",
+ "maker_short": "FOSSASIA",
+ "licence": "Apache License 2.0",
+ "licence_short": "Apache 2.0",
+ "licence_from": "The project's LICENSE holds it.",
+ "source": "https://github.com/fossasia/pslab-hardware/blob/c9d668747cf6cb6dd6fb204b8ea2e61044dfdfcc/schematics/PSLab.kicad_pcb",
+ "source_name": "fossasia/pslab-hardware, schematics/PSLab.kicad_pcb, commit c9d668747c",
+ "date": "29 December 2026",
+ "changed": "all tracks and vias were taken off and laid anew, by boardman's router in one version and by Freerouting in the other. Parts, outline and copper areas are the maker's. KiCad's default levels for rule checks replace the project's own, home folders were cut from file paths, and a note of the change stands in the board's title block.",
+ "connections": 446,
+ "first_run": "0 / 0",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Rule errors that were on the board before any track was laid, and faults of a part's own drawing, are left out for both alike.",
+ "notes": [],
+ "versions": {
+  "boardman": {
+   "router": "ddb9c1d",
+   "minutes": 1.1,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 3213,
+   "vias": 263
+  },
+  "freerouting": {
+   "router": "2.6.0",
+   "minutes": 30.1,
+   "open": 8,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 3427,
+   "vias": 313
+  }
+ },
+ "size_mm": [
+  99.1,
+  53.4
+ ],
+ "layers": 4,
+ "parts": 192
+}

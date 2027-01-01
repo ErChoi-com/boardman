@@ -1,0 +1,29 @@
+{
+ "group": "own",
+ "counted": "Counted by KiCad 10.0.9 with the copper areas filled afresh. Every rule error counts, also those that the maker's own parts bring along.",
+ "own": "boardman's own design, under the [MIT licence](https://github.com/ErChoi-com/boardman/blob/main/LICENSE) of boardman.",
+ "title": "Rover",
+ "short": "Controller for a robot with two motors",
+ "what": "A robot's controller: RP2040, driver for two motors, USB-C, motion sensor.",
+ "notes": [
+  "boardman's own check finds one ground track too thin: it may carry 0.60 A and gets 0.75 A.",
+  "This board was used while boardman's placing was being improved."
+ ],
+ "versions": {
+  "alone": {
+   "router": "edf2f3d",
+   "minutes": 4,
+   "open": 0,
+   "errors": 0,
+   "error_types": {},
+   "track_mm": 630,
+   "vias": 100
+  }
+ },
+ "size_mm": [
+  60.1,
+  45.1
+ ],
+ "layers": 2,
+ "parts": 46
+}
