@@ -138,6 +138,9 @@ def datasheet_of(kicad_mod: str) -> str:
     return m.group(1).strip() if m and m.group(1).strip() != "~" else ""
 
 
+NO_FILE = " (library file missing)"
+
+
 def unsourced_footprints(board, project_dir: Path) -> dict[str, list[str]]:
     """Footprints from the project's own libraries whose library file names no datasheet -> refs."""
     stock = FOOTPRINT_DIR.resolve()
@@ -150,10 +153,21 @@ def unsourced_footprints(board, project_dir: Path) -> dict[str, list[str]]:
             continue
         f = libs[lib] / f"{name}.kicad_mod"
         if not f.exists():
-            bad.setdefault(f"{lib}:{name} (library file missing)", []).append(fp.GetReference())
+            bad.setdefault(f"{lib}:{name}{NO_FILE}", []).append(fp.GetReference())
         elif not datasheet_of(read_text(f)):
             bad.setdefault(f"{lib}:{name}", []).append(fp.GetReference())
     return {k: sorted(v, key=_natkey) for k, v in sorted(bad.items())}
+
+
+def unsourced_say(name: str, refs: list[str]) -> str:
+    """One of unsourced_footprints, with what settles it for a footprint that is right as for one that is not."""
+    who = f"{name.removesuffix(NO_FILE)} ({', '.join(refs)})"
+    if name.endswith(NO_FILE):
+        return (f"{who}: the project's library has no such footprint, so which drawing its pads were made from can't be seen. Put its "
+                "file back, or make it again from the part's drawing with create_footprint(..., datasheet=...)")
+    return (f"{who} is a project footprint with no datasheet, so nothing says its pads were made from the part's drawing. Hold it against "
+            "that drawing: if it is right, name the datasheet in its Datasheet property, if not, redraw it with "
+            "create_footprint(..., datasheet=..., overwrite=True)")
 
 
 def _rules(project_dir: Path) -> list[dict]:
@@ -201,6 +215,28 @@ def _order_fields_differ(b, sch: Path) -> list[str]:
             if want != got and "${" not in want + got:
                 out.append(f"{fp.GetReference()} {what}: {want or 'none'} in the schematic, {got or 'none'} on the board")
     return sorted(out, key=_natkey)
+
+
+_BOTH_LOOSE = re.compile(r"\((unconnected-.*)\) doesn't match net given by schematic \((unconnected-.*)\)")
+
+
+def differences(drc: dict, b, sch: Path) -> tuple[list[str], list[str]]:
+    """(what makes the board another product than the one drawn, what only reads differently) of run_drc's comparison with the schematic. KiCad
+    lists them alike. A board drawn by someone else has nearly always some of the second: a datasheet's address or a description that
+    changed, the name KiCad makes up for a pin that is on no net, a logo or a hole that no schematic has."""
+    from ..checks.cli_tools import PARITY_KINDS
+    wired = {fp.GetReference() for fp in b.GetFootprints() if any(p.GetNetname() for p in fp.Pads())}
+    real, told = [], []
+    for d in drc.get("parity_details", ()):
+        if d["type"] not in PARITY_KINDS:
+            continue
+        said = d["description"] + (f" [{d['items'][0]}]" if d["items"] else "")
+        loose = d["type"] in ("extra_footprint", "duplicate_footprints") and d["items"] and all(
+            i.startswith("Footprint ") and i[len("Footprint "):] not in wired for i in d["items"])
+        (told if d["type"] == "footprint_symbol_field_mismatch" or loose or _BOTH_LOOSE.search(d["description"]) else real).append(said)
+    if drc["schematic_parity"] is not None:
+        real += _order_fields_differ(b, sch)        # of the fields, those that go into the order, whatever the project lets KiCad say
+    return real, told
 
 
 def _num(s):
@@ -632,8 +668,9 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     unsourced = unsourced_footprints(b, Path(board_path).parent)
     if unsourced:
         blockers.append({"code": "unsourced", "why": f"project footprints with no datasheet: {unsourced}",
-                         "fix": "redraw each from its datasheet with create_footprint(..., datasheet=..., "
-                                "overwrite=True) and update it on the board, or waive=['unsourced']"})
+                         "fix": "hold each against its part's drawing: name the datasheet in its Datasheet property if it is right, redraw it "
+                                "with create_footprint(..., datasheet=..., overwrite=True) and update it on the board if not; or "
+                                "waive=['unsourced']"})
     sch = Path(board_path).with_suffix(".kicad_sch")
     erc = None
     if panel := not sch.exists() and _is_panel(b):
@@ -670,11 +707,9 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     if drc.get("schematic_parity_not_checked"):
         gaps["parity"] = gaps["erc"] if panel else drc["schematic_parity_not_checked"]
     # KiCad calls each of these a warning; the order would be for another circuit than the one drawn
-    differ = [d for d in drc.get("parity_details", ()) if d["type"] in PARITY_KINDS]
-    said = [d["description"] + (f" [{d['items'][0]}]" if d["items"] else "") for d in differ]
-    # KiCad's own report of the fields, when the project lets it speak, already has these
-    if drc["schematic_parity"] is not None and not any(d["type"] == "footprint_symbol_field_mismatch" for d in differ):
-        said += _order_fields_differ(b, sch)
+    said, read_only = differences(drc, b, sch)
+    if read_only:
+        facts["reads_differently"] = {"count": len(read_only), "first": read_only[:3]}
     if said:
         blockers.append({"code": "parity", "why": f"{len(said)} difference(s) between the board and its schematic: {_told(said, 6)}",
                          **_all(said, 6), "fix": "sync_pcb_from_schematic (or correct the schematic), then check the routing; "

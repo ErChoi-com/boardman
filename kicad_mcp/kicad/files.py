@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import older
+from .paths import KICAD5
 
 _TRIES, _WAIT_S = 5, 0.1        # Windows: a virus scanner or indexer holds a new file for a moment
 _OPEN_REFUSES = os.name == "nt"        # there a file that another program has open can't be replaced; elsewhere a refusal is the folder's
@@ -34,6 +35,8 @@ def read_text(path: str | Path) -> str:
     if held and (data := held.get(_real(path))) is not None:
         return data.decode("utf-8").replace("\r\n", "\n")
     text = Path(path).read_text(encoding="utf-8")
+    if text.startswith("EESchema"):
+        raise ValueError(f"{Path(path).name}: {KICAD5}")
     return older.today(Path(path), text) if older.is_older(Path(path), text[:400]) else text
 
 

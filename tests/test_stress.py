@@ -222,6 +222,16 @@ def test_unknown_power_path_rating_fails_unless_waived(work):
         check(x)
 
 
+def test_a_board_with_nothing_to_rate_is_not_checked(work):
+    """Sixty of 109 foreign boards came here with no rating and no rail of known voltage: 'passed' for them said that parts had been
+    held against ratings. Catches: a pass, or a failure, with no finding behind it, from the stress check and the heat check alike."""
+    from kicad_mcp.explore.layout_checks import check_part_heat
+    sch = _new(work, "bare")
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 60, 60, ref="J1")
+    for out in (_S().check_stress(sch, {}), check_part_heat(sch, {})):
+        assert out["status"] == "not checked" and out["passed"] is None and out["why"], out
+
+
 def test_a_rail_with_no_load_fails(work):
     """A regulator's rail with no loads entry fails (a missing load is not 0 A); writing 0 passes it.
     Catches: a forgotten load making every current 0 and every check pass."""

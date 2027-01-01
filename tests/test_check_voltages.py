@@ -10,6 +10,8 @@ check plus a kicad-cli export: few seeds.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
@@ -751,3 +753,21 @@ def test_a_range_is_not_taken_from_the_plug_where_the_board_feeds_the_net(work):
     for i, (parts, nets) in enumerate(free):
         out = M.check_voltages(_board(work, {**j, **parts, "C1": "100n 16V"}, nets), expect={"VOUT": [3.0, 3.4]})
         assert out["given"] == ["VOUT"] and out["passed"] is True, (i, out)
+
+
+def test_a_chips_ground_is_found_by_its_name_when_its_symbol_calls_it_passive(work):
+    """A maker's LM1949 symbol has SUPPLY as its power pins and SUPPLY_GND passive: the 5 V supply was taken for the
+    chip's ground, and every pin on 0 V failed as 'below the chip's ground 5 V'. A pin that is below it still fails."""
+    for rail, fails in (("GND", False), ("-5V", True)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Logic_LevelTranslator:TXB0104D", 120, 60, ref="U1")
+        text = Path(sch).read_text()
+        start = text.index('(symbol "Logic_LevelTranslator:TXB0104D"')
+        at = text.rindex("(pin power_in", start, text.index('(name "GND"', start))
+        Path(sch).write_text(text[:at] + "(pin passive" + text[at + len("(pin power_in"):])
+        for pin, net in (("1", "+3V3"), ("14", "+5V"), ("7", "GND")):
+            SC.connect_power(sch, f"U1.{pin}", net)
+        _divider(sch, rail, "1k", "1k")
+        SC.label_pin(sch, "U1.8", "MID")
+        out = M.check_voltages(sch, rails={"-5V": -5.0} if fails else None)
+        assert [v["pin"] for v in out["violations"] if v["check"] == "below_ground"] == ["U1.8"] * fails, out["violations"]

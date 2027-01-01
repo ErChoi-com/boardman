@@ -631,7 +631,8 @@ class _Tree:
             return (ns[0], ns[1], "inductor")
         if ref[:1] == "D" and not (_is_zener(info) or _is_tvs(info) or _is_led(ref, info)):
             a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
-            if a and k and not (self._signal_net(a) or self._signal_net(k)) and not self._flyback(ref, a, k) and a not in self.switched:
+            back = any((r["vout"], r["vin"]) == (a, k) for r in self.regs.values())      # across a regulator: it conducts when the input has gone
+            if a and k and not back and not (self._signal_net(a) or self._signal_net(k)) and not self._flyback(ref, a, k) and a not in self.switched:
                 return (a, k, "diode")
         return None
 
@@ -707,7 +708,8 @@ class _Tree:
         if ref in self._iout:
             return self._iout[ref]
         if ref in self._busy:
-            raise ValueError(f"power tree loops back through {ref}")
+            r = self.regs[ref]
+            raise ValueError(f"{ref} makes {r['vout']}, which comes back to its own input {r['vin']}: no current can be worked out round a ring")
         self._busy.add(ref)
         comp = self.comp_of[self.regs[ref]["vout"]]
         i = self.comp_demand(comp)
@@ -1067,7 +1069,8 @@ def check_stress_board(b) -> dict:
 
     dark = [f"{n['part']}: {n['why']}" for n in run.needs if n.get("rated")]
     return {**VD.verdict(any(not f["ok"] for f in run.findings) or any(n["power_path"] for n in run.needs),
-                         "; ".join(dark) or None, partly=bool(run.findings)),
+                         "; ".join(dark) or (None if run.findings or run.waived else "no part with a rating to compare found"),
+                         partly=bool(run.findings)),
             "findings": run.findings, "needs": run.needs, "waived": run.waived, "not_drawn": b.not_drawn,
             "power": _power(_Tree(b, nominal=True)), "budgets": budgets, "dc_currents": dc, "derating": pol,
             "ambient_c_max": run.ta, "not_checked": NOT_CHECKED + VD.unchecked(budgets) + dc["not_checked"]}

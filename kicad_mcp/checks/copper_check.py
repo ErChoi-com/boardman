@@ -42,6 +42,7 @@ import pcbnew
 from ..calc import calculators as CA
 from ..app import find_net, load, mcp
 from ..calc.copper_heat import MOST_OVER, rises
+from .verdict import verdict
 
 DT_DEFAULT = 10.0            # degC rise the copper may take from its own current (IPC-2221)
 DT_MAX = 100.0
@@ -52,8 +53,8 @@ ZONE_PITCH_MIN_MM = 0.1      # finest raster pitch
 PAD_GRID_MM = 5.0        # cell of the grid that finds the pads a via may sit in (a search aid, not a limit)
 SLIT_MM = 1e-4               # intervals of a scanline closer than this are one (KiCad's zero-width fracture slits)
 PROJECT_FILES = (".kicad_pro", ".kicad_dru")   # copied beside the board for the refill
-FILL_TOL = 0.01
-FILL_TIMEOUT_S = 600          # longest wait for the refill of the stale-fill check; past it, freshness is not known              # a zone whose filled area a refill changes by more than this is stale
+FILL_TOL = 0.01              # a zone whose filled area a refill changes by more than this is stale
+FILL_TIMEOUT_S = 600          # longest wait for the refill of the stale-fill check; past it, freshness is not known
 DENSE_MAX = 2500             # nodes solved directly; above, conjugate gradients
 CG_TOL = 1e-10               # relative residual
 CG_MAX_ITERS = 50_000
@@ -924,18 +925,24 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
     # ---- where each rail's current comes from
     regs = tree.regs
     power_nets = sorted({n for comp in tree.power for n in comp if not b.ground(n)})
-    if not power_nets:       # nothing to solve is not a clean board
-        needs.append({"check": "rails", "net": "", "power_path": True,
+    try:
+        for ref in regs:
+            tree.iin(ref)
+    except ValueError as e:      # a battery that is charged from the rail it makes: how much goes round isn't known
+        needs.append({"check": "rails", "net": "", "power_path": False, "why": f"no copper was checked: {e}"})
+        regs, power_nets, tree.links = {}, None, {}
+    if power_nets == []:       # nothing to solve is not a clean board, and not a bad one
+        needs.append({"check": "rails", "net": "", "power_path": False,
                       "why": "no power net has a known voltage, so no copper was checked: name the rails in the "
                              "intent (rails {net: {nom, min, max}}, sources, loads)"})
     source: dict = {}         # net -> ("reg"|"link"|"feed"|"ind", ref, upstream net or None)
     unsure_of = set()
-    for comp in sorted(tree.power, key=sorted):
+    for comp in sorted(tree.power, key=sorted) if power_nets else ():
         two = tree.unsure(comp)
         if two:             # taking the wrong one leaves the way in at 0 A: an unknown is never a pass
             needs.append({"check": "feed", "net": ", ".join(two), "power_path": True, "why": ST.which_supply(two)})
             unsure_of |= comp
-    power_nets = [n for n in power_nets if n not in tree.switched]
+    power_nets = [n for n in power_nets or () if n not in tree.switched]
     for net in power_nets:
         if net in unsure_of:
             continue
@@ -1342,7 +1349,8 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         if e["ok"]:
             findings.append(_fmt(e))
     failed = [f for f in findings if not f["ok"]]
-    return {"passed": not failed and not [n for n in needs if n["power_path"]], "findings": findings,
+    blind = next((n["why"] for n in needs if n["check"] == "rails"), None)
+    return {**verdict(failed or any(n["power_path"] for n in needs), blind), "findings": findings,
             "needs": needs, "warnings": warnings, "drops": drops, "nets": nets_out,
             "settings": {"temp_rise_c": dT, "conductor_c": T, "drop_max": drop_max, "via_plating_mm": VIA_PLATING_MM},
             "not_checked": NOT_CHECKED}

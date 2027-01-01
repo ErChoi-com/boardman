@@ -561,13 +561,12 @@ def _output_net(b: _Board, ref: str) -> str | None:
 
 
 _OUT_NAME = re.compile(r"\+?V?_?OUT|VO")
-_GROUND_PIN = re.compile(r"(?!NC).*GND.*|VSS\w*|COM(MON)?|RTN")      # V_{SS}, GND/HS, P-GND, ADJ/GND
 
 
 def _lifted(b: _Board, info: dict) -> str | None:
     """Why a fixed regulator's output is not its rail's voltage: it is that above its ground pin, which a resistor, a diode or an LED may lift."""
     at = {(re.sub(r"_?[{}]", "", str(d.get("name", ""))), str(d.get("net", ""))) for d in info["pins"].values()}
-    at = {(name, net) for name, net in at if _GROUND_PIN.fullmatch(name.upper()) and not net.startswith("unconnected-")}
+    at = {(name, net) for name, net in at if CV.GROUND_PIN.fullmatch(name.upper()) and not net.startswith("unconnected-")}
     if not at:
         return "which of its pins is its ground isn't known"
     off = sorted((name, net) for name, net in at if not b.ground(net))
@@ -694,7 +693,7 @@ def _leds(b: _Board, findings, needs):
         a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
         if not a or not k or not b.two_pin(ref):
             continue
-        d = {"vf": None, "vf_tol": 0.2, "min_ma": 1.0, "max_ma": 20.0, **led_it.get("default", {}), **led_it.get(ref, {})}
+        d = {"vf": None, "vf_tol": 0.2, "min_ma": None, "max_ma": 20.0, **led_it.get("default", {}), **led_it.get(ref, {})}
         guessed = None
         if d["vf"] is None:
             low = str(info.get("value", "")).lower()
@@ -736,13 +735,18 @@ def _leds(b: _Board, findings, needs):
         t, vf, vft = b.tol(r), d["vf"], d["vf_tol"]
         f = lambda s, k_, v, rr: (s - v - k_) / rr * 1000  # noqa: E731
         rng = _corners(f, [(vs[1], vs[2]), (vk[1], vk[2]), (vf - vft, vf + vft), (R * (1 - t), R * (1 + t))])
+        least = _LED_DARK_MA if d["min_ma"] is None else d["min_ma"]
         findings.append(_finding("led_current", ref, [ref, r],
                                  f"({src} {vs[0]:g} V − Vf {vf:g} V − {sink} {vk[0]:g} V) / {r} {R:g} Ω",
-                                 f(vs[0], vk[0], vf, R), "mA", rng, (d["min_ma"], d["max_ma"])))
+                                 f(vs[0], vk[0], vf, R), "mA", rng, (least, d["max_ma"])))
         if guessed:
             findings[-1]["guessed"] = guessed
+        if d["min_ma"] is None and findings[-1]["ok"] and rng[0] < _LED_DIM_MA:
+            findings[-1]["dim"] = (f"{rng[0]:.2g} mA at the least: dim, though many LEDs still show it. If it should be bright, make {r} "
+                                   f"smaller; leds.{ref}.min_ma sets the least it may have")
 
 
+_LED_DARK_MA, _LED_DIM_MA = 0.1, 1.0      # with no min_ma given: below the first an LED is as good as off, below the second it is only told
 _LOGIC = re.compile(r"MCU_|RF_Module:|74\w*:|4xxx\w*:|Logic_|FPGA_|CPLD_", re.I)
 _PUSHES = ("output", "bidirectional", "tri_state")
 
@@ -876,7 +880,7 @@ def _filters(b: _Board, findings, needs):
 def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     """Check the circuit's maths against what was meant (intent: a dict, a JSON path, or None for the
     project's intent.json). Finds regulator feedback dividers (Vref·(1+Rtop/Rbot), Vref over its datasheet's limits, against the
-    output rail's min and max, else ±5 %), fixed regulators on a rail of another voltage, LED currents ((V − Vf)/R against 1–20 mA),
+    output rail's min and max, else ±5 %), fixed regulators on a rail of another voltage, LED currents ((V − Vf)/R against 0.1–20 mA, a warning under 1),
     LEDs and transistor bases with no resistor, two like I2C chips at one address, crystal load caps (against the
     crystal's CL ±15 %) and its start-up margin (gm over the critical gm: at least 5), I2C
     pull-ups (rise time and sink current for the bus mode), USB-C Rd and the USB D+/D− pull-up, and
@@ -1238,17 +1242,20 @@ _SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "an
 
 
 def _project(path) -> tuple[Path, Path]:
+    from ..kicad.paths import KICAD5
     from ..sch.hierarchy import project_root
     p = Path(path)
     if p.is_dir():
         pros = sorted(p.glob("*.kicad_pro"))
         if len(pros) != 1:
-            raise FileNotFoundError(f"{p}: expected one .kicad_pro, found {len(pros)}")
+            old = not pros and any(p.glob("*.sch"))
+            raise FileNotFoundError(f"{p}: expected one .kicad_pro, found {len(pros)}" + (f". It holds a .sch: {KICAD5}" if old else ""))
         p = pros[0]
     if p.suffix in (".kicad_pro", ".kicad_pcb"):
         p = p.with_suffix(".kicad_sch")
     if p.suffix != ".kicad_sch" or not p.exists():
-        raise FileNotFoundError(f"No schematic at {p}")
+        old = p.with_suffix(".sch")
+        raise FileNotFoundError(f"{old.name}: {KICAD5}" if old.exists() else f"No schematic at {p}")
     root = Path(project_root(p))
     return root, root.with_suffix(".kicad_pcb")
 
@@ -1469,6 +1476,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             return {"absent": absent}
         warns += [f"{f['check']}: {f['part']}: {f['formula']}" for f in res["findings"] if f.get("stated")]
         warns += [f"{f['check']}: {f['part']}: {f['guessed']}" for f in res["findings"] if f.get("guessed")]
+        warns += [f"{f['check']}: {f['part']}: {f['dim']}" for f in res["findings"] if f.get("dim")]
         gaps = [f"{n['part']}: {n['why']}" for n in res["needs"]]
         return {"gaps": gaps} if gaps and any(not f.get("stated") for f in res["findings"]) else {"why": res.get("why"), "gaps": gaps}
 
@@ -1556,6 +1564,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
             return {"skipped": True, "why": no_board}
         from .cli_tools import PARITY_KINDS, not_reported, run_drc
+        from ..app import load
+        from ..output.fab import differences, stale_packages, unsourced_footprints, unsourced_say
         from ..pcb.edge_check import check_edge_connectors
         edge = check_edge_connectors(str(pcb))
         fails += edge["failures"]
@@ -1567,19 +1577,21 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
         if rep["unconnected"]:
             fails.append(f"{rep['unconnected']} unrouted connection(s)")
-        if rep["schematic_parity"]:
-            fails.append(f"{rep['schematic_parity']} difference(s) between schematic and PCB")
+        fps = load(str(pcb))
+        differ, read_only = differences(rep, fps, sch)
+        if differ:
+            fails.append(f"{len(differ)} difference(s) between schematic and PCB: {'; '.join(differ[:6])}" + (f"; and {len(differ) - 6} more, in run_drc's parity_details"
+                                                                                                             if len(differ) > 6 else ""))
+        if read_only:
+            warns.append(f"{len(read_only)} difference(s) between schematic and PCB that change nothing on the board or in the order: {'; '.join(read_only[:3])}")
         if off := not_reported([k for k in rep.get("ignored_by_project", []) if k not in PARITY_KINDS]):
             gaps.append(off)
         if rep.get("schematic_parity_not_checked"):
             gaps.append(f"schematic against PCB: {rep['schematic_parity_not_checked']}")
-        from ..app import load
-        from ..output.fab import stale_packages, unsourced_footprints
         old = stale_packages(pcb)
         fails += old
-        for lib_name, refs in unsourced_footprints(load(str(pcb)), pcb.parent).items():
-            fails.append(f"{lib_name} ({', '.join(refs)}) is a project footprint with no datasheet: redraw it "
-                         "from the part's drawing with create_footprint(..., datasheet=...)")
+        for lib_name, refs in unsourced_footprints(fps, pcb.parent).items():
+            fails.append(unsourced_say(lib_name, refs))
         return {"gaps": gaps, "old_packages": old}
 
     def copper(fails, warns):
@@ -1594,7 +1606,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for n in res["needs"]:
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['net']}: {n['why']}")
         warns += res["warnings"]
-        return {"drops": res["drops"], **({} if res["findings"] else {"why": "no net with a known current: only stale fills were looked for"})}
+        return {"drops": res["drops"], **({} if res["findings"] else {"why": res.get("why") or "no net with a known current: only stale fills were looked for"})}
 
     it_raw = raw_intent(it)
     no_board = f"no board with parts on it ({pcb.name})"

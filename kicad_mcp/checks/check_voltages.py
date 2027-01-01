@@ -50,6 +50,8 @@ _DC_OPEN = re.compile(r"Device:(C(_|P|$)|Crystal|Resonator)")
 _AT_REST_OPEN = re.compile(r"Switch:SW_Push(_45deg|_Shielded)?$")
 _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5,
             "2010": 0.75, "2512": 1.0}
+GROUND_PIN = re.compile(r"(?!NC).*GND.*|VSS\w*|COM(MON)?|RTN")      # V_{SS}, GND/HS, P-GND, ADJ/GND
+_LOW_PIN = re.compile(rf"{GROUND_PIN.pattern}|V(CC|DD|S|IN)?-|-VS?|VEE\w*")     # and a negative supply
 _RATING = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?(?![\w])", re.I)
 
 
@@ -811,7 +813,11 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                                     f"{', '.join(blind)} (pass rails={{'{blind[0]}': volts}})"})
             cant.append(f"{ref}'s pins: no voltage known for its supply {', '.join(blind)}")
             continue
-        top, bot = max(sup), min(sup)
+        # its ground is the lowest of its supply pins and of the pins named as a ground, whatever type the symbol gives
+        # those (the LM1949's SUPPLY_GND is passive); with no such name, a board's 0 V is no lower than its ground
+        drawn = {str(k): str(d.get("name", "")) for k, d in parts.get(ref, {}).get("pins", {}).items()}
+        low = [volts[n] for pin, n, _ in pins if n in volts and _LOW_PIN.fullmatch(re.sub(r"_?[{}~]", "", drawn.get(pin, "")).upper())]
+        top, bot = max(sup), min(sup + (low or [0.0]))
         alike = [row for row in at_corner if all(abs(row.get(n, 0.0) - volts[n]) < 0.01 * max(top - bot, 0.01) for _, n, t in pins if t == "power_in")]
         judged.append(ref)
         for pin, net, t in pins:

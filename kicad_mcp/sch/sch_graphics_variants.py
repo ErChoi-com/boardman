@@ -682,8 +682,12 @@ def update_symbol_from_library(schematic_path: str, lib_id: str | None = None) -
     """Refresh symbols embedded in the schematic from their library files, like KiCad's 'Update
     Symbols from Library' (graphics, pins, pin types; placed symbols keep their own field values,
     and their pin list follows the new symbol). lib_id=None refreshes every embedded symbol whose
-    library can be found. Returns updated / unchanged / missing lib_ids."""
+    library can be found, but for those whose pins stand elsewhere now, so that a wire would end beside
+    them: these stay as they are and are listed in would_rewire with the first connection each would change.
+    One named by lib_id is refreshed all the same, and nets_changed says what to wire again.
+    Returns updated / unchanged / missing lib_ids."""
     from . import schematic as sc
+    from .nets_kept import joins, unlike
     sch = Sch(schematic_path)
     ls = sch.text.find("(lib_symbols")
     embedded = [S.parse(sch.text[s:e])[1] for s, e in S.top_level_blocks(sch.text, "symbol", ls)] if ls >= 0 else []
@@ -695,33 +699,52 @@ def update_symbol_from_library(schematic_path: str, lib_id: str | None = None) -
     else:
         todo = embedded
     sc._lib_text.cache_clear()
-    updated, unchanged, missing = [], [], []
-    text = sch.text
+    fresh, unchanged, missing = {}, [], []
     for lid in todo:
         if ":" not in lid:
             missing.append(lid)
             continue
         try:
             new = _resolve_symbol(lid, sch.path.parent)
-        except (FileNotFoundError, KeyError) as e:
+        except (FileNotFoundError, KeyError):
             if lib_id is not None:
                 raise
             missing.append(lid)
             continue
-        s, e = _embedded_span(text, lid)
-        if S.parse(text[s:e]) == S.parse(new):
+        s, e = _embedded_span(sch.text, lid)
+        if S.parse(sch.text[s:e]) == S.parse(new):
             unchanged.append(lid)
-            continue
-        text = text[:s] + new.replace("\n", "\n\t") + text[e:]
-        text = _sync_pins(text, lid, S.parse(new))
-        updated.append(lid)
+        else:
+            fresh[lid] = new
+
+    def put(text, lids):
+        for lid in lids:
+            s, e = _embedded_span(text, lid)
+            text = _sync_pins(text[:s] + fresh[lid].replace("\n", "\n\t") + text[e:], lid, S.parse(fresh[lid]))
+        return text
+
+    was, before, rewired = sch.text, joins(sch) if fresh else None, {}
+    sch.text = put(was, fresh)
+    if fresh and (said := unlike(before, joins(sch))) != ("", {}):
+        if lib_id is not None:
+            rewired[lib_id] = said[0] or f"connect {', '.join(said[1])}"
+        else:
+            text = was
+            for lid in fresh:
+                sch.text = put(text, [lid])
+                what, more = unlike(before, joins(sch))
+                if what or more:
+                    rewired[lid] = what or f"connect {', '.join(more)}"
+                else:
+                    text = sch.text
+            sch.text = text
+    updated = [lid for lid in fresh if lid not in rewired or lib_id is not None]
     if updated:
-        sch.text = text
         sch.save()
-    return {"updated": updated, "unchanged": unchanged, "missing": missing}
+    return {"updated": updated, "unchanged": unchanged, "missing": missing,
+            **({"nets_changed" if lib_id is not None else "would_rewire": rewired} if rewired else {})}
 
 
-# ----------------------------------------------------------------------------- bulk fields
 def _set_prop(block: str, field: str, value: str, visible: bool) -> tuple[str, bool]:
     """Set (or add) a property of a placed-symbol block; returns (new block, changed?)."""
     for ps, pe in S.top_level_blocks(block, "property"):

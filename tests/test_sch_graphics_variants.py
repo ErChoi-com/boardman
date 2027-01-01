@@ -341,6 +341,30 @@ def test_pin_type_round_trip_and_library_refresh_undoes_it(project):
     _loads(sch)
 
 
+def test_a_library_symbol_with_its_pins_elsewhere_is_left_and_named(project):
+    """A maker's FT230XQ has other pin places in today's library: refreshing every symbol left its wires beside the pins, 11 nets
+    cut, and the answer said only "updated". Now that symbol stays and is named; asked for by name it is refreshed, and told."""
+    from kicad_mcp.lib import custom_parts as CP
+    from kicad_mcp.design.sync import get_netlist
+    sch, proj = project["schematic"], project["project"]
+    pins = [{"number": "1", "name": "A"}, {"number": "2", "name": "B"}]
+    lib = CP.create_symbol(proj, "MOVES", pins)["lib_id"]
+    ref = SC.add_symbol(sch, lib, 101.6, 101.6)["ref"]
+    r = SC.add_symbol(sch, "Device:R", 50.8, 50.8)["ref"]
+    SC.label_pin(sch, f"{ref}.1", "N1")
+    SC.label_pin(sch, f"{r}.1", "N1")
+    nets = lambda: {frozenset(n["pins"]) for n in get_netlist(sch)["nets"]}  # noqa: E731
+    before = nets()
+    assert frozenset([f"{ref}.1", f"{r}.1"]) in before
+    M.set_symbol_pin_type(sch, r, "1", "power_out")
+    CP.create_symbol(proj, "MOVES", [{"number": str(i), "name": f"P{i}"} for i in range(3, 12)] + pins, overwrite=True)
+    out = M.update_symbol_from_library(sch)
+    assert out["updated"] == ["Device:R"] and "cut" in out["would_rewire"][lib], out
+    assert nets() == before
+    out = M.update_symbol_from_library(sch, lib)
+    assert out["updated"] == [lib] and "cut" in out["nets_changed"][lib] and nets() != before, out
+
+
 def test_update_from_library_follows_a_changed_project_library(project):
     """Editing a project library symbol (more pins) and refreshing gives the placed symbol the new
     pin list, pin uuid entries included, and kicad-cli still loads it."""

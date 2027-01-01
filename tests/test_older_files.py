@@ -118,3 +118,14 @@ def test_bus_names_as_people_write_them(label, members):
 def test_what_is_no_bus_to_kicad(net):
     with pytest.raises(ValueError):
         bus_members(net)
+
+
+@pytest.mark.parametrize("name, args", [("list", {"schematic_symbols": {"schematic_path": "old.sch"}}), ("get", {"netlist": {"schematic_path": "old.sch"}}),
+                                        ("check", {"lint": {"schematic_path": "old.sch"}}), ("check", {"board": {"path": ""}})])
+def test_a_kicad_5_schematic_is_named_not_read_as_empty(tmp_path, name, args):
+    """It came back as a sheet with no parts and a netlist with no nets."""
+    (tmp_path / "old.sch").write_text("EESchema Schematic File Version 4\nEELAYER 30 0\nEELAYER END\n$Descr A4 11693 8268\n$EndDescr\n$EndSCHEMATC\n", encoding="utf-8")
+    (kind, inner), = args.items()
+    (arg, file), = inner.items()
+    with pytest.raises(Exception, match="KiCad 5"):
+        call(name, **{kind: {arg: str(tmp_path / file)}})

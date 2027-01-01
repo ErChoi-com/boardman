@@ -63,6 +63,8 @@ def check_not_open(path: str | Path):
 
 # ----------------------------------------------------------------------------- the project a sheet belongs to
 _SHEET_FILE = re.compile(r'\(property\s+"Sheet ?file"\s+"((?:[^"\\]|\\.)+)"')
+KICAD5 = ("this is a schematic in the form of KiCad 5 or older, which kicad-cli can't convert. Open the project once in KiCad and save the schematic: "
+          "that writes it as .kicad_sch, which is the file to give here")
 _ABOVE = 3          # how many folders up a project that keeps its sheets in folders of their own is looked for
 _BELOW: dict = {}   # {(sheet file, its time and size): the files of the sheets on it}
 
@@ -100,6 +102,8 @@ def project_root(path) -> Path:
     also where the sheet has a .kicad_pro of its own (KiCad makes one when a sheet is opened by itself). A sheet that no project shows yet: the one
     project in its folder, or the sheet itself."""
     p = Path(path).resolve()
+    if p.suffix.lower() == ".sch":
+        raise ValueError(f"{p.name}: {KICAD5}")
     here = [r for pro in sorted(p.parent.glob("*.kicad_pro")) if (r := pro.with_suffix(".kicad_sch")).exists()]
     if here == [p] or len(here) == 1 and not _sheets_on(here[0]):
         return here[0]

@@ -1354,7 +1354,8 @@ def snap_schematic_to_grid(schematic_path: str, grid_mm: float = 1.27) -> dict:
     """Put everything that connects back on the grid: wire and bus end points, labels, junctions,
     no-connects, bus entries, symbols (their fields move with them) and sheets (with their pins).
     Off-grid items are what make wires that look connected not connect. grid_mm defaults to KiCad's
-    1.27 mm (50 mil). Running it twice changes nothing the second time."""
+    1.27 mm (50 mil). A symbol goes by its pins: one whose pins can't all be on the grid moves by its origin. Nothing is written
+    when a connection would change. Running it twice changes nothing the second time."""
     g = _num(grid_mm, "grid_mm", 0.01, 25.4)
     sch = _sch(schematic_path)
     text = sch.text
@@ -1373,14 +1374,24 @@ def snap_schematic_to_grid(schematic_path: str, grid_mm: float = 1.27) -> dict:
             continue
         x, y = float(at[1]), float(at[2])
         dx, dy = round(_snapv(x, g) - x, 4), round(_snapv(y, g) - y, 4)
+        if h == "symbol":
+            try:
+                pins = SC._pin_positions(sch, t)
+            except KeyError:            # its drawing is missing: it goes by its origin
+                pins = []
+            steps = {(round(_snapv(p["x_mm"], g) - p["x_mm"], 4), round(_snapv(p["y_mm"], g) - p["y_mm"], 4)) for p in pins}
+            if len(steps) == 1:
+                (dx, dy), = steps
         if dx or dy:
             edits.append((s, e, SC._shift_block(text[s:e], dx, dy)))
             counts[h] = counts.get(h, 0) + 1
     for s, e, new in sorted(edits, reverse=True):
         text = text[:s] + new + text[e:]
     if edits:
-        sch.text = text
-        sch.save()
+        from .nets_kept import nets_must_stay
+        with nets_must_stay(schematic_path, f"putting this sheet on a {g:g} mm grid"):
+            sch.text = text
+            sch.save()
     return {"grid_mm": g, "snapped": counts, "items": len(edits)}
 
 

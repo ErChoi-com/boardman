@@ -92,3 +92,55 @@ def test_a_unit_is_placed_once(work):
     P.matches_reference(run, lambda c: [u not in c["units"][:i] for i, u in enumerate(c["units"])],
                         lambda rng: {"lib": rng.choice(["Amplifier_Operational:LM358", "Comparator:LM393"]),
                                      "units": [rng.randint(1, 3) for _ in range(4)]}, seeds=range(8))
+
+
+def _sheet(work, parts, wires=(), powers=()):
+    sch = create_project(str(work / f"t{next(_n)}"), "t")["schematic"]
+    for ref, lib, x, y in parts:
+        SC.add_symbol(sch, lib, x, y, ref=ref)
+    for w in wires:
+        SC.add_wire(sch, w)
+    for pin, net in powers:
+        SC.connect_power(sch, pin, net)
+    return sch
+
+
+def test_what_touches_a_moved_parts_pins_stays_connected(work):
+    """Two parts drawn pin on pin, as in many makers' sheets, have no wire between them: a move of one cut the connection and said
+    nothing (18 of 110 moves on foreign sheets changed a net). A wire from one of its own pins to another goes along."""
+    def gen(rng):
+        return {"by": [rng.choice([-3, -2, 2, 3, 6]) * 2.54 for _ in "xy"], "turn": rng.choice([None, 90]), "who": rng.choice(["R1", "R2"])}
+
+    def run(c):
+        # R1.2 on R2.1 (both at y 83.82); R1.1 has a wire to R3; R2.2 a ground symbol straight on it
+        sch = _sheet(work, [("R1", "Device:R", 101.6, 80.01), ("R2", "Device:R", 101.6, 87.63), ("R3", "Device:R", 50.8, 50.8), ("R4", "Device:R", 50.8, 120.65)],
+                     [[[101.6, 76.2], [101.6, 46.99], [50.8, 46.99]]])
+        SC.add_symbol(sch, "power:GND", 101.6, 91.44)
+        SC.add_symbol(sch, "power:GND", 50.8, 124.46)
+        before = _nets(sch)
+        out = SC.move_schematic_symbol(sch, c["who"], *c["by"], relative=True, **({} if c["turn"] is None else {"rotation_deg": c["turn"]}))
+        return before, _nets(sch), out
+
+    def holds(c, r):
+        assert frozenset(["R1.2", "R2.1"]) in r[0] and frozenset(["R2.2", "R4.2"]) in r[0], r[0]
+        assert r[1] == r[0], (c, r)
+        assert "now_connected" not in r[2]
+
+    P.postcondition(run, gen, holds, seeds=range(8))
+
+
+def test_a_move_that_would_join_two_nets_is_refused(work):
+    """Put down on another net's wire ends, a part connected what it landed on. The sheet stays, and the answer names the pins."""
+    import pytest
+    sch = _sheet(work, [("R1", "Device:R", 101.6, 80.01), ("R2", "Device:R", 127, 80.01), ("R3", "Device:R", 152.4, 80.01)],
+                 [[[101.6, 76.2], [127, 76.2]]])
+    SC.label_pin(sch, "R3.1", "OTHER")
+    SC.label_pin(sch, "R1.2", "OTHER")
+    was = SC.Sch(sch).text
+    with pytest.raises(ValueError, match=r"would join R\d\.\d to R\d\.\d.*nothing was written"):
+        SC.move_schematic_symbol(sch, "R2", 152.4, 80.01)
+    assert SC.Sch(sch).text == was
+    # a part with nothing on it may be put on a wire's end: the answer says what it touches now
+    sch = _sheet(work, [("R1", "Device:R", 101.6, 80.01), ("R2", "Device:R", 127, 80.01)], [[[101.6, 76.2], [152.4, 76.2]]])
+    out = SC.move_schematic_symbol(sch, "R2", 152.4, 80.01)
+    assert out["now_connected"] == {"R2.1": ["R1.1"]}, out

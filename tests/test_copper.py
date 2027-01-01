@@ -542,15 +542,33 @@ def test_a_fill_made_with_the_projects_clearances_is_not_stale(work):
     assert [f for f in res["findings"] if f["check"] == "zone_fill" and not f["ok"]], res["findings"]
 
 
+def test_a_diode_across_a_regulator_and_a_ring_of_two(work):
+    """A maker's board has the usual diode from a regulator's output back to its input, and the whole copper check broke off with
+    "power tree loops back". That diode is no way for power to come; a real ring is named, and nothing is called checked."""
+    def board(extra):
+        ldo = lambda ref, a, b: (ref, "Regulator_Linear:AMS1117-3.3", "Package_TO_SOT_SMD:SOT-223-3_TabPin2", "AMS1117-3.3",  # noqa: E731
+                                 {"1": "GND", "2": b, "3": a})
+        d = ("D1", "Device:D_Schottky", "Diode_SMD:D_SMA", "SS14", {"1": "+5V", "2": "+3V3"})
+        parts = [_hdr("J1"), ldo("U1", "+5V", "+3V3"), _hdr("J2", "+3V3"), d if extra == "diode" else ldo("U2", "+3V3", "+5V")]
+        return _proj(work, parts, {"J1": (105, 100), "U1": (125, 110), "J2": (150, 100), parts[3][0]: (125, 122)})
+    it = {"rails": {"+5V": 5, "+3V3": 3.3}, "sources": ["+5V"], "loads": {"+3V3": {"J2": 0.1}}, "copper": {"feeds": {"+5V": "J1"}}}
+    sch, pcb = board("diode")
+    res = _C().check_copper(sch, it)
+    assert {"+5V", "+3V3"} <= set(res["nets"]) and not any("ring" in n["why"] for n in res["needs"]), res
+    sch, pcb = board("ring")
+    res = _C().check_copper(sch, it)
+    assert res["status"] == "not checked" and "no current can be worked out round a ring" in res["why"] and not res["nets"], res
+
+
 def test_nothing_checked_is_not_a_pass(work):
     """A board whose rails have no known voltage (VSUPPLY: no intent, no voltage in the name) gives
     the copper check nothing to solve. 'passed' with nothing checked would read as a clean board:
-    it fails with a need naming what to add instead."""
+    it says "not checked", with a need naming what to add, and is no failure of the board either."""
     sch, pcb = _proj(work, [_hdr("J1", "VSUPPLY"), _hdr("J2", "VSUPPLY")], {"J1": (110, 110), "J2": (130, 110)})
     add_track(pcb, [[110, 110], [130, 110]], width_mm=0.5, layer="F.Cu", net="VSUPPLY")
     res = _C().check_copper(sch, {})
-    assert not res["passed"] and not res["nets"], res
-    assert any(n["power_path"] and n["check"] == "rails" for n in res["needs"]), res["needs"]
+    assert not res["passed"] and res["status"] == "not checked" and not res["nets"], res
+    assert "no power net has a known voltage" in res["why"] and any(n["check"] == "rails" for n in res["needs"]), res
     # named, the same board is checked
     it = {"rails": {"VSUPPLY": {"nom": 5, "min": 4.75, "max": 5.25}}, "sources": ["VSUPPLY"],
           "loads": {"VSUPPLY": {"J2": 0.1}}, "copper": {"feeds": {"VSUPPLY": "J1"}}}
