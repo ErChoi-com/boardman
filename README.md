@@ -86,7 +86,7 @@ With Claude, ask for what you want to know: "Does a press of A still count once 
 - [Starting and building firmware, and which chips run](docs/firmware-projects.md)
 - [A sensor that has no model yet](docs/register-tables.md), [a whole microcontroller](modelgen/README.md)
 - [The cheapest part that does the job](partscore/README.md)
-- Example boards: [gamepad](examples/gamepad-two-stick/README.md), [NodeX-F407](examples/NodeX-F407/README.md),
+- Example boards: [gamepad](examples/gamepad-two-stick/README.md), [pocket gamepad with Bluetooth](examples/gamepad-pocket/README.md), [NodeX-F407](examples/NodeX-F407/README.md),
   [flight controller](examples/flight-controller/README.md), [FPGA computer](examples/fpga-computer/README.md)
 - The code: [MAP.md](MAP.md), [its tests](docs/setup.md#running-the-tests), [what is still to do](docs/todo.md)
 
