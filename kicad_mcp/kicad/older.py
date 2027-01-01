@@ -66,7 +66,7 @@ def _sheets(tree: list) -> list[tuple[str, str]]:
     return out
 
 
-def _project(path: Path) -> tuple[Path, dict[Path, list[str]], dict[Path, str]]:
+def project(path: Path) -> tuple[Path, dict[Path, list[str]], dict[Path, str]]:
     """(root, {sheet file: the places it is drawn at, as KiCad 6 names them: "/sheet/sheet"}, {sheet file: text})."""
     root, places, texts, below = project_root(path), {}, {}, {}
 
@@ -142,14 +142,14 @@ def _tidy(folder: Path) -> None:
             f.unlink(missing_ok=True)
 
 
-def _uuid_of(text: str) -> str:
+def uuid_of(text: str) -> str:
     """The file's own uuid. The first builds of KiCad 6 wrote none: then one that stays the same as long as the text does."""
     for s, e in S.top_level_blocks(text, "uuid"):
         return str(S.parse(text[s:e])[1])
     return str(uuid.uuid5(uuid.NAMESPACE_OID, text))
 
 
-def _with_field(block: str, name: str, value: str) -> str:
+def with_field(block: str, name: str, value: str) -> str:
     """A placed symbol's text with one field's value changed."""
     for s, e in S.top_level_blocks(block, "property"):
         m = re.match(r'\(property\s+("(?:[^"\\]|\\.)*")\s+("(?:[^"\\]|\\.)*")', block[s:e])
@@ -197,10 +197,10 @@ def _completed(new: str, old: str, root_uuid: str, project: str, places: list[st
             for field, head in (("Value", "value"), ("Footprint", "footprint")):
                 said = next((v[1] for p in mine if (v := S.first(p, head)) and v[1]), None)
                 if said:
-                    block = _with_field(block, field, said)
+                    block = with_field(block, field, said)
             name = (S.first(tree, "lib_name") or S.first(tree, "lib_id") or [0, ""])[1]
             if name in hidden:
-                block = _with_field(block, "Value", hidden[name])
+                block = with_field(block, "Value", hidden[name])
         if top:
             for a, b in reversed(list(S.top_level_blocks(block, "instances"))):
                 block = block[:a].rstrip() + block[b:]
@@ -219,7 +219,7 @@ def _completed(new: str, old: str, root_uuid: str, project: str, places: list[st
         pos = e
     new = "".join(done) + new[pos:]
     for s, e in S.top_level_blocks(new, "uuid"):
-        new = f'{new[:s]}(uuid "{_uuid_of(old)}"){new[e:]}'
+        new = f'{new[:s]}(uuid "{uuid_of(old)}"){new[e:]}'
         break
     if top and places == [""] and not any(True for _ in S.top_level_blocks(new, "sheet_instances")):
         at = next((s for s, _ in S.top_level_blocks(new, "embedded_fonts")), new.rstrip().rfind(")"))
@@ -230,17 +230,17 @@ def _completed(new: str, old: str, root_uuid: str, project: str, places: list[st
 
 def whole_project(path: Path) -> dict[Path, str]:
     """{sheet file: its text in today's form}, for every older sheet of the project that the sheet path belongs to."""
-    root, places, texts = _project(path)
+    root, places, texts = project(path)
     old = [f for f in places if is_older(f, texts[f])]
     with ThreadPoolExecutor(min(4, len(old) or 1)) as pool:
         new = dict(zip(old, pool.map(lambda f: _kicad(f, texts[f]), old)))
     tree = S.parse(texts[root])
     top = {str(p[1]): p for p in S.find(S.first(tree, "symbol_instances") or [], "path")}
     pages = {str(p[1]).rstrip("/") or "/": S.first(p, "page")[1] for p in S.find(S.first(tree, "sheet_instances") or [], "path")}
-    return {f: _completed(t, texts[f], _uuid_of(texts[root]), root.stem, places[f], top, pages) for f, t in new.items()}
+    return {f: _completed(t, texts[f], uuid_of(texts[root]), root.stem, places[f], top, pages) for f, t in new.items()}
 
 
-def _stamp(path: Path) -> tuple:
+def stamp(path: Path) -> tuple:
     try:
         st = path.stat()
     except OSError:
@@ -251,13 +251,13 @@ def _stamp(path: Path) -> tuple:
 def today(path: Path, text: str) -> str:
     """The text of an older file in today's form; a KiCad 5 symbol library (.lib) as today's library."""
     path = Path(os.path.realpath(path))
-    key = (_stamp(path), _stamp(project_root(path)) if path.suffix == ".kicad_sch" else None)
+    key = (stamp(path), stamp(project_root(path)) if path.suffix == ".kicad_sch" else None)
     if key not in _MEMORY:
         if len(_MEMORY) > 200:
             _MEMORY.clear()
         if path.suffix == ".kicad_sch":
             for f, t in whole_project(path).items():
-                _MEMORY[(_stamp(f), _stamp(project_root(f)))] = t
+                _MEMORY[(stamp(f), stamp(project_root(f)))] = t
         else:
             _MEMORY[key] = _kicad(path, text)
     return _MEMORY[key]

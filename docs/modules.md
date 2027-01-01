@@ -26,6 +26,7 @@ kicad_mcp/
     sexpr.py             small s-expression reader/splicer
     given.py             what a caller gave, checked: numbers and texts, with the errors that name them (stdlib only)
     older.py             files that KiCad 5, 6 and 7 wrote, given as KiCad 10 would write them; the first edit brings the whole project forward
+    own_names.py         a sheet's parts under the reference and unit they have in this design, where its text says another design's
     files.py             writes a design file whole or not at all; holds a tool's many writes back until it has ended
   bake/                a circuit's or some gates' behaviour as a small model that runs fast (docs/live-cosim.md); knows nothing of a design
     equations.py         SPICE lines -> equations -> the arrays data/bake/BakedCircuit.cs runs; what it has no equation for is named

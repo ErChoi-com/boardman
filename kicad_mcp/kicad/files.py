@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import older
+from .own_names import own_names
 from .paths import KICAD5
 
 _TRIES, _WAIT_S = 5, 0.1        # Windows: a virus scanner or indexer holds a new file for a moment
@@ -30,7 +31,8 @@ def _real(path) -> Path:
 
 
 def read_text(path: str | Path) -> str:
-    """The file's text, with what held_back() keeps for it already in, and in today's form if an older KiCad wrote it."""
+    """The file's text, with what held_back() keeps for it already in, in today's form if an older KiCad wrote it, and a sheet's parts under
+    the names they have in this design."""
     held = _HELD.get()
     if held and (data := held.get(_real(path))) is not None:
         return data.decode("utf-8").replace("\r\n", "\n")
@@ -39,7 +41,8 @@ def read_text(path: str | Path) -> str:
         return older.today(Path(path), text)
     if text.startswith("EESchema"):
         raise ValueError(f"{Path(path).name}: {KICAD5}")
-    return older.today(Path(path), text) if older.is_older(Path(path), text[:400]) else text
+    text = older.today(Path(path), text) if older.is_older(Path(path), text[:400]) else text
+    return own_names(Path(path), text) if str(path).endswith(".kicad_sch") else text
 
 
 def write_text(path: str | Path, text: str, newline: str | None = None) -> None:
