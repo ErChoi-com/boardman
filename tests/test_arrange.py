@@ -511,3 +511,15 @@ def test_a_border_out_of_reach_is_left_out_and_changes_nothing():
         for p, q in zip(border, [*border[1:], border[0]]):
             want &= ~_meets(p, q, xs, ys, (-1.5, -1, 1.5, 1), .5 - EPS)
         assert free.size and (free == want).all()
+
+
+def test_what_is_level_is_never_torn_apart():
+    """Catches: a drone's crystal set on the other side from its chip where that side had the nearer place, and never brought back."""
+    from kicad_mcp.pcb.arrange.layout import Layout
+    chip = Body("chip", (-3, -3, 3, 3), [("a", 0, 0)], at=(10, 10, 0, 1))
+    small = Body("small", (-1, -1, 1, 1), [("a", 0, 0)], sides=(0, 1))
+    from dataclasses import replace
+    shut = [(1, (0, 0, 24, 40))]
+    there = lambda level, sides=(0, 1): Layout(Problem((0, 0, 60, 40), [chip, replace(small, sides=sides)], [Rule(("chip", 0), ("small", 0), upper=2, level=level)], shut=shut), [chip.at, None]).best(1, [0])  # noqa: E731
+    assert there(False)[3] == 0 and there(True)[3] == 1
+    assert there(True, (0,))[3] == 0          # it has no other side: then that one

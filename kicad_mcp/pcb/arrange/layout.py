@@ -314,10 +314,12 @@ class Layout:
         return cost, [x, y, t, s]
 
     def _free(self, i, others) -> list:
-        """[(turn, side, xs, ys, free[y, x])]: where on the grid body i keeps every gap it must to `others`."""
+        """[(turn, side, xs, ys, free[y, x])]: where on the grid body i keeps every gap it must to `others`,
+        on the side of those it has to be level with: two sides apart no search of a few bodies at a time brings them together again."""
         b, out = self.pb.bodies[i], []
+        level = {self.on[j] for k in self.rules_of[i] if self.apart[k] for j in (self.rules[k][0], self.rules[k][2]) if j != i and self.at[j]} & set(b.sides)
         others = np.array(others, int)
-        for side in b.sides:
+        for side in b.sides if not level else level if len(level) == 1 else ():
             for turn in b.turns:
                 mine = self.boxes(i, (0, 0, turn, side))
                 for xs, ys, still in self._grid(i, turn, side):
