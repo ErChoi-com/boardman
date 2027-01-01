@@ -57,12 +57,13 @@ def test_it_is_exported_once_until_a_sheet_changes_and_nobody_shares_it(project,
     NL, sch, runs = _give(monkeypatch, project)
     NL.parts_and_nets(sch)[0]["C1"]["value"] = "changed"
     assert NL.parts_and_nets(sch)[0]["C1"]["value"] == "100n" and len(runs) == 1
-    NL.parts_and_nets(sch, fresh=True)
-    assert len(runs) == 2
-    s = Path(sch).stat()
-    os.utime(sch, ns=(s.st_atime_ns, s.st_mtime_ns + 10**9))
-    NL.parts_and_nets(sch)
-    assert len(runs) == 3
+    NL.read(sch)
+    assert len(runs) == 1           # the same export, read another way
+    for f in (Path(sch), Path(sch).with_suffix(".kicad_pro")):      # a text variable of the project can stand in any field
+        was, s = len(runs), f.stat()
+        os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns + 10**9))
+        NL.parts_and_nets(sch)
+        assert len(runs) == was + 1, f
 
 
 def test_a_netlist_with_a_nameless_part_net_or_pin_is_refused(project, monkeypatch):

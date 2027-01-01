@@ -38,8 +38,13 @@ def fixture(fn=None, *, autouse=False):
 
 
 def _repo_files() -> set[Path]:
-    skip = {".git", ".venv", "__pycache__", ".kicad-mcp", ".pytest_cache"}
-    return {p for p in ROOT.rglob("*") if p.is_file() and not skip & set(p.relative_to(ROOT).parts)}
+    """Every file of the repository but what is made by running it. Asked for twice a test: the folders left out aren't gone into,
+    of which .venv alone holds more files than all the rest."""
+    skip, out = {".git", ".venv", "__pycache__", ".kicad-mcp", ".pytest_cache"}, set()
+    for folder, below, files in os.walk(ROOT):
+        below[:] = [d for d in below if d not in skip]
+        out.update(Path(folder, f) for f in files)
+    return out
 
 
 class _MonkeyPatch:

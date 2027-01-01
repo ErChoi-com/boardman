@@ -169,7 +169,6 @@ def create_symbol(project: str, name: str, pins: list[dict] | str, library: str 
     write_text(lib_file, text)
     registered = _register(pd / "sym-lib-table", "sym", library, f"${{KIPRJMOD}}/{library}.kicad_sym")
     from ..sch import schematic as sc
-    sc._lib_text.cache_clear()
     sc._resolve_symbol(f"{library}:{name}", pd)  # parses back, or raises
     return {"lib_id": f"{library}:{name}", "file": str(lib_file), "pins": len(pins),
             "size_mm": [2 * half_w, 2 * half_h], "registered_table": registered,

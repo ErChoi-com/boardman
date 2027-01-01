@@ -25,10 +25,10 @@ from pathlib import Path
 
 try:  # as part of the package; run as a script (the ngspice worker) there is no package
     from ..answer import near
-    from ..app import KICAD_BIN, cli, mcp
+    from ..app import KICAD_BIN, mcp
     _tool = mcp.tool
 except ImportError:
-    KICAD_BIN = cli = mcp = None
+    KICAD_BIN = mcp = None
 
     def _tool(*a, **k):
         return lambda f: f
@@ -147,6 +147,8 @@ def _worker(job_path: str) -> int:
         emit({"error": "ngspice analysis failed"})
         return 4
 
+    keep = {k.lower() for k in job["keep"]} if "keep" in job else None     # only these curves are wanted
+
     def read(pl: str) -> dict:
         vecs = {}
         names = ng.ngSpice_AllVecs(pl.encode())
@@ -154,16 +156,18 @@ def _worker(job_path: str) -> int:
         while names and names[i]:
             vn = names[i].decode("utf-8", "replace")
             i += 1
+            if keep is not None and vn.lower() not in keep:
+                continue
             info = ng.ngGet_Vec_Info(f"{pl}.{vn}".encode())
             if not info:
                 continue
             v = info.contents
             n = v.vlength
             if v.vrealdata:
-                vecs[vn] = {"re": [v.vrealdata[k] for k in range(n)]}
+                vecs[vn] = {"re": v.vrealdata[:n]}
             elif v.vcompdata:
-                vecs[vn] = {"re": [v.vcompdata[2 * k] for k in range(n)],
-                            "im": [v.vcompdata[2 * k + 1] for k in range(n)]}
+                both = v.vcompdata[:2 * n]
+                vecs[vn] = {"re": both[::2], "im": both[1::2]}
         return vecs
 
     if job.get("printed"):      # pz: what it finds is called pole(1), which can't be asked for by name
@@ -173,9 +177,7 @@ def _worker(job_path: str) -> int:
         sys.stdout.flush()
         os._exit(0)
     if "runs" in job:           # the same analysis again with some values changed (spice_study.py), each run's own curves
-        keep = set(job["keep"])
-        some = lambda pl: {k: v for k, v in read(pl).items() if k in keep}     # noqa: E731
-        runs, logs = [some(plot)], [log[:]]
+        runs, logs = [read(plot)], [log[:]]
         for changes in job["runs"]:
             said = len(log)
             cmd(f"destroy {plot}")
@@ -188,7 +190,7 @@ def _worker(job_path: str) -> int:
                 if state["exit"] is not None:
                     break
                 continue
-            runs.append(some(plot))
+            runs.append(read(plot))
         emit({"runs": runs, "logs": logs})
         sys.stdout.flush()
         os._exit(0)
@@ -434,15 +436,12 @@ class NothingToSimulate(ValueError):
     pass
 
 
-def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> list[str]:
+def _netlist(schematic_path: str, skipped: list | None = None) -> list[str]:
     sch = Path(schematic_path)
     if not sch.exists() or sch.suffix != ".kicad_sch":
         raise FileNotFoundError(f"No schematic at {sch}")
-    from ..sch.hierarchy import project_root
-    root = Path(project_root(str(sch)))
-    out = work / "circuit.cir"
-    cli("sch", "export", "netlist", "--format", "spice", "-o", str(out), str(root))
-    lines = out.read_text(encoding="utf-8", errors="replace").splitlines()
+    from ..sch.netlist import exported
+    lines = exported(str(sch), "spice").splitlines()
     body, in_ctl = [], False
     for ln in lines:  # drop .control blocks and old analysis lines: the analysis is ours to run
         if _UNSAFE.match(ln):
@@ -727,7 +726,7 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
     with tempfile.TemporaryDirectory(prefix="kicad_sim_") as tmp:
         work = Path(tmp)
         skipped: list[str] = []
-        netlist = _netlist(schematic_path, work, skipped)
+        netlist = _netlist(schematic_path, skipped)
         if analysis == "noise":
             cmd = _noise_cmd(params or {}, node_names(netlist))
         res = _run_worker(netlist, cmd, work, float(timeout_s))

@@ -40,6 +40,8 @@ import itertools
 import math
 from pathlib import Path
 
+import numpy as np
+
 from . import hierarchy as H
 from . import schematic as SC
 from ..kicad import sexpr as S
@@ -114,6 +116,23 @@ def _on_seg(pt, seg, e=0.01) -> bool:
     return False
 
 
+def _met(pts, segs, e=0.01) -> np.ndarray:
+    """[i, j]: point i is on segment j (_on_seg for all of them at once)."""
+    x, y = np.array(pts, float).reshape(-1, 1, 2).transpose(2, 0, 1)
+    (x1, x2), (y1, y2) = np.array(segs, float).reshape(-1, 2, 2).transpose(2, 1, 0)
+    upright, level = abs(x1 - x2) < e, abs(y1 - y2) < e
+    return np.where(upright, (abs(x - x1) < e) & (np.minimum(y1, y2) - e <= y) & (y <= np.maximum(y1, y2) + e),
+                    level & (abs(y - y1) < e) & (np.minimum(x1, x2) - e <= x) & (x <= np.maximum(x1, x2) + e))
+
+
+def _near(a, b, most: float):
+    """(i, j) of the boxes of a and b no more than about `most` mm apart (_gap), in the order of a double loop."""
+    a, b = (np.array(q, float).reshape(-1, 4) for q in (a, b))
+    a = a[:, None]
+    apart = np.maximum(np.maximum(b[:, 0] - a[..., 2], a[..., 0] - b[:, 2]), np.maximum(b[:, 1] - a[..., 3], a[..., 1] - b[:, 3]))
+    return np.argwhere(apart <= max(most, 0) + 0.01).tolist()
+
+
 EARLY = 0.25            # the share of the drawing, along its flow, that power comes in on
 _GROUND = ("GND", "VSS", "VEE", "EARTH")
 
@@ -131,34 +150,28 @@ def _connectivity(s, segs, labels):
             pins.append((ref, p["pin"], _k(p["x_mm"], p["y_mm"]), pw, lib, p.get("type", "")))
             parts.setdefault(ref, {"lib": origin(s, lib), "pins": set()})["pins"].add(p["pin"])
     phys, full = _UF(), _UF()
-    for uf in (phys, full):
-        for i, seg in enumerate(segs):
-            for j in range(i):
-                o = segs[j]
-                if any(_on_seg(e, o) for e in seg) or any(_on_seg(e, seg) for e in o):
-                    uf.union(("S", i), ("S", j))
-        for ref, pk, pt, pw, _, _ in pins:
-            for i, seg in enumerate(segs):
-                if _on_seg(pt, seg):
-                    uf.union(("P", pk), ("S", i))
-        for m in S.find(s.tree, "junction"):    # a dot joins wires that cross
-            q = S.first(m, "at")
-            met = [i for i, seg in enumerate(segs) if _on_seg(_k(q[1], q[2]), seg)]
-            for i in met[1:]:
-                uf.union(("S", met[0]), ("S", i))
-        at: dict = {}
-        for ref, pk, pt, pw, _, _ in pins:  # pin ends touching pin ends
-            if pt in at:
-                uf.union(("P", pk), ("P", at[pt]))
-            at[pt] = pk
+    ends = _met([a for a, _ in segs], segs) | _met([b for _, b in segs], segs)
+    for i, j in np.argwhere(np.tril(ends | ends.T, -1)).tolist():
+        phys.union(("S", i), ("S", j))
+    for n, i in np.argwhere(_met([p[2] for p in pins], segs)).tolist():
+        phys.union(("P", pins[n][1]), ("S", i))
+    dots = [_k(q[1], q[2]) for q in (S.first(m, "at") for m in S.find(s.tree, "junction"))]
+    for met in map(np.flatnonzero, _met(dots, segs)):       # a dot joins wires that cross
+        for i in met[1:].tolist():
+            phys.union(("S", int(met[0])), ("S", i))
+    at: dict = {}
+    for ref, pk, pt, pw, _, _ in pins:  # pin ends touching pin ends
+        if pt in at:
+            phys.union(("P", pk), ("P", at[pt]))
+        at[pt] = pk
+    full.p = dict(phys.p)
     for ref, pk, pt, pw, _, _ in pins:  # names join only the full nets
         if pw is not None and not pw.upper().endswith("PWR_FLAG"):
             full.union(("P", pk), ("N", "power", pw))
-    for head, text, pt, _ in labels:
+    for (head, text, pt, _), met in zip(labels, _met([q[2] for q in labels], segs)):
         key = ("N", "global" if head != "label" else "local", text)
-        for i, seg in enumerate(segs):
-            if _on_seg(pt, seg):
-                full.union(key, ("S", i))
+        for i in np.flatnonzero(met).tolist():
+            full.union(key, ("S", i))
         for ref, pk, ppt, _, _, _ in pins:
             if ppt == pt:
                 full.union(key, ("P", pk))
@@ -424,6 +437,7 @@ def _crowding(scene, segs, conn, st) -> list[tuple[str, str]]:
     wired: dict = {}            # a part's reference -> the pieces of wire its pins are on
     for ref, pk, _, _, _, _ in pins:
         wired.setdefault(ref, set()).add(phys.find(("P", pk)))
+    wires = [_seg_box(sg) for sg in segs]
     at_label = {t: {root[n] for n, sg in enumerate(segs) if _ends_on(sg, t.at)} for t in scene if t.kind == "label"}
     texts = [t for t in scene if t.kind in ("field", "label", "number")]
     gap = st["text_gap"]
@@ -449,45 +463,45 @@ def _crowding(scene, segs, conn, st) -> list[tuple[str, str]]:
         else:
             return None
         return flat, (o.at[1] if flat else o.at[0])
-    for i, a in enumerate(texts):
-        for b in texts[i + 1:]:
-            if a.owner == b.owner and a.kind != "label":
-                if a.kind == b.kind == "field" and _overlap(a.box, b.box, SLACK):
-                    tell(a.what, b.what, "text_overlap")
-                continue
-            if _overlap(a.box, b.box, SLACK):
+    words = [t.box for t in texts]
+    for i, j in _near(words, words, gap):
+        a, b = texts[i], texts[j]
+        if j <= i:
+            continue
+        if a.owner == b.owner and a.kind != "label":
+            if a.kind == b.kind == "field" and _overlap(a.box, b.box, SLACK):
                 tell(a.what, b.what, "text_overlap")
-            elif _gap(a.box, b.box) < gap - SLACK and not (a.kind == "label" and rows(a, row(b))) and not (
-                    b.kind == "label" and rows(b, row(a))):
-                tell(a.what, b.what, "text_tight")
+        elif _overlap(a.box, b.box, SLACK):
+            tell(a.what, b.what, "text_overlap")
+        elif _gap(a.box, b.box) < gap - SLACK and not (a.kind == "label" and rows(a, row(b))) and not (
+                b.kind == "label" and rows(b, row(a))):
+            tell(a.what, b.what, "text_tight")
     solid = [t for t in scene if t.kind in ("part", "pin")]
-    for a in texts:
-        for b in solid:
-            if a.owner == b.owner:
-                if a.kind == "field" and b.kind == "pin" and _overlap(a.box, _grown(b.box, 0.01), SLACK):
-                    tell(a.what, named(b), "text_overlap")
-                continue
-            if a.kind == "label" and a.at and a.at == b.at:
-                continue
-            if _overlap(a.box, _grown(b.box, 0.01), SLACK):
+    for i, j in _near(words, [t.box for t in solid], gap):
+        a, b = texts[i], solid[j]
+        if a.owner == b.owner:
+            if a.kind == "field" and b.kind == "pin" and _overlap(a.box, _grown(b.box, 0.01), SLACK):
                 tell(a.what, named(b), "text_overlap")
-            elif _gap(a.box, b.box) < gap - SLACK and not (a.kind == "label" and rows(a, row(b))):
-                tell(a.what, named(b), "text_tight")
-    for a in texts:
-        for n, sg in enumerate(segs):
-            wire = f"wire {sg[0]}\u2013{sg[1]}"
-            if _seg_in_box(sg, a.box):
-                tell(a.what, wire, "text_overlap")
-            elif _gap(a.box, _seg_box(sg)) < gap - SLACK and root[n] not in (
-                    at_label[a] if a.kind == "label" else wired.get(a.owner, ())) and not (a.kind == "label" and rows(
-                        a, (sg[0][1] == sg[1][1], sg[0][1] if sg[0][1] == sg[1][1] else sg[0][0]))):
-                tell(a.what, wire, "text_tight")
-    for t in solid:
-        if t.kind == "pin":
-            for sg in segs:
-                inner = _grown(t.box, 0.02)
-                if _seg_in_box(sg, inner, 0.0) and not _touch_only(sg, t):
-                    out.append(("wire_through_part", f"wire {sg[0]}–{sg[1]} runs over {t.what}"))
+        elif a.kind == "label" and a.at and a.at == b.at:
+            continue
+        elif _overlap(a.box, _grown(b.box, 0.01), SLACK):
+            tell(a.what, named(b), "text_overlap")
+        elif _gap(a.box, b.box) < gap - SLACK and not (a.kind == "label" and rows(a, row(b))):
+            tell(a.what, named(b), "text_tight")
+    for i, n in _near(words, wires, gap):
+        a, sg = texts[i], segs[n]
+        wire = f"wire {sg[0]}\u2013{sg[1]}"
+        if _seg_in_box(sg, a.box):
+            tell(a.what, wire, "text_overlap")
+        elif _gap(a.box, wires[n]) < gap - SLACK and root[n] not in (
+                at_label[a] if a.kind == "label" else wired.get(a.owner, ())) and not (a.kind == "label" and rows(
+                    a, (sg[0][1] == sg[1][1], sg[0][1] if sg[0][1] == sg[1][1] else sg[0][0]))):
+            tell(a.what, wire, "text_tight")
+    lines = [t for t in solid if t.kind == "pin"]
+    for i, n in _near([t.box for t in lines], wires, 0.02):
+        t, sg = lines[i], segs[n]
+        if _seg_in_box(sg, _grown(t.box, 0.02), 0.0) and not _touch_only(sg, t):
+            out.append(("wire_through_part", f"wire {sg[0]}–{sg[1]} runs over {t.what}"))
     boxes: dict = {}
     leads: dict = {}        # a chip's supply unit may be nothing but its pins
     for t in scene:
@@ -497,6 +511,8 @@ def _crowding(scene, segs, conn, st) -> list[tuple[str, str]]:
         if t.kind != "field" or t.owner not in boxes:
             continue
         mine = min(_gap(t.box, b) for b in boxes[t.owner] + leads.get(t.owner, []))
+        if mine <= min(gap, st["text_reach"]):
+            continue
         o = min(((min(_gap(t.box, b) for b in bs), r) for r, bs in boxes.items() if r != t.owner and not r.startswith("#")),
                 default=(math.inf, ""))
         if mine > st["text_reach"] + 0.01 or mine > o[0] + 0.01 and mine > gap and o[0] < st["text_reach"]:
@@ -590,16 +606,17 @@ def _wire_shape(conn, segs, labels, st) -> list[tuple[str, str]]:
                                       f"{len(q['ends'])} ends)"))
     roots = [conn[2].find(("S", i)) for i in range(len(segs))]
     told = set()
-    for i, j in itertools.combinations(range(len(segs)), 2):
-        if roots[i] == roots[j]:
+    wires = [_seg_box(sg) for sg in segs]
+    for i, j in _near(wires, wires, st["wire_gap"]):
+        if j <= i or roots[i] == roots[j]:
             continue
-        a, b = _seg_box(segs[i]), _seg_box(segs[j])
+        a, b = wires[i], wires[j]
         for lo, hi, x, y in ((0, 2, 1, 3), (1, 3, 0, 2)):
             if a[x] == a[y] and b[x] == b[y]:
                 run = min(a[hi], b[hi]) - max(a[lo], b[lo])
                 apart = abs(a[x] - b[x])
-                pair = tuple(sorted((first(pieces[roots[i]]), first(pieces[roots[j]]))))
-                if apart < st["wire_gap"] - 0.01 and run > 2 * st["wire_gap"] + 0.01 and pair not in told:
+                if apart < st["wire_gap"] - 0.01 and run > 2 * st["wire_gap"] + 0.01 and (
+                        pair := tuple(sorted((first(pieces[roots[i]]), first(pieces[roots[j]]))))) not in told:
                     told.add(pair)
                     out.append(("wires_side_by_side", f"the wires from {pair[0]} and {pair[1]} run {run:.1f} mm side by side, "
                                                       f"{apart:.2f} mm apart"))
@@ -622,9 +639,16 @@ def _gap(a, b) -> float:
     return max(0.0, b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
 
 
-def _sheet(path: Path, made=frozenset(), **over) -> list[dict]:
+def _read(path: Path) -> tuple:
+    """A sheet, its wires, its labels, and what these join (_connectivity)."""
+    s = SC.Sch(str(path))
+    segs, labels = _wires_and_labels(s.tree)
+    return s, segs, labels, _connectivity(s, segs, labels)
+
+
+def _sheet(path: Path, made=frozenset(), read: tuple | None = None, **over) -> list[dict]:
     """The rules on one sheet, by the project's style; `over`: style settings that differ for this call. made:
-    the names of the rails that the project's other sheets make."""
+    the names of the rails that the project's other sheets make. read: what _read gave for it, if it has been."""
     from .style import FIELDS, load
     st = {**load(path), **over}
     if set(st) != set(FIELDS):
@@ -636,9 +660,7 @@ def _sheet(path: Path, made=frozenset(), **over) -> list[dict]:
     def add(kind, what):
         issues.append({"kind": kind, "sheet": name, "what": what})
 
-    s = SC.Sch(str(path))
-    tree = s.tree
-    segs, labels = _wires_and_labels(tree)
+    s, segs, labels, conn = read or _read(path)
     for _, _, t in s.placed():
         info = SC._sym_summary(t)
         lib = str(info.get("lib_id", ""))
@@ -673,13 +695,12 @@ def _sheet(path: Path, made=frozenset(), **over) -> list[dict]:
             g = min(_gap(x, y) for x in bodies[a] for y in bodies[b])
             if g < min_clearance - 0.01:
                 add("too_close", f"{a} and {b} are {g:.2f} mm apart (min_clearance {min_clearance} mm)")
-    conn = _connectivity(s, segs, labels)
     for ref, why in _floating_caps(conn, labels):
         add("floating_cap", why)
     if decap_max > 0:
         for ref, why in _caps_far(conn, decap_max):
             add("cap_far_from_pin", why)
-    marks = {_k(m[1], m[2]) for nc in S.find(tree, "no_connect") for m in [S.first(nc, "at")]}
+    marks = {_k(m[1], m[2]) for nc in S.find(s.tree, "no_connect") for m in [S.first(nc, "at")]}
     for ref in _unwired(conn, marks):
         add("unwired_part", f"{ref} has nothing wired to any of its pins")
     for ref, why in _power_down(conn):
@@ -701,10 +722,9 @@ def _sheet(path: Path, made=frozenset(), **over) -> list[dict]:
     return issues
 
 
-def _made_on(path: Path) -> set:
+def _made_on(conn) -> set:
     """The names of the rails that a sheet's parts make."""
-    s = SC.Sch(str(path))
-    rails, made = _rails(_connectivity(s, *_wires_and_labels(s.tree)))
+    rails, made = _rails(conn)
     return {rails[n] for n in made if n in rails}
 
 
@@ -761,6 +781,7 @@ def check_drawing(schematic_path: str, clearance_mm: float | None = None) -> dic
                 files.append(f)
     else:
         files = [Path(schematic_path)]
-    made = set().union(*map(_made_on, files)) if len(files) > 1 else set()
-    issues = [i for f in files for i in _sheet(f, made, min_clearance=float(clearance_mm))]
+    read = [_read(f) for f in files]
+    made = set().union(*(_made_on(conn) for *_, conn in read)) if len(files) > 1 else set()
+    issues = [i for f, r in zip(files, read) for i in _sheet(f, made, r, min_clearance=float(clearance_mm))]
     return {"passed": not issues, "issues": issues}

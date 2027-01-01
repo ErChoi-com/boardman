@@ -619,7 +619,10 @@ mcp._tool_manager.get_tool = _get_tool
 
 
 def activate(spec: str | None = None) -> int:
-    """Register the profile's tools (KICAD_MCP_TOOLS when spec is None). Returns how many are active."""
+    """Register the profile's tools (KICAD_MCP_TOOLS when spec is None). Returns how many are active. A worker process of ours
+    (kicad/cli.python) has no client to list them to: writing out 400 tools' arguments would be half of its start."""
+    if spec is None and os.environ.get(_kicad_cli.WORKER_VAR):
+        return 0
     _register(select(os.environ.get("KICAD_MCP_TOOLS", "all") if spec is None else spec))
     _ACTIVATED[0] = True
     return len(_ACTIVE)
@@ -907,13 +910,25 @@ run_cli, cli, cli_env = _kicad_cli.run, _kicad_cli.output, _kicad_cli.cli_env
 
 
 # ----------------------------------------------------------------------------- footprint libs
+@functools.lru_cache(maxsize=500)
+def _footprint(lib: str, name: str, text: bytes):
+    """A library's footprint, to make copies of as KiCad does: it reads the whole library for each one. text: what its file holds."""
+    return pcbnew.FootprintLoad(lib, name)
+
+
 def load_footprint(lib_and_name: str, project_dir: Path | None = None):
     """'Resistor_SMD:R_0805_2012Metric' -> FOOTPRINT (not yet on a board)."""
     if ":" not in lib_and_name:
         raise ValueError(f"Footprint must be 'Library:Name', got {lib_and_name!r}")
     lib, name = lib_and_name.split(":", 1)
-    fp = pcbnew.FootprintLoad(str(resolve_fp_lib(lib, project_dir)), name)
+    at = resolve_fp_lib(lib, project_dir)
+    try:
+        text = (Path(at) / f"{name}.kicad_mod").read_bytes()
+    except OSError:
+        raise FileNotFoundError(f"{name} not in {lib}. Try search_footprints.") from None
+    fp = _footprint(str(at), name, text)
     if fp is None:
         raise FileNotFoundError(f"{name} not in {lib}. Try search_footprints.")
+    fp = fp.Duplicate(False).Cast()
     fp.SetFPID(pcbnew.LIB_ID(lib, name))
     return fp

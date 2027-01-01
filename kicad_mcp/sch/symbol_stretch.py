@@ -69,7 +69,6 @@ def keep(folder: Path, sheets) -> list[str]:
     if not found:
         return []
     write_text(lib, _HEAD + "".join(f"\t{b}\n" for _, b in sorted(found.items())) + ")\n")
-    SC._lib_text.cache_clear()
     if not _entry_span(_table_text(Path(folder), "sym"), LIBRARY):
         _add_entry(Path(folder), "sym", LIBRARY, _uri_for(Path(folder).resolve(), lib), "This design's chips with more room between their pins")
     return sorted(found)
