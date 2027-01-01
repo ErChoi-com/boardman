@@ -1,0 +1,83 @@
+"""Build a Nordic chip's Renode platform from its SVD and its recipe.
+
+    python3 -I build.py <mdk folder> [chip ...]        # recipes/<chip>.json -> kicad_mcp/data/renode/chips/<chip>.json and .repl
+
+<mdk folder>: bsp/stable/mdk of NordicSemiconductor/nrfx, which has every chip's SVD. The JSON holds what the models run on: each block's layout, read by layout.py,
+and the recipe's own figures. In the .repl, {data} stands for that file's path; boardman fills it in.
+"""
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import layout  # noqa: E402
+
+OUT = HERE.parents[1] / "kicad_mcp" / "data" / "renode" / "chips"
+NOT_OPTIONS = ("svd", "model", "with", "source", "lines", "from")
+
+
+def merged(blocks):
+    """Two functions on one address that are on together (CLOCK and POWER): one block with the registers of both."""
+    first = blocks[0]
+    for b in blocks[1:]:
+        for k in ("tasks", "events", "regs", "shorts", "links"):
+            if b.get(k):
+                first.setdefault(k, {}).update(b[k])
+        for mine, more in zip(first["ints"], b["ints"]):
+            mine["bits"].update(more["bits"])
+        first["ints"] += b["ints"][len(first["ints"]):]
+    return first
+
+
+def build(recipe, mdk):
+    svd = layout.chip(Path(mdk) / recipe["svd"])
+    blocks, text = {}, []
+    for at, size in ((m[1], m[2]) for m in recipe["memory"]):
+        int(at, 0), int(size, 0)
+    prefix = recipe.get("svd_prefix", "{}")
+    for name, b in recipe["blocks"].items():
+        names = [b["svd"]] if isinstance(b["svd"], str) else b["svd"]
+        one = merged([svd[prefix.format(n)] for n in names])
+        one["options"] = {k: v for k, v in b.items() if k not in NOT_OPTIONS}
+        for to, source in b.get("from", {}).items():                     # factory copies of another block's reset values
+            other = svd[prefix.format(source.split(".")[0])]
+            one["options"].setdefault("values", {}).update(
+                {r: other["regs"][r[len(to):]][1] for r in one["regs"] if r.startswith(to) and r[len(to):] in other["regs"]})
+        if "base" in b:
+            one["base"] = int(b["base"], 0)
+        blocks[names[0]] = one
+        for extra in b.get("with", []):
+            blocks[extra] = svd[prefix.format(extra)]
+            blocks[extra]["options"] = one["options"]
+        lines = [f"{name}: {b.get('space', 'Miscellaneous')}.{b['model']} @ sysbus {one['base']:#x}", '    data: "{data}"']
+        if "with" not in b:
+            lines.append(f'    block: "{names[0]}"')
+        lines += [f"    {x}" for x in b.get("lines", [])]
+        if one["irq"] is not None:
+            lines.append(f"    IRQ -> nvic@{one['irq']}")
+        text.append("\n".join(lines))
+    unresolved = {n: b.pop("unresolved") for n, b in blocks.items() if b.get("unresolved")}
+    core = [f"nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n    priorityMask: {recipe.get('priority_mask', '0xE0')}\n    systickFrequency: {recipe['mips'] * 1000000}\n    IRQ -> cpu@0",
+            f"cpu: CPU.CortexM @ sysbus\n    cpuType: \"{recipe['core']}\"\n    nvic: nvic\n    PerformanceInMips: {recipe['mips']}"]
+    memory = [f"{n}: Memory.MappedMemory @ sysbus {at}\n    size: {size}" for n, at, size in recipe["memory"]]
+    head = f"// {recipe['chip']}, made by modelgen/nrf/build.py from Nordic's SVD ({recipe['svd']}) and recipes/{recipe['chip'].lower()}.json. Don't edit."
+    repl = "\n\n".join([head, *core, *memory, *text, *recipe.get("renode", [])]) + "\n"
+    return {"chip": recipe["chip"], "blocks": blocks}, repl, unresolved
+
+
+def main(argv):
+    OUT.mkdir(exist_ok=True)
+    for chip in argv[2:] or sorted(p.stem for p in (HERE / "recipes").glob("*.json")):
+        recipe = json.loads((HERE / "recipes" / f"{chip}.json").read_text(encoding="utf-8"))
+        data, repl, unresolved = build(recipe, argv[1])
+        text = ",\n".join(json.dumps(n) + ": " + json.dumps(b, separators=(",", ":")) for n, b in data["blocks"].items())
+        (OUT / f"{chip}.json").write_text('{"chip": "%s", "licence": "Registers from Nordic Semiconductor\'s SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",\n"blocks": {\n%s\n}}\n' % (data["chip"], text),
+                                          encoding="utf-8", newline="\n")
+        (OUT / f"{chip}.repl").write_text(repl, encoding="utf-8", newline="\n")
+        print(f"{chip}: {len(data['blocks'])} blocks", f"names not understood: {unresolved}" if unresolved else "")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
