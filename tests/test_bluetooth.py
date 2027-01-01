@@ -116,6 +116,8 @@ def test_two_chips_that_differ_talk_in_a_session():
     try:
         r = T.renode_run(i, 4.0, until=["uart:uart0:READY"], machine="host")
         assert "READY" in json.dumps(r), r
+        radio = T.renode_peripheral(i, "radio", machine="pad")["registers"]
+        assert radio["CRCPOLY"] == "0x0000065b" and "EVENTS_READY" in radio and "TASKS_TXEN" not in radio      # by the names of the chip's data file
         said = json.dumps(T.renode_run(i, 0.3, machine="host"))
         assert re.search(r"\d+ IN 1 [0-9a-f]{4}", said), said[-500:]
     finally:

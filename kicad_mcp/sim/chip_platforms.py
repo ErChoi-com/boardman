@@ -61,6 +61,18 @@ def block_at(cpu: str, address: int) -> str | None:
     return blocks[at] if at is not None and address < at - at % BLOCK + BLOCK else None
 
 
+@cache
+def registers(cpu: str, base: int) -> tuple[dict, frozenset]:
+    """({name: offset}, those that reading would change or tell nothing of) of the blocks at an address; where several share it, all of theirs."""
+    at, no = {}, set()
+    for b in json.loads((FOLDER / f"{cpu}.json").read_text(encoding="utf-8"))["blocks"].values() if cpu in index() else ():
+        if b["base"] == base:
+            tasks = {f"TASKS_{n}": o for n, o in b["tasks"].items()}
+            at |= tasks | {f"EVENTS_{n}": o for n, o in b["events"].items()} | {n: r[0] for n, r in b["regs"].items()}
+            no |= set(tasks) | {n for n, r in b["regs"].items() if r[2] == "w" or n == "RXD"}
+    return at, frozenset(no)
+
+
 def is_real(cpu: str, address: int) -> bool:
     """Whether the real chip has something there: a peripheral of the maker's list, or one of the places that only its errata name."""
     return block_at(cpu, address) is not None or any(int(a, 16) <= address < int(b, 16) for a, b in index()[cpu]["unlisted"])
