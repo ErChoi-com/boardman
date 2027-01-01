@@ -9,7 +9,7 @@ talk to each other? Yes, on three chips of two families. The rules were written 
 | 2. tests written from the manual by someone who hadn't seen the models | radio and its helpers: 816 of 849 on the first run, all 873 now. The other parts: 582 of 611 on the first run, all 620 now. Renode's own nRF52840 passes 322 of the 745 that existed then |
 | 4. time step | the same words at 1, 10 and 20 us |
 | 5. the air | the Bluetooth specification's sample packets, keys and check values bit for bit; 150 us between packets |
-| 6. firmware by others, unmodified | Zephyr 4.5.1's and NimBLE 1.11's link layers connect, pair, encrypt, keep the pairing and exchange reports, with themselves and with each other; 30 of 100 packets lost are made up for |
+| 6. firmware by others, unmodified | Zephyr 4.5.1's and NimBLE 1.11's link layers connect, pair, encrypt, keep the pairing and exchange reports, with themselves and with each other; 30 of 100 packets lost are made up for. Two of them held their link for 530 simulated seconds, past the 512 s at which the 32 kHz clock's counter starts again |
 | 7. a second opinion on time | BabbleSim's models, by other authors: 579 event times and values agree, none differs (`compare_bsim.py` lists what isn't compared and why) |
 | 8. planted faults | 12 of 12 are noticed (`run_tests.py faults`) |
 | 9. held-out chips | nRF52833: no new C#, 17 lines of recipe. nRF54L15: about 1000 lines of C# for its new kinds of block. The generator covers a chip by data alone only within a family |
