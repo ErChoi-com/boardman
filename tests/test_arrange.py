@@ -618,3 +618,11 @@ def test_where_far_holes_find_no_room_among_what_stays_the_rest_still_keeps_off_
     assert b.pegs and b.over and arrange(pb)["left"] == []
     roomy = BC.problem(_snap([module, _two("R1", 60, 30, "A", "B")]))
     assert not next(b for b in roomy.bodies if b.name == "M1").over
+
+
+def test_a_printed_label_is_no_reason_to_leave_a_part_out():
+    """Catches: a module carrier's USB socket left without a place, since the only stretch of edge left for it bears its own printed label."""
+    label = {**_fp("LBL", 20, 20, [-19, -19, 19, 19], []), "locked": True, "courtyard": False}
+    for more, left in (({}, []), ({"bared": True}, ["R1"])):
+        pb = BC.problem(_snap([{**label, **more}, _two("R1", 60, 30, "A", "B"), _two("R2", 60, 34, "A", "B")]))
+        assert set(left) <= set(arrange(pb)["left"]) and (left or not arrange(pb)["left"])

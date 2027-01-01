@@ -379,7 +379,7 @@ class Layout:
                     for peg in pegs if not b.over else ():
                         _shut(free, xs, ys, peg, box, 0)
                 for on, box, *deep in pb.bare if feet else ():
-                    for foot in feet if on == side or back and deep else ():
+                    for foot in feet if on == side and (deep or not b.over) or back and deep else ():
                         _shut(free, xs, ys, foot, box, 0)
                 got.append((xs, ys, free))
             pb.grids[key] = got

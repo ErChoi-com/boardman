@@ -631,14 +631,13 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
         size = sorted((b.box[2] - b.box[0], b.box[3] - b.box[1]))
         if size[0] > fits[0] or size[1] > fits[1] or b.lines or b.inside or b.back or b.pegs:
             stay = [j for j in range(n) if lay.fixed[j]]
-            b.over = bool(b.pegs) and not lay._free(k, stay)
-            lay.grids.clear()
-            if b.over and not lay._free(k, stay):
-                b.pegs = ()
-                del lay.pegs[k]
-                lay.grids.clear()
-            b.hangs = bool(b.feet) and not lay._free(k, stay)
-            fits = fits if b.hangs else max(fits, tuple(size))
+            for b.pegs, b.hangs, b.over in [(b.pegs, False, False), (b.pegs, False, True), (b.pegs, bool(b.feet), False), (b.pegs, bool(b.feet), True), ((), False, False), ((), bool(b.feet), True)]:
+                lay.grids.clear()       # the first of these that leaves it a place, else the last
+                if not b.pegs:
+                    lay.pegs.pop(k, None)
+                if lay._free(k, stay):
+                    break
+            fits = fits if b.hangs or b.over else max(fits, tuple(size))
     return out
 
 

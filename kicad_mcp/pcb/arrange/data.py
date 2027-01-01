@@ -31,7 +31,7 @@ class Body:
     feet: tuple = ()                # boxes of its pins about its origin: what may stand on nothing of Problem.bare
     hangs: bool = False             # only its feet have to stay within the border
     pegs: tuple = ()                # boxes it takes on both sides away from the rest of it: the screw holes of a display
-    over: bool = False              # its pegs may come to lie on what stays: on the board's own screw holes, or where nothing else is left for it
+    over: bool = False              # where nothing else is left for it: its pegs may come to lie on what stays, its feet on what is printed
     both: bool = False              # its pins are reached from both sides, though it takes no room on the other
 
 
