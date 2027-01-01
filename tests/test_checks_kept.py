@@ -101,4 +101,5 @@ def test_a_try_checks_each_state_of_the_board_once(project, board, monkeypatch):
     assert "undone" not in kept and checks == ["drc"]
     checks.clear()
     off = move(100)                         # over the edge
-    assert off["undone"] and off["errors"][1] > 0 and checks == ["drc"] and off["drc"] == kept["drc"]
+    assert off["undone"] and off["errors"][1] > 0 and checks == ["drc"]
+    assert off["drc"]["by_type"] == kept["drc"]["by_type"] and off["drc"]["details"] == off["drc"]["parity_details"] == [], "nothing is new there"

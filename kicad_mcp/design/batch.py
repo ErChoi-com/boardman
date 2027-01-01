@@ -15,6 +15,7 @@ from pathlib import Path
 from ..sch import schematic as sc
 from ..kicad import sexpr as S
 from ..kicad.files import write_text
+from ..answer import first
 from ..app import check_not_open, mcp
 
 _OPS = {
@@ -221,7 +222,7 @@ def _stands(path: str) -> dict:
     from ..pcb.track_ends import _drc_json
     d = _drc_json(path)
     key = lambda v: (v["type"], *sorted(i.get("uuid", "") for i in v.get("items", ())))        # noqa: E731
-    return {"file": Path(path).read_bytes(), "open": d.get("unconnected_items", []),
+    return {"file": Path(path).read_bytes(), "said": d, "open": d.get("unconnected_items", []),
             "errors": {key(v): v for v in d.get("violations", []) if v.get("severity") == "error"}}
 
 
@@ -246,6 +247,15 @@ def _judged(path: str, was: dict, short=None) -> dict:
     return out
 
 
+def _since(now: dict, before: dict) -> dict:
+    """run_drc's answer with only the rows that KiCad's report before didn't have; its counts are still of everything."""
+    from ..checks.cli_tools import brief
+    had = {k: [brief(v) for v in before.get(of, ())] for k, of in
+           (("details", "violations"), ("unconnected_details", "unconnected_items"), ("parity_details", "schematic_parity"))}
+    return {k: first([row for row in v.whole if row not in had[k]], LISTED) if k in had else v for k, v in now.items()}
+
+
+LISTED = 10             # rows of each of a DRC's lists in an answer
 NAMED = 6               # errors and open connections named in an answer; the rest are counted
 
 
@@ -261,7 +271,9 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
     Read tools (get_pads, list_nets, ...) work mid-batch and see earlier edits.
     fill refills zones after saving (add_zone ops imply it); drc runs run_drc at the end.
     undo_if_worse: for trying something out: pours are refilled, KiCad's check is run before and after, and the board is put back when more
-    connections are open or there are more errors. Answers {open: [before, after], errors: [...], new: what wasn't there before, still_open, undone}."""
+    connections are open or there are more errors. Answers {open: [before, after], errors: [...], new: what wasn't there before, still_open, undone};
+    drc's lists then hold only what wasn't there before either, its counts everything."""
+    from ..checks.cli_tools import run_drc
     path = str(board_path)
     _app.check_not_open(path)
     was = _stands(path) if undo_if_worse else None
@@ -298,13 +310,12 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
     if need_fill or was and dirty and _app.load(path).Zones():
         out["fill"] = _rt._fill(path)
     if drc:
-        from ..checks.cli_tools import run_drc
-        out["drc"] = run_drc(path, max_items=10)
+        out["drc"] = run_drc(path, max_items=LISTED)
         if "fill" in out:
             checked_as_filled(Path(path), Path(out["drc"]["report"]).read_text(encoding="utf-8"))
     if was:
         said = out.pop("drc", None)
         out |= _judged(path, was, touching)
         if drc:
-            out["drc"] = run_drc(path, max_items=10) if out.get("undone") else said
+            out["drc"] = _since(run_drc(path, max_items=LISTED) if out.get("undone") else said, was["said"])
     return out
