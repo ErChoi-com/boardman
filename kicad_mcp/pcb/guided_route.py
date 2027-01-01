@@ -57,7 +57,7 @@ GIVE_WAY_OF_TIME = 0.5  # of the time that is left, where there is a limit and a
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
 FINISH = 16             # times KiCad's last check of the board: what is kept back of time_limit_s to clean up and check what the search leaves
 _CLOCK: list = []       # of a run with a limit: when half of it is over, and when all is
-_LASTED: dict[str, float] = {}      # the last round of each kind of this run, in seconds (_give_way)
+_LASTED: dict[str, float] = {}      # the last round of each kind of this run, in seconds (_give_way, _back_from_planes)
 DETOUR_LIMIT = 2.0      # a net this many times as long as its pads need is named in the answer (_long_ways)
 _ADVICE = ("portfolio", "judge", "stages", "passes")
 
@@ -812,7 +812,10 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
     from .._copper.pcb.guided import session
     cut = _crossings(board_path, had)
     length = lambda c: sum(sum(x.values()) for x in c.values())  # noqa: E731
-    if length(cut) < 1:
+
+    def no_time() -> bool:                  # for laying them once more (as long as it took the last time, or a round of _give_way)
+        return Budget.stop_at is not None and time.monotonic() + _LASTED.get("back", _LASTED.get("moved", 0.0)) > Budget.stop_at
+    if length(cut) < 1 or no_time():
         return False
     opens, errors = _look(board_path, nets, out)
     b, was = load(board_path), Path(board_path).read_bytes()
@@ -834,10 +837,13 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
         remove_dangling(board_path, had)
 
     def laid(way: dict | None) -> tuple[list, int]:
+        begun = time.monotonic()
         forget(board_path)
         session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
         forget(board_path)
-        return _look(board_path, nets, out)
+        got = _look(board_path, nets, out)
+        _LASTED["back"] = time.monotonic() - begun
+        return got
 
     def good() -> bool:
         return len(now) <= len(opens) and bad <= errors and length(_crossings(board_path, had)) < length(cut) - 1
@@ -845,16 +851,16 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
     taken_up(crossing)
     now, bad = laid(plan)
     stay, partly = set(), False
-    while len(now) > len(opens) and (more := {n for u in now for n in u["nets"]} & crossing - stay) and crossing - stay - more:
+    while len(now) > len(opens) and (more := {n for u in now for n in u["nets"]} & crossing - stay) and crossing - stay - more and not no_time():
         stay, partly = stay | more, True
         taken_up(crossing - stay)
         now, bad = laid(plan)
         if good():
             return True
-    if partly:
+    if partly and not no_time():
         taken_up(crossing)
         now, bad = laid(plan)
-    if len(now) > len(opens):
+    if len(now) > len(opens) and not no_time():
         now, bad = laid(across)
     if good():
         return True
