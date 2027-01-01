@@ -20,6 +20,7 @@ from . import part as P
 from . import part_gaps as G
 from . import via_room as V
 from .arrange.data import Body, Problem, Rule, box_at, gap, moved, turned
+from .arrange.layout import Layout
 from .pairs import lines
 from .place_rules import RULES
 
@@ -108,11 +109,11 @@ class Board:
             raise ValueError(f"no pad {name!r} on this board" if i else f"no part {ref!r} on this board")
         return i, ks[0]
 
-    def near(self, a, i, b, k, mm, why):
+    def near(self, a, i, b, k, mm, why, level=False):
         self.served.setdefault(a.ref, (b, k))
         # never closer than the pads can come with a track between the two
         least = B._apart(a, a.pads[i], b, b.pads[k], self.closest(a, b), grid=B.PART_GRID)
-        return C.Condition("distance", (self.name(a, i), self.name(b, k)), upper=round(max(mm, least), 2), why=why, by="formula")
+        return C.Condition("distance", (self.name(a, i), self.name(b, k)), upper=round(max(mm, least), 2), why=why, by="formula", level=level)
 
     def gap(self, a, b) -> float:
         """What the assembler and the volts between them ask for."""
@@ -147,8 +148,10 @@ def named(bd):
         k = next((k for k, p in enumerate(u.pads) if str(p.get("num")) == num), None) if u else None
         a = i.on(u.pads[k].get("net")) if k is not None else []
         if a:
-            big = i.kind == "C" and (i.farad or 0) >= bd.fig["reservoir_uf"] * 1e-6
-            yield bd.near(i, a[0], u, k, bd.fig["reservoir_max_mm" if big else "decap_max_mm"], f"it was named for {u.ref}'s pin {num}")
+            far = B.related(True, bd.fig, bd.tech)["at_most_mm"] if i.guard else _hold(bd, i, u, k)
+            if i.kind == "C":
+                far = bd.fig["reservoir_max_mm" if (i.farad or 0) >= bd.fig["reservoir_uf"] * 1e-6 else "decap_max_mm"]
+            yield bd.near(i, a[0], u, k, far, f"it was named for {u.ref}'s pin {num}")
 
 
 def switchers(bd):
@@ -214,12 +217,12 @@ def crystals(bd):
             for u, k in bd.nets[net]:
                 if u.chip:
                     got = B.farthest(x, p, u, u.pads[k], f["crystal_max_mm"], f, bd.tech, bd.facts, bd.closest(x, u))
-                    yield bd.near(x, i, u, k, got["at_most_mm"], "the crystal's tracks add to its load")
+                    yield bd.near(x, i, u, k, got["at_most_mm"], "the crystal's tracks add to its load", level=True)
                     break
             for c in _to_ground(bd, net):
                 c.role = "xtal_cap"
                 got = B.farthest(c, c.pads[c.on(net)[0]], x, p, f["xtal_cap_max_mm"], f, bd.tech, bd.facts, bd.closest(c, x))
-                yield bd.near(c, c.on(net)[0], x, i, got["at_most_mm"], "a load capacitor's track adds to the load")
+                yield bd.near(c, c.on(net)[0], x, i, got["at_most_mm"], "a load capacitor's track adds to the load", level=True)
 
 
 def supplies(bd):
@@ -229,7 +232,7 @@ def supplies(bd):
     f = bd.fig
     for net in sorted(bd.nets):
         caps = [c for c in _to_ground(bd, net) if c.ref not in bd.served]
-        pins = [(u, k) for u, k in bd.nets[net] if u.chip and not u.guard and not (u.pads[k].get("pt") in P.SIGNAL_PINS and any(q.kind == "R" for q, _ in bd.nets[net]))]
+        pins = [(u, k) for u, k in bd.nets[net] if u.chip and not u.guard and not (u.pads[k].get("pt") in P.SIGNAL_PINS and (not P.is_power(net) or any(q.kind == "R" for q, _ in bd.nets[net])))]
         if P.is_ground(net) or not caps or not pins:
             continue
         pairs, given, rows = [], set(), {}
@@ -440,6 +443,19 @@ def _beyond(bd, a, b, conditions) -> float:
     return max(float(best), 0.0)
 
 
+def _farthest(bd, a, b, conditions) -> float:
+    """The widest gap between two parts that these distances between their pins leave."""
+    best = math.inf
+    for c in conditions:
+        inner = 0.0
+        for o in c.of:
+            i, k = bd.pin(o)
+            x, y = _xy(i.pads[k])
+            inner += min(x - i.box[0], i.box[2] - x, y - i.box[1], i.box[3] - y)
+        best = min(best, max(c.upper - inner, 0.0))
+    return best
+
+
 def of_board(bd) -> list:
     out = [replace(c, limit=LIMIT.get(f, "")) for f in SOURCES for c in f(bd)]
     crowd: dict = {}
@@ -458,6 +474,10 @@ def of_board(bd) -> list:
         more = _beyond(bd, *sorted(refs), cs) if len(refs) == 2 and len(cs) > 1 else 0
         for c in cs:
             c.upper = round(c.upper + more, 2)
+    for c in out:       # what is held near a part for its current can't be as far from its heat as the rest: as far as that lets it is a wish
+        held = pairs.get(frozenset(c.of)) if c.quantity == "gap" and c.lower else None
+        if held and (most := _farthest(bd, *c.of, held)) < c.lower:
+            c.lower, c.hard = round(most, 2), False
     return out
 
 
@@ -482,10 +502,10 @@ def rules(bd, conditions) -> list:
         lo, hi = (q.mm(bd, c.of, v) if v is not None and v < math.inf else None for v in (g.lower if g.low else None, g.upper))
         lo, hi = (hi, lo) if q.falls else (lo, hi)
         if q.on == "edge":
-            out += [Rule((bd.pin(c.of[0] + "#0")[0].ref, None), (r.name, None), lo or 0.0, math.inf if hi is None else hi, c.hard, g) for r in rims(bd)]
+            out += [Rule((bd.pin(c.of[0] + "#0")[0].ref, None), (r.name, None), lo or 0.0, math.inf if hi is None else hi, c.hard, tag=g) for r in rims(bd)]
             continue
         ends = [((i.ref, k) if q.on == "distance" else (i, None)) for i, k in ((bd.pin(o) if q.on == "distance" else (bd.pin(o + "#0")[0].ref, 0)) for o in c.of)]
-        out.append(Rule(*ends, lo or 0.0, math.inf if hi is None else hi, c.hard, g))
+        out.append(Rule(*ends, lo or 0.0, math.inf if hi is None else hi, c.hard, g.level, tag=g))
     return out
 
 
@@ -510,7 +530,7 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
             a = regions.get(c.of[0], c.inside)
             regions[c.of[0]] = (max(a[0], c.inside[0]), max(a[1], c.inside[1]), min(a[2], c.inside[2]), min(a[3], c.inside[3]))
     row = rules(bd, conditions)
-    # ground is poured, so it needs no wires; the like parts in the two lines of a pair are joined by one more
+    # ground is poured, and so is what has an inner layer, so they need no wires; the like parts in the two lines of a pair are joined by one more
     joined: dict = {i.ref: [] for i in bd.items}
     other = lines(bd.nets, bd.facts.get("pairs") or ())
     for i in bd.items:
@@ -523,13 +543,13 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
     for g, group in enumerate(together):
         for r in group:
             joined[r].append((f"\0together{g}", (bd.by[r].box[0] + bd.by[r].box[2]) / 2, (bd.by[r].box[1] + bd.by[r].box[3]) / 2))
-    bodies, pegs = [], []
+    bodies, pegs, wired = [], [], lambda n: live(n) and not P.is_ground(n) and n not in tech.get("planes", ())
     for i in bd.items:
         side = int(i.d.get("side") == "bottom")
         small = _light(i) if both == "small" else i.kind in ("R", "C", "L", "FB", "D", "Q", "RN") or i.chip
         told = next((c.side for c in areas if c.of == (i.ref,) and c.side), None)
         sides = (int(told == "bottom"),) if told else (0, 1) if both and (small or i.crystal and both != "small") else (side if both else 0,)
-        bodies.append(Body(i.ref, i.box, [(p["net"] if live(p.get("net")) and not P.is_ground(p["net"]) else None, *_xy(p)) for p in i.pads] + joined[i.ref],
+        bodies.append(Body(i.ref, i.box, [(p["net"] if wired(p.get("net")) else None, *_xy(p)) for p in i.pads] + joined[i.ref],
                            back=_behind(i), sides=sides, turns=(0,) if len(i.pads) < 2 else (0, 1, 2, 3),
                            lines=_reached(_lines(i, out, box), out, regions.get(i.ref)) if i.plug or i.d.get("antenna") else (), inside=regions.get(i.ref),
                            at=(i.d["x"], i.d["y"], round(i.d.get("rot", 0) / 90) % 4, side) if i.fixed else None))
@@ -567,12 +587,35 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
                 if b != a and j.pads and bd.items[a].ref not in (bd.served.get(j.ref, (j,))[0].ref, j.ref) and bd.served.get(bd.items[a].ref, (None,))[0] is not j:
                     m = need if g.first.hard else want
                     m[a, b] = m[b, a] = max(m[a, b], g.lower)
-    via = B.copper_room(True, tech)
+    via, lane = B.copper_room(True, tech), tech["track"] + tech["clearance"]
     poly = ol.get("polygon")
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
+    poly = poly and plain(poly, edge / 10)
     # a track that finds no room between two parts has to change sides to get past, as one that meets another does
-    return Problem(box, bodies, row, need, want, shut, bare, poly, edge, step, wire=tech["track"] + tech["clearance"], crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / (tech["track"] + tech["clearance"]))
+    out = Problem(box, bodies, row, need, want, shut, bare, poly, edge, step, wire=lane, crossing=2 * via, through=2 * via, shuts=2 * via, tight=2 * via / lane,
+                   heavy={n: (w + tech["clearance"]) / lane for n, w in (bd.facts.get("widths") or {}).items()})       # a wide track takes that much more of the board
+    lay, fits = Layout(out), (0.0, 0.0)
+    for k in lay.falling:       # the body of a battery holder or a module may be larger than the board between its notches: its pins stand on it all the same
+        b = bodies[k]
+        size = sorted((b.box[2] - b.box[0], b.box[3] - b.box[1]))
+        if size[0] > fits[0] or size[1] > fits[1] or b.lines or b.inside or b.back:
+            b.hangs = bool(b.feet) and not lay._free(k, [j for j in range(n) if lay.fixed[j]])
+            fits = fits if b.hangs else max(fits, tuple(size))
+    return out
+
+
+def plain(line: list, off: float) -> list:
+    """A closed outline with as few corners as leave it within `off` of each that goes (Douglas-Peucker): a rounded corner drawn in twenty strokes
+    costs the search twenty times what it is worth."""
+    def run(a, b) -> list:
+        (x0, y0), (x1, y1) = line[a % len(line)], line[b % len(line)]
+        long = math.hypot(x1 - x0, y1 - y0)
+        far = [(abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)) / long if long > off else math.hypot(x - x0, y - y0), k) for k in range(a + 1, b) for x, y in (line[k % len(line)],)]
+        d, k = max(far, default=(0.0, a))
+        return run(a, k) + run(k, b) if d > off else [line[a % len(line)]]
+    half = max(range(len(line)), key=lambda k: math.dist(line[0], line[k]))
+    return run(0, half) + run(half, len(line)) if half else line
 
 
 def too_much(pb: Problem) -> list[str]:

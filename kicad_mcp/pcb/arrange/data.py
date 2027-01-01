@@ -6,6 +6,11 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+# Where bodies still miss more than a step of the grid in all after the first half of the tries, they stand in each other's way. Then that half is done from the
+# best few of the eight starts, and the second is gone on with, each time cooled down twice as slowly as the last, until they have room: on a drone's 36 x 36 mm
+# that leaves a third of the mm missed; a board with room for its parts takes no longer than before.
+FEW, LONGER = 3, (1, 2, 4)
+
 # Where every body stands: [(x, y, turn, side) of each body's origin, or None], in the order of Problem.bodies. All three steps take and give this.
 Places = list
 
@@ -24,6 +29,7 @@ class Body:
     open: tuple = ()                # (x, y) points under it, on the other side, that are better left free,
     clear: float = 0.0              # ... with so much round them
     feet: tuple = ()                # boxes of its pins about its origin: what may stand on nothing of Problem.bare
+    hangs: bool = False             # only its feet have to stay within the border
     both: bool = False              # its pins are reached from both sides, though it takes no room on the other
 
 
@@ -36,6 +42,7 @@ class Rule:
     lower: float = 0.0
     upper: float = math.inf
     hard: bool = True               # one that isn't is a wish: it counts as so many mm of wire and no more
+    level: bool = False             # the two stand on one side: on two, its upper bound is missed once more, however near they are
     tag: object = None              # the caller's own, given back with the answer
 
     def off(self, value):
@@ -56,6 +63,7 @@ class Problem:
     inset: float = 0.0              # ... and how far off it to stay
     step: float = 0.5               # origins lie on a grid this fine
     wire: float = 0.0               # the width one wire takes up, with what keeps it from the next
+    heavy: dict = field(default_factory=dict)       # net -> mm of thin wire that one mm of it counts as, where that isn't one
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
     through: float = 0.0            # ... a net that is on both sides
     tight: float = 1.0              # ... each mm that is missing of a wished gap,
@@ -124,14 +132,23 @@ def arrange(pb: Problem, seed: int = 0, places: dict | None = None, effort: int 
     twice as long. places, {name: (x, y, turn, side)}: nothing is made anew, that layout is worked on."""
     from .grow import grow
     from .layout import Layout
+    from .nudge import nudge
     from .redo import redo
     from .rest import settle, starts
     from .setdown import set_down
     to = order(pb)
     ix = np.ix_(to, to)
-    pb = replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
+    grids, pb = pb.grids, replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
+    pb.grids = grids
     down = [set_down(pb, at) for at in ([[places.get(b.name) for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
-    best = min(down, key=lambda at: Layout(pb, at).rank())
-    half = math.ceil(effort * len(to) / 2)
-    best = redo(pb, best, seed, half)
-    return Layout(pb, redo(grow(pb, best), best, seed, half)).answer()       # the one it was given: only by that can two answers be compared
+    rank, half = lambda at: Layout(pb, at).near_rank(), math.ceil(effort * len(to) / 2)  # noqa: E731
+    down.sort(key=rank)
+    clear, best = lambda at: rank(at)[:2] == (0, 0), redo(pb, down[0], seed, half)  # noqa: E731
+    if not clear(best):
+        best = min([best, *(redo(pb, at, seed, half) for at in down[1:FEW])], key=rank)
+    roomy = grow(pb, best)
+    for longer in LONGER:
+        best = redo(roomy, best, seed, half * longer)
+        if clear(best):
+            break
+    return Layout(pb, nudge(pb, best)).answer()       # the one it was given: only by that can two answers be compared

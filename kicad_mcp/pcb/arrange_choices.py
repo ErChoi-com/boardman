@@ -187,9 +187,10 @@ def _missed(snap, tech, facts, project, constraints, figures) -> tuple[Layout, l
     for k, (a, i, b, _, rule) in enumerate(lay.rules):
         c, v = rule.tag.first, lay.value(k)
         off = rim if c.quantity == "to edge" else 0.0           # the edge the search sees stands that far outside the board
-        if rule.hard and v is not None and rule.off(v) > .01 and not {pb.bodies[a].name, pb.bodies[b].name} <= own:
+        parted = lay.apart[k] * (lay.on[a] != lay.on[b])
+        if rule.hard and v is not None and lay.missed(k) > .01 and not {pb.bodies[a].name, pb.bodies[b].name} <= own:
             out.append({"bound": c.limit or ASKED, "what": " to ".join([f"{pb.bodies[a].name}.{c.of[0].partition('.')[2]}", c.of[1]] if i is not None and "." in c.of[0] else c.of), "parts": sorted(n for n in {pb.bodies[a].name, pb.bodies[b].name} if n[0] != "\0"),
-                        "wanted_mm": round((rule.lower if v < rule.lower else rule.upper) - off, 2), "reached_mm": round(v - off, 2), "means": c.why})
+                        "wanted_mm": round((rule.lower if v < rule.lower else rule.upper) - off, 2), "reached_mm": round(v - off, 2), "means": c.why + "; on the other side of the board, and its tracks may take no via" * bool(parted)})
     for a, one in enumerate(pb.bodies):
         for b, two in enumerate(pb.bodies[:a]):
             if "\0" in one.name + two.name or lay.on[a] != lay.on[b] or pb.need[a, b] <= 0 or {one.name, two.name} <= own:

@@ -18,20 +18,20 @@ def redo(pb: Problem, places: Places, seed: int = 0, tries: int = 0) -> Places:
     """The best layout met in so many tries, from this one on. In the beginning one that is worse by what a crossing costs still passes now and
     then, in the end none is."""
     lay, rng = Layout(pb, places), np.random.default_rng(seed)
-    best, kept, off = lay.rank(), list(places), _off(lay)
+    best, kept, off = lay.near_rank(), list(places), _off(lay)
     for k in range(tries if lay.falling else 0):
         some = _some(lay, rng)
         was, before = {i: lay.at[i] for i in some}, _cost(lay, some)
         lay.stand({i: None for i in some})
         for i in some if rng.random() < .5 else sorted(some, key=lambda i: (-lay.area[i], i)):
-            at = lay.best(i, [j for j in range(lay.n) if lay.at[j]])
+            at = lay.best(i, [j for j in range(lay.n) if lay.at[j]], known=was[i])
             if at:
                 lay.stand({i: at})
         after = _cost(lay, some)
         if after > before + EPS - (pb.crossing or pb.step) * (1 - k / tries) * math.log(1 - rng.random()):
             lay.stand(was)
-        elif after < before - EPS and lay.rank() < best:
-            best, kept = lay.rank(), list(lay.at)
+        elif after < before - EPS and lay.near_rank() < best:
+            best, kept = lay.near_rank(), list(lay.at)
         if k % (2 * len(lay.falling)) == 2 * len(lay.falling) - 1:
             still, off = off, _off(lay)
             for r in still & off:

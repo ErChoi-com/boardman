@@ -360,3 +360,124 @@ def test_parts_that_share_a_name_stay_where_they_are():
     assert BC.Board(snap).alike == ["STITCH1"]
     assert sorted(b.at[0] for b in pb.bodies if b.name == "STITCH1") == [5, 15, 25] and next(b for b in pb.bodies if b.name == "U1").at is None
     assert set(arrange(pb)["left"]) == set()
+
+
+def test_a_rule_missed_by_a_hair_is_made_good_on_a_finer_grid():
+    """Catches: a capacitor called too far from its pin for 0.04 mm that only the grid is to blame for."""
+    from kicad_mcp.pcb.arrange.layout import Layout
+    from kicad_mcp.pcb.arrange.nudge import nudge
+    chip = Body("chip", (-3, -3, 3, 3), [("n", 2.7, 0)], at=(10.13, 10, 0, 0))
+    cap = Body("cap", (-1, -.5, 1, .5), [("n", -.7, 0), ("m", .7, 0)])
+    pb = Problem((0, 0, 20, 20), [chip, cap], [Rule(("chip", 0), ("cap", 0), upper=.7)])
+    here = [(10.13, 10, 0, 0), (14.5, 10.0, 0, 0)]
+    assert Layout(pb, here).rank()[1] > .2
+    there = nudge(pb, here)
+    assert Layout(pb, there).rank()[1] == 0 and there[0] == here[0] and math.dist(there[1][:2], here[1][:2]) < 1.5
+
+
+def test_what_may_not_go_through_the_board_stands_on_one_side():
+    """Catches: a drone's crystal on the other side of the board from its chip: its tracks may take no via, and both stayed open in five layouts of six."""
+    chip = Body("chip", (-3, -3, 3, 3), [("a", 2.7, 0), ("b", 0, 2.7)], sides=(0, 1))
+    wall = Body("wall", (-8, -8, 8, 8), at=(10, 10, 0, 0))
+    small = Body("small", (-1, -1, 1, 1), [("a", 0, 0)], sides=(0, 1))
+    pb = Problem((0, 0, 20, 20), [wall, chip, small], [Rule(("chip", 0), ("small", 0), upper=5, level=True)])
+    got = arrange(pb)
+    assert got["at"]["chip"][3] == got["at"]["small"][3] and not got["off"]
+    from kicad_mcp.pcb.arrange.layout import Layout
+    lay = Layout(pb, [(10, 10, 0, 0), (10, 10, 0, 1), (12.5, 10, 0, 0)])
+    assert lay.missed(0) == 5 and lay.value(0) < 5
+    small.both = True           # pins through the board are reached from either side
+    assert Layout(pb, [(10, 10, 0, 0), (10, 10, 0, 1), (12.5, 10, 0, 0)]).missed(0) == 0
+
+
+def test_a_crystal_and_its_capacitors_are_asked_to_their_chips_side():
+    pad = lambda n, x, net, pt="passive": {"num": n, "lx": x, "ly": 0.0, "w": .5, "h": .5, "type": "smd", "net": net, "pt": pt}      # noqa: E731
+    chip = _fp("U1", 10, 10, [-3, -3, 3, 3], [pad("1", -2.7, "XI", "input"), pad("2", 2.7, "XO", "output"), pad("3", 0, "GND")])
+    y = _fp("Y1", 0, 0, [-2, -2, 2, 2], [pad("1", -1, "XI"), pad("2", 1, "XO")], footprint="Crystal:Crystal_SMD_3225")
+    caps = [_fp(f"C{k}", 0, 0, [-1, -.5, 1, .5], [pad("1", -.7, n), pad("2", .7, "GND")], value="12p") for k, n in ((1, "XI"), (2, "XO"))]
+    snap = {"footprints": [chip, y, *caps], "outline": {"bbox": [0, 0, 30, 30]}, "tech": B.TECH, "facts": {}}
+    level = [r for r in BC.problem(snap, both=True).rules if r.level]
+    assert {frozenset((r.a[0], r.b[0])) for r in level} == {frozenset(x) for x in (("Y1", "U1"), ("C1", "Y1"), ("C2", "Y1"))}
+
+
+def test_a_plug_at_the_edge_stands_on_the_board_and_not_in_a_notch_of_it():
+    """Catches: a USB socket set down on the line of the lower edge where the outline goes round a notch: every pad of it off the board."""
+    border = [(0, 0), (40, 0), (40, 20), (26, 20), (26, 12), (14, 12), (14, 20), (0, 20)]
+    plug = Body("plug", (-3, -4, 3, 4), [("n", 0, -3)], lines=((1, 16.0, 0),), feet=((-2, -3.5, 2, -2.5),))
+    end = Body("end", (-1, -1, 1, 1), [("n", 0, 0)], at=(20, 6, 0, 0))
+    x, y, *_ = arrange(Problem((1, 1, 39, 19), [plug, end], border=border, inset=1.0))["at"]["plug"]
+    assert y == 16 and (x + 2 <= 14 or x - 2 >= 26)
+
+
+def test_a_body_larger_than_the_board_between_its_notches_stands_on_its_pins():
+    """Catches: a battery holder that hangs over two notches by half a millimetre, called a part with no place: nothing was routed then."""
+    pin = lambda n, x: {"num": n, "lx": x, "ly": 0.0, "w": 2.0, "h": 2.0, "type": "tht", "net": f"B{n}"}      # noqa: E731
+    holder = _fp("BAT1", 90, 0, [-18, -7, 18, 7], [pin("1", -15), pin("2", 15)])
+    small = _fp("R1", 90, 9, [-1, -.5, 1, .5], [{**pin("1", -.7), "w": .5, "h": .5, "type": "smd"}])
+    shape = [(0, 0), (15, 0), (15, 3.5), (25, 3.5), (25, 0), (40, 0), (40, 17), (0, 17)]
+    snap = {"footprints": [holder, small], "outline": {"bbox": [0, 0, 40, 17], "polygon": shape}, "tech": B.TECH, "facts": {}}
+    pb = BC.problem(snap)
+    assert {b.name: b.hangs for b in pb.bodies} == {"BAT1": True, "R1": False}
+    x, y, t, _ = arrange(pb)["at"]["BAT1"]
+    for px in (-15, 15):
+        assert 1.5 <= x + px * (1 if t == 0 else -1) <= 38.5 and 1.5 <= y <= 15.5
+    assert not any(b.hangs for b in BC.problem({**snap, "outline": {"bbox": [0, 0, 40, 30]}}).bodies)
+
+
+def test_a_rounded_outline_costs_few_corners_and_stays_where_it_was():
+    arc = [(10 + 5 * math.cos(a / 20 * math.pi / 2), 10 + 5 * math.sin(a / 20 * math.pi / 2)) for a in range(21)]
+    line = [(0, 0), (7, 0), (15, 0), *arc, (0, 15)]
+    few = BC.plain(line, .05)
+    assert set(few) <= set(line) and len(few) <= len(line) / 2 and (7, 0) not in few and {(0, 0), (15, 0), (0, 15)} <= set(few)
+
+    def off(p):
+        return min(abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / math.dist(a, b) for a, b in zip(few, [*few[1:], few[0]]))
+    assert max(off(p) for p in line) <= .05
+
+
+def test_a_wide_track_draws_harder_than_a_thin_one_and_a_plane_not_at_all():
+    """Catches: a motor driver drawn to the controller by six thin lines and away from its plug, where its amps go; and parts pulled together by a supply
+    that has a layer of its own."""
+    def between(**kw):
+        ends = [Body(n, (-1, -1, 1, 1), [(n, 0, 0)], at=(x, 5, 0, 0)) for n, x in (("amps", 2), ("line", 38))]
+        return arrange(Problem((0, 0, 40, 10), [*ends, Body("drv", (-1, -1, 1, 1), [("amps", 0, 0), ("line", 0, 0)])], **kw))["at"]["drv"][0]
+    assert between(heavy={"amps": 3.0}) < 8 and between(heavy={"line": 3.0}) > 32
+    chip, cap = _board(1)[0], _two("C9", 20, 20, "+3V3", "GND")
+    chip = {**chip, "pad_list": [{**p, "net": "+3V3" if k == 0 else p["net"]} for k, p in enumerate(chip["pad_list"])]}
+    snap = _snap([chip, cap], facts={"widths": {"+5V": 1.0}})
+    nets = lambda s: {n for b in BC.problem(s).bodies for n, *_ in b.pins}  # noqa: E731
+    assert "+3V3" in nets(snap) and "+3V3" not in nets({**snap, "tech": {**snap["tech"], "planes": {"+3V3"}}})
+    t = snap["tech"]
+    assert BC.problem(snap).heavy == {"+5V": pytest.approx((1.0 + t["clearance"]) / (t["track"] + t["clearance"]))}
+
+
+def test_a_capacitor_on_a_signal_is_no_supply_capacitor():
+    """Catches: the one at a reset pin held to 3 mm as if the chip drew its current there, in the place of one that does."""
+    pad = lambda n, x, net, pt="passive": {"num": n, "lx": x, "ly": 0.0, "w": .5, "h": .5, "type": "smd", "net": net, "pt": pt}      # noqa: E731
+    chip = _fp("U1", 0, 0, [-3, -3, 3, 3], [pad("1", -2.7, "NRST", "input"), pad("2", 2.7, "+3V3", "power_in"), pad("3", 0, "GND", "power_in")])
+    caps = [_fp(f"C{k}", 0, 0, [-1, -.5, 1, .5], [pad("1", -.7, n), pad("2", .7, "GND")], value="100n") for k, n in ((1, "NRST"), (2, "+3V3"))]
+    bd = BC.Board({"footprints": [chip, *caps], "outline": {"bbox": [0, 0, 40, 40]}, "tech": B.TECH, "facts": {}})
+    most = {c.of[0].split(".")[0]: (c.upper, c.limit) for c in BC.of_board(bd) if c.quantity == "distance"}
+    assert most["C2"][1] == "inductance" and most["C1"][1] == "related" and most["C1"][0] > most["C2"][0]
+
+
+def test_what_feeds_a_hot_part_is_kept_from_its_heat_as_far_as_that_lets_it():
+    """Catches: a regulator's electrolytic asked to stand within 15 mm of its pin and 15 mm off its body: one of the two was always missed."""
+    bd = BC.Board(_snap([_two("U1", 10, 10, "A", "GND"), _two("C1", 30, 10, "A", "GND")]))
+    near, far = C.Condition("distance", ("C1#0", "U1#0"), upper=8.0), C.Condition("gap", ("U1", "C1"), lower=20.0)
+    got = BC._farthest(bd, "U1", "C1", [near])
+    assert 0 < got < 8
+    BC_sources, BC.SOURCES[:] = list(BC.SOURCES), [lambda bd: iter([near, far])]
+    try:
+        out = {c.quantity: c for c in BC.of_board(bd)}
+    finally:
+        BC.SOURCES[:] = BC_sources
+    assert not out["gap"].hard and out["gap"].lower == pytest.approx(got, abs=.01) and out["distance"].hard
+
+
+def test_a_named_part_is_held_as_its_kind_asks():
+    """Catches: a clamp or a solder jumper named for a plug's pin and held to a supply capacitor's 3 mm."""
+    plug, clamp, cap = _two("J1", 5, 5, "D", "GND"), {**_two("D1", 20, 5, "D", "GND", "ESD9B5"), "near": "J1.1"}, {**_two("C1", 20, 9, "D", "GND", "100n"), "near": "J1.1"}
+    bd = BC.Board(_snap([plug, clamp, cap]))
+    most = {c.of[0].split(".")[0].split("#")[0]: c.upper for c in BC.named(bd)}
+    assert most["C1"] <= bd.fig["decap_max_mm"] + 1 < most["D1"] <= bd.fig["related_max_mm"]

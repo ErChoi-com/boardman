@@ -185,7 +185,14 @@ def _tech(b, board_path: str) -> dict:
             "height": line["height_mm"], "er": line["er"], "foil": line["thickness_mm"],
             "copper_mm": sum(s["thickness_mm"] for s in stack if s["type"] == "copper"),
             "layers": max(1, b.GetCopperLayerCount() - len({z.GetFirstLayer() for z in b.Zones() if not z.GetIsRuleArea() and z.GetFirstLayer() not in (pcbnew.F_Cu, pcbnew.B_Cu)})),
-            "thick": sum(s["thickness_mm"] for s in stack), "assumed": line.get("assumed", [])}
+            "thick": sum(s["thickness_mm"] for s in stack), "assumed": line.get("assumed", []), "planes": _planes(b)}
+
+
+def _planes(b) -> set[str]:
+    """The nets that an inner layer carries over most of the board: a pad of theirs wants a via and no wire."""
+    box = b.GetBoardEdgesBoundingBox()
+    return {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea() and z.GetNetname() and not z.IsOnLayer(pcbnew.F_Cu) and not z.IsOnLayer(pcbnew.B_Cu)
+            and z.Outline().Area() > box.GetWidth() * box.GetHeight() / 2}
 
 
 def _natural(ref: str) -> list:

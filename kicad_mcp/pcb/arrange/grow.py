@@ -24,7 +24,9 @@ def grow(pb: Problem, places) -> Problem:
     asked = ((size + 2 * near + more[:, None]).prod(1) - (size + 2 * near).prod(1)).sum()
     free = there * max(len(b.sides) for b in pb.bodies) - full
     half = more / 2 * min(1.0, max(free, 0.0) / asked) if asked > 0 else more
-    return replace(pb, want=np.maximum(lay.want, lay.need) + half[:, None] + half[None])
+    out = replace(pb, want=np.maximum(lay.want, lay.need) + half[:, None] + half[None])
+    out.grids = pb.grids
+    return out
 
 
 def _along(wires, boxes) -> np.ndarray:
