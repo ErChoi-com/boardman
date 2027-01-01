@@ -321,7 +321,7 @@ class Layout:
         level = {self.on[j] for k in self.rules_of[i] if self.apart[k] for j in (self.rules[k][0], self.rules[k][2]) if j != i and self.at[j]} & set(b.sides)
         others = np.array(others, int)
         theirs = [self.pegs[j][2 * self.at[j][2] + self.at[j][3]] + (self.at[j][:2] * 2) for j in others if j in self.pegs]
-        theirs = np.concatenate(theirs) if theirs else None
+        theirs, full = np.concatenate(theirs) if theirs else None, np.array([j for j in others if not (b.over and self.fixed[j])], int) if i in self.pegs else None
         for side in b.sides if not level else level if len(level) == 1 else ():
             for turn in b.turns:
                 mine = self.boxes(i, (0, 0, turn, side))
@@ -334,7 +334,7 @@ class Layout:
                             free = free & ~_covered(xs, ys, box, theirs, 0)
                     for box in self.pegs[i][2 * turn + side] if i in self.pegs else ():
                         for on in (0, 1):
-                            free = free & ~_covered(xs, ys, box, self.solid[on, others], 0)
+                            free = free & ~_covered(xs, ys, box, self.solid[on, full], 0)
                     if free.any():
                         out.append((turn, side, xs, ys, free))
         return out
@@ -350,7 +350,7 @@ class Layout:
         pegs = tuple(box_at(g, turn, side) for g in b.pegs)
         rim = feet if b.hangs else (mine, *pegs)
         reach = tuple(f(r[k] for r in rim) for k, f in enumerate((min, min, max, max)))
-        key = mine, back, feet, pegs, b.hangs, area, b.lines, turn, side
+        key = mine, back, feet, pegs, b.over, b.hangs, area, b.lines, turn, side
         got = pb.grids.get(key)       # bodies alike share it
         if got is None:
             got = []
@@ -376,7 +376,7 @@ class Layout:
                         _shut(free, xs, ys, mine, box, 0)
                     if back and on in (None, 1 - side):
                         _shut(free, xs, ys, back, box, 0)
-                    for peg in pegs:
+                    for peg in pegs if not b.over else ():
                         _shut(free, xs, ys, peg, box, 0)
                 for on, box, *deep in pb.bare if feet else ():
                     for foot in feet if on == side or back and deep else ():

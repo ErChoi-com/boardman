@@ -606,3 +606,15 @@ def test_the_far_screws_of_a_display_go_where_it_goes():
     low = Layout(Problem((0, 0, 40, 30), [screen]), [None]).best(0, [], goal=(20, 29, 0, 0))
     peg = moved(box_at(screen.pegs[0], low[2]), low[0], low[1])
     assert peg[3] <= 30 + 1e-6 and peg[1] >= -1e-6
+
+
+def test_where_far_holes_find_no_room_among_what_stays_the_rest_still_keeps_off_them():
+    """Catches: a module whose screw holes fall on the plugs wherever it goes: with no place at all it was left out, and with its holes forgotten two parts stood on them, unroutable."""
+    pad = lambda n, x, y, kind, net: {"num": n, "lx": x, "ly": y, "w": 2.0, "h": 2.0, "type": kind, "net": net}      # noqa: E731
+    wall = [_fp(f"J{k}", 20, y, [-19.5, -7, 19.5, 7], [pad("1", 0, 0, "smd", "A"), pad("2", 5, 0, "smd", "B")], locked=True) for k, y in ((1, 8), (2, 32))]
+    module = _fp("M1", 60, 20, [-3, -3, 3, 3], [pad("1", 0, 0, "smd", "A"), pad("", 12, 12, "npth", "")])
+    pb = BC.problem(_snap([*wall, module, _two("R1", 60, 30, "A", "B")]))
+    b = next(b for b in pb.bodies if b.name == "M1")
+    assert b.pegs and b.over and arrange(pb)["left"] == []
+    roomy = BC.problem(_snap([module, _two("R1", 60, 30, "A", "B")]))
+    assert not next(b for b in roomy.bodies if b.name == "M1").over

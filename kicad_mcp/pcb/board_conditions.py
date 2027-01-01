@@ -631,7 +631,9 @@ def problem(snapshot: dict, conditions=(), both: bool | str = False, edge: float
         size = sorted((b.box[2] - b.box[0], b.box[3] - b.box[1]))
         if size[0] > fits[0] or size[1] > fits[1] or b.lines or b.inside or b.back or b.pegs:
             stay = [j for j in range(n) if lay.fixed[j]]
-            if b.pegs and not lay._free(k, stay):       # a module's far holes may be the very ones the board has its screws in
+            b.over = bool(b.pegs) and not lay._free(k, stay)
+            lay.grids.clear()
+            if b.over and not lay._free(k, stay):
                 b.pegs = ()
                 del lay.pegs[k]
                 lay.grids.clear()
