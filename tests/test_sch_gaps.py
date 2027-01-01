@@ -20,6 +20,7 @@ from kicad_mcp.design.sync import get_netlist
 from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.sch import sch_autoplace as A
+from kicad_mcp.sch import nets_kept as K
 from kicad_mcp.sch import sch_compose as C
 from kicad_mcp.sch import sch_router as R
 from kicad_mcp.sch import symbol_stretch as L
@@ -563,3 +564,14 @@ def test_a_stub_out_of_a_pin_beside_the_grid_is_straight(work):
     for w in S.find(SC.Sch(sch).tree, "wire"):
         (_, x0, y0), (_, x1, y1) = S.find(S.first(w, "pts"), "xy")
         assert y0 == y1 and x0 != x1
+
+
+def test_what_new_wires_did_is_told_with_a_pin_drawn_twice():
+    """Two drawings of one pad on two nets: compared one drawing at a time, a wire elsewhere was said to part the nets, and refused."""
+    before = {(frozenset({"U1.9"}), frozenset()), (frozenset({"U1.9", "C1.1"}), frozenset({("G", "VCC")})), (frozenset({"R1.1"}), frozenset()),
+              (frozenset({"R2.1"}), frozenset())}
+    joined = {x for x in before if not x[0] & {"R1.1", "R2.1"}} | {(frozenset({"R1.1", "R2.1"}), frozenset())}
+    assert K.other_than(before, joined, [{"R1.1", "R2.1"}]) == ""
+    assert K.other_than(before, before, [{"R1.1", "R2.1"}]) == "leave R1.1 and R2.1 apart"
+    assert K.other_than(before, joined, []) == "join R1.1 to R2.1"
+    assert K.other_than(before, before, [{"R1.1", ("G", "VCC")}, {"Sub.OUT", "R2.1"}]) == "leave VCC and R1.1 apart"

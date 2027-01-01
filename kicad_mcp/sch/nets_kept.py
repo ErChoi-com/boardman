@@ -74,23 +74,26 @@ def other_than(before, after, asked: list[set]) -> str:
     or 'join A to B'; '' when they did just that."""
     if before is None or after is None:
         return ""
-    uf = T._UF()
     read = {q for pins, _ in before for q in pins}          # a sub-sheet's pin is none of these
-    for group in [*(pins | names for pins, names in before), *({q for q in g if q in read or not isinstance(q, str)} for g in asked)]:
-        for q in group:
-            uf.union(min(group, key=str), q)
-    want: dict = defaultdict(set)
-    for q in [*uf.p]:
-        want[uf.find(q)].add(q)
-    now = {q: pins | names for pins, names in after for q in pins | names}
+
+    def nets(groups) -> dict:
+        """Item -> what is joined with it. An item in two groups (a pin drawn twice) joins them here, before and after alike."""
+        uf, out = T._UF(), defaultdict(set)
+        for group in groups:
+            for q in group:
+                uf.union(min(group, key=str), q)
+        for q in [*uf.p]:
+            out[uf.find(q)].add(q)
+        return {q: net for net in out.values() for q in net}
+
+    want = nets([*(pins | names for pins, names in before), *({q for q in g if q in read or not isinstance(q, str)} for g in asked)])
+    got = nets(pins | names for pins, names in after)
     say = lambda q: q if isinstance(q, str) else q[1]
-    for group in want.values():
-        for q in sorted(group, key=str):
-            got = now.get(q, frozenset({q}))
-            if lost := sorted(group - got, key=str):
-                return f"leave {say(q)} and {say(lost[0])} apart"
-            if extra := sorted((x for x in got - group if x in uf.p), key=str):
-                return f"join {say(q)} to {say(extra[0])}"
+    for q in sorted(want, key=str):
+        if lost := sorted(want[q] - got.get(q, {q}), key=str):
+            return f"leave {say(q)} and {say(lost[0])} apart"
+        if extra := sorted((got.get(q, {q}) - want[q]) & want.keys(), key=str):
+            return f"join {say(q)} to {say(extra[0])}"
     return ""
 
 
