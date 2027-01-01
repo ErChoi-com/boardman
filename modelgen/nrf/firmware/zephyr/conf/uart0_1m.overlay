@@ -1,0 +1,6 @@
+/* HCI over UART0 (UARTE) at 1 Mbaud, no RTS/CTS */
+&uart0 {
+	compatible = "nordic,nrf-uarte";
+	current-speed = <1000000>;
+	/delete-property/ hw-flow-control;
+};

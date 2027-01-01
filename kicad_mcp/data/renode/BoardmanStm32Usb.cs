@@ -16,9 +16,7 @@ using Antmicro.Renode.Peripherals.Timers;
 
 namespace Antmicro.Renode.Peripherals.USB
 {
-    public enum BoardmanHandshake { Ack, Nak, Stall, None }
-
-    public class BoardmanStm32Usb : IDoubleWordPeripheral, IWordPeripheral, IKnownSize
+    public class BoardmanStm32Usb : IDoubleWordPeripheral, IWordPeripheral, IKnownSize, IBoardmanUsbDevice
     {
         public BoardmanStm32Usb(IMachine machine, ArrayMemory packetMemory)
         {

@@ -83,6 +83,7 @@ INT_PIN_PREFIXES = ("INT", "IRQ", "ALERT")
 INT_OUT_WORDS = ("IRQ", "INT", "ALERT", "READY")
 NOT_ICS = ("R", "C", "L", "FB", "D", "TP", "Y", "X", "JP", "H", "MH", "FID")
 I2C_LINES = ("SCL", "SDA")
+WIRES_PORT, FREE_WIRES = "gpio0", 1000     # where a bus's wires stand on an MCU whose serial blocks go to any pin: on a port, above its pins' numbers
 MEM_PARAM = "underlyingMemory"
 MUX_CLASS = "SPI.SPIMultiplexer"
 # a Renode class that answers for one member of the family where another is on the board: (class, part number, what differs)
@@ -306,7 +307,7 @@ def _mcu_roles(schematic: str, S, fw: dict | None) -> dict:
     from .firmware import _role, pin_name
     info = S.parts[S.mcu]
     alts = pin_alternates(schematic, str(info.get("lib", "")))
-    roles: dict = {}
+    roles: dict = _named_roles(S) if _wires(S) else {}
     for num, d in info.get("pins", {}).items():
         fns = set(alts.get(num, ())) | set(re.split(r"[/\s]+", str(d.get("name", ""))))
         rs = {r for r in (_role(f) for f in fns if f) if r}
@@ -323,22 +324,49 @@ def _mcu_roles(schematic: str, S, fw: dict | None) -> dict:
     return roles
 
 
+def _wires(S) -> str | None:
+    """The class that stands for a bus's wires, for an MCU whose serial blocks go to any pin: parts are found there by the pins the firmware chooses."""
+    from .firmware import renode_cpu
+    from .chip_platforms import index
+    return next((w for n in S.part_names if (w := index().get(renode_cpu(n), {}).get("wires"))), None)
+
+
+def _named_roles(S) -> dict:
+    """The same where no pin has a function of its own: what the nets are called. SENSOR_SCL and SENSOR_SDA are one bus, DISP_SCK and DISP_MOSI another."""
+    from .firmware import LINE_ALIAS
+    buses: dict = {}
+    for num, d in S.parts[S.mcu].get("pins", {}).items():
+        words = re.findall(r"[A-Z0-9]+", str(d.get("net", "")).upper().rpartition("/")[2])
+        for i, w in enumerate(words):
+            line = {"SCLK": "SCK"}.get(w) or LINE_ALIAS.get(w)
+            kind = "I2C" if line in I2C_LINES else "SPI" if line in ("SCK", "MOSI", "MISO") else None
+            if kind:
+                buses.setdefault((kind, *words[:i], *words[i + 1:]), {}).setdefault(line, []).append(num)
+    return {num: {(f"{bus[0]}{i}", line)} for i, (bus, lines) in enumerate(sorted(buses.items())) for line, nums in lines.items() for num in nums}
+
+
 def _kind(inst: str) -> str:
     from .firmware import _bus_class
     return {"I2C": "i2c", "SPI": "spi"}.get(_bus_class(inst), "")
 
 
+def controllers(cpu: str | None) -> dict | None:
+    """{controller: 'i2c', 'spi' or 'i2c spi' (one that the firmware can use as either)} of a CPU file, or None."""
+    from .chip_platforms import index
+    return (index().get(cpu) or {}).get("buses") or catalogue()["cpus"].get(cpu)
+
+
 def _controller(inst: str, cpu: str | None):
     """Renode's name for an MCU bus instance (I2C1 -> i2c1, TWIM0 -> twi0 on nRF), or (None, why)."""
     kind, num = _kind(inst), re.search(r"\d*$", inst).group()     # I2C1 -> 1, not 21
-    ctrls = catalogue()["cpus"].get(cpu) if cpu else None
+    ctrls = controllers(cpu)
     if ctrls is None:
         return f"{kind}{num}", None
-    hit = ([n for n in (f"{kind}{num}",) if ctrls.get(n) == kind]        # i2c1 itself before i2cfmp1
-           or [n for n, k in ctrls.items() if k == kind and re.fullmatch(rf"[a-z0-9]*[a-z]{num}", n)])
+    hit = ([n for n in (f"{kind}{num}",) if kind in ctrls.get(n, "").split()]        # i2c1 itself before i2cfmp1
+           or [n for n, k in ctrls.items() if kind in k.split() and re.fullmatch(rf"[a-z0-9]*[a-z]{num}", n)])
     if len(hit) == 1:
         return hit[0], None
-    return None, f"Renode's {cpu} has no model of {inst} (it has {', '.join(sorted(n for n, k in ctrls.items() if k == kind)) or 'none'})"
+    return None, f"Renode's {cpu} has no model of {inst} (it has {', '.join(sorted(n for n, k in ctrls.items() if kind in k.split())) or 'none'})"
 
 
 # ----------------------------------------------------------------------------- the part on the board
@@ -568,7 +596,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     differs: [what an attached part's model does unlike the part, as text],
     lines: the repl text lines (devices, memories, SPI multiplexers), gpio: {port: [[pin, target]]}
     to merge into the GPIO port entries (SPI chip selects)}."""
-    from .firmware import _Sch, _head, _ident, _renode_port, CONNECTOR_PREFIXES, read_firmware, renode_cpu
+    from .firmware import _Sch, _head, _ident, _renode_port, CONNECTOR_PREFIXES, pin_name, read_firmware, renode_cpu
     from ..silicon import renode as own
     S = _Sch(schematic, mcu, fitted=True)
     fw = read_firmware(firmware) if firmware else None
@@ -581,6 +609,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     pins_of: dict = {}                     # own chip's ref -> silicon.renode.wire's answer
     taken: dict = {}                       # (bus, addr) -> ref
     spi: dict = {}                         # controller -> [device dicts]
+    wires, buses_of = _wires(S), {}        # {the wires' name: the MCU's pins on them}
     screens, on_pins = [], {}              # displays read straight from the pins, and {port: [[pin, target]]} of theirs
     for ref in sorted(S.parts):
         info = S.parts[ref]
@@ -638,7 +667,12 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
             not_modelled.append({"ref": ref, "why": f"on {inst} ({kind.upper()}); {who} "
                                  f"speaks {'/'.join(sorted({b.upper() for c in classes for b in buses[c]}))} only"})
             continue
-        ctrl, why = _controller(inst, cpu)
+        if wires:
+            ctrl, why = f"wires_{inst.lower()}", None
+            by_line = {line: pin_name(S.pin(S.mcu, n).get("name")) for n, rs in roles.items() for i, line in rs if i == inst}
+            buses_of[ctrl] = " ".join(by_line.get(ln) or "-" for ln in (I2C_LINES if kind == "i2c" else ("SCK", "MOSI", "MISO")))
+        else:
+            ctrl, why = _controller(inst, cpu)
         if why:
             not_modelled.append({"ref": ref, "why": why})
             continue
@@ -719,7 +753,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
         extra += [f"{mux}: {MUX_CLASS} @ {ctrl}", "    init:"]
         extra += [f"        SetActiveLow {i}" for i in range(len(devs))] + [""]
         for i, d in enumerate(devs):
-            d.update(bus=mux, addr=i, path=f"sysbus.{ctrl}.{mux}.{d['name']}")
+            d.update(bus=mux, addr=i, path=f"{_on_bus(ctrl, buses_of)}.{mux}.{d['name']}")
             port, n = _renode_port(d["cs"])
             gpio.setdefault(port, []).append([n, f"{mux}@{i}"])
             attached.append(d)
@@ -730,10 +764,12 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
         for port, conns in pins_of[ref]["gpio"].items():
             gpio.setdefault(port, []).extend([n, f"{_ident(ref)}@{pin}"] for n, pin in conns)
     lines = []
+    for n, (name, pins) in enumerate(sorted(buses_of.items())):
+        lines += [f"{name}: {wires} @ {WIRES_PORT} {FREE_WIRES + n}", f"    port: {WIRES_PORT}", f'    {"i2c" if len(pins.split()) == 2 else "spi"}: "{pins}"', ""]
     for d in attached:
         if d["cls"] in MENDED:
             d["cls"], d["code"] = MENDED[d["cls"]][0], (DATA.parent / "renode" / MENDED[d["cls"]][1]).resolve().as_posix()
-        d.setdefault("path", f"sysbus.{d['bus']}.{d['name']}")   # the monitor's name for it (run_firmware inputs)
+        d.setdefault("path", f"{_on_bus(d['bus'], buses_of)}.{d['name']}")   # the monitor's name for it (run_firmware inputs)
         at = f"{d['bus']}" + ("" if d["addr"] is None else f" {hex(d['addr'])}" if d["cls"] != MUX_CLASS and _kind_of(d) == "i2c" else f" {d['addr']}")
         d["line"] = "\n".join([f"{d['name']}: {d['cls']} @ {at}"] + d["body"])
         lines += d["line"].split("\n") + [""] + d["mem"]
@@ -749,6 +785,10 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
         if left := " ".join(why for pins, why in (t or {}).get("lacks", {}).items() if not pins or any(re.fullmatch(pins, n, re.I) for n in used)):
             differs.append(f"{d['ref']} ({t['part']}, simulated from its register table): {left}")
     return {"attached": out, "not_modelled": not_modelled, "differs": differs, "lines": lines, "gpio": gpio}
+
+
+def _on_bus(bus: str, wires: dict) -> str:
+    return f"sysbus.{WIRES_PORT}.{bus}" if bus in wires else f"sysbus.{bus}"
 
 
 def _boardmans() -> set:

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+mainmenu "Test gamepad"
+
+config PAD_PERIOD_MS
+	int "Time between two reports"
+	default 50
+	help
+	  With PAD_AUTO each report carries a counter, so a receiver can see a lost one.
+
+config PAD_AUTO
+	bool "Send a report every period, buttons pressed or not"
+	default y
+
+source "Kconfig.zephyr"

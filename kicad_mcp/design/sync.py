@@ -42,13 +42,13 @@ def _joined_by_tracks(b) -> list:
 def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
                             remove_extra: bool = False, staging_x_mm: float | None = None,
                             staging_y_mm: float | None = None) -> dict:
-    """Headless 'Update PCB from Schematic': add footprints for new symbols (placed in a staging grid
+    """Headless 'Update PCB from Schematic': add footprints for new symbols (in a staging grid
     beside the board), update values, fields, 'do not populate' / 'exclude from BOM' / 'exclude from position
     files' and footprints (a changed one keeps its place, side, angle and lock), and assign every pad its net.
     Symbols need a Footprint field (set it with add_symbol(footprint=...) or set_symbol_field).
-    remove_extra=True deletes footprints whose symbol no longer exists (mounting holes etc. 'H*'
-    and anything locked are kept). Run it again after a change of the schematic.
-    It names old tracks that now short."""
+    remove_extra=True deletes footprints whose symbol is gone (not mounting holes, 'H*', nor
+    anything locked). Run it again after the schematic changes;
+    it names old tracks that now short."""
     from ..sch.hierarchy import project_root
     board_path = board_path or str(project_root(schematic_path).with_suffix(".kicad_pcb"))
     comps, nets = NL.read(schematic_path)

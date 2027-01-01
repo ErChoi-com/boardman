@@ -1,0 +1,14 @@
+[
+ {"test": "timer", "file": "BoardmanNrf", "old": "cc[j].Value = Count;", "new": "cc[j].Value = Count + 1;", "what": "a captured count is one too high"},
+ {"test": "timer", "file": "BoardmanNrf", "old": "held = clear ? 0 : Count;", "new": "held = 0;", "what": "STOP also clears the timer"},
+ {"test": "nvmc", "file": "BoardmanNrfFlash", "old": "kept = old & value;", "new": "kept = value;", "what": "a write to flash sets bits again"},
+ {"test": "gpio", "file": "BoardmanNrfPins", "old": "Outputs(output.Value & ~v)", "new": "Outputs(v)", "what": "OUTCLR writes the port"},
+ {"test": "saadc", "file": "BoardmanNrfPins", "old": "1.0 / 6, 1.0 / 5", "new": "1.0 / 5, 1.0 / 5", "what": "a gain of 1/6 taken for 1/5"},
+ {"test": "pwm", "file": "BoardmanNrfPins", "old": ".REFRESH\").Value + 1;", "new": ".REFRESH\").Value;", "what": "a PWM value is repeated once too little"},
+ {"test": "twim", "file": "BoardmanNrfSerial", "old": "Error(\"ANACK\");", "new": "Error(\"DNACK\");", "what": "nobody at the address is told as a refused byte"},
+ {"test": "ccm", "file": "BoardmanNrfRadio", "old": "x[2] ^= header;", "new": "x[2] ^= 0;", "what": "the check value leaves out the packet's header"},
+ {"test": "ccm", "file": "BoardmanNrfRadio", "old": "i / 16 + 1));", "new": "i / 16));", "what": "the key stream starts one block early"},
+ {"test": "radio_tx", "file": "BoardmanNrfRadio", "old": "Value == 0 ? 0 : address), CrcBits", "new": "Value == 0 ? 0 : 0), CrcBits", "what": "the CRC takes the address in"},
+ {"test": "radio_rx", "file": "BoardmanNrfRadio", "old": "(White != null && White[i])", "new": "false", "what": "whitening isn't taken off"},
+ {"test": "radio_tifs", "file": "BoardmanNrfRadio", "old": "lastBit + tifs * NrfChip.Us", "new": "lastBit + (tifs + 3) * NrfChip.Us", "what": "the answer leaves 3 us late"}
+]

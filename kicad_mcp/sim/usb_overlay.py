@@ -1,5 +1,5 @@
-"""USB for the STM32F042 / F072: the lines that add boardman's USB device and host to a board's
-Renode machine, and what the host saw, read back.
+"""USB for the STM32F042 / F072 and the chips of chip_platforms that have it: the lines that add boardman's USB device and host to a
+board's Renode machine, and what the host saw, read back.
 
 Renode's STM32F0 files only tag the USB peripheral. The overlay puts BoardmanStm32Usb.cs in its
 place and connects BoardmanUsbHost.cs, which does what a PC does:
@@ -11,12 +11,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import hid_report
+from . import hid_report, chip_platforms
 
 HOST = "usbHost"
 USBIP = "usbIp"                 # the USB/IP server that can take the host's place (bench.Bench.usbip)
 MODELS = Path(__file__).parents[1] / "data" / "renode"
-SOURCES = ("BoardmanStm32Usb.cs", "BoardmanUsbHost.cs", "BoardmanUsbIp.cs")     # the last two name the device
+SOURCES = ("BoardmanUsbDevice.cs", "BoardmanStm32Usb.cs", "BoardmanUsbHost.cs", "BoardmanUsbIp.cs")     # the last two name the device
 CPUS = ("stm32f042", "stm32f072")       # the STM32F0 with a USB peripheral and a Renode CPU file
 DM, DP = "PA11", "PA12"
 CLASSES = {0x02: "CDC", 0x03: "HID", 0x08: "mass storage", 0x0A: "CDC data", 0xFF: "vendor"}
@@ -27,24 +27,30 @@ LIMITS = ("USB: a full-speed device on a simulated host. Not simulated: isochron
 
 KEEP = 2000                     # reports, output reports and errors kept, each
 
-_LINES = f"""usb_pma: Memory.ArrayMemory @ sysbus 0x40006000
+_HOST = f"""{HOST}: USB.BoardmanUsbHost @ sysbus
+    device: %(device)s
+
+{USBIP}: USB.BoardmanUsbIp @ sysbus
+    device: %(device)s
+"""
+_LINES = """usb_pma: Memory.ArrayMemory @ sysbus 0x40006000
     size: 1024
 
 usb: USB.BoardmanStm32Usb @ sysbus 0x40005C00
     packetMemory: usb_pma
     IRQ -> nvic@31
 
-{HOST}: USB.BoardmanUsbHost @ sysbus
-    device: usb
-
-{USBIP}: USB.BoardmanUsbIp @ sysbus
-    device: usb
-"""
+""" + _HOST % {"device": "usb"}
 
 
-def overlay(cpu: str, fw_pins: dict, wired) -> dict | None:
+def overlay(cpu: str, fw_pins: dict, wired, usb_pins=()) -> dict | None:
     """{lines, includes} for a board whose MCU's USB is in use, else None. fw_pins: the pin file's
-    pins; without one, D- and D+ both going somewhere (`wired`, pin names) counts as in use."""
+    pins; without one, D- and D+ both going somewhere (`wired`, pin names) counts as in use.
+    A chip of chip_platforms brings its USB device with it, on pins of their own: usb_pins, those of them that go somewhere."""
+    if device := next(iter(chip_platforms.index().get(cpu, {}).get("usb", ())), None):
+        if not {"D+", "D-"} <= set(usb_pins):
+            return None
+        return {"lines": (_HOST % {"device": device}).split("\n"), "includes": [(MODELS / s).resolve().as_posix() for s in SOURCES[-2:]]}
     if cpu not in CPUS:
         return None
     if fw_pins:

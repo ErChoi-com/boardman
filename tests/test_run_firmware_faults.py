@@ -107,7 +107,7 @@ def test_each_family_knows_its_own_addresses():
 def test_a_family_without_an_address_table_says_not_checked(work):
     """And every family Renode runs has a table. Catches: a CPU file added without one, and its accesses passing as fine."""
     names = ("STM32F030C8", "STM32F042C6", "STM32F072CB", "STM32F103C8", "STM32F407VG", "STM32F412CG", "STM32F429VI",
-             "STM32F746VG", "STM32F777VI", "STM32H753VI", "STM32L072CB", "nRF52840")
+             "STM32F746VG", "STM32F777VI", "STM32H753VI", "STM32L072CB", "nRF52840", "nRF52833", "nRF54L15")
     assert {F.renode_cpu(n) for n in names} == {cpu for _, cpu in F.RENODE_CPUS}
     assert [n for n in names if F._is_real(0xF1000000, n) is not False] == []
     log = work / "renode.log"

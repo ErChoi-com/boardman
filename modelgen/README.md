@@ -1,6 +1,6 @@
 # modelgen: Renode models for parts and chips Renode doesn't ship
 
-Two generators, plain Python scripts run with `python -I` (only the standard library).
+Three generators, plain Python scripts run with `python -I` (only the standard library).
 
 ## Peripheral stubs from a datasheet register table (`gen/stub.py`)
 
@@ -90,6 +90,11 @@ Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `repor
   then counts at 419 MHz, so HAL_Delay is far too short), timers at the 10 MHz of the chip they were taken from.
 - Not checked, and in no note: a timer's width and the number of interrupt priority bits. They are the SVD's or the nearest shipped chip's, and
   both can be wrong: an STM32F373's TIM2 came out 16 bits wide (the manual: 32), with 3 priority bits (ST's header: 4).
+
+## A whole radio chip (`nrf/`)
+
+Nordic's nRF52840, nRF52833 and nRF54L15 from Nordic's SVDs and a recipe each, Bluetooth radio included: [nrf/README.md](nrf/README.md), result in
+[reports/nordic_radio.md](reports/nordic_radio.md). Unlike the chip models above, `run_firmware`, the bench and the co-simulation use these.
 
 ## Inputs (not in the repo)
 

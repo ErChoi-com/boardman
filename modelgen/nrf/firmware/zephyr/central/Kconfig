@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+mainmenu "Test host for the gamepad"
+
+config CENTRAL_PEER_NAME
+	string "Name to look for"
+	default "Boardman Test Pad"
+
+config CENTRAL_INTERVAL
+	int "Connection interval asked for, in units of 1.25 ms"
+	default 12
+
+config CENTRAL_REPORTS
+	int "Reports taken on a connection before it is closed"
+	default 150
+
+config CENTRAL_ROUNDS
+	int "How many connections are closed that way; the next one stays"
+	default 2
+
+source "Kconfig.zephyr"
