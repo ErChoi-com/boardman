@@ -170,7 +170,7 @@ def _local_pins(lib, unit, rot, mirror) -> list:
         lx, ly = SC._xform(p["x"], p["y"], 0, 0, rot, mirror)
         a = math.radians(p["angle"] + 180)
         ox, oy = SC._xform(math.cos(a), math.sin(a), 0, 0, rot, mirror)
-        out.append({"number": p["number"], "name": p["name"], "type": p["type"], "lx": lx, "ly": ly,
+        out.append({"number": p["number"], "name": p["name"], "type": p["type"], "hidden": p["hidden"], "lx": lx, "ly": ly,
                     "ox": int(round(ox)), "oy": int(round(oy)), "length": p["length"], "angle": p["angle"]})
     return out
 
@@ -341,6 +341,10 @@ def _partition(scan: Scan) -> tuple[set, set]:
         uf.find(gi)
         for n in grp.names:
             uf.union(gi, ("N", _net_key(n)[1]))
+    for (pi, j), gi in pin_group.items():       # a hidden supply pin is on the net of its name, drawn or not
+        pin = scan.parts[pi].pins[j]
+        if pin["hidden"] and pin["type"] == "power_in":
+            uf.union(gi, ("N", pin["name"]))
     nets: dict = defaultdict(set)
     ext: dict = defaultdict(set)
     for (pi, j), gi in pin_group.items():

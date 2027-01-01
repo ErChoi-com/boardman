@@ -15,6 +15,7 @@ from kicad_mcp.sch import sch_graphics_variants as G
 from kicad_mcp.sch import sch_project_more as M
 from kicad_mcp.sch import sch_units_buses as U
 from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch.nets_kept import joins
 from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.app import KICAD_CLI
 
@@ -38,13 +39,16 @@ def _open_pins(sch: str) -> set:
 
 
 def _as_kicad(sch: str, pins: list[dict]):
-    """Every pin's net, asked for at the pin's end, has the pins KiCad puts on it; the open pins are ERC's."""
+    """Every pin's net, asked for at the pin's end, has the pins KiCad puts on it; the open pins are ERC's. And so has the reading of the
+    whole sheet by which a move, a redraw and a rename tell whether they changed a net."""
     want = _netlist(sch)
     assert {p["pin"] for p in pins} <= set(want), (pins, want)
     for p in pins:
         got = M.schematic_connections_at(sch, p["x_mm"], p["y_mm"])
         assert set(got["pins"]) == want[p["pin"]] == set(got["net_pins"]), (p["pin"], got, want[p["pin"]])
     assert {p["pin"] for p in M.list_unconnected_pins(sch)["pins"]} == _open_pins(sch)
+    read = {pin: pins for pins, _ in joins(SC.Sch(sch)) for pin in pins}
+    assert {pin: read.get(pin) for pin in want} == want
 
 
 def _edit(sch: str, change):
