@@ -56,11 +56,9 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 
 ## Left out of the connection fixes (0e40d2b)
 - the router and moving a part with its wires pass over a part whose drawing is missing, without naming it; auto_layout_schematic stops and says only the drawing's name
-- all other schematic tools go by the Reference field: on a copied sheet (smps-com) "R9" is not found, "R2" gets the first of eight
 - sheets used more than once: pins are named by one of the copies
 - set_net_class patterns that match no net are not reported
 - update_symbol_from_library calls drawings with a name of their own "missing" and does not refresh them
-- redraw_schematic finds no room for a name on some dense foreign sheets (b-parasite, micro-bot) and takes over five minutes on a keyboard's
 - tidy(grid=...) refuses a sheet drawn on half steps, as putting it on 1.27 mm would join pins: it has no smaller grid of its own accord
 - 14 of 15 stock barrel jacks don't tell their mouth: boards stay "partly checked" until the footprint has a PCB Edge marker
 
@@ -75,6 +73,13 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - fab.py _foreign: drop .gbr from the pattern (closes the last way to lose hand-made files: no manifest, <board>-JLCPCB.zip and gerbers/<board>-*.gbr); ignore entries of "files" that are not text
 - circuit_props.py reads the intent's loads directly: unfitted parts still count there
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
+
+## From the stress test on other people's designs (pull request 66)
+- a redraw leaves alone: a sheet that is placed more than once, and one whose sheet boxes carry a bus
+- panelize: mouse bites at the places KiCad's panel rules give can come nearer to a pad or a track than the board's hole clearance; run_drc on the panel tells them
+- tidy(silkscreen=...) takes over four minutes on boards of some 500 parts and more
+- a board whose parts are numbered otherwise than its schematic (a keyboard drawn once and placed twice): sync puts the schematic's nets on the
+  parts of the same name, which are other parts. It says that old tracks now join two nets, and doesn't guess which part is meant
 
 ## Drawings
 - a chip of several units is not drawn longer: on examples/fpga-computer, drawn again on a copy, five capacitors of one FPGA pin stay further than decap_max from it
