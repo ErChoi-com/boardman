@@ -131,7 +131,7 @@ def _rail_symbol(sch, rail: str, own: dict) -> str:
     return lib_id
 
 
-def _check(schematic_path, nets, power, no_connect, anchors, seed, own=()):
+def _check(schematic_path, nets, power, no_connect, anchors, seed, own=None):
     path = Path(schematic_path) if isinstance(schematic_path, str) else None
     if path is None:
         raise ValueError("schematic_path must be a path to a .kicad_sch file")
@@ -149,7 +149,7 @@ def _check(schematic_path, nets, power, no_connect, anchors, seed, own=()):
     if not isinstance(nets, dict):
         raise ValueError("nets must be an object {net name: [pin, pin, ...]}")
     if nets:
-        R._check_nets(nets)
+        R._check_nets(nets, own is not None)
     power = {} if power is None else power
     if not isinstance(power, dict):
         raise ValueError("power must be an object {rail: [pin, ...]}, e.g. {'GND': ['U1.2']}")
@@ -166,7 +166,7 @@ def _check(schematic_path, nets, power, no_connect, anchors, seed, own=()):
         if not 0 <= xy[0] <= 1189 or not 0 <= xy[1] <= 841:
             raise ValueError(f"anchors[{ref!r}] is off the largest sheet")
     for rail, pins in power.items():
-        if not isinstance(rail, str) or not R._NAME_OK.fullmatch(rail):
+        if not isinstance(rail, str) or not R._NAME_OK.fullmatch(rail) or " " in rail and own is None:
             raise ValueError(f"Bad rail name {rail!r}")
         if not isinstance(pins, list) or not pins or not all(isinstance(p, str) and "." in p for p in pins):
             raise ValueError(f"power[{rail!r}] must be a non-empty list of pins")

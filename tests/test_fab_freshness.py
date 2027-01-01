@@ -113,11 +113,12 @@ def test_the_package_says_how_check_board_ended_on_this_design(work):
         return res["check_board"]
 
     def check():
-        return DC.check_board(str(work), skip=[s for s in DC._SECTIONS if s not in ("erc", "pcb")])
+        return DC.check_board(str(work), skip=[s for s in DC._SECTIONS if s not in ("erc", "pcb", "voltages")])
+    (work / "intent.json").write_text('{"rails": {"+3V3": {"min": 3.2, "max": 3.4}}}', encoding="utf-8")
     never = order()
     assert never["status"] == "not checked" and "has not been run" in never["why"], never
     ended = check()
-    assert ended["status"] == "failed", ended     # J1 is on the board alone, and no pin of it is connected
+    assert ended["status"] == "failed", ended     # the schematic has no such rail
     now = order()
     assert (now["status"], now["passed"], now["failures"]) == ("failed", False, ended["failures"]), now
 

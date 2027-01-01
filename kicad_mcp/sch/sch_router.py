@@ -492,13 +492,14 @@ def _compress(cells):
 
 
 # ----------------------------------------------------------------------------- validation
-def _check_nets(nets) -> dict:
+def _check_nets(nets, spaces: bool = False) -> dict:
+    """spaces: names that somebody has given already may have them; no new one does."""
     if not isinstance(nets, dict) or not nets:
         raise ValueError("nets must be a non-empty object {net name: [pin, pin, ...]}, e.g. {'VOUT': ['R1.2', 'C1.1']}")
     seen: dict = {}
     for name, pins in nets.items():
-        if not isinstance(name, str) or not _NAME_OK.fullmatch(name):
-            raise ValueError(f"Bad net name {name!r}: no quotes, no space at an end, and braces only as in ~{RESET} (others make a bus)")
+        if not isinstance(name, str) or not _NAME_OK.fullmatch(name) or " " in name and not spaces:
+            raise ValueError(f"Bad net name {name!r}: no quotes or spaces, and braces only as in ~{{RESET}} (others make a bus)")
         if not isinstance(pins, (list, tuple)) or not all(isinstance(p, str) and "." in p for p in pins):
             raise ValueError(f"Net {name}: pins must be a list like ['R1.1', 'U1.3']")
         if len(set(pins)) != len(pins):

@@ -220,12 +220,21 @@ def _order_fields_differ(b, sch: Path) -> list[str]:
 _BOTH_LOOSE = re.compile(r"\((unconnected-.*)\) doesn't match net given by schematic \((unconnected-.*)\)")
 
 
+def _no_part(fp) -> bool:
+    """Whether a footprint is a drawing, a hole or a mark and nothing that gets fitted: by what the board says of it (on the board alone, in
+    neither the BOM nor the position file), by a name such as H3 or FID1, or by having at most one number on its pads and none soldered flat."""
+    at, out = fp.GetAttributes(), pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES
+    pads = [p for p in fp.Pads() if p.GetNumber()]
+    return bool(at & pcbnew.FP_BOARD_ONLY) or at & out == out or re.fullmatch(r"(?:H|MH|FID|LOGO|G)\d+", fp.GetReference()) is not None or (
+        len({p.GetNumber() for p in pads}) < 2 and not any(p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD for p in pads))
+
+
 def differences(drc: dict, b, sch: Path) -> tuple[list[str], list[str]]:
     """(what makes the board another product than the one drawn, what only reads differently) of run_drc's comparison with the schematic. KiCad
     lists them alike. A board drawn by someone else has nearly always some of the second: a datasheet's address or a description that
     changed, the name KiCad makes up for a pin that is on no net, a logo or a hole that no schematic has."""
     from ..checks.cli_tools import PARITY_KINDS
-    wired = {fp.GetReference() for fp in b.GetFootprints() if any(p.GetNetname() for p in fp.Pads())}
+    wired = {fp.GetReference() for fp in b.GetFootprints() if any(p.GetNetname() for p in fp.Pads()) or not _no_part(fp)}
     real, told = [], []
     for d in drc.get("parity_details", ()):
         if d["type"] not in PARITY_KINDS:
