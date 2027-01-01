@@ -883,13 +883,25 @@ run_cli, cli, cli_env = _kicad_cli.run, _kicad_cli.output, _kicad_cli.cli_env
 
 
 # ----------------------------------------------------------------------------- footprint libs
+@functools.lru_cache(maxsize=500)
+def _footprint(lib: str, name: str, mtime_ns: int, size: int):
+    """A library's footprint, to make copies of as KiCad does: it reads the whole library for each one."""
+    return pcbnew.FootprintLoad(lib, name)
+
+
 def load_footprint(lib_and_name: str, project_dir: Path | None = None):
     """'Resistor_SMD:R_0805_2012Metric' -> FOOTPRINT (not yet on a board)."""
     if ":" not in lib_and_name:
         raise ValueError(f"Footprint must be 'Library:Name', got {lib_and_name!r}")
     lib, name = lib_and_name.split(":", 1)
-    fp = pcbnew.FootprintLoad(str(resolve_fp_lib(lib, project_dir)), name)
+    at = resolve_fp_lib(lib, project_dir)
+    try:
+        st = (Path(at) / f"{name}.kicad_mod").stat()
+    except OSError:
+        raise FileNotFoundError(f"{name} not in {lib}. Try search_footprints.") from None
+    fp = _footprint(str(at), name, st.st_mtime_ns, st.st_size)
     if fp is None:
         raise FileNotFoundError(f"{name} not in {lib}. Try search_footprints.")
+    fp = fp.Duplicate(False).Cast()
     fp.SetFPID(pcbnew.LIB_ID(lib, name))
     return fp

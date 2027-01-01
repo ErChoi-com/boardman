@@ -71,10 +71,6 @@ def _project_dir(project) -> Path:
     return p.resolve()
 
 
-def _clear_lib_cache():
-    SC._lib_text.cache_clear()
-
-
 # ============================================================================ library tables
 _TABLE_FILE = {"sym": "sym-lib-table", "fp": "fp-lib-table"}
 _TABLE_HEAD = {"sym": "sym_lib_table", "fp": "fp_lib_table"}
@@ -124,7 +120,6 @@ def _write_table(project_dir: Path, kind: str, text: str):
     t = _table_path(project_dir, kind)
     check_not_open(t)
     write_text(t, text)
-    _clear_lib_cache()
 
 
 def _uri_for(project_dir: Path, path: Path) -> str:
@@ -359,7 +354,6 @@ def _write_lib(path: Path, text: str):
     S.parse(text)
     check_not_open(path)
     write_text(path, text)
-    _clear_lib_cache()
 
 
 def _rename_block(block: str, old: str, new: str) -> str:

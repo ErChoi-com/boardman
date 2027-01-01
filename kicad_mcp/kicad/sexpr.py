@@ -137,7 +137,7 @@ def _spans(text: str, start: int):
             return
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=32)      # the sheets of a project, which are gone through for each part that is added
 def _items(text: str) -> tuple[tuple[int, int], ...]:
     """_spans of a whole file, which is asked for several times between two edits."""
     return tuple(_spans(text, 0))

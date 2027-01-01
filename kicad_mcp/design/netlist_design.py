@@ -79,7 +79,7 @@ def _power_symbol(net: str, project_dir: Path) -> bool:
     from ..sch import schematic as SC
     from ..kicad import sexpr as S
     try:
-        blk = S.parse(SC._resolve_symbol(f"power:{net}", project_dir))
+        blk = S.parse(SC.flat_block(SC._lib_text(str(SC._lib_file("power", project_dir))), net))
     except Exception:
         return False
     return S.first(blk, "power") is not None

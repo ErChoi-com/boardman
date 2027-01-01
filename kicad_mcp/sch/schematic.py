@@ -6,6 +6,7 @@ Coordinates are schematic millimetres, Y pointing down, like KiCad shows them. K
 from __future__ import annotations
 
 import math
+import os
 import re
 import uuid
 from functools import lru_cache
@@ -14,7 +15,7 @@ from pathlib import Path
 from ..kicad import sexpr as S
 from . import text_size
 from ..kicad.files import read_text, write_text
-from ..kicad.paths import lib_tables
+from ..kicad.paths import listed_lib
 from ..answer import first
 from ..app import SYMBOL_DIR, check_not_open, mcp
 
@@ -31,17 +32,23 @@ def _uuid() -> str:
 
 # ----------------------------------------------------------------------------- symbol libraries
 def _lib_file(lib: str, project_dir: Path | None) -> Path:
-    tables = lib_tables("sym", project_dir, environ=False)
-    if lib in tables and tables[lib].exists():
-        return tables[lib]
+    at = listed_lib(lib, "sym", project_dir, environ=False)
+    if at and at.exists():
+        return at
     p = SYMBOL_DIR / f"{lib}.kicad_sym"
     if p.exists():
         return p
     raise FileNotFoundError(f"Symbol library {lib!r} not found (see list_symbol_libraries)")
 
 
-@lru_cache(maxsize=32)
 def _lib_text(path: str) -> str:
+    """A symbol library as its file says now: KiCad's own editor can have it open too."""
+    st = os.stat(path)
+    return _read_lib(path, st.st_mtime_ns, st.st_size)
+
+
+@lru_cache(maxsize=32)
+def _read_lib(path: str, mtime_ns: int, size: int) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
@@ -389,7 +396,6 @@ def _rank(lib_id: str, words: list[str]) -> tuple:
 def near_names(name: str, names, limit: int = 4) -> list[str]:
     """The names most like name, best first: the longest shared start (part numbers differ at the end), then
     the closest spelling. Case and punctuation don't count."""
-    import os
     from difflib import SequenceMatcher
     plain = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
     want = plain(name)
