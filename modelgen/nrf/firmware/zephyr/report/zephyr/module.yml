@@ -1,0 +1,4 @@
+name: ble_report
+build:
+  cmake: .
+  kconfig: Kconfig

@@ -159,7 +159,7 @@ class CircuitRun:
     def _work(self):
         b = self._bench
         try:
-            c = self.cosim = self._kind()(b.schematic, b.elf, b.firmware, chips=b.chips)
+            c = self.cosim = self._kind()(b.schematic, b.elf, b.firmware, chips=b.chips, peer=b.peer)
             self._begin(c)
             self.state = "paused"
             while not self._stop.is_set():

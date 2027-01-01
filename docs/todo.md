@@ -28,5 +28,5 @@ Faults already found are in [known-faults.md](known-faults.md), what a check lea
 
 ## Not planned
 
-- Wi-Fi and Bluetooth simulation.
+- Wi-Fi simulation. Bluetooth Low Energy works on Nordic's chips: [firmware-simulators.md](firmware-simulators.md).
 - USB certification: that takes a test lab.

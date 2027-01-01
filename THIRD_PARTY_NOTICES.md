@@ -104,6 +104,54 @@ https://github.com/modm-io/cmsis-svd-stm32 (Apache License 2.0, Copyright (c) 20
 from commit e79021a, cut to the ADC block the recipe tests read (modelgen/adc/make_test_svds.py); each keeps
 its licence header unchanged.
 
+## Nordic Semiconductor register data (nrfx)
+https://github.com/NordicSemiconductor/nrfx (BSD 3-Clause License), commit 5822caf
+
+`kicad_mcp/data/renode/chips/nrf52840.json`, `nrf52833.json` and `nrf54l15.json` hold the register names, offsets, fields and reset values of Nordic's SVD files
+(`bsp/stable/mdk`), taken out by `modelgen/nrf/build.py`.
+
+```
+Copyright (c) 2017 - 2026, Nordic Semiconductor ASA
+All rights reserved.
+
+SPDX-License-Identifier: BSD-3-Clause
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from this
+   software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Zephyr
+https://github.com/zephyrproject-rtos/zephyr (Apache License 2.0), v4.5.1, commit 4e66dbff
+
+`kicad_mcp/data/peers/ble_hid_host.elf`, `tests/data/bluetooth/pad_nrf52840.elf` and `pad_nrf54l15.elf` are boardman's own programs (source in
+`modelgen/nrf/firmware/zephyr`, built by `build.sh` there), and `tests/data/bluetooth/usb_mouse_nrf52840.elf` is Zephyr's sample `subsys/usb/hid-mouse`, each built with Zephyr
+and these modules of its west.yml: hal_nordic (BSD 3-Clause, Nordic Semiconductor, as above), CMSIS 6 (Apache-2.0, Arm), Mbed TLS and TF-PSA-Crypto (Apache-2.0 or
+GPL-2.0-or-later, used under Apache-2.0), and the C library of Debian's arm-none-eabi toolchain (newlib, BSD-style licences). The Apache License 2.0:
+`kicad_mcp/data/peers/LICENSE-Apache-2.0.txt`
+
 # Used by tests, not included
 
 ## libopencm3

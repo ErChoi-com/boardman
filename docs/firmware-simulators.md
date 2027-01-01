@@ -37,22 +37,18 @@ with it.
 
 ## Radio
 
-Renode is the only one with radios. It passes whole packets between simulated chips over a simulated medium, IEEE 802.15.4
-or Bluetooth LE, with an optional range. It has models for the nRF52840, CC2538, CC2520, CC1200, AT86RF233 and Silicon Labs
-xG22, xG24 and xG301.
+boardman has Bluetooth Low Energy on Nordic's nRF52840, nRF52833 and nRF54L15: models of its own, made from Nordic's register data, with every bit on a
+shared air ([modelgen/nrf](../modelgen/nrf/README.md)). Renode's own radios pass whole packets that take no time, and two nRF52840 of Renode's lose each other soon.
 
-- What it could test: two nRF52840 boards exchanging Bluetooth LE or 802.15.4 packets, and what the firmware does when
-  packets are lost.
-- What it can't: anything about the antenna, matching network, output power, interference or range on a real board. A
-  packet either arrives or doesn't.
-- No Wi-Fi: neither Espressif's QEMU nor Renode simulates the ESP32's radio.
-
-Recommendation: run Renode's own nRF52840 model from boardman when a board with that chip comes up. It needs a second
-machine in the same emulation, which boardman doesn't start today. Don't write a radio model.
+- `run_firmware`, the bench and `cosimulate` put a simulated computer beside the board (`peer="ble_hid_host"`) that pairs with a gamepad, keyboard or mouse; or a second chip with any program.
+- Packets can be lost on purpose (`{"at": 3, "air": 30}`).
+- What it can't show: anything about the antenna, matching network, output power, interference or range on a real board.
+- Renode has radios for the CC2538, CC2520, CC1200, AT86RF233 and Silicon Labs xG22, xG24 and xG301 too. Not tried here.
+- No Wi-Fi: neither Espressif's QEMU nor Renode simulates the ESP32's radio. A Bluetooth program for an ESP32 can't be run here either.
 
 ## USB on other chips
 
-boardman models two USB devices: the STM32F0's full-speed peripheral (STM32F042 and F072) and the RP2040's
+boardman models three USB devices: the STM32F0's full-speed peripheral (STM32F042 and F072), the nRF52840's and nRF52833's, and the RP2040's
 (`rp2040_usb.mjs`, on rp2040js). The RP2040's has no quick host of its own: it is offered to a Linux over USB/IP, see
 [usb-real-drivers.md](usb-real-drivers.md). The host side only needs a device that answers SETUP, IN and OUT packets, so
 another chip needs a new device model and nothing else.

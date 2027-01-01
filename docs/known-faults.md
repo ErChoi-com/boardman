@@ -20,7 +20,6 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 ## In the simulation
 - generated I2C models: a second register pointer after a repeated START with no read in between is taken as data (Renode doesn't tell a model of that START)
 - the design, stress and voltage checks still take nets /OUT and OUT for one; the simulations tell them apart
-- an nRF52840's PPI acts up to 100 us late, as Renode's radio of events runs once a step
 - Renode 1.17.1 fails by itself on an RTC that gives the time base (ST's RTC_ALARM examples on F407, F767 and H753: "un-representable DateTime") and on the L072's RTC wake-up timer (a division by zero)
 - an interrupt of the clock control (HSE ready) never comes, so a program that waits for it stands still
 - an RP2040's PWM or PIO that changes a pin tens of millions of times a second is followed edge by edge: 30 to 70 s of work for a simulated second and more

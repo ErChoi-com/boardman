@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import bench as B
 from ..checks.check_voltages import _rail_volts
+from .peers import HidHost
 from .cosim_spice import SpiceError, Stepper
 from .firmware import _ground as is_ground, p_channel
 from ..calc import regulator_name
@@ -82,6 +83,7 @@ RIPPLE_MOVES = 15               # slices of them it has to move in: a level that
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
 PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
+LINK_S = 6.0                    # seconds of the firmware alone in which a second device has to get its radio link
 
 NOT_MODELLED = [
     "USB on a chip usb_overlay.py doesn't cover: no enumeration, polling or trip over the wire. The report "
@@ -103,7 +105,7 @@ NOT_MODELLED = [
     "Temperature: everything runs at 27 C; a polyfuse never trips.",
     "A pot is an ideal linear track with end resistance; a stick's springs, dead zone and wear are not.",
     "A Zener breaks down at its nominal voltage with 5 ohm; a TVS, or a Zener whose value gives no voltage, only conducts forward.",
-    "The MCU's pins are switches and pulls (40 ohm, 40 k) with 5 pF, and its supply current a fixed 22 mA: "
+    "The MCU's pins are switches and pulls (40 ohm, 40 k) with 5 pF, and its supply current a fixed 22 mA, each the chip's own figure where its data has it: "
     "no I/O protection diodes, no current that changes with what the firmware does.",
     "A level change on a pin is a step at the start of a slice and a PWM edge takes 20 ns; ringing faster "
     "than that is not seen. A switch's bounce edges are on ngspice's breakpoints only the first time that "
@@ -192,6 +194,7 @@ class Board:
         self.ldos: dict = {}            # a modelled regulator's output net -> (its input net, the input's volts, its own)
         self.vdda = None
         self.fed: set = set()           # the nodes with a source
+        self.assumed: list = []         # supplies that stand for a part without a model, in words
         self.usb_out = None             # the net a module's own USB socket puts 5 V on
         self.module = False             # the MCU part is a board of its own with a regulator (a Pico)
         self.pins: dict = {}            # MCU pin -> {node, net, ...}
@@ -201,7 +204,7 @@ class Board:
         self.instruments: dict = {}     # net -> (the source that turns it on, the one that sets its volts)
         for net, v in (self.intent.get("rails") or {}).items():
             try:
-                self.rails[net.lstrip("/")] = float(v)
+                self.rails[net.lstrip("/")] = float(v.get("nom") if isinstance(v, dict) else v)
             except (TypeError, ValueError):
                 pass
         for ref in sorted(self.parts, key=_ref_key):
@@ -211,6 +214,15 @@ class Board:
                 self._supply(net, volts)
         elif self.module:               # a Pico makes its 3V3 itself, whatever else is plugged in
             self._supply(self.vdd_net, self.nominal(plan.get("vcc")))
+        else:
+            for net in (str(n).lstrip("/") for n in self.intent.get("sources") or []):          # a battery that the intent says is there
+                if net in self.rails and _node(net) not in self.fed | {"0"} and any(n.lstrip("/") == net for n in nets):
+                    self._supply(net, self.rails[net])
+            # USB is there, but what makes the MCU's supply from it has no model (a battery charger)
+            for net, volts in self._feeds(plan.get("vcc")).items():
+                if _node(net) not in self.fed and (maker := self._unmodelled_maker(net)):
+                    self._supply(net, volts)
+                    self.assumed.append(f"{net} is held at {volts:g} V, as {maker}, which makes it, has no model")
         if self.usb_out and _node(self.usb_out) not in self.fed | {"0"}:
             self._supply(self.usb_out, MODULE_USB[0])
         for i, net in enumerate(sorted({n.lstrip("/") for n in instruments})):
@@ -237,6 +249,10 @@ class Board:
         out.update({i: v for i, v in needs.items() if i not in self.ldos and i not in out})
         return {n: v for n, v in out.items() if _node(n) != "0"}
 
+    def _unmodelled_maker(self, net: str) -> str | None:
+        """The part left out of the circuit whose output this net is."""
+        return next((ref for ref, _ in self.skipped for d in (self.parts[ref].get("pins") or {}).values() if d.get("type") == "power_out" and d["net"].lstrip("/") == net), None)
+
     def nominal(self, vcc: float | None) -> float:
         """The volts the MCU's rail is meant to have. vcc: the plan's, which may be no more than the chip's usual one."""
         net = self.vdd_net or ""
@@ -262,7 +278,7 @@ class Board:
     def _by_name(self, p: dict) -> dict:
         out = {}
         for _num, (name, net) in self._pins(p).items():
-            out.setdefault(name.upper(), net)
+            out.setdefault(re.sub(r"_\{(\w+)\}", r"\1", name.upper()), net)        # V_{OUT} is VOUT
         return out
 
     def _src(self, name: str, value: float = 0.0, pwl: bool = False) -> str:
@@ -522,7 +538,7 @@ class Board:
             if not self.plan.get("simulator") and (why := self._bus_pin(q, fn, mapped)):
                 self.unconnected.append((pin, why))
                 continue
-            n, m = _node(q["net"]), pin.lower()
+            n, m = _node(q["net"]), pin.lower().replace(".", "_")
             self.pins[pin] = {"node": n, "net": q["net"], "function": fn, "drv": f"vdrv_{m}",
                               "oe": f"voe_{m}", "pu": f"vpu_{m}", "pd": f"vpd_{m}"}
             self.save.add(f"v({n})")
@@ -541,7 +557,7 @@ class Board:
     @staticmethod
     def _bus_pin(q: dict, fn: str, mapped: bool) -> str | None:
         """Why one of Renode's pins stays out of the circuit, or None. mapped: the firmware's pin file says what its pins are."""
-        if fn.startswith(("GPIO", "ADC")) or re.match(r"TIM\d+_CH", fn):
+        if fn.startswith(("GPIO", "ADC")) or re.match(r"TIM\d+_CH|PWM\d", fn):
             return None
         if fn:
             return f"{fn}: no waveform reaches the pin"
@@ -582,13 +598,15 @@ class Cosim:
         c.rail("+5V", since=0.01)       # min / max / mean of a rail's voltage
 
     The circuit can be restarted (new seed, new part values) while the firmware keeps running."""
+    over_air = False                # whether reports come from a second device that the board has a radio link to
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, seed: int | None = None,
                  override: dict | None = None, standins: dict | None = None, slice_s: float | None = None,
                  mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2}(?: |$))+)", report_uart: str | None = None,
-                 intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2, chips=None, instruments=()):
+                 intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2, chips=None, instruments=(),
+                 peer: str | dict | None = None, link_s: float = LINK_S):
         self.schematic, self.elf = str(schematic), str(elf)
-        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips, chips=chips)
+        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips, chips=chips, peer=peer)
         self.instruments = {n.lstrip("/") for n in instruments}
         try:
             self.plan = self.bench.plan
@@ -601,6 +619,7 @@ class Cosim:
             # reports come from the USB host when it has the board configured as a HID device, unless a UART is
             # asked for; what stopped an enumeration is in bench.errors
             self.over_usb = report_uart is None and self._enumerated(warm_up_s + 0.3)
+            self.over_air = self._linked(link_s)    # and from a simulated computer that the board has a radio link to
             self.slice = float(slice_s) if slice_s else (self.tick / 2 if self.tick else 0.5e-3)
             self.spice: Stepper | None = None
             self.board: Board | None = None
@@ -632,6 +651,17 @@ class Cosim:
         self.bench.run(0.005)           # the class requests after it, and the first report
         return "HID" in self.bench.state()["usb"]["interfaces"]
 
+    def _linked(self, limit: float) -> bool:
+        """Run the firmware alone until the second device has connected, paired and turned the reports on; False if there is none, or not by `limit`."""
+        if not isinstance(self.bench.beside, HidHost):
+            return False
+        while self.bench.t < limit and not self.bench.beside.out["ready"]:
+            self.bench.run(0.02)
+        if not self.bench.beside.out["ready"]:
+            self.bench.add_note(f"Co-simulation: no radio link with reports after {limit:g} s of the firmware alone: "
+                                + ("; ".join(x["what"] for x in self.bench.beside.out["log"][-3:]) or "the computer heard nothing"))
+        return self.bench.beside.out["ready"]
+
     def _configured(self) -> bool:
         return bool(self.bench.state().get("usb", {}).get("configured"))
 
@@ -660,7 +690,10 @@ class Cosim:
         self._partial: dict = {}        # UART -> the line it is in the middle of
         _, self._cursor = self.bench.uart_since({})
         self._usb_cursor = self.bench.usb_total
-        if self.over_usb:               # the report the host holds now stands until the next one
+        self._air_cursor = self.bench.beside.out["reports_total"] if isinstance(self.bench.beside, HidHost) else 0
+        if self.over_air:
+            self.reports = [(0.0, list(self.bench.beside.as_usb(r))) for r in self.bench.beside.out["reports"][-1:]]
+        elif self.over_usb:               # the report the host holds now stands until the next one
             held = [e for e in self.bench.usb_events if e["event"] == "report"][-1:]
             self.reports = [(0.0, list(bytes.fromhex(e["data"]))) for e in held]
         # what each input source should be (a PULSE shape, or for a switch a PWL list), and what
@@ -680,6 +713,8 @@ class Cosim:
                            ("MCU pins the circuit and the firmware don't share", b.unconnected)):
             if rows:
                 self.bench.add_note(f"Co-simulation: {what}: " + "; ".join(f"{ref} ({why})" for ref, why in rows) + ".")
+        for why in b.assumed:
+            self.bench.add_note(f"Co-simulation: {why}.")
 
     @staticmethod
     def _level_shape(v: float) -> tuple:
@@ -767,10 +802,14 @@ class Cosim:
         self._want[self.board.host] = self._level_shape(volts)
 
     def rumble(self, level: int, level_symbol: str = "usb_rumble_level", flag_symbol: str = "usb_rumble_new"):
-        """The host's output report, one byte: over USB when the board is configured, else by setting the
+        """The host's output report, one byte: over USB when the board is configured, over the air when it is linked (that byte all through the
+        device's first output report), else by setting the
         firmware's rumble level variables in RAM."""
         if self.over_usb:
             self.bench.usb_report([int(level) & 0xFF])
+            return
+        if self.over_air and self.bench.beside.outputs:
+            self.bench.peer_say(f"out {self.bench.beside.outputs[0]} {bytes([int(level) & 0xFF] * self.bench.beside.output_bytes()).hex()}")
             return
         for s in (level_symbol, flag_symbol):
             if s not in self.symbols:
@@ -936,6 +975,10 @@ class Cosim:
         for e in self.bench.usb_events[-n:] if n else []:
             if self.over_usb and e["event"] == "report":
                 self.reports.append((e["t"] - self.t_renode0, list(bytes.fromhex(e["data"]))))
+        if self.over_air and self.bench.beside.out["reports_total"] != self._air_cursor:
+            self._air_cursor = self.bench.beside.out["reports_total"]
+            since = self.reports[-1][0] if self.reports else -1.0
+            self.reports += [(r["t"] - self.t_renode0, list(self.bench.beside.as_usb(r))) for r in self.bench.beside.out["reports"] if r["t"] - self.t_renode0 > max(since, 0.0)]
 
     def _read_uart(self):
         new, self._cursor = self.bench.uart_since(self._cursor)
@@ -949,7 +992,7 @@ class Cosim:
             if not ln:
                 continue
             self.lines_seen.append((self.t, ln))
-            m = None if self.over_usb else self.report_re.search(ln)
+            m = None if self.over_usb or self.over_air else self.report_re.search(ln)
             if m:
                 self.reports.append((self.t, [int(x, 16) for x in m.group(1).split()]))
 

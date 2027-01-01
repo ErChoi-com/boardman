@@ -1,0 +1,9 @@
+/* HCI over UART1 (UARTE) at 1 Mbaud, no RTS/CTS; UART0 is off */
+/ { chosen { zephyr,bt-c2h-uart = &uart1; }; };
+&uart0 { status = "disabled"; };
+&uart1 {
+	compatible = "nordic,nrf-uarte";
+	current-speed = <1000000>;
+	status = "okay";
+	/delete-property/ hw-flow-control;
+};

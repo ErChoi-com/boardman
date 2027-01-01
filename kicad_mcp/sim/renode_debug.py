@@ -7,6 +7,7 @@ import struct
 
 from ..answer import first, near
 from ..installed import how_to_get, offers
+from . import chip_platforms
 from .backend_renode import RenodeError
 from .elf_info import ARM
 from .firmware import nothing_at
@@ -352,13 +353,20 @@ def _find_register(regs: dict, name: str, register: str) -> str:
     raise KeyError(f"{name} has no register {register!r}; it has {', '.join(near or sorted(regs, key=regs.get))}")
 
 
+def _registers_of(s: Session, m: Machine, name: str, p: dict) -> tuple[dict, set]:
+    """({register: offset}, those that reading may change): from Renode's model, or from the chip's data file for one of chip_platforms."""
+    if (regs := s.ask(f"_tw_describe('{m.name}', '{name}')")) or p["at"] is None:
+        return regs, {r for r in regs if "GPIO" not in p["type"].upper() and READ_CHANGES.search(r)}
+    return chip_platforms.registers(getattr(s, "own", {}).get(m.name, ""), p["at"])
+
+
 def register_address(s: Session, m: Machine, name: str, register: str) -> int:
     p = _known(s, m, name)
     if p["at"] is None:
         raise ValueError(f"{name} has no address on the bus")
     if re.fullmatch(r"0x[0-9A-Fa-f]+|\d+", register):
         return p["at"] + int(register, 0)
-    regs = s.ask(f"_tw_describe('{m.name}', '{name}')")
+    regs = _registers_of(s, m, name, p)[0]
     return p["at"] + regs[_find_register(regs, name, register)]
 
 
@@ -373,11 +381,10 @@ def peripheral(s: Session, name: str | None = None, register: str | None = None,
     if register is None:
         if write is not None:
             raise ValueError("write needs a register")
-        regs = s.ask(f"_tw_describe('{m.name}', '{name}')")
+        regs, changed = _registers_of(s, m, name, p)
         if not regs or p["at"] is None:
             return {**out, "registers": {}, "note": "Renode's model names no registers: read one by its offset, register='0x04'"}
-        gpio = "GPIO" in p["type"].upper()
-        plain = {r: o for r, o in sorted(regs.items(), key=lambda kv: kv[1]) if (gpio or not READ_CHANGES.search(r)) and o + 4 <= (p["size"] or 1 << 32)}
+        plain = {r: o for r, o in sorted(regs.items(), key=lambda kv: kv[1]) if r not in changed and o + 4 <= (p["size"] or 1 << 32)}
         out["registers"] = {r: f"{s.read_register(m.name, p['at'] + o):#010x}" for r, o in plain.items()}
         if left := [r for r in regs if r not in out["registers"]]:
             out["not_read"] = left

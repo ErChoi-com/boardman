@@ -16,7 +16,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import renode_chip
+from . import chip_platforms, renode_chip
 from .backend_renode import RENODE_START_S, Renode, RenodeError
 from .cortex_fault import FAULT_REGISTERS, fault
 from .elf_info import ARM, Elf, read_elf
@@ -78,14 +78,16 @@ def platforms_dir() -> Path:
 
 
 def platforms(match: str | None = None) -> dict[str, list[str]]:
-    """Renode's own chip and board files by kind, those whose name holds every word of match."""
+    """Renode's own chip and board files by kind, those whose name holds every word of match; boardman: chips with models made here (chip_platforms)."""
     words = (match or "").lower().split()
-    return {kind: sorted(p.stem for p in (platforms_dir() / kind).glob("*.repl") if all(w in p.stem.lower() for w in words))
+    return {"boardman": [n for n in chip_platforms.index() if all(w in n for w in words)]} | {kind: sorted(p.stem for p in (platforms_dir() / kind).glob("*.repl") if all(w in p.stem.lower() for w in words))
             for kind in ("cpus", "boards")}
 
 
 def platform_file(name: str) -> Path:
-    """'stm32f072' or 'boards/stm32f4_discovery' -> Renode's file. Only Renode's own: a .repl can hold code for this computer."""
+    """'stm32f072' or 'boards/stm32f4_discovery' -> Renode's file, and a chip of chip_platforms -> boardman's ('cpus/nrf52840': Renode's). No others: a .repl can hold code for this computer."""
+    if own := chip_platforms.source(str(name).lower().removeprefix("boardman/")):
+        return own
     m = re.fullmatch(r"(?:(cpus|boards)/)?([\w.\-]+?)(?:\.repl)?", str(name))
     if m:
         for kind in (m[1],) if m[1] else ("cpus", "boards"):
@@ -161,19 +163,23 @@ class Session:
     def _load(self, chips: dict, links: list, mips: float | None):
         self.cmd("logLevel 3")                  # first: a longer message of a lower level can hide the prompt
         self.execfile(HELPERS)
-        boards = {name: export_renode(m["platform"], str(self.dir / name), m.get("firmware")) for name, (_, m) in chips.items()
-                  if str(m["platform"]).endswith(".kicad_sch")}
-        models = {Path(c).read_bytes(): c for b in boards.values() for c in b["includes"]}      # one that two boards have, once
+        boards, files, models, self.own = {}, {}, {}, {}        # own: machine -> its chip in chip_platforms
+        for name, (_, m) in chips.items():
+            if str(m["platform"]).endswith(".kicad_sch"):
+                boards[name] = board = export_renode(m["platform"], str(self.dir / name), m.get("firmware"))
+                code, files[name], self.own[name] = board["includes"], Path(board["repl"]), board["cpu"]
+            else:
+                code, files[name], self.own[name] = [], platform_file(m["platform"]), ""
+                if chip_platforms.source(files[name].stem) == files[name]:
+                    self.own[name] = cpu = files[name].stem
+                    (self.dir / name).mkdir()
+                    code, files[name] = chip_platforms.code(cpu), chip_platforms.write(cpu, self.dir / name)
+            models |= {Path(c).read_bytes(): c for c in code}           # one that two machines have, once
         for c in renode_chip.load_models([*models.values()], renode_exe()):
             self.cmd(c, RENODE_START_S)
         for name, (elf, m) in chips.items():
-            board = boards.get(name)
-            if board:
-                file = Path(board["repl"])
-            else:
-                file = platform_file(m["platform"])
             self.cmd(f'mach create "{name}"')
-            self.cmd(f"machine LoadPlatformDescription {_mon_path(file)}", RENODE_START_S)
+            self.cmd(f"machine LoadPlatformDescription {_mon_path(files[name])}", RENODE_START_S)
             self.cmd(f"sysbus LoadELF {_mon_path(elf.path.resolve())}", RENODE_START_S)
             self.cmd("logLevel 2 sysbus")
             cpus = self.ask(f"_tw_add('{name}')")
@@ -185,7 +191,11 @@ class Session:
                 for c in cpus:
                     self.cmd(f"{c[0]} PerformanceInMips {int(mips) or 1}")
             self.machines[name] = Machine(name, elf, str(m["platform"]), cpus)
-            self.machines[name].board = board
+            self.machines[name].board = boards.get(name)
+            for line in chip_platforms.ready(self.own[name]):
+                self.cmd(line)
+        for line in chip_platforms.together(self.own.values()):
+            self.cmd(line)
         self.cmd("emulation SetGlobalAdvanceImmediately true")
         for link in links:
             self._link(link)
@@ -205,7 +215,10 @@ class Session:
             if m not in self.machines or not re.fullmatch(r"\w+", part):
                 raise ValueError(f"link end {e!r}: give 'machine.peripheral' with a machine of {', '.join(self.machines)}")
             points.append((m, part))
-        self.cmd(f'emulation {LINKS[kind]} "{name}"')
+        own = [bool(chip_platforms.index().get(self.own[m], {}).get("radio")) for m, _ in points]
+        if kind == "ble" and any(own) and not all(own):
+            raise ValueError("a ble link joins chips that are all boardman's own (list(renode_platforms={}) names them) or all Renode's: the two kinds of radio don't hear each other")
+        self.cmd(f'emulation {chip_platforms.AIR if kind == "ble" and any(own) else LINKS[kind]} "{name}"')
         self.links[name] = {"type": kind, "ends": [f"{m}.{p}" for m, p in points], "on": True}
         for m, part in points:
             self._join(m, part, name, True)

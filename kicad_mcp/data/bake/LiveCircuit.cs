@@ -1,7 +1,7 @@
 // A baked circuit (BakedCircuit.cs) beside the firmware, in the same Renode: every `slice` of virtual time it takes the pins as
 // the firmware left them, runs the circuit on, and gives the firmware its levels and volts. What cosim.py's lockstep does with
 // ngspice in another process, without the way between them. An STM32's GPIO and timer registers are read as
-// backend_renode.py's decode_pin and timer_duty read them.
+// backend_renode.py's decode_pin and timer_duty read them; a chip of boardman's own (layout "told") says how its pins are.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -102,6 +102,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 circuit = Load((JObject)q["model"]);
                 slice = (double)q["slice"];
                 f1 = (string)q["layout"] == "f1";
+                var told = (string)q["layout"] == "told";
                 clock = (double?)q["timer_clock"] ?? 0;        // of every timer; without it each has the one that it has here
                 pins.Clear();
                 foreach(var p in (JArray)q["pins"])
@@ -117,6 +118,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     {
                         pin.Timers[int.Parse(t.Name)] = Tuple.Create((string)t.Value[0], (int)t.Value[1], (bool)t.Value[2]);
                     }
+                    if(told) pin.Tell = Call<Func<int, double[]>>(pin.Port, "State");
                     pins.Add(pin);
                 }
                 timers.Clear();
@@ -128,7 +130,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                         Counter = machine["sysbus." + t.Name] as LimitTimer
                     };
                 }
-                adc = q["adc"].Type == JTokenType.Null ? null : machine["sysbus." + (string)q["adc"]] as IADC;
+                var converter = q["adc"].Type == JTokenType.Null ? null : machine["sysbus." + (string)q["adc"]];
+                adc = converter as IADC;
+                pinVolts = told && converter != null ? Call<Action<int, double>>(converter, "SetPinVolts") : null;
+                supplied = told && converter != null ? Call<Action<double>>(converter, "set_Supply") : null;
                 vref = (double)q["vref"];
                 vdd = q["vdd"].ToObject<int[]>();
                 vdda = q["vdda"].ToObject<int[]>();
@@ -174,6 +179,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 return value;
             });
         }
+
+        private static T Call<T>(object of, string method) where T : Delegate => (T)Delegate.CreateDelegate(typeof(T), of, method);
 
         public void Detach()
         {
@@ -246,10 +253,15 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var analog = Now(vdda[0], vdda[1]);
             var lo = schmitt[0] * supply;
             var hi = schmitt[1] * supply + schmitt[2];
+            supplied?.Invoke(supply);
             foreach(var p in pins)
             {
                 var v = Now(p.Block, p.Unknown);
-                if(p.Channel >= 0 && adc != null)
+                if(p.Channel >= 0 && pinVolts != null)
+                {
+                    if(double.IsNaN(p.Volts) || Math.Abs(v - p.Volts) > 5e-5) Volts(p, Math.Max(v, 0));
+                }
+                else if(p.Channel >= 0 && adc != null)
                 {
                     var seen = analog > 0 ? Math.Min(Math.Max(v * vref / analog, 0), vref) : 0;
                     if(double.IsNaN(p.Volts) || Math.Abs(seen - p.Volts) > 5e-5) Volts(p, seen);
@@ -263,7 +275,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private void Volts(Pin p, double v)
         {
             p.Volts = v;
-            adc.SetVoltage((uint)Math.Round(v * 1e6), p.Channel);
+            if(pinVolts != null) pinVolts(p.Channel, v);
+            else adc.SetVoltage((uint)Math.Round(v * 1e6), p.Channel);
         }
 
         private void Level(Pin p, int level)
@@ -278,7 +291,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             foreach(var p in pins)
             {
                 if(p.Digital && p.Level >= 0) Level(p, p.Level);
-                if(p.Channel >= 0 && adc != null && !double.IsNaN(p.Volts)) Volts(p, p.Volts);
+                if(p.Channel >= 0 && (adc != null || pinVolts != null) && !double.IsNaN(p.Volts)) Volts(p, p.Volts);
             }
         }
 
@@ -289,6 +302,18 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 int mode, af = -1, pull = 0;    // 0 in, 1 out, 2 other function, 3 analog; 1 up, 2 down
                 bool high;
+                if(p.Tell != null)
+                {
+                    var s = p.Tell(p.Line);
+                    p.Driven = s[0] != 0;
+                    circuit.SetLevel(p.On, s[0]);
+                    circuit.SetLevel(p.Up, !p.Driven && s[1] == 1 ? 1 : 0);
+                    circuit.SetLevel(p.Down, !p.Driven && s[1] == 2 ? 1 : 0);
+                    if(s[4] > 0 && s[4] < 1) circuit.SetPwm(p.Drive, s[3], s[4]);
+                    else circuit.SetLevel(p.Drive, s[4] >= 0 ? s[4] : s[2]);
+                    if(p.Driven) p.Level = -1;
+                    continue;
+                }
                 if(f1)
                 {
                     var cfg = (p.Port.ReadDoubleWord(p.Line < 8 ? 0 : 4) >> (4 * (p.Line % 8))) & 15;
@@ -369,6 +394,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             public int Line, Drive, On, Up, Down, Block, Unknown, Channel, Level;
             public bool Digital, Driven;
             public double Volts;
+            public Func<int, double[]> Tell;
             public Dictionary<int, Tuple<string, int, bool>> Timers = new Dictionary<int, Tuple<string, int, bool>>();
         }
 
@@ -393,6 +419,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private int[][] save;
         private double[] schmitt;
         private IADC adc;
+        private Action<int, double> pinVolts;
+        private Action<double> supplied;
         private MemoryStream rows = new MemoryStream();
     }
 }

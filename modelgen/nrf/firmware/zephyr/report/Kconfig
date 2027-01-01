@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+config BLE_REPORT
+	bool "Print every link event in a plain line"
+	default y
+	depends on BT_CONN && PRINTK

@@ -28,8 +28,8 @@ What boardman leaves out or does differently than you might expect. Faults are i
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
 - `renode`: after a trace of instructions Renode 1.17.1 can't save a snapshot. A chip's part that Renode has no model of is named
   in `not_simulated`, not simulated. A Cortex-M0 has no fault registers, so a crash there shows only where it is.
-- What the simulated chips lack: a DAC, comparators, and SPI as a slave, on every STM32; the ADC of an F4, F7 and H7; USB and the RTC of an F103; an nRF52840's PWM, SAADC
-  and temperature sensor; an RP2040's second core and its RTC's alarm. `run_firmware` names in `not_modelled` what of these your pin file uses. Faults seen in what is there:
+- What the simulated chips lack: a DAC, comparators, and SPI as a slave, on every STM32; the ADC of an F4, F7 and H7; USB and the RTC of an F103; on Nordic's chips QDEC, NFC,
+  COMP and the nRF54L15's SAADC; an RP2040's second core and its RTC's alarm. `run_firmware` names in `not_modelled` what of these your pin file uses. Faults seen in what is there:
   [docs/known-faults.md](known-faults.md).
 - `cosimulate` takes many minutes per simulated second while a PWM drives a motor. Its `engine='live'` runs at about real time, with values
   that are close to ngspice's and not the same ([docs/live-cosim.md](live-cosim.md)).

@@ -86,10 +86,11 @@ class RenodeChip(_Chip):
                     free[q["port"]].append(f"{q['line']} {({'up': 1, 'down': 2}).get(q['pull_external'], 0)}")
             for port, lines in free.items():
                 self._do("Pulls", port, ";".join(lines))
-        spec = {**spec, "timers": timers, "layout": p["gpio_layout"], "adc": p["adc"] or None, "schmitt": [0.3, 0.45, 0.398]}
+        spec = {**spec, "timers": timers, "layout": p["gpio_layout"], "adc": p["adc"] or None, "schmitt": [0.3, 0.45, 0.398] if "io" not in p else [p["io"]["vil"][0], *p["io"]["vih"]]}
         if "ok" not in self._do("Attach", self._file("bake_live.json", spec)):
             raise RenodeError(NO_OPERATING_POINT)
-        b._r.cmd(f'emulation SetGlobalQuantum "{QUANTUM_S[0]}"')
+        if not p.get("peer"):                   # a radio link has a time step of its own
+            b._r.cmd(f'emulation SetGlobalQuantum "{QUANTUM_S[0]}"')
         for at in self._polled():
             b._r.cmd(f"cpu EnableReadCache {at} 1 {POLL_KEPT}")
         self._kept = b._r
@@ -113,7 +114,8 @@ class RenodeChip(_Chip):
         self._do("Detach")
         if self._kept is b._r:                  # Renode has no way to end it: from a count no run reaches
             self._kept = None
-            b._r.cmd(f'emulation SetGlobalQuantum "{QUANTUM_S[1]}"')
+            if not b.plan.get("peer"):
+                b._r.cmd(f'emulation SetGlobalQuantum "{QUANTUM_S[1]}"')
             for at in self._polled():
                 b._r.cmd(f"cpu EnableReadCache {at} {2 ** 62} {2 ** 62 + 1}")
         b._hooks.clear()                        # Pulls() took their place

@@ -280,11 +280,15 @@ kicad_mcp/
                          ADC: data/renode/*.cs), as data/renode/chips/<cpu>.json describes them, each a named entry
     stm32_clocks.py      what clock an STM32's timers have, from the pin file's core clock and APB prescalers
     stm32_setup.py       after a run on an STM32: clock enables, pin modes, alternate functions and baud rates against the pin file
-    usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
+    usb_overlay.py       USB on the STM32F042 / F072 and Nordic's nRF52 in Renode: boardman's own model of the peripheral and of a host
                          (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                          On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
                          `sudo usbip attach -r 127.0.0.1 -b 1-1`, and it is a gamepad or serial port there
                          (docs/usb-real-drivers.md: which systems' own drivers have taken it)
+    chip_platforms.py    chips whose whole Renode platform is boardman's own, made by modelgen/nrf: Nordic's nRF52840, nRF52833
+                         and nRF54L15 with their radios (data/renode/chips/, models in data/renode/BoardmanNrf*.cs)
+    peers.py             a second device on the same air: a simulated computer for a Bluetooth gamepad, keyboard or mouse
+                         (data/peers/), or another chip with any program
     fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process
                          (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
                          rp2040js, which `python -m kicad_mcp.fwsim` fetches once; avr_instructions.mjs puts right what avr8js gets wrong; bench_worker.py puts the board around it for
@@ -440,6 +444,8 @@ tests/
                        naming its pin, the clean design passes silently, Renode board wired as drawn; parts
                        from register tables matched by part number, at their strap address / SPI chip select,
                        and (with Renode) the exported board loads and the LM75B model answers
+  test_bluetooth.py    Nordic's radio chips: a button through pin, radio and air to a simulated computer, lost packets, two chip
+                       families in one session, the bench, the circuit, USB with its cable, some of the manual's rules, a planted fault
   test_fw_create.py    boards of 18 chips from schematic to running firmware, through the server too; registers against the
                        reference manuals; what the schematic leaves open, and edits, kept (fw_boards.py draws the boards)
   test_fw_build.py     Makefile, CMake, Arduino and PlatformIO folders compiled and run; planted errors by file and line; what is

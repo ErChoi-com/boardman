@@ -19,7 +19,7 @@ namespace Antmicro.Renode.Peripherals.USB
 {
     public class BoardmanUsbHost : IUART
     {
-        public BoardmanUsbHost(IMachine machine, BoardmanStm32Usb device)
+        public BoardmanUsbHost(IMachine machine, IBoardmanUsbDevice device)
         {
             this.machine = machine;
             this.device = device;
@@ -756,7 +756,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private const int ClassCdc = 2, ClassHid = 3, ClassCdcData = 10;
 
         private readonly IMachine machine;
-        private readonly BoardmanStm32Usb device;
+        private readonly IBoardmanUsbDevice device;
         private readonly LimitTimer timer;
         private readonly List<string> events = new List<string>();
         private readonly Queue<Transfer> requests = new Queue<Transfer>();

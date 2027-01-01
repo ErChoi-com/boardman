@@ -30,7 +30,7 @@ def controls(b: Bench) -> dict:
 @mcp.tool()
 def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None = None, mcu: str | None = None,
                run: bool = True, open_browser: bool = True, port: int = 0, mips: float = DEFAULT_MIPS,
-               usbip: int | None = None, chips: str | list[str] | None = None) -> dict:
+               usbip: int | None = None, chips: str | list[str] | None = None, peer: str | None = None) -> dict:
     """Start an interactive test bench: the firmware ELF running live on this board, and a page (url, on this computer only)
     with controls and displays chosen from what the board has and the program does: buttons, sticks, sensors' readings,
     gauges, displays, serial text, plots. The user arranges them there, you with bench(elements=...); they are kept in
@@ -40,9 +40,11 @@ def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None
     path: the board folder or its .kicad_sch; firmware: its pin file (default pins.json beside the ELF). chips: chip.json of
     the user's own chips on the board. usbip: a port (0: a free one, 3240 is the standard) that offers the board's USB device to this
     Linux PC in place of the simulated host: `usbip attach -r 127.0.0.1 -b 1-1` plugs it in.
+    peer: a second device on the same air, for a chip with a simulated radio, as run_firmware's: "ble_hid_host" is a computer that connects to a
+    Bluetooth gamepad, keyboard or mouse.
     Returns id (for bench), url, the elements on the page, the controls and what the simulator can't show."""
     sch, pcb, firmware = find_files(path, elf, firmware, pcb)
-    b = make_bench(sch, elf, firmware, pcb, mcu, mips, chips=chips)
+    b = make_bench(sch, elf, firmware, pcb, mcu, mips, chips=chips, peer=peer)
     bid = f"b{next(_IDS)}"
     _BENCHES[bid] = b
     try:
@@ -88,13 +90,13 @@ def _bench(bid: str) -> Bench:
 
 @mcp.tool()
 def bench(id: str, press: list[str] | None = None, release: list[str] | None = None, set: dict | None = None,
-          uart: dict | None = None, usb: str | None = None, run_s: float | None = None, pause: bool | None = None,
+          uart: dict | None = None, usb: str | None = None, peer: str | None = None, run_s: float | None = None, pause: bool | None = None,
           restart: bool = False, mode: str | None = None, elements: list[dict] | None = None, show: str | None = None, close: bool = False) -> dict:
     """Drive an open bench and read it back. press / release: buttons (ref, net or label: 'SW5', 'A') or
-    switch pins; set: {input: value}, an analog net to volts, a pin to 'high' / 'low' / 'auto', a button to true / false, or any
+    switch pins; set: {input: value}, an analog net to volts, a pin to 'high' / 'low' / 'auto', a button to true / false, 'cable' (USB's) to true / false on an nRF52 (in from the start unless there is a peer), or any
     address of show='joins': 'part:U2/Temperature': 30, 'var:gain:f32': 2, 'turn:EN1': 3, or a generator on an input:
     'input:SENSE': {'wave': 'sine', 'hz': 2, 'low': 0, 'high': 3}; uart: {name: text} typed into a UART; usb: a HID output report from
-    the simulated USB host, as hex bytes ('80'); run_s: seconds of board time to run first; pause: true stops the free run, false starts it;
+    the simulated USB host, as hex bytes ('80'); peer: a line for the second device ('out 2 50ff' sends output report 2 over the air); run_s: seconds of board time to run first; pause: true stops the free run, false starts it;
     restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
     mode: 'circuit' goes on with the board's real circuit, from the firmware's reset with the inputs as they are: compiled first (engine in the
     answer says how far it was from ngspice in a trial), then a second takes a few; 'exact' does it with ngspice itself (a second takes about
@@ -102,7 +104,7 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
     elements: change the page, all steps or none: [{'add': {'kind': 'gauge', 'title': 'Speed', 'bind': {'value': 'print:usart1/rpm'},
     'props': {'max': 3000, 'unit': 'rpm'}}}, {'change': 'gauge1', 'at': [0, 0, 6, 4]}, {'remove': 'pins1'}, {'undo': true}]; at is
     [column of 24, row, columns, rows]. show: 'elements' (the page as it is), 'kinds' (what can be added, with settings), 'joins' (addresses).
-    Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, usb, noticed (what the firmware used
+    Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, usb, peer (the second device: connected, its last report), noticed (what the firmware used
     that isn't simulated) and the UART output since the last call; in the circuit, volts and milliamps [last, least, most in the last
     step]. close: stop the bench and its page."""
     if close:
@@ -115,7 +117,7 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
         desk.restart()
     if elements:
         touched = desk.edit(elements)
-        if not (show or press or release or set or uart or usb or run_s):
+        if not (show or press or release or set or uart or usb or peer or run_s):
             now = {e["id"]: e for e in desk.layout.elements}
             return {"changed": [now.get(i, {"id": i, "removed": True}) for i in touched], "saved_in": str(desk.layout.file), **_wrong(desk)}
     if show:
@@ -124,7 +126,9 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
         for n in names or []:
             desk.press(n, down)
     for k, v in (set or {}).items():
-        if k == "supply" or ":" in k:
+        if k == "cable":
+            desk.here.bench.cable(v)
+        elif k == "supply" or ":" in k:
             desk.give({k: v})
         else:
             desk.set(k, v)
@@ -133,6 +137,8 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
         here.uart_write(u, str(text))
     if usb is not None:
         here.usb_report(usb)
+    if peer is not None:
+        here.peer_say(peer)
     if desk.mode == CIRCUIT:
         return _circuit(desk, run_s, pause)
     if pause is True:
@@ -227,10 +233,11 @@ def main(argv=None) -> int:
     ap.add_argument("--mips", type=float, default=DEFAULT_MIPS)
     ap.add_argument("--usbip", type=int, metavar="PORT", help="offer the board's USB device to this Linux PC over USB/IP (3240)")
     ap.add_argument("--chip", action="append", metavar="FILE", help="chip.json of a chip of your own on the board")
+    ap.add_argument("--peer", help="a second device on the same air: ble_hid_host, a computer for a Bluetooth gamepad, keyboard or mouse")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args(argv)
     from ..installed import in_terminal
-    r = in_terminal(lambda: bench_open(a.board, a.elf, a.firmware, a.pcb, a.mcu, True, not a.no_browser, a.port, a.mips, a.usbip, a.chip))
+    r = in_terminal(lambda: bench_open(a.board, a.elf, a.firmware, a.pcb, a.mcu, True, not a.no_browser, a.port, a.mips, a.usbip, a.chip, a.peer))
     print(f"Test bench for {r['mcu']} at {r['url']}  (Ctrl+C to stop)")
     for item in r["not_simulated"]:
         print("not simulated:", item)

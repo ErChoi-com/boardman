@@ -5,7 +5,7 @@ That description has, each where the chip needs it: `add` (a file with entries o
 (the timers that drive nothing until BDTR.MOE is set), `triggers` (timer: whose TRGO its ITR0 to ITR3 are), `dma_requests` (peripheral:
 signal: controller:channel from 0:request:mask=value, the last of the register `dma_remap`), `clocks` (its clock tree: BoardmanClocks.cs), `cycles_per_instruction` (a processor's usual number, with
 the flash's wait states), `pages` (part number: bytes of a page of flash), `tags` (addresses with a fixed value), `recipe` (of BoardmanAdc.cs).
-A chip without a description keeps Renode's file.
+A chip without a description keeps Renode's file, and one of chip_platforms has a file of boardman's in its place.
 """
 from __future__ import annotations
 
@@ -17,11 +17,13 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+from . import chip_platforms
+
 MODELS = Path(__file__).parents[1] / "data" / "renode"
 CHIPS = MODELS / "chips"
 TIMER, DMA = "Timers.BoardmanTimer", "DMA.BoardmanDma"
 TIMERS = (TIMER, "Timers.STM32_Timer")
-OURS = {"Timers.STM32_Timer": (TIMER, ()), "Timers.NRF52840_Timer": ("Timers.BoardmanNrfTimer", ()), "I2C.STM32F1_I2C": ("I2C.BoardmanI2cF1", ()), "DMA.STM32G0DMA": (DMA, ()), "DMA.STM32DMA": (DMA, ("    numberOfChannels: 8", '    select: "chsel"'))}
+OURS = {"Timers.STM32_Timer": (TIMER, ()), "I2C.STM32F1_I2C": ("I2C.BoardmanI2cF1", ()), "DMA.STM32G0DMA": (DMA, ()), "DMA.STM32DMA": (DMA, ("    numberOfChannels: 8", '    select: "chsel"'))}
 # a signal of ST's DMA tables -> the output of Renode's class, or ours, that stands for it
 OUTPUTS = {TIMER: {"UP": "UpdateDma", "TRIG": "TriggerDma", "COM": "CommutationDma", **{f"CH{i}": f"Channel{i}Dma" for i in range(1, 5)}},
            "UART.STM32F7_USART": {"RX": "ReceiveDmaRequest"}, "UART.STM32_UART": {"RX": "DMARequest"}, "SPI.STM32SPI": {"RX": "DMAReceive"},
@@ -41,6 +43,8 @@ _ADDRESS = re.compile(r"sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
 
 @functools.lru_cache(maxsize=None)
 def describe(cpu: str) -> dict:
+    if chip_platforms.source(cpu):
+        return {}
     f = CHIPS / f"{cpu}.json"
     return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
 
@@ -221,6 +225,8 @@ def _selects(cpu: str) -> str:
 
 def lines(cpu: str, folder: Path) -> list[str]:
     """The chip's file, for what it says of the chip. folder: Renode's platforms/cpus."""
+    if own := chip_platforms.source(cpu):
+        return own.read_text(encoding="utf-8").splitlines()
     return list(_platform(cpu, folder))
 
 
@@ -228,6 +234,9 @@ def write(cpu: str, out: Path, part: str, clock: dict, folder: Callable[[], Path
     """Writes <cpu>.repl into out; returns (our C# models that it takes, what has to be said of it). clock: said and hse, in Hz, as BoardmanClocks.cs has them.
     folder: what finds Renode's platforms/cpus."""
     from .fw_chips import limits_of
+    if chip_platforms.source(cpu):
+        chip_platforms.write(cpu, out)
+        return chip_platforms.code(cpu), []
     d = describe(cpu)
     try:
         text = "\n".join(lines(cpu, folder()))
