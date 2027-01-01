@@ -454,11 +454,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             next = list;
         }
 
-        // the next job's bytes; null at the end of the list
-        public byte[] Read()
-        {
-            return Job() ? bus.ReadBytes(at, left) : null;
-        }
+        // A block reads its list a moment after START. Programs rely on that: a compiler may put the last words of a list after the store that starts the block.
+        public static void Soon(NrfRegs regs, Action run) => regs.After(regs.OptionPs("fetch_us", 0.25), run);
 
         // some bytes out of the list, over the jobs' borders
         public byte[] Take(int n)
@@ -591,34 +588,41 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 busy = true;
                 regs.Reg("ERRORSTATUS").Value = 0;
                 var mine = ++run;
-                var key = NrfCipher.Backwards(regs, "KEY.VALUE", 16);
-                var from = new NrfJobs(machine, regs.Reg("IN.PTR").Value);
-                var to = new NrfJobs(machine, regs.Reg("OUT.PTR").Value);
-                var error = 0u;
-                var blocks = 0;
-                for(var first = true; ; first = false)
+                NrfJobs.Soon(regs, () =>
                 {
-                    var b = from.Take(16);
-                    if(b == null)
+                    if(mine != run)
                     {
-                        error = first ? 1u : 0;              // PrematureInptrEnd
-                        break;
+                        return;
                     }
-                    blocks++;
-                    if(!to.Write(NrfAes.Block(key, b), false))
+                    var key = NrfCipher.Backwards(regs, "KEY.VALUE", 16);
+                    var from = new NrfJobs(machine, regs.Reg("IN.PTR").Value);
+                    var to = new NrfJobs(machine, regs.Reg("OUT.PTR").Value);
+                    var error = 0u;
+                    var blocks = 0;
+                    for(var first = true; ; first = false)
                     {
-                        error = 2;
-                        break;
+                        var b = from.Take(16);
+                        if(b == null)
+                        {
+                            error = first ? 1u : 0;              // PrematureInptrEnd
+                            break;
+                        }
+                        blocks++;
+                        if(!to.Write(NrfAes.Block(key, b), false))
+                        {
+                            error = 2;
+                            break;
+                        }
                     }
-                }
-                regs.After(regs.OptionPs("block_us", 0.5) * (ulong)Math.Max(1, blocks), () =>
-                {
-                    if(mine == run)
+                    regs.After(regs.OptionPs("block_us", 0.5) * (ulong)Math.Max(1, blocks), () =>
                     {
-                        busy = false;
-                        regs.Reg("ERRORSTATUS").Value = error;
-                        regs.Event(error == 0 ? "END" : "ERROR");
-                    }
+                        if(mine == run)
+                        {
+                            busy = false;
+                            regs.Reg("ERRORSTATUS").Value = error;
+                            regs.Event(error == 0 ? "END" : "ERROR");
+                        }
+                    });
                 });
             });
             regs.On("STOP", () =>
@@ -671,15 +675,22 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             regs.On("START", () =>
             {
                 var mine = ++run;
-                var error = Work(out var bytes);
-                regs.Reg("ERRORSTATUS").Value = (uint)Math.Max(error, 0);
-                // the result is in memory at once, as the radio may send its beginning while the end is still being worked on
-                regs.After((ulong)(regs.Option("block_us", 0.5) * (2 + (bytes + 15) / 16) * NrfChip.Us), () =>
+                NrfJobs.Soon(regs, () =>
                 {
-                    if(mine == run)
+                    if(mine != run)
                     {
-                        regs.Event(error == 0 ? "END" : "ERROR");
+                        return;
                     }
+                    var error = Work(out var bytes);
+                    regs.Reg("ERRORSTATUS").Value = (uint)Math.Max(error, 0);
+                    // the result is in memory at once, as the radio may send its beginning while the end is still being worked on
+                    regs.After((ulong)(regs.Option("block_us", 0.5) * (2 + (bytes + 15) / 16) * NrfChip.Us), () =>
+                    {
+                        if(mine == run)
+                        {
+                            regs.Event(error == 0 ? "END" : "ERROR");
+                        }
+                    });
                 });
             });
             regs.On("STOP", () => run++, 1);
@@ -751,23 +762,30 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     return;
                 }
                 var mine = ++run;
-                var error = Work(out var keys);
                 busy = true;
-                regs.Reg("ERRORSTATUS").Value = error;
-                regs.After((ulong)((regs.Option("start_us", 0.3) + keys * regs.Option("key_us", 0.3)) * NrfChip.Us), () =>
+                NrfJobs.Soon(regs, () =>
                 {
                     if(mine != run)
                     {
                         return;
                     }
-                    busy = false;
-                    if(error != 0)
+                    var error = Work(out var keys);
+                    regs.Reg("ERRORSTATUS").Value = error;
+                    regs.After((ulong)((regs.Option("start_us", 0.3) + keys * regs.Option("key_us", 0.3)) * NrfChip.Us), () =>
                     {
-                        regs.Event("ERROR");
-                        return;
-                    }
-                    regs.Event(regs.Reg("OUT.AMOUNT").Value > 0 ? "RESOLVED" : "NOTRESOLVED");
-                    regs.Event("END");
+                        if(mine != run)
+                        {
+                            return;
+                        }
+                        busy = false;
+                        if(error != 0)
+                        {
+                            regs.Event("ERROR");
+                            return;
+                        }
+                        regs.Event(regs.Reg("OUT.AMOUNT").Value > 0 ? "RESOLVED" : "NOTRESOLVED");
+                        regs.Event("END");
+                    });
                 });
             });
             regs.On("STOP", () =>
