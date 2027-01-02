@@ -1,0 +1,11 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+egu10: Miscellaneous.BoardmanNrfEgu @ sysbus 0x50087000
+    data: "{data}"
+    block: "EGU10"
+    IRQ -> nvic@135
+
+egu20: Miscellaneous.BoardmanNrfEgu @ sysbus 0x500c9000
+    data: "{data}"
+    block: "EGU20"
+    IRQ -> nvic@201

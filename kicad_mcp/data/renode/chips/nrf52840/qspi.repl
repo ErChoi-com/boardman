@@ -1,0 +1,6 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+qspi: Miscellaneous.BoardmanNrfQspi @ sysbus 0x40029000
+    data: "{data}"
+    block: "QSPI"
+    IRQ -> nvic@41

@@ -1,0 +1,4 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+pdm: Sound.NRF52840_PDM @ sysbus 0x4001D000
+    -> nvic@29

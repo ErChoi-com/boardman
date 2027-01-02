@@ -1,9 +1,11 @@
 """Build a Nordic chip's Renode platform from its SVD and its recipe.
 
-    python3 -I build.py <mdk folder> [chip ...]        # recipes/<chip>.json -> kicad_mcp/data/renode/chips/<chip>.json and .repl
+    python3 -I build.py <mdk folder> [chip ...] [inside=ecb,ccmaar]       # recipes/<chip>.json -> kicad_mcp/data/renode/chips/<chip>.json and .repl
 
 <mdk folder>: bsp/stable/mdk of NordicSemiconductor/nrfx, which has every chip's SVD. The JSON holds what the models run on: each block's layout, read by layout.py,
 and the recipe's own figures. In the .repl, {data} stands for that file's path; boardman fills it in.
+The main chip and each kind of block beside it come out in files of their own, chips/<chip>/<part>.repl and .json, which the chip's two files name; inside= says which parts stay in those
+two (inside=all: everything). The chip is the same either way: see ../gen/parts.py, which also changes it later, without the SVD.
 chips/index.json tells boardman what it has to know of each chip to put it on a board: kicad_mcp/sim/chip_platforms.py reads it.
 """
 import copy
@@ -14,7 +16,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "gen"))
 import layout  # noqa: E402
+import parts  # noqa: E402
 
 OUT = HERE.parents[1] / "kicad_mcp" / "data" / "renode" / "chips"
 NOT_OPTIONS = ("svd", "model", "with", "source", "lines", "from", "space", "window", "alone", "names", "line", "irq")
@@ -115,13 +119,13 @@ def main(argv):
     OUT.mkdir(exist_ok=True)
     index = OUT / "index.json"
     have = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
-    for chip in argv[2:] or sorted(p.stem for p in (HERE / "recipes").glob("*.json")):
+    args, inside = parts.chosen(argv[1:])
+    for chip in args[1:] or sorted(p.stem for p in (HERE / "recipes").glob("*.json")):
         recipe = read(chip)
-        data, repl, unresolved, have[chip] = build(recipe, argv[1])
-        text = ",\n".join(json.dumps(n) + ": " + json.dumps(b, separators=(",", ":")) for n, b in data["blocks"].items())
-        (OUT / f"{chip}.json").write_text('{"chip": "%s", "licence": "Registers from Nordic Semiconductor\'s SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",\n"blocks": {\n%s\n}}\n' % (data["chip"], text),
-                                          encoding="utf-8", newline="\n")
-        (OUT / f"{chip}.repl").write_text(repl, encoding="utf-8", newline="\n")
+        data, repl, unresolved, have[chip] = build(recipe, args[0])
+        parts.write(OUT / f"{chip}.repl", repl, inside)
+        parts.write_registers(OUT / f"{chip}.json", {"chip": data["chip"], "licence": "Registers from Nordic Semiconductor's SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",
+                                                     "blocks": data["blocks"]})
         print(f"{chip}: {len(data['blocks'])} blocks", f"names not understood: {unresolved}" if unresolved else "")
     index.write_text("{\n" + ",\n".join(f"{json.dumps(c)}: {json.dumps(have[c])}" for c in sorted(have)) + "\n}\n", encoding="utf-8", newline="\n")
     return 0

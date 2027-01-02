@@ -1,0 +1,6 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+rramc: Miscellaneous.BoardmanNrfRramc @ sysbus 0x5004b000
+    data: "{data}"
+    block: "RRAMC"
+    IRQ -> nvic@75

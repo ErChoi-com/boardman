@@ -18,6 +18,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
+import parts  # noqa: E402
 import svdrepl as G  # noqa: E402
 from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
@@ -133,7 +134,7 @@ def plant(name, repl, outdir):
     None if the EXTI wires no output straight to the NVIC (nothing to move)."""
     defs = CHIPS[name][7]
     used = [int(v) for v in re.findall(r"-D\w+_IRQ=(\d+)", defs)]
-    text = pathlib.Path(repl).read_text()
+    text = parts.whole(repl)
     m = re.search(r"^exti\b[^\n]*\n((?:[ \t]+[^\n]*\n)*)", text, re.M)
     if not m:
         return None

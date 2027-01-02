@@ -53,6 +53,7 @@ and interrupts.
 | `gen/loadcheck.py` | do the generated models load in Renode; per chip, what was left out, adjusted, covered or pruned (-> `loadcheck.json`) |
 | `gen/compare.py` | run Renode's own robot tests on generated vs shipped models |
 | `gen/newchip.py` | generate and load chips Renode does not ship (`gen/newchips.json`: SVD, core and memory from the datasheet) |
+| `gen/parts.py` | a generated chip in files: processor and memory in `<chip>.repl`, each kind of block (timers, ADC ...) in `<chip>/<part>.repl`. `newchip.py`, `adc/build.py` and `nrf/build.py` write their chips so; `inside=timer,dma` or `inside=all` keeps parts in the main file, and `parts.py <chip.repl> inside=...` changes it later |
 | `gen/stdata.py` | a chip's interrupts from ST's own per-chip tables (stm32-data-generated) instead of its SVD's |
 | `gen/pdfsvd.py` | a minimal SVD from a reference manual's text (`pdftotext -layout`), for a chip with no SVD |
 | `adc/build.py` | puts a chip's own ADC in its generated model, from a recipe written from its reference manual (`adc/recipes/`; how to write one: `adc/PROCEDURE.md`; the tests: `adc/tests/`) |

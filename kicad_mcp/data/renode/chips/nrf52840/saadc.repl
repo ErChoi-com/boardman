@@ -1,0 +1,6 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+saadc: Miscellaneous.BoardmanNrfSaadc @ sysbus 0x40007000
+    data: "{data}"
+    block: "SAADC"
+    IRQ -> nvic@7

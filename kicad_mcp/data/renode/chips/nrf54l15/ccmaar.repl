@@ -1,0 +1,7 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+ccm: Miscellaneous.BoardmanNrf54CcmAar @ sysbus 0x50046000
+    data: "{data}"
+    ccm: "CCM00"
+    aar: "AAR00"
+    IRQ -> nvic@70

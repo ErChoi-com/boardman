@@ -73,7 +73,7 @@ def main(argv):
     secs = next((a for a in argv[5:] if re.match(r"^[\d.]+$", a)), "3")
     os.makedirs(work, exist_ok=True)
     exp = json.load(open(os.path.join(HERE, "tests", f"{chip}.expected.json")))
-    text = open(gen_repl).read()
+    text = B.parts.whole(gen_repl)
     adc = BLOCK[chip]
     if mode == "recipe":
         text = B.build(recipe_file(chip), text,

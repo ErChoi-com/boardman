@@ -1,0 +1,6 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+ecb: Miscellaneous.BoardmanNrf54Ecb @ sysbus 0x50047000
+    data: "{data}"
+    block: "ECB00"
+    IRQ -> nvic@71

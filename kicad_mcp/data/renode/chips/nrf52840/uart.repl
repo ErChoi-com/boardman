@@ -1,0 +1,11 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+uart0: UART.BoardmanNrfUart @ sysbus 0x40002000
+    data: "{data}"
+    number: "0"
+    IRQ -> nvic@2
+
+uart1: UART.BoardmanNrfUart @ sysbus 0x40028000
+    data: "{data}"
+    number: "1"
+    IRQ -> nvic@40

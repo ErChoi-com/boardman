@@ -1797,8 +1797,9 @@ def _merge_ranges(links):
 def needs(repl) -> list:
     """The C# files a repl's NEEDS lines name, as paths: relative to the repl, else to the repository. A caller
     includes each once per Renode process (compiling a class twice fails)."""
+    import parts
     out = []
-    for line in Path(repl).read_text(encoding="utf-8").splitlines():
+    for line in parts.whole(repl).splitlines():
         if line.startswith(NEEDS):
             f = line[len(NEEDS):].strip()
             here = Path(repl).resolve().parent / f

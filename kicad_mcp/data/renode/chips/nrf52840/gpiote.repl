@@ -1,0 +1,6 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+gpiote: Miscellaneous.BoardmanNrfGpiote @ sysbus 0x40006000
+    data: "{data}"
+    block: "GPIOTE"
+    IRQ -> nvic@6

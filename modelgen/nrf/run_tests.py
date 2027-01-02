@@ -1,14 +1,16 @@
 """Run the manual-written tests (tests/<name>.c) on a chip's model in Renode and compare with tests/<name>.expected.json.
 
-    python3 -I run_tests.py [name ...] [chip=nrf52840] [on=ours|renode] [step_us=10] [work=<folder>] [plant=<name>:<C# text>=><C# text>] [-v]
+    python3 -I run_tests.py [name ...] [chip=nrf52840] [on=ours|renode] [step_us=10] [work=<folder>] [plant=<name>:<C# text>=><C# text>] [inside=<part>,...|all] [-v]
 
 on=renode: the same firmware on the platform file that Renode itself ships, for the chips it has.
 step_us: the time step between chips (Renode's quantum); the results must not depend on it.
 faults: as the only name, each fault of faults.json is put in by itself, and its test has to fail. The exit code is 1 if a test fails, or doesn't notice its fault.
+inside: the parts that stay in the chip's own file (../gen/parts.py), on a copy of the chip; the results must not depend on it.
 plant: a fault put into the C# of one file before it is loaded, to see whether the tests notice.
 Needs RENODE (the folder), arm-none-eabi-gcc. Several names run side by side.
 """
 import concurrent.futures
+import importlib.util
 import json
 import os
 import re
@@ -19,7 +21,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TESTS = HERE / "tests"
-CS = HERE.parents[1] / "kicad_mcp" / "data" / "renode"
+_spec = importlib.util.spec_from_file_location("chip_platforms", HERE.parents[1] / "kicad_mcp" / "sim" / "chip_platforms.py")     # by itself: the package needs KiCad
+CP = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(CP)
+sys.path.insert(0, str(HERE.parent / "gen"))
+import parts  # noqa: E402
+
 SECONDS = {"clock": 1.5, "timer": 1.4, "pwm": 1.7, "wdt": 1.0, "nvmc": 1.5, "power": 1.5, "usbd": 2.0, "rtc": 1.0, "contract": 1.0}
 DONE = 0x52F0D0D0
 EXES = ("renode", "Renode.exe", "renode.exe", "bin/Renode.exe")
@@ -49,14 +56,18 @@ def firmware(name, work):
     return elf
 
 
-def platform(chip, on, work, tag):
+def platform(chip, on, work, tag, inside=None):
     """The .repl to load and the C# files it needs."""
     if on == "renode":
         return Path(os.environ["RENODE"]) / "platforms" / "cpus" / f"{chip}.repl", []
-    text = (CS / "chips" / f"{chip}.repl").read_text(encoding="utf-8")
-    repl = work / f"{tag}.{chip}.repl"
-    repl.write_text(text.replace("{data}", (CS / "chips" / f"{chip}.json").as_posix()), encoding="utf-8")
-    return repl, [CS / "BoardmanUsbDevice.cs"] + sorted(CS.glob("BoardmanNrf*.cs"), key=lambda p: (p.stem != "BoardmanNrf", p.name))
+    folder = work / f"{tag}.chip"
+    folder.mkdir(exist_ok=True)
+    repl = CP.write(chip, folder)
+    if inside is not None:
+        data = folder / f"{chip}.json"
+        parts.write(repl, CP.text(chip).replace("{data}", data.resolve().as_posix()), inside)
+        parts.write_registers(data, parts.registers(CP.FOLDER / data.name))
+    return repl, [Path(f) for f in CP.code(chip)]
 
 
 def planted(files, plant, work, tag):
@@ -120,12 +131,12 @@ def renode(resc, work):
         return out.read() + late
 
 
-def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, extra=()):
+def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, extra=(), inside=None):
     work = Path(work)
     tag = f"{name}.{on}.{step_us}" + (f".{abs(hash(plant)) % 99999}" if plant else "")
     exp = json.loads((TESTS / f"{name}.expected.json").read_text(encoding="utf-8"))
     names, elf = words(name), firmware(name, work)
-    repl, files = platform(chip, on, work, tag)
+    repl, files = platform(chip, on, work, tag, inside)
     files = planted(files, plant, work, tag)
     air = "send" in exp and on == "ours"
     heard = work / f"{tag}.heard.json"
@@ -298,7 +309,12 @@ def faults(work, opts):
 
 
 def main(argv):
+    if any(a.startswith("inside=") for a in argv):
+        argv, inside = parts.chosen(argv)
+    else:
+        inside = None
     opts = dict(a.split("=", 1) for a in argv[1:] if re.match(r"^(chip|on|step_us|work|plant)=", a))
+    opts |= {"inside": inside} if inside is not None else {}
     names = [a for a in argv[1:] if re.fullmatch(r"\w+", a)] or sorted(p.stem for p in TESTS.glob("*.c"))
     work = Path(opts.pop("work", None) or tempfile.mkdtemp(prefix="nrf_tests_"))
     work.mkdir(parents=True, exist_ok=True)

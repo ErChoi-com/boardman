@@ -1,0 +1,6 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+usbd: USB.BoardmanNrfUsbd @ sysbus 0x40027000
+    data: "{data}"
+    block: "USBD"
+    IRQ -> nvic@39

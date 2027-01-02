@@ -13,6 +13,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
 sys.path.insert(0, str(HERE))
+import parts  # noqa: E402
 import svdrepl as G  # noqa: E402
 import irq_run  # noqa: E402
 
@@ -118,7 +119,7 @@ def facts(svd: pathlib.Path):
 
 
 def block_at(repl: pathlib.Path, addr: int):
-    for m in re.finditer(r"^(\w+): \S+ @ sysbus <?(0x[0-9A-Fa-f]+)", repl.read_text(), re.M):
+    for m in re.finditer(r"^(\w+): \S+ @ sysbus <?(0x[0-9A-Fa-f]+)", parts.whole(repl), re.M):
         if int(m.group(2), 16) == addr:
             return m.group(1)
     return None

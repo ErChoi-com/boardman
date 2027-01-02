@@ -11,6 +11,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
+import parts  # noqa: E402
 import svdrepl as G  # noqa: E402
 from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
@@ -58,7 +59,7 @@ def run(name, repl, outdir):
 
 def plant(name, repl, outdir):
     """The RCC's first follow rule (CR: HSIRDY follows HSION) removed; None if the RCC has no such argument."""
-    text = pathlib.Path(repl).read_text()
+    text = parts.whole(repl)
     m = re.search(r'^([ \t]+follows:\s*")([^"]*)"', text, re.M)
     items = m.group(2).split(";") if m else []
     if "0x0:0>1" not in items:

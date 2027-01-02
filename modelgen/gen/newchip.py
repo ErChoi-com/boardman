@@ -5,8 +5,8 @@ against, and newchips.json gives what only the datasheet says (the core, flash a
 The model is loaded in headless Renode. A block whose construction fails is left out and the load is
 tried again, so one bad block does not lose the chip; every block left out this way is reported.
 
-usage: python -I newchip.py <renode dir> <pairs.tsv> <newchips.json> <out dir> [chips...] [--svd chip=path]
-Writes <out>/<chip>.repl, <chip>.log and <out>/newchip.json (per chip: verdict, blocks, classes, gaps)."""
+usage: python -I newchip.py <renode dir> <pairs.tsv> <newchips.json> <out dir> [chips...] [--svd chip=path] [inside=timer,dma]
+Writes <out>/<chip>.repl with its blocks beside it in <out>/<chip>/ (parts.py; inside= says which stay in the chip's own file), <chip>.log and <out>/newchip.json (per chip: verdict, blocks, classes, gaps)."""
 from __future__ import annotations
 
 import json
@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import parts
 import svdrepl as G
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
 G.PROBE = json.loads((Path(__file__).parent / "class_probe.json").read_text())["chips"]  # noqa: E402
@@ -130,7 +131,7 @@ def not_modelled(text: str, svd: dict) -> list[str]:
     return out
 
 
-def run(R, pairs, specs, out, chips=(), svd_override=None):
+def run(R, pairs, specs, out, chips=(), svd_override=None, inside=()):
     R, out = Path(R).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     cat = json.loads((Path(__file__).parent / "classes.json").read_text())
@@ -144,6 +145,7 @@ def run(R, pairs, specs, out, chips=(), svd_override=None):
         svd = (svd_override or {}).get(spec["chip"])
         model, missing, text = model_for(spec, known, cat, svd)
         verdict, text, dropped = load_with_repairs(R, text, out / f"{spec['chip']}.repl", out / f"{spec['chip']}.log")
+        parts.write(out / f"{spec['chip']}.repl", text, inside if inside == "all" else set(inside) & set(parts.names(text)))
         got, read = classes(text), G.read_svd(Path(svd) if svd else local_path(spec["svd"]))
         report[spec["chip"]] = {
             "verdict": verdict, "svd": str(svd or spec["svd"]),
@@ -160,6 +162,7 @@ def run(R, pairs, specs, out, chips=(), svd_override=None):
 
 def main(argv):
     pos, over = [], {}
+    argv, inside = parts.chosen(argv)
     it = iter(argv)
     for a in it:
         if a == "--svd":
@@ -168,7 +171,7 @@ def main(argv):
         else:
             pos.append(a)
     R, pairs, specs, out, *chips = pos
-    run(R, pairs, specs, out, chips, over)
+    run(R, pairs, specs, out, chips, over, inside)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+{"chip": "nRF52833", "licence": "Registers from Nordic Semiconductor's SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",
+"blocks": {
+"RNG": {"base":1073795072,"irq":13,"tasks":{"START":0,"STOP":4},"events":{"VALRDY":256},"shorts":{"0":["VALRDY","STOP"]},"regs":{"CONFIG":[1284,0,"rw",{"DERCEN":[0,1]}],"VALUE":[1288,0,"r",{"VALUE":[0,8]}]},"shorts_at":512,"ints":[{"bits":{"VALRDY":0},"set":772,"clr":776}],"options":{"start_us":128,"raw_us":30,"corrected_us":120}}
+}}

@@ -1,0 +1,23 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+twi0: I2C.BoardmanNrfSerial @ sysbus 0x40003000
+    data: "{data}"
+    number: "0"
+    IRQ -> nvic@3
+
+twi1: I2C.BoardmanNrfSerial @ sysbus 0x40004000
+    data: "{data}"
+    number: "1"
+    IRQ -> nvic@4
+
+spi2: I2C.BoardmanNrfSerial @ sysbus 0x40023000
+    data: "{data}"
+    number: "2"
+    i2c: false
+    IRQ -> nvic@35
+
+spi3: I2C.BoardmanNrfSerial @ sysbus 0x4002f000
+    data: "{data}"
+    number: "3"
+    i2c: false
+    IRQ -> nvic@47

@@ -1,0 +1,16 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+gpio0: GPIOPort.BoardmanNrfGpio @ sysbus <0x5010a000, +0x200>
+    data: "{data}"
+    block: "P0"
+    port: 0
+
+gpio1: GPIOPort.BoardmanNrfGpio @ sysbus <0x500d8200, +0x200>
+    data: "{data}"
+    block: "P1"
+    port: 1
+
+gpio2: GPIOPort.BoardmanNrfGpio @ sysbus <0x50050400, +0x200>
+    data: "{data}"
+    block: "P2"
+    port: 2

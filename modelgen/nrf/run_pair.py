@@ -18,10 +18,10 @@ def pair(seconds, elfs, step_us="10", work=None, loss=None, do=(), chip="nrf5284
     work = Path(work or tempfile.mkdtemp(prefix="nrf_pair_"))
     work.mkdir(parents=True, exist_ok=True)
     chips = [e.split(":", 1) if re.match(r"^nrf\w+:", e) else [chip, e] for e in elfs]
-    lines, seen, console = [], [], {}
+    lines, seen, console, repls = [], [], {}, {}
     for c, _ in chips:
-        repl, files = T.platform(c, "ours", work, "pair")
-        console[c] = uart or next(u for u in ("uart0", "uart20") if f"{u}: " in repl.read_text(encoding="utf-8"))
+        repls[c], files = T.platform(c, "ours", work, "pair")
+        console[c] = uart or next(u for u in ("uart0", "uart20") if f"{u}: " in T.CP.text(c))
         seen += [f for f in files if f not in seen]
     lines += [f"include {T.at(f)}" for f in seen] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', 'emulation CreateBoardmanAir "air"']
     lines += [f"air LossPercent {loss}"] if loss else []
@@ -30,7 +30,7 @@ def pair(seconds, elfs, step_us="10", work=None, loss=None, do=(), chip="nrf5284
         log = work / f"chip{i}.uart.txt"
         log.unlink(missing_ok=True)
         logs.append(log)
-        lines += [f'mach create "chip{i}"', f"machine LoadPlatformDescription {T.at(work / f"pair.{c}.repl")}", f"sysbus LoadELF {T.at(elf)}",
+        lines += [f'mach create "chip{i}"', f"machine LoadPlatformDescription {T.at(repls[c])}", f"sysbus LoadELF {T.at(elf)}",
                   f"{console[c]} CreateFileBackend {T.at(log)} true", "connector Connect sysbus.radio air", *before]
     now = 0.0
     for at, line in sorted(do):

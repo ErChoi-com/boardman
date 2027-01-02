@@ -1,0 +1,64 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+cracen: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50048000
+    data: "{data}"
+    block: "CRACEN"
+    IRQ -> nvic@72
+
+oscillators: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50120000
+    data: "{data}"
+    block: "OSCILLATORS"
+
+memconf: Miscellaneous.BoardmanNrfPlain @ sysbus 0x500cf000
+    data: "{data}"
+    block: "MEMCONF"
+
+tampc: Miscellaneous.BoardmanNrfPlain @ sysbus 0x500dc000
+    data: "{data}"
+    block: "TAMPC"
+    IRQ -> nvic@220
+
+kmu: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50045000
+    data: "{data}"
+    block: "KMU"
+
+spu00: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50040000
+    data: "{data}"
+    block: "SPU00"
+    IRQ -> nvic@64
+
+spu10: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50080000
+    data: "{data}"
+    block: "SPU10"
+    IRQ -> nvic@128
+
+spu20: Miscellaneous.BoardmanNrfPlain @ sysbus 0x500c0000
+    data: "{data}"
+    block: "SPU20"
+    IRQ -> nvic@192
+
+spu30: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50100000
+    data: "{data}"
+    block: "SPU30"
+    IRQ -> nvic@256
+
+tad: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50053000
+    data: "{data}"
+    block: "TAD"
+
+mpc00: Miscellaneous.BoardmanNrfPlain @ sysbus 0x50041000
+    data: "{data}"
+    block: "MPC00"
+    IRQ -> nvic@65
+
+uicr: Miscellaneous.BoardmanNrfPlain @ sysbus 0xffd000
+    data: "{data}"
+    block: "UICR"
+
+icache: Miscellaneous.BoardmanNrfPlain @ sysbus 0xe0082000
+    data: "{data}"
+    block: "ICACHE"
+
+cpuc: Miscellaneous.BoardmanNrfPlain @ sysbus 0xe0080000
+    data: "{data}"
+    block: "CPUC"

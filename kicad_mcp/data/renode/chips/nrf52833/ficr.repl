@@ -1,0 +1,5 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+ficr: Miscellaneous.BoardmanNrfFicr @ sysbus 0x10000000
+    data: "{data}"
+    block: "FICR"

@@ -286,7 +286,8 @@ kicad_mcp/
                          `sudo usbip attach -r 127.0.0.1 -b 1-1`, and it is a gamepad or serial port there
                          (docs/usb-real-drivers.md: which systems' own drivers have taken it)
     chip_platforms.py    chips whose whole Renode platform is boardman's own, made by modelgen/nrf: Nordic's nRF52840, nRF52833
-                         and nRF54L15 with their radios (data/renode/chips/, models in data/renode/BoardmanNrf*.cs)
+                         and nRF54L15 with their radios: the main chip in data/renode/chips/<chip>.repl and .json, each part beside it in
+                         <chip>/, its model in a C# file of its own (data/renode/BoardmanNrf*.cs)
     peers.py             a second device on the same air: a simulated computer for a Bluetooth gamepad, keyboard or mouse
                          (data/peers/), or another chip with any program
     fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process

@@ -1,0 +1,10 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+nvmc: Miscellaneous.BoardmanNrfNvmc @ sysbus 0x4001e000
+    data: "{data}"
+    block: "NVMC"
+
+uicr: Miscellaneous.BoardmanNrfUicr @ sysbus 0x10001000
+    data: "{data}"
+    block: "UICR"
+    nvmc: nvmc

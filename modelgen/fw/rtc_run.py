@@ -11,6 +11,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
+import parts  # noqa: E402
 import svdrepl as G  # noqa: E402
 from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
@@ -80,7 +81,7 @@ def _block(lines, name):
 def plant(name, repl, outdir):
     """The RTC's links into EXTI line 17 moved to line 18, and the EXTI's output 17 to 18: the alarm then
     arrives on a line the firmware never unmasks. None if the RTC has no link to exti@17."""
-    lines = pathlib.Path(repl).read_text().split("\n")
+    lines = parts.whole(repl).split("\n")
     rtc, exti = _block(lines, "rtc"), _block(lines, "exti")
     if not rtc or not any("exti@17" in ln for ln in lines[rtc[0]:rtc[1]]):
         return None

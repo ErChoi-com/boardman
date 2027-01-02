@@ -13,7 +13,7 @@ graph TD
   explore & pcb --> vendored[_copper, _mixelpixx]
   every[every folder] --> app[app.py]
   top --> installed[installed.py]
-  modelgen -. one file, by path .-> datasheets
+  modelgen -. one file each, by path .-> datasheets & sim
   modelgen --> renode
   partscore
 ```

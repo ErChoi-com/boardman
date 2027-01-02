@@ -1,0 +1,13 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+gpiote20: Miscellaneous.BoardmanNrfGpiote @ sysbus 0x500da000
+    data: "{data}"
+    block: "GPIOTE20"
+    IRQ -> nvic@218
+    IRQ1 -> nvic@219
+
+gpiote30: Miscellaneous.BoardmanNrfGpiote @ sysbus 0x5010c000
+    data: "{data}"
+    block: "GPIOTE30"
+    IRQ -> nvic@268
+    IRQ1 -> nvic@269

@@ -225,8 +225,8 @@ def _selects(cpu: str) -> str:
 
 def lines(cpu: str, folder: Path) -> list[str]:
     """The chip's file, for what it says of the chip. folder: Renode's platforms/cpus."""
-    if own := chip_platforms.source(cpu):
-        return own.read_text(encoding="utf-8").splitlines()
+    if chip_platforms.source(cpu):
+        return chip_platforms.text(cpu).splitlines()
     return list(_platform(cpu, folder))
 
 

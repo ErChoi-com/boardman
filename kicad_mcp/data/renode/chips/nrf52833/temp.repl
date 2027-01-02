@@ -1,0 +1,6 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+temp: Miscellaneous.BoardmanNrfTemp @ sysbus 0x4000c000
+    data: "{data}"
+    block: "TEMP"
+    IRQ -> nvic@12

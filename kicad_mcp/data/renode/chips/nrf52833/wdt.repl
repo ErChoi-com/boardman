@@ -1,0 +1,6 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+wdt: Miscellaneous.BoardmanNrfWdt @ sysbus 0x40010000
+    data: "{data}"
+    block: "WDT"
+    IRQ -> nvic@16

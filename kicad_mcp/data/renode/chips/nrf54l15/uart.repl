@@ -1,0 +1,11 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+uart20: UART.BoardmanNrfUart @ sysbus 0x500c6000
+    data: "{data}"
+    number: "20"
+    IRQ -> nvic@198
+
+uart30: UART.BoardmanNrfUart @ sysbus 0x50104000
+    data: "{data}"
+    number: "30"
+    IRQ -> nvic@260

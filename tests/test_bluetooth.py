@@ -44,12 +44,12 @@ def _usb_board() -> str:
 @pytest.mark.parametrize("cpu", sorted(CP.index()))
 def test_what_the_index_names_is_in_the_chips_platform(cpu):
     """boardman addresses blocks by the index's names. Catches: a block renamed in the recipe and not built again, an entry for a chip whose files are not there."""
-    chip, repl = CP.index()[cpu], CP.source(cpu).read_text(encoding="utf-8")
+    chip, repl = CP.index()[cpu], CP.text(cpu)
     there = set(re.findall(r"^(\w+): ", repl, re.M))
     assert set(chip["ports"] + chip["uarts"] + chip["radio"] + chip["usb"]) | set(chip["buses"]) <= there
     assert not chip["adc"] or chip["adc"]["at"] in there
     assert CP.cpu_for(chip["chip"]) == cpu == F.renode_cpu(chip["chip"]) and CP.cpu_for("STM32F072CB") is None
-    blocks = json.loads((CP.FOLDER / f"{cpu}.json").read_text(encoding="utf-8"))["blocks"]
+    blocks = CP.blocks(cpu)
     assert set(re.findall(r'block: "(\w+)"', repl)) <= set(blocks)
     assert all(CP.is_real(cpu, int(a, 16)) for a in chip["blocks"]) and not CP.is_real(cpu, 0x90000000)
 
@@ -188,7 +188,7 @@ def test_a_part_answers_on_the_pins_it_is_wired_to():
             r.cmd(f"include {_mon_path(c)}", 120)
         r.cmd('mach create "b"')
         r.cmd(f"machine LoadPlatformDescription {_mon_path(ex['repl'])}", 60)
-        twim = json.loads((CP.FOLDER / "nrf52840.json").read_text(encoding="utf-8"))["blocks"]["TWIM0"]
+        twim = CP.blocks("nrf52840")["TWIM0"]
         base = int(str(twim["base"]), 0) if "base" in twim else 0x40003000
 
         def put(offset, value):
@@ -215,6 +215,41 @@ def test_the_manuals_rules_hold(name, tmp_path):
     """Tests written from Nordic's manual by someone who hadn't seen the models. Catches: a model that drifts from the chip."""
     r = subprocess.run([sys.executable, "-I", str(RUN_TESTS), name, f"work={tmp_path}"], capture_output=True, text=True, timeout=250)
     assert r.returncode == 0 and re.search(r"^[1-9]\d* passed, 0 failed", r.stdout, re.M), r.stdout[-2000:] + r.stderr[-1000:]
+
+
+def _parts():
+    sys.path.insert(0, str(RUN_TESTS.parents[1] / "gen"))
+    import parts
+    return parts
+
+
+@pytest.mark.parametrize("cpu", sorted(CP.index()))
+def test_a_chip_is_the_same_wherever_its_parts_are(cpu, tmp_path):
+    """Nothing is left out, whichever parts stay in the main file. Catches: a block or its registers lost on the way out or back, a part named after nothing."""
+    P = _parts()
+    path, data = tmp_path / f"{cpu}.repl", tmp_path / f"{cpu}.json"
+    want, regs = sorted(t for *_, t in P.entries(CP.text(cpu)) if not t.startswith("//") or ": " in t), P.registers(CP.FOLDER / data.name)
+    assert regs["blocks"] == CP.blocks(cpu)
+    main = P.names(CP.source(cpu).read_text(encoding="utf-8"))
+    assert main == [] and {"radio", "timer", "ecb", "pins"} <= set(P.names(CP.text(cpu)))         # as shipped: every part has a file of its own
+    for inside in ("all", ("ecb", "ccmaar"), ()):
+        out = P.write(path, P.whole(path) if path.exists() else CP.text(cpu), inside)
+        P.write_registers(data, regs)
+        assert P.registers(data) == regs and {p.stem for p in (tmp_path / cpu).glob("*.repl")} == set(out)
+        assert P.names(path.read_text(encoding="utf-8")) == (P.names(CP.text(cpu)) if inside == "all" else sorted(inside))
+        assert set(want) <= {t for *_, t in P.entries(P.whole(path))}
+    assert json.loads(data.read_text(encoding="utf-8"))["blocks"] == {}
+    with pytest.raises(ValueError, match="no part saadcc"):
+        P.split(CP.text(cpu), cpu, ("saadcc",))
+
+
+def test_a_chip_runs_the_same_wherever_its_parts_are(tmp_path):
+    """The same firmware on the chip in one file, and with encryption inside and the rest outside. Catches: a part that can't find another across files."""
+    said = []
+    for inside in ("all", "ecb,ccmaar"):
+        r = subprocess.run([sys.executable, "-I", str(RUN_TESTS), "ppi", "-v", f"work={tmp_path / inside[:3]}", f"inside={inside}"], capture_output=True, text=True, timeout=250)
+        said.append(r.stdout)
+    assert said[0] == said[1] and re.search(r"^[1-9]\d* passed, 0 failed", said[0], re.M), said[0][-2000:] + said[1][-2000:] + r.stderr[-1000:]
 
 
 def test_a_planted_fault_is_seen(tmp_path):

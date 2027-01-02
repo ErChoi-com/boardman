@@ -1,0 +1,9 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+grtc: Miscellaneous.BoardmanNrfGrtc @ sysbus 0x500e2000
+    data: "{data}"
+    block: "GRTC"
+    IRQ -> nvic@226
+    IRQ1 -> nvic@227
+    IRQ2 -> nvic@228
+    IRQ3 -> nvic@229

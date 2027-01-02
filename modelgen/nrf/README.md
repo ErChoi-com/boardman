@@ -7,12 +7,34 @@ sources, behaviour in C# written against names. [PLAN.md](PLAN.md) has the rules
 |---|---|---|
 | nRF52840 | `recipes/nrf52840.json` | 50 |
 | nRF52833 | `recipes/nrf52833.json`: 20 lines that say where it differs | 49 |
-| nRF54L15 | `recipes/nrf54l15.json`: another family, whose own block kinds are in `BoardmanNrfSeries54.cs` | 59 |
+| nRF54L15 | `recipes/nrf54l15.json`: another family, whose own block kinds are in `BoardmanNrf54*.cs`, `BoardmanNrfDppi.cs`, `BoardmanNrfGrtc.cs`, `BoardmanNrfRramc.cs` and `BoardmanNrfCracen.cs` | 59 |
 
 Modelled: the radio (1, 2 Mbit/s and coded) with every bit, CRC and whitening on a shared air, encryption (CCM, AAR, ECB), event links (PPI, DPPI, PPIB, EGU), TIMER, RTC,
 GRTC, clocks, power, RNG, TEMP, WDT, flash or RRAM with their times, GPIO with GPIOTE, PWM, TWIM and TWI, SPIM and SPI, UARTE and UART with flow control, and on the
 nRF52 SAADC and USB. Not modelled: SPI and I2C as a slave, QDEC, I2S (Renode's own), the QSPI flash part, NFC, COMP, isochronous USB, encryption of classic Bluetooth, the nRF54L15's SAADC.
 What a program does at a block that isn't there is told in `not_modelled`.
+
+## Files
+
+The main chip and what stands beside it are apart, and linked by the chip's own file:
+
+| | main chip | each part, for instance the ADC |
+|---|---|---|
+| blocks in Renode | `chips/<chip>.repl`: processor, interrupt controller, memory, and a `using` for each part | `chips/<chip>/saadc.repl` |
+| registers from the SVD | `chips/<chip>.json`, which names the others | `chips/<chip>/saadc.json` |
+| behaviour | `BoardmanNrf.cs`: events, tasks, registers by name | `BoardmanNrfSaadc.cs` |
+
+All of `kicad_mcp/data/renode/`. Parts may use one another (a timer starts the ADC through the PPI); `chip_platforms.py` gives Renode the C# files in an order in which that compiles.
+In one file are only what is one block on the chip: clock with power, flash controller with UICR, CCM and AAR on the nRF52 (one address, a small switch file before the two), and likewise a serial
+block's SPI and I2C.
+
+Which parts stay in the chip's own two files is chosen with `inside=`, when it is built or later; the chip is complete and behaves the same either way:
+
+```
+python3 -I build.py <nrfx>/bsp/stable/mdk nrf52840 inside=ecb,ccmaar    # encryption in the main file, all else beside it
+python3 -I ../gen/parts.py <chip.repl> inside=all                       # one file; without inside= it lists the parts
+python3 -I run_tests.py inside=ecb,ccmaar                               # the same tests on a chip put together that way
+```
 
 ## Use
 

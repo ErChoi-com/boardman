@@ -1,0 +1,49 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+dppic00: Miscellaneous.BoardmanNrfDppi @ sysbus 0x50042000
+    data: "{data}"
+    block: "DPPIC00"
+
+dppic10: Miscellaneous.BoardmanNrfDppi @ sysbus 0x50082000
+    data: "{data}"
+    block: "DPPIC10"
+
+dppic20: Miscellaneous.BoardmanNrfDppi @ sysbus 0x500c2000
+    data: "{data}"
+    block: "DPPIC20"
+
+dppic30: Miscellaneous.BoardmanNrfDppi @ sysbus 0x50102000
+    data: "{data}"
+    block: "DPPIC30"
+
+ppib00: Miscellaneous.BoardmanNrfPpib @ sysbus 0x50043000
+    data: "{data}"
+    block: "PPIB00"
+
+ppib10: Miscellaneous.BoardmanNrfPpib @ sysbus 0x50083000
+    data: "{data}"
+    block: "PPIB10"
+
+ppib01: Miscellaneous.BoardmanNrfPpib @ sysbus 0x50044000
+    data: "{data}"
+    block: "PPIB01"
+
+ppib20: Miscellaneous.BoardmanNrfPpib @ sysbus 0x500c3000
+    data: "{data}"
+    block: "PPIB20"
+
+ppib11: Miscellaneous.BoardmanNrfPpib @ sysbus 0x50084000
+    data: "{data}"
+    block: "PPIB11"
+
+ppib21: Miscellaneous.BoardmanNrfPpib @ sysbus 0x500c4000
+    data: "{data}"
+    block: "PPIB21"
+
+ppib22: Miscellaneous.BoardmanNrfPpib @ sysbus 0x500c5000
+    data: "{data}"
+    block: "PPIB22"
+
+ppib30: Miscellaneous.BoardmanNrfPpib @ sysbus 0x50103000
+    data: "{data}"
+    block: "PPIB30"
