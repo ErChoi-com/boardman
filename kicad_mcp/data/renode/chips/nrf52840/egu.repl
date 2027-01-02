@@ -1,0 +1,31 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+egu0: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40014000
+    data: "{data}"
+    block: "EGU0"
+    IRQ -> nvic@20
+
+egu1: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40015000
+    data: "{data}"
+    block: "EGU1"
+    IRQ -> nvic@21
+
+egu2: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40016000
+    data: "{data}"
+    block: "EGU2"
+    IRQ -> nvic@22
+
+egu3: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40017000
+    data: "{data}"
+    block: "EGU3"
+    IRQ -> nvic@23
+
+egu4: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40018000
+    data: "{data}"
+    block: "EGU4"
+    IRQ -> nvic@24
+
+egu5: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40019000
+    data: "{data}"
+    block: "EGU5"
+    IRQ -> nvic@25

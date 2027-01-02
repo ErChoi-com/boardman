@@ -53,6 +53,7 @@ and interrupts.
 | `gen/loadcheck.py` | do the generated models load in Renode; per chip, what was left out, adjusted, covered or pruned (-> `loadcheck.json`) |
 | `gen/compare.py` | run Renode's own robot tests on generated vs shipped models |
 | `gen/newchip.py` | generate and load chips Renode does not ship (`gen/newchips.json`: SVD, core and memory from the datasheet) |
+| `gen/parts.py` | a generated chip in files: processor and memory in `<chip>.repl`, each kind of block (timers, ADC ...) in `<chip>/<part>.repl`. `newchip.py`, `adc/build.py` and `nrf/build.py` write their chips so; `inside=timer,dma` or `inside=all` keeps parts in the main file, and `parts.py <chip.repl> inside=...` changes it later |
 | `gen/stdata.py` | a chip's interrupts from ST's own per-chip tables (stm32-data-generated) instead of its SVD's |
 | `gen/pdfsvd.py` | a minimal SVD from a reference manual's text (`pdftotext -layout`), for a chip with no SVD |
 | `adc/build.py` | puts a chip's own ADC in its generated model, from a recipe written from its reference manual (`adc/recipes/`; how to write one: `adc/PROCEDURE.md`; the tests: `adc/tests/`) |
@@ -93,7 +94,7 @@ Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `repor
 
 ## A whole radio chip (`nrf/`)
 
-Nordic's nRF52840, nRF52833 and nRF54L15 from Nordic's SVDs and a recipe each, Bluetooth radio included: [nrf/README.md](nrf/README.md), result in
+Nordic's nRF52840, nRF52833 and nRF54L15 from Nordic's SVDs and a config each, Bluetooth radio included: [nrf/README.md](nrf/README.md), result in
 [reports/nordic_radio.md](reports/nordic_radio.md). Unlike the chip models above, `run_firmware`, the bench and the co-simulation use these.
 
 ## Inputs (not in the repo)

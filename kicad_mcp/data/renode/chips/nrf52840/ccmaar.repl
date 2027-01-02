@@ -1,0 +1,5 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+ccm: Miscellaneous.BoardmanNrfCcmAar @ sysbus 0x4000f000
+    data: "{data}"
+    IRQ -> nvic@15

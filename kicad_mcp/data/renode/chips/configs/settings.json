@@ -1,0 +1,160 @@
+{
+ "chip": {
+  "like": {"what": "the chip that this one starts from: a name from boardman's own (nrf52840, nrf52833, nrf54l15) or another config's file. Only what differs needs saying", "kind": "text"},
+  "chip": {"what": "its name, as answers say it", "kind": "text"},
+  "about": {"what": "a word on the chip, and what the sources below are short for", "kind": "text"},
+  "parts": {"what": "the part numbers that are this chip, as a regular expression", "kind": "text"},
+  "svd": {"what": "the maker's file of registers, in its folder; only modelgen/nrf/build.py reads it", "kind": "text"},
+  "svd_prefix": {"what": "how the maker's file writes a block's name, {} being the name here", "kind": "list"},
+  "core": {"what": "the processor", "kind": "text", "may_be": ["cortex-m0", "cortex-m0+", "cortex-m1", "cortex-m3", "cortex-m4", "cortex-m4f", "cortex-m7", "cortex-m23", "cortex-m33", "cortex-m55", "cortex-m85"]},
+  "clock_mhz": {"what": "the processor's clock, which SysTick counts", "unit": "MHz", "least": 1, "most": 1000, "whole": true},
+  "mips": {"what": "how many million instructions the simulated processor does in a second", "unit": "MIPS", "least": 1, "most": 1000, "whole": true},
+  "priority_bits": {"what": "bits of an interrupt's priority that the chip has", "least": 2, "most": 8, "whole": true},
+  "supply_v": {"what": "what the chip runs from where nothing says it; the ADC's readings depend on it", "unit": "V", "least": 0.9, "most": 5.5, "default": 3.3},
+  "memory": {"what": "each memory by its name", "kind": "map"},
+  "io": {"what": "the pins' electrical figures, for the co-simulation with the board's circuit", "kind": "map"},
+  "unlisted": {"what": "[from, to] of addresses that only the maker's errata name: a program that reads there isn't told off", "kind": "list"},
+  "names": {"what": "registers under new names that do an older chip's work, {list: {new: old}}, for a block's `names`", "kind": "map"},
+  "blocks": {"what": "what stands beside the processor, by the name that answers and the renode tool use; null takes one out", "kind": "map"},
+  "renode": {"what": "entries for the platform file that Renode has models of itself, as it writes them", "kind": "list"}
+ },
+ "memory": {
+  "at": {"what": "its first address", "kind": "address"},
+  "size": {"what": "how much", "unit": "bytes", "kind": "address"},
+  "written_by": {"what": "flash: the block that writes and erases it; without this it is plain memory", "kind": "block"}
+ },
+ "io": {
+  "vil": {"what": "highest voltage that reads as low: [share of the supply, volts on top]", "kind": "list"},
+  "vih": {"what": "lowest voltage that reads as high: [share of the supply, volts on top]", "kind": "list"},
+  "ron_ohms": {"what": "resistance of an output that is on: [usual, least, most]", "unit": "ohm", "kind": "list"},
+  "pull_up_ohms": {"what": "the pull resistors: [usual, least, most]", "unit": "ohm", "kind": "list"},
+  "pin_farad": {"what": "capacitance of a pin: [usual, least, most]", "unit": "F", "kind": "list"},
+  "idd_amp": {"what": "what the chip draws while it runs: [usual, least, most]", "unit": "A", "kind": "list"}
+ },
+ "block": {
+  "model": {"what": "which of boardman's models it is", "kind": "text"},
+  "code": {"what": "your own C# file in place of boardman's model, beside this config", "kind": "text"},
+  "class": {"what": "the class in `code`, where the file has several", "kind": "text"},
+  "settings": {"what": "figures for your own code: {name: number, or [number, \"unit\", \"what it is\"]}, which it reads with regs.Option(name, otherwise)", "kind": "map"},
+  "arguments": {"what": "what your class's constructor takes besides machine, data and block", "kind": "map"},
+  "at": {"what": "a new block's address; each has 4096 bytes", "kind": "address"},
+  "irq": {"what": "its interrupt's number", "least": 0, "most": 479, "whole": true},
+  "registers": {"what": "a new block's registers: {name: {at, access, reset, what, fields: {name: [first bit, how many]}}}", "kind": "map"},
+  "tasks": {"what": "a new block's tasks, which a write of 1 starts: {name: offset}, from 0x000", "kind": "map"},
+  "events": {"what": "a new block's events, which raise its interrupt: {name: offset}, from 0x100", "kind": "map"},
+  "shorts": {"what": "a new block's shortcuts in its register at 0x200: {bit: [event, task]}", "kind": "map"},
+  "svd": {"what": "the block in the maker's file of registers; several names: one block with the registers of all", "kind": "text or list"},
+  "with": {"what": "other blocks of the maker's file at the same address, which the same model does", "kind": "list"},
+  "names": {"what": "which list of the chip's `names` its registers go by", "kind": "text"},
+  "window": {"what": "where its registers are, when other things share its 4096 bytes: [from, how many]", "unit": "bytes", "kind": "list"}
+ },
+ "register": {
+  "at": {"what": "its offset in the block, from 0x300: below are tasks (0x000), events (0x100) and shortcuts (0x200)", "kind": "address"},
+  "access": {"what": "what the firmware may do", "kind": "text", "may_be": ["rw", "r", "w"]},
+  "reset": {"what": "its value after a reset", "kind": "address"},
+  "what": {"what": "what it is, for whoever reads this", "kind": "text"},
+  "fields": {"what": "{name: [first bit, how many bits]}; without any the whole word is kept", "kind": "map"}
+ },
+ "models": {
+  "BoardmanNrfFicr": {"what": "what the factory wrote into the chip", "settings": {
+   "values": {"what": "{register: value}", "kind": "map"},
+   "unlisted": {"what": "{offset: value} of words that no register list has", "kind": "map"},
+   "from": {"what": "{register's first letters: block.} whose reset values are copied here", "kind": "map"}}},
+  "BoardmanNrfNvmc": {"what": "writes and erases the flash", "settings": {
+   "page": {"what": "how much one erase clears", "unit": "bytes", "least": 256, "most": 65536, "whole": true, "default": 4096},
+   "write_us": {"what": "time to write a word", "unit": "us", "least": 0, "most": 1000000, "default": 41},
+   "erase_us": {"what": "time to erase a page", "unit": "us", "least": 0, "most": 10000000, "default": 85000},
+   "erase_all_us": {"what": "time to erase everything", "unit": "us", "least": 0, "most": 100000000, "default": 169000}}},
+  "BoardmanNrfUicr": {"what": "the words that the user writes once: reset pin, supply", "settings": {
+   "nvmc": {"what": "the block that writes it", "kind": "block", "argument": true}}},
+  "BoardmanNrfRramc": {"what": "writes the nRF54L's memory, which needs no erase", "settings": {
+   "line_us": {"what": "time to write a line of 16 bytes", "unit": "us", "least": 0, "most": 1000000, "default": 22},
+   "erase_all_us": {"what": "time to clear everything", "unit": "us", "least": 0, "most": 100000000, "default": 300000}}},
+  "BoardmanNrfClockPower": {"what": "the chip's clocks, supply and resets", "settings": {
+   "hfxo_power_up_us": {"what": "the 32 MHz crystal's start, before the debounce time that the firmware sets", "unit": "us", "least": 0, "most": 100000, "default": 104},
+   "lfxo_us": {"what": "the 32768 Hz crystal's start", "unit": "us", "least": 0, "most": 10000000, "default": 250000},
+   "lfrc_us": {"what": "the 32768 Hz RC oscillator's start", "unit": "us", "least": 0, "most": 10000000, "default": 600},
+   "cal_us": {"what": "a calibration of the RC oscillator", "unit": "us", "least": 0, "most": 10000000, "default": 16000},
+   "ct_us": {"what": "until the calibration timer says that it has started or stopped", "unit": "us", "least": 0, "most": 100000, "default": 31},
+   "usb_ready_us": {"what": "from the USB cable's 5 V to the chip's USB supply being ready", "unit": "us", "least": 0, "most": 1000000, "default": 1000}}},
+  "BoardmanNrf54Clock": {"what": "the nRF54L's clocks, supply and resets", "settings": {
+   "xo_us": {"what": "the 32 MHz crystal's start", "unit": "us", "least": 0, "most": 100000, "default": 400},
+   "pll_us": {"what": "the fast clock's start", "unit": "us", "least": 0, "most": 100000, "default": 10},
+   "tune_us": {"what": "the crystal's tuning", "unit": "us", "least": 0, "most": 1000000, "default": 1000},
+   "lfxo_us": {"what": "the 32768 Hz crystal's start", "unit": "us", "least": 0, "most": 10000000, "default": 600},
+   "lfrc_us": {"what": "the 32768 Hz RC oscillator's start", "unit": "us", "least": 0, "most": 10000000, "default": 600},
+   "cal_us": {"what": "a calibration of the RC oscillator", "unit": "us", "least": 0, "most": 10000000, "default": 16000}}},
+  "BoardmanNrfRadio": {"what": "the 2.4 GHz radio", "settings": {
+   "delays_us": {"what": "what the radio takes between a task and the air, and back, by kind of packet: ramp-up (tx_ramp, rx_ramp; _gap: with the gap between two packets kept by the radio), first bit, address, end, switching off", "unit": "us", "kind": "map"},
+   "sensitivity_dbm": {"what": "the weakest packet that it still hears, by kind of packet", "unit": "dBm", "kind": "map", "default": -90},
+   "tx_dbm": {"what": "{value of TXPOWER: power sent}, where the register doesn't hold the dBm themselves", "unit": "dBm", "kind": "map"},
+   "rssi_us": {"what": "a measurement of the signal's strength", "unit": "us", "least": 0, "most": 1000, "default": 0.25}}},
+  "BoardmanNrfTimer": {"what": "a timer and counter", "settings": {
+   "cc": {"what": "how many compare and capture registers it has", "least": 1, "most": 12, "whole": true, "default": 4},
+   "mhz": {"what": "its clock before the prescaler", "unit": "MHz", "least": 1, "most": 1000, "default": 16}}},
+  "BoardmanNrfRtc": {"what": "the counter that runs from the 32768 Hz clock", "settings": {
+   "cc": {"what": "how many compare registers it has", "least": 1, "most": 4, "whole": true, "default": 4}}},
+  "BoardmanNrfGrtc": {"what": "the nRF54L's clock that never stops", "settings": {}},
+  "BoardmanNrfTemp": {"what": "the thermometer in the chip", "settings": {
+   "us": {"what": "time of a measurement", "unit": "us", "least": 0, "most": 1000000, "default": 36},
+   "celsius": {"what": "how warm the chip is", "unit": "degrees C", "least": -40, "most": 125, "default": 25}}},
+  "BoardmanNrfRng": {"what": "random numbers, the same in every run", "settings": {
+   "start_us": {"what": "from START to the first one's work", "unit": "us", "least": 0, "most": 1000000, "default": 128},
+   "raw_us": {"what": "time of a byte as it comes", "unit": "us", "least": 0.1, "most": 1000000, "default": 30},
+   "corrected_us": {"what": "time of a byte with the correction on", "unit": "us", "least": 0.1, "most": 1000000, "default": 120},
+   "seed": {"what": "chooses the numbers; 0: the first chip of a run gets 1, the next 2 and so on", "least": 0, "most": 2147483647, "whole": true, "default": 0, "argument": true}}},
+  "BoardmanNrfEcb": {"what": "encrypts one block of 16 bytes", "settings": {
+   "us": {"what": "time of a block", "unit": "us", "least": 0, "most": 1000000, "default": 7.2}}},
+  "BoardmanNrf54Ecb": {"what": "the nRF54L's encryption of blocks along a job list", "settings": {
+   "block_us": {"what": "time of a block of 16 bytes", "unit": "us", "least": 0, "most": 1000000, "default": 0.5},
+   "fetch_us": {"what": "reading the job list", "unit": "us", "least": 0, "most": 1000000, "default": 0.25}}},
+  "BoardmanNrfCcmAar": {"what": "a packet's encryption (CCM) and a private address's owner (AAR), which share an address", "settings": {
+   "keystream_us": {"what": "CCM: getting ready for a packet", "unit": "us", "least": 0, "most": 1000000, "default": 50},
+   "start_us": {"what": "AAR: getting ready", "unit": "us", "least": 0, "most": 1000000, "default": 1},
+   "key_us": {"what": "AAR: trying one key", "unit": "us", "least": 0, "most": 1000000, "default": 6}}},
+  "BoardmanNrf54CcmAar": {"what": "the nRF54L's packet encryption and private addresses", "settings": {
+   "ccm": {"what": "the maker's name of the CCM's registers", "kind": "text", "argument": true},
+   "aar": {"what": "the maker's name of the AAR's registers", "kind": "text", "argument": true},
+   "block_us": {"what": "CCM: time of a block of 16 bytes", "unit": "us", "least": 0, "most": 1000000, "default": 0.5},
+   "fetch_us": {"what": "reading the job list", "unit": "us", "least": 0, "most": 1000000, "default": 0.25},
+   "start_us": {"what": "AAR: getting ready", "unit": "us", "least": 0, "most": 1000000, "default": 0.3},
+   "key_us": {"what": "AAR: trying one key", "unit": "us", "least": 0, "most": 1000000, "default": 0.3}}},
+  "BoardmanNrfCracen": {"what": "the nRF54L's cryptography engine: random numbers and AES", "settings": {
+   "random_start_us": {"what": "until the first random word", "unit": "us", "least": 0, "most": 1000000, "default": 50},
+   "random_word_us": {"what": "time of each further one", "unit": "us", "least": 0.001, "most": 1000000, "default": 5}}},
+  "BoardmanNrfWdt": {"what": "the watchdog", "settings": {}},
+  "BoardmanNrfEgu": {"what": "events that the program raises itself", "settings": {}},
+  "BoardmanNrfPpi": {"what": "links from events to tasks", "settings": {
+   "fixed": {"what": "channels that the chip has wired for good: {number: [event, task]}", "kind": "map"}}},
+  "BoardmanNrfDppi": {"what": "the nRF54L's links, by numbered channels", "settings": {}},
+  "BoardmanNrfPpib": {"what": "a bridge that carries links to another part of the nRF54L", "settings": {
+   "other_end": {"what": "the bridge at the other side", "kind": "text"}}},
+  "BoardmanNrfGpio": {"what": "a port of pins", "settings": {
+   "port": {"what": "its number: 0 has P0.0 and on", "least": 0, "most": 2, "whole": true, "argument": true},
+   "start": {"what": "where its registers start in the block", "unit": "bytes", "least": 0, "most": 4095, "whole": true, "default": 1280}}},
+  "BoardmanNrfGpiote": {"what": "pins' edges as events, and tasks that set pins", "settings": {
+   "ports": {"what": "the ports whose pins it takes; all where nothing is said", "kind": "list"}}},
+  "BoardmanNrfSaadc": {"what": "the ADC", "settings": {
+   "pins": {"what": "the pins of AIN0, AIN1 and so on, counted from P0.0 through P1.0 = 32", "kind": "list"},
+   "reference_v": {"what": "the internal reference", "unit": "V", "least": 0.1, "most": 5, "default": 0.6},
+   "convert_us": {"what": "time of a conversion, after the time that the firmware sets for taking the voltage", "unit": "us", "least": 0, "most": 10000, "default": 2},
+   "acquire_us": {"what": "what the firmware can choose for taking the voltage, TACQ 0 and on", "unit": "us", "kind": "list", "default": [3, 5, 10, 15, 20, 40]},
+   "calibrate_us": {"what": "a calibration", "unit": "us", "least": 0, "most": 1000000, "default": 100}}},
+  "BoardmanNrfPwm": {"what": "pulses on up to four pins", "settings": {}},
+  "BoardmanNrfUart": {"what": "a serial port", "settings": {
+   "number": {"what": "the maker's number of it", "kind": "text", "argument": true}}},
+  "BoardmanNrfSerial": {"what": "an I2C and SPI block: the firmware chooses which", "settings": {
+   "number": {"what": "the maker's number of it", "kind": "text", "argument": true},
+   "i2c": {"what": "whether it can be I2C; if not, it is SPI only", "kind": "yes or no", "default": true, "argument": true},
+   "mhz": {"what": "SPI's clock before the prescaler", "unit": "MHz", "least": 1, "most": 1000, "default": 16}}},
+  "BoardmanNrfUsbd": {"what": "the USB device", "settings": {
+   "ready_us": {"what": "from switching it on to READY", "unit": "us", "least": 0, "most": 1000000, "default": 30},
+   "wakeup_allowed_us": {"what": "from waking the clock to being allowed to wake the PC", "unit": "us", "least": 0, "most": 1000000, "default": 30}}},
+  "BoardmanNrfQspi": {"what": "the fast SPI for a memory chip, with nothing connected", "settings": {
+   "activate_us": {"what": "from ACTIVATE to READY", "unit": "us", "least": 0, "most": 1000000, "default": 10}}},
+  "BoardmanNrfPlain": {"what": "registers that keep what is written and do nothing", "settings": {
+   "follows": {"what": "{register: the register that it reads as}", "kind": "map"},
+   "reads": {"what": "{register: what it always reads as}", "kind": "map"},
+   "off": {"what": "the register that switches the chip off for good", "kind": "text"}}}
+ }
+}

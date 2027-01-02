@@ -1,0 +1,11 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+wdt30: Miscellaneous.BoardmanNrfWdt @ sysbus 0x50108000
+    data: "{data}"
+    block: "WDT30"
+    IRQ -> nvic@264
+
+wdt31: Miscellaneous.BoardmanNrfWdt @ sysbus 0x50109000
+    data: "{data}"
+    block: "WDT31"
+    IRQ -> nvic@265

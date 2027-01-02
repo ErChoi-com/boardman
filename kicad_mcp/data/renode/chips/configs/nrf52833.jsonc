@@ -1,0 +1,40 @@
+// The nRF52833: what differs from the nRF52840.
+// PS: nRF52833 Product Specification v1.6.
+// What every setting is, its unit and limits: settings.json here. How to make one of your own: docs/chip-configs.md.
+{
+ "like": "nrf52840",                    // the chip that this one starts from: a name from boardman's own (nrf52840, nrf52833, nrf54l15) or another config's file. Only what differs needs saying
+ "chip": "nRF52833",                    // its name, as answers say it
+ "parts": "^NRF52833",                  // the part numbers that are this chip, as a regular expression
+ "svd": "nrf52/nrf52833/nrf52833.svd",  // the maker's file of registers, in its folder; only modelgen/nrf/build.py reads it
+
+ // From: PS 4.2 memory map
+ "memory": {
+  "flash": {"at": "0x0", "size": "0x80000", "written_by": "nvmc"},                  // 512 KB
+  "ram": {"at": "0x20000000", "size": "0x20000"}                                    // 128 KB
+ },
+ // [from, to] of addresses that only the maker's errata name: a program that reads there isn't told off
+ "unlisted": [["0x40000000", "0x40080000"], ["0xF0000C00", "0xF0001000"]],
+
+ // what stands beside the processor; everything that isn't here is as on the nRF52840. A model is explained where it comes first
+ "blocks": {
+  // what the factory wrote into the chip
+  "ficr": {
+   // {register: value}
+   "values": {"CODESIZE": 128, "INFO.PART": "0x52833", "INFO.VARIANT": "0x41414141", "INFO.RAM": 128, "INFO.FLASH": 512},
+   "unlisted": {"0x130": 13, "0x134": 0}  // {offset: value} of words that no register list has
+  },
+  "qspi": null,
+  // writes and erases the flash
+  // From: PS 4.3: as on the nRF52840, 87.5 ms at most for a page
+  "nvmc": {
+   "erase_all_us": 169000,  // us, 0 to 100000000: time to erase everything
+   "erase_us": 87500        // us, 0 to 10000000: time to erase a page
+  },
+  // the 2.4 GHz radio
+  // From: Zephyr's radio_nrf52833.h has the delays of the nRF52840; sensitivities PS 6.18.16
+  "radio": {
+   // dBm: the weakest packet that it still hears, by kind of packet
+   "sensitivity_dbm": {"nrf_1m": -93, "nrf_2m": -89, "ble_1m": -96, "ble_2m": -93, "ble_lr125k": -103, "ble_lr500k": -99}
+  }
+ }
+}

@@ -43,7 +43,7 @@ _ADDRESS = re.compile(r"sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
 
 @functools.lru_cache(maxsize=None)
 def describe(cpu: str) -> dict:
-    if chip_platforms.source(cpu):
+    if chip_platforms.ours(cpu):
         return {}
     f = CHIPS / f"{cpu}.json"
     return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
@@ -152,10 +152,12 @@ def load_models(sources: list[str], exe: Path) -> list[str]:
     if not sources:
         return []
     texts = {s: Path(s).read_bytes() for s in sources}
+    has = {s: {Path(s).stem, *chip_platforms.classes(t.decode("utf-8", "replace"))} for s, t in texts.items()}
+    words = {s: set(re.findall(r"\w+", t.decode("utf-8", "replace"))) for s, t in texts.items()}
     groups: list = []
-    for s, text in texts.items():
+    for s in texts:
         mine = {s}
-        for g in [g for g in groups if any(Path(o).stem.encode() in text or Path(s).stem.encode() in texts[o] for o in g)]:
+        for g in [g for g in groups if any(has[o] & words[s] or has[s] & words[o] for o in g)]:
             groups.remove(g)
             mine |= g
         groups.append(mine)
@@ -225,8 +227,8 @@ def _selects(cpu: str) -> str:
 
 def lines(cpu: str, folder: Path) -> list[str]:
     """The chip's file, for what it says of the chip. folder: Renode's platforms/cpus."""
-    if own := chip_platforms.source(cpu):
-        return own.read_text(encoding="utf-8").splitlines()
+    if chip_platforms.ours(cpu):
+        return chip_platforms.text(cpu).splitlines()
     return list(_platform(cpu, folder))
 
 
@@ -234,7 +236,7 @@ def write(cpu: str, out: Path, part: str, clock: dict, folder: Callable[[], Path
     """Writes <cpu>.repl into out; returns (our C# models that it takes, what has to be said of it). clock: said and hse, in Hz, as BoardmanClocks.cs has them.
     folder: what finds Renode's platforms/cpus."""
     from .fw_chips import limits_of
-    if chip_platforms.source(cpu):
+    if chip_platforms.ours(cpu):
         chip_platforms.write(cpu, out)
         return chip_platforms.code(cpu), []
     d = describe(cpu)

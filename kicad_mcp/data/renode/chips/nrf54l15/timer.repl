@@ -1,0 +1,36 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+timer00: Miscellaneous.BoardmanNrfTimer @ sysbus 0x50055000
+    data: "{data}"
+    block: "TIMER00"
+    IRQ -> nvic@85
+
+timer10: Miscellaneous.BoardmanNrfTimer @ sysbus 0x50085000
+    data: "{data}"
+    block: "TIMER10"
+    IRQ -> nvic@133
+
+timer20: Miscellaneous.BoardmanNrfTimer @ sysbus 0x500ca000
+    data: "{data}"
+    block: "TIMER20"
+    IRQ -> nvic@202
+
+timer21: Miscellaneous.BoardmanNrfTimer @ sysbus 0x500cb000
+    data: "{data}"
+    block: "TIMER21"
+    IRQ -> nvic@203
+
+timer22: Miscellaneous.BoardmanNrfTimer @ sysbus 0x500cc000
+    data: "{data}"
+    block: "TIMER22"
+    IRQ -> nvic@204
+
+timer23: Miscellaneous.BoardmanNrfTimer @ sysbus 0x500cd000
+    data: "{data}"
+    block: "TIMER23"
+    IRQ -> nvic@205
+
+timer24: Miscellaneous.BoardmanNrfTimer @ sysbus 0x500ce000
+    data: "{data}"
+    block: "TIMER24"
+    IRQ -> nvic@206

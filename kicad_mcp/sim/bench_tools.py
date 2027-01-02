@@ -38,10 +38,9 @@ def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None
     circuit instead of ideal inputs, somewhat slower. "Look inside" on the page shows step by step what a press sets off in the circuit,
     the chip and the firmware's source (build it with -g).
     path: the board folder or its .kicad_sch; firmware: its pin file (default pins.json beside the ELF). chips: chip.json of
-    the user's own chips on the board. usbip: a port (0: a free one, 3240 is the standard) that offers the board's USB device to this
-    Linux PC in place of the simulated host: `usbip attach -r 127.0.0.1 -b 1-1` plugs it in.
-    peer: a second device on the same air, for a chip with a simulated radio, as run_firmware's: "ble_hid_host" is a computer that connects to a
-    Bluetooth gamepad, keyboard or mouse.
+    the user's own chips on the board, or a .jsonc (export_renode). usbip: a port (0: a free one, 3240 is the standard) that offers the board's USB device to
+    this Linux PC in place of the simulated host: `usbip attach -r 127.0.0.1 -b 1-1` plugs it in.
+    peer: a second device on the air, as run_firmware's: "ble_hid_host" is a computer for a Bluetooth gamepad, keyboard or mouse.
     Returns id (for bench), url, the elements on the page, the controls and what the simulator can't show."""
     sch, pcb, firmware = find_files(path, elf, firmware, pcb)
     b = make_bench(sch, elf, firmware, pcb, mcu, mips, chips=chips, peer=peer)

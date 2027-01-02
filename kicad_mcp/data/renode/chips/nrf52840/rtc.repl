@@ -1,0 +1,16 @@
+// Part of nrf52840, used by ../nrf52840.repl.
+
+rtc0: Miscellaneous.BoardmanNrfRtc @ sysbus 0x4000b000
+    data: "{data}"
+    block: "RTC0"
+    IRQ -> nvic@11
+
+rtc1: Miscellaneous.BoardmanNrfRtc @ sysbus 0x40011000
+    data: "{data}"
+    block: "RTC1"
+    IRQ -> nvic@17
+
+rtc2: Miscellaneous.BoardmanNrfRtc @ sysbus 0x40024000
+    data: "{data}"
+    block: "RTC2"
+    IRQ -> nvic@36

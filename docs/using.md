@@ -19,7 +19,8 @@ What the tools do, the usual order, and what to know while working. What they ca
   Makefile, CMake, PlatformIO or Arduino folder, checks the pins, runs it and returns UART output, LED changes and errors: see
   [firmware-projects.md](firmware-projects.md). `renode` debugs one or more chips step by step, `cosimulate` runs the circuit and the
   firmware together, `export(renode={...})` writes the simulation of the board.
-- **Your own chips** in Verilog: see [own-chips.md](own-chips.md).
+- **Your own chips** in Verilog: see [own-chips.md](own-chips.md). A Nordic microcontroller with other figures, or blocks of your own in C#:
+  [chip-configs.md](chip-configs.md).
 - **Calculators:** trace, via and impedance, and all of KiCad's calculator panels.
 - **Going back:** project checkpoints with restore; `edit_check` tells the ERC / DRC difference since a checkpoint, with an optional preview.
 - **Order files:** check, render, export, and a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL).

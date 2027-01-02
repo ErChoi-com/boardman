@@ -1,0 +1,4 @@
+{"chip": "nRF54L15", "licence": "Registers from Nordic Semiconductor's SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",
+"blocks": {
+"ECB00": {"base":1342468096,"irq":71,"tasks":{"START":0,"STOP":4},"events":{"END":256,"ERROR":260},"shorts":{},"regs":{"ERRORSTATUS":[1024,0,"r",{"ERRORSTATUS":[0,3]}],"KEY.VALUE0":[1296,0,"w",{"VALUE":[0,32]}],"KEY.VALUE1":[1300,0,"w",{"VALUE":[0,32]}],"KEY.VALUE2":[1304,0,"w",{"VALUE":[0,32]}],"KEY.VALUE3":[1308,0,"w",{"VALUE":[0,32]}],"IN.PTR":[1328,0,"rw",{"PTR":[0,32]}],"OUT.PTR":[1336,0,"rw",{"PTR":[0,32]}],"CSAA.REFLECTOR":[1340,0,"r",{"PN":[0,32]}],"CSAA.INITIATOR":[1344,0,"r",{"PN":[0,32]}],"CSAA.MODE":[1348,0,"rw",{"BITREVERSE":[0,1]}]},"ints":[{"bits":{"END":0,"ERROR":1},"set":772,"clr":776}],"links":{"SUBSCRIBE_START":128,"SUBSCRIBE_STOP":132,"PUBLISH_END":384,"PUBLISH_ERROR":388},"options":{"block_us":0.5}}
+}}

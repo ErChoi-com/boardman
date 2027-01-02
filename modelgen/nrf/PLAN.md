@@ -5,9 +5,9 @@ Written before any model code (1 Jan 2027). Changing a rule below after results 
 ## What is built
 Renode 1.17.1 ships one Nordic chip (nRF52840) whose radio takes no time, checks no address, CRC or whitening, and which has no CCM, AAR, NVMC, SAADC or PWM.
 Two parts replace that, with the same split as `adc/`:
-- **data, per chip**: every register, field, task, event, shortcut and interrupt bit read out of the maker's SVD by a script, and a recipe (`recipes/<chip>.json`)
+- **data, per chip**: every register, field, task, event, shortcut and interrupt bit read out of the maker's SVD by a script, and a config (`kicad_mcp/data/renode/chips/configs/<chip>.jsonc`)
   with what the SVD doesn't say: which block sits where when two share an address, how many compare registers a timer has, fixed event links, ramp-up times. Each
-  recipe entry names its source.
+  config entry names its source.
 - **behaviour, per kind of block**: C# in `kicad_mcp/data/renode/`, written against names, never against a chip's offsets.
 
 A chip is then an entry. `build.py` writes its platform file.

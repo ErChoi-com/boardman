@@ -268,7 +268,7 @@ def load_drive(ld: dict, on_time: dict) -> float:
 def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: str | None = None, chips=None) -> dict:
     """The bench's view of a board: its Renode machine (written to out_dir) and every input and
     output the bench offers. No Renode needed."""
-    S = _Sch(schematic, mcu, fitted=True)
+    S = _Sch(schematic, mcu, fitted=True, chips=chips)
     fw = read_firmware(firmware) if firmware else {"mcu": None, "pins": {}}
     ex = export_renode(schematic, out_dir, firmware, None, mcu, None, chips)
     info = repl_info(ex["cpu"])
@@ -286,7 +286,7 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
     adc = adcs[0] if adcs else None
     vref = _float(periph.get(adc, {}).get("props", {}).get("referenceVoltage"), 3.3) if adc else 3.3
     adc, analog_pins = chip_platforms.adc(ex["cpu"]) or ((None, {}) if own else (adc, STM32_ADC_CH if ex["cpu"] in ADC_TABLE_CPUS else {}))
-    vref = chip_platforms.SUPPLY if own else vref
+    vref = chip_platforms.supply(ex["cpu"]) if own else vref
     board = board_plan(S, fw, ex["leds"], ex["buttons"], _renode_port, lambda pin: analog_pins.get(pin) if adc else None, bool(adc))
 
     # pins that a simulated part drives (an interrupt line, a chip's output): their level is that part's, no pull's

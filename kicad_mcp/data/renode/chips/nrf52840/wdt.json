@@ -1,0 +1,4 @@
+{"chip": "nRF52840", "licence": "Registers from Nordic Semiconductor's SVD, BSD-3-Clause: see THIRD_PARTY_NOTICES.md",
+"blocks": {
+"WDT": {"base":1073807360,"irq":16,"tasks":{"START":0},"events":{"TIMEOUT":256},"shorts":{},"regs":{"RUNSTATUS":[1024,0,"r",{"RUNSTATUS":[0,1]}],"REQSTATUS":[1028,1,"r",{"RR0":[0,1],"RR1":[1,1],"RR2":[2,1],"RR3":[3,1],"RR4":[4,1],"RR5":[5,1],"RR6":[6,1],"RR7":[7,1]}],"CRV":[1284,4294967295,"rw",{"CRV":[0,32]}],"RREN":[1288,1,"rw",{"RR0":[0,1],"RR1":[1,1],"RR2":[2,1],"RR3":[3,1],"RR4":[4,1],"RR5":[5,1],"RR6":[6,1],"RR7":[7,1]}],"CONFIG":[1292,1,"rw",{"SLEEP":[0,1],"HALT":[3,1]}],"RR0":[1536,0,"w",{"RR":[0,32]}],"RR1":[1540,0,"w",{"RR":[0,32]}],"RR2":[1544,0,"w",{"RR":[0,32]}],"RR3":[1548,0,"w",{"RR":[0,32]}],"RR4":[1552,0,"w",{"RR":[0,32]}],"RR5":[1556,0,"w",{"RR":[0,32]}],"RR6":[1560,0,"w",{"RR":[0,32]}],"RR7":[1564,0,"w",{"RR":[0,32]}]},"ints":[{"bits":{"TIMEOUT":0},"set":772,"clr":776}],"options":{}}
+}}

@@ -15,6 +15,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
+import parts  # noqa: E402
 import svdrepl as G  # noqa: E402
 from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
@@ -132,7 +133,7 @@ def run(name, repl, outdir):
     """{"model": (got, verdict, errors), "planted": (what, got, verdict, errors)}."""
     out = pathlib.Path(outdir) / name
     res = {"model": run_one(name, repl, out / "model")}
-    text, what = plant(pathlib.Path(repl).read_text())
+    text, what = plant(parts.whole(repl))
     (out / "planted").mkdir(parents=True, exist_ok=True)
     bad = out / "planted" / pathlib.Path(repl).name
     bad.write_text(text)

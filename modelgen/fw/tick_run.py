@@ -14,6 +14,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gen"))
+import parts  # noqa: E402
 import svdrepl as G  # noqa: E402
 from common import build_firmware  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
@@ -103,7 +104,7 @@ def plants(name, repl, outdir):
     """[(label, planted repl)]: the NVIC's systickFrequency doubled, unless the RCC is linked to the NVIC (the
     RCC then sets the frequency at reset, and the value is never used); on a chip with a clock change, the
     RCC's reference to the NVIC removed. Only the faults the model has a target for."""
-    text, out = pathlib.Path(repl).read_text(), []
+    text, out = parts.whole(repl), []
     r = re.search(r"^rcc\b[^\n]*\n((?:[ \t]+[^\n]*\n)*)", text, re.M)
     linked = bool(r and re.search(r"^[ \t]+(?:systick|nvic):\s*nvic\s*$", r.group(1), re.M))
     m = not linked and re.search(r"^(nvic\b[^\n]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+systickFrequency:\s*)([\d_]+)", text, re.M)

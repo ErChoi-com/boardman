@@ -1,0 +1,7 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+radio: Miscellaneous.BoardmanNrfRadio @ sysbus 0x5008a000
+    data: "{data}"
+    block: "RADIO"
+    IRQ -> nvic@138
+    IRQ1 -> nvic@139

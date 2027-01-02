@@ -1,0 +1,17 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+spi00: I2C.BoardmanNrfSerial @ sysbus 0x5004a000
+    data: "{data}"
+    number: "00"
+    i2c: false
+    IRQ -> nvic@74
+
+serial21: I2C.BoardmanNrfSerial @ sysbus 0x500c7000
+    data: "{data}"
+    number: "21"
+    IRQ -> nvic@199
+
+serial22: I2C.BoardmanNrfSerial @ sysbus 0x500c8000
+    data: "{data}"
+    number: "22"
+    IRQ -> nvic@200

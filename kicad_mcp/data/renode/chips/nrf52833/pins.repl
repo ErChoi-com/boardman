@@ -1,0 +1,11 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+gpio0: GPIOPort.BoardmanNrfGpio @ sysbus <0x50000500, +0x300>
+    data: "{data}"
+    block: "P0"
+    port: 0
+
+gpio1: GPIOPort.BoardmanNrfGpio @ sysbus <0x50000800, +0x300>
+    data: "{data}"
+    block: "P1"
+    port: 1

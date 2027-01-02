@@ -1,4 +1,28 @@
-// nRF52840, made by modelgen/nrf/build.py from Nordic's SVD (nrf52/nrf52840/nrf52840.svd) and recipes/nrf52840.json. Don't edit.
+// nRF52840, made by modelgen/nrf/build.py from Nordic's SVD (nrf52/nrf52840/nrf52840.svd) and chips/configs/nrf52840.jsonc. Don't edit.
+
+using "./nrf52840/ficr.repl"
+using "./nrf52840/nvmc.repl"
+using "./nrf52840/clock.repl"
+using "./nrf52840/radio.repl"
+using "./nrf52840/timer.repl"
+using "./nrf52840/rtc.repl"
+using "./nrf52840/temp.repl"
+using "./nrf52840/rng.repl"
+using "./nrf52840/ecb.repl"
+using "./nrf52840/ccmaar.repl"
+using "./nrf52840/wdt.repl"
+using "./nrf52840/egu.repl"
+using "./nrf52840/pins.repl"
+using "./nrf52840/gpiote.repl"
+using "./nrf52840/saadc.repl"
+using "./nrf52840/pwm.repl"
+using "./nrf52840/uart.repl"
+using "./nrf52840/serial.repl"
+using "./nrf52840/usb.repl"
+using "./nrf52840/qspi.repl"
+using "./nrf52840/ppi.repl"
+using "./nrf52840/i2s.repl"
+using "./nrf52840/pdm.repl"
 
 nvic: IRQControllers.NVIC @ sysbus 0xE000E000
     priorityMask: 0xE0
@@ -16,212 +40,3 @@ flash: Memory.BoardmanNrfFlash @ sysbus 0x0
 
 ram: Memory.MappedMemory @ sysbus 0x20000000
     size: 0x40000
-
-ficr: Miscellaneous.BoardmanNrfFicr @ sysbus 0x10000000
-    data: "{data}"
-    block: "FICR"
-
-nvmc: Miscellaneous.BoardmanNrfNvmc @ sysbus 0x4001e000
-    data: "{data}"
-    block: "NVMC"
-
-uicr: Miscellaneous.BoardmanNrfUicr @ sysbus 0x10001000
-    data: "{data}"
-    block: "UICR"
-    nvmc: nvmc
-
-clock: Miscellaneous.BoardmanNrfClockPower @ sysbus 0x40000000
-    data: "{data}"
-    block: "CLOCK"
-    IRQ -> nvic@0
-
-radio: Miscellaneous.BoardmanNrfRadio @ sysbus 0x40001000
-    data: "{data}"
-    block: "RADIO"
-    IRQ -> nvic@1
-
-timer0: Miscellaneous.BoardmanNrfTimer @ sysbus 0x40008000
-    data: "{data}"
-    block: "TIMER0"
-    IRQ -> nvic@8
-
-timer1: Miscellaneous.BoardmanNrfTimer @ sysbus 0x40009000
-    data: "{data}"
-    block: "TIMER1"
-    IRQ -> nvic@9
-
-timer2: Miscellaneous.BoardmanNrfTimer @ sysbus 0x4000a000
-    data: "{data}"
-    block: "TIMER2"
-    IRQ -> nvic@10
-
-timer3: Miscellaneous.BoardmanNrfTimer @ sysbus 0x4001a000
-    data: "{data}"
-    block: "TIMER3"
-    IRQ -> nvic@26
-
-timer4: Miscellaneous.BoardmanNrfTimer @ sysbus 0x4001b000
-    data: "{data}"
-    block: "TIMER4"
-    IRQ -> nvic@27
-
-rtc0: Miscellaneous.BoardmanNrfRtc @ sysbus 0x4000b000
-    data: "{data}"
-    block: "RTC0"
-    IRQ -> nvic@11
-
-rtc1: Miscellaneous.BoardmanNrfRtc @ sysbus 0x40011000
-    data: "{data}"
-    block: "RTC1"
-    IRQ -> nvic@17
-
-rtc2: Miscellaneous.BoardmanNrfRtc @ sysbus 0x40024000
-    data: "{data}"
-    block: "RTC2"
-    IRQ -> nvic@36
-
-temp: Miscellaneous.BoardmanNrfTemp @ sysbus 0x4000c000
-    data: "{data}"
-    block: "TEMP"
-    IRQ -> nvic@12
-
-rng: Miscellaneous.BoardmanNrfRng @ sysbus 0x4000d000
-    data: "{data}"
-    block: "RNG"
-    IRQ -> nvic@13
-
-ecb: Miscellaneous.BoardmanNrfEcb @ sysbus 0x4000e000
-    data: "{data}"
-    block: "ECB"
-    IRQ -> nvic@14
-
-ccm: Miscellaneous.BoardmanNrfCcmAar @ sysbus 0x4000f000
-    data: "{data}"
-    IRQ -> nvic@15
-
-wdt: Miscellaneous.BoardmanNrfWdt @ sysbus 0x40010000
-    data: "{data}"
-    block: "WDT"
-    IRQ -> nvic@16
-
-egu0: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40014000
-    data: "{data}"
-    block: "EGU0"
-    IRQ -> nvic@20
-
-egu1: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40015000
-    data: "{data}"
-    block: "EGU1"
-    IRQ -> nvic@21
-
-egu2: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40016000
-    data: "{data}"
-    block: "EGU2"
-    IRQ -> nvic@22
-
-egu3: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40017000
-    data: "{data}"
-    block: "EGU3"
-    IRQ -> nvic@23
-
-egu4: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40018000
-    data: "{data}"
-    block: "EGU4"
-    IRQ -> nvic@24
-
-egu5: Miscellaneous.BoardmanNrfEgu @ sysbus 0x40019000
-    data: "{data}"
-    block: "EGU5"
-    IRQ -> nvic@25
-
-gpio0: GPIOPort.BoardmanNrfGpio @ sysbus <0x50000500, +0x300>
-    data: "{data}"
-    block: "P0"
-    port: 0
-
-gpio1: GPIOPort.BoardmanNrfGpio @ sysbus <0x50000800, +0x300>
-    data: "{data}"
-    block: "P1"
-    port: 1
-
-gpiote: Miscellaneous.BoardmanNrfGpiote @ sysbus 0x40006000
-    data: "{data}"
-    block: "GPIOTE"
-    IRQ -> nvic@6
-
-saadc: Miscellaneous.BoardmanNrfSaadc @ sysbus 0x40007000
-    data: "{data}"
-    block: "SAADC"
-    IRQ -> nvic@7
-
-pwm0: Miscellaneous.BoardmanNrfPwm @ sysbus 0x4001c000
-    data: "{data}"
-    block: "PWM0"
-    IRQ -> nvic@28
-
-pwm1: Miscellaneous.BoardmanNrfPwm @ sysbus 0x40021000
-    data: "{data}"
-    block: "PWM1"
-    IRQ -> nvic@33
-
-pwm2: Miscellaneous.BoardmanNrfPwm @ sysbus 0x40022000
-    data: "{data}"
-    block: "PWM2"
-    IRQ -> nvic@34
-
-pwm3: Miscellaneous.BoardmanNrfPwm @ sysbus 0x4002d000
-    data: "{data}"
-    block: "PWM3"
-    IRQ -> nvic@45
-
-uart0: UART.BoardmanNrfUart @ sysbus 0x40002000
-    data: "{data}"
-    number: "0"
-    IRQ -> nvic@2
-
-uart1: UART.BoardmanNrfUart @ sysbus 0x40028000
-    data: "{data}"
-    number: "1"
-    IRQ -> nvic@40
-
-twi0: I2C.BoardmanNrfSerial @ sysbus 0x40003000
-    data: "{data}"
-    number: "0"
-    IRQ -> nvic@3
-
-twi1: I2C.BoardmanNrfSerial @ sysbus 0x40004000
-    data: "{data}"
-    number: "1"
-    IRQ -> nvic@4
-
-spi2: I2C.BoardmanNrfSerial @ sysbus 0x40023000
-    data: "{data}"
-    number: "2"
-    i2c: false
-    IRQ -> nvic@35
-
-spi3: I2C.BoardmanNrfSerial @ sysbus 0x4002f000
-    data: "{data}"
-    number: "3"
-    i2c: false
-    IRQ -> nvic@47
-
-usbd: USB.BoardmanNrfUsbd @ sysbus 0x40027000
-    data: "{data}"
-    block: "USBD"
-    IRQ -> nvic@39
-
-qspi: Miscellaneous.BoardmanNrfQspi @ sysbus 0x40029000
-    data: "{data}"
-    block: "QSPI"
-    IRQ -> nvic@41
-
-ppi: Miscellaneous.BoardmanNrfPpi @ sysbus 0x4001f000
-    data: "{data}"
-    block: "PPI"
-
-i2s: Sound.NRF52840_I2S @ sysbus 0x40025000
-    -> nvic@37
-
-pdm: Sound.NRF52840_PDM @ sysbus 0x4001D000
-    -> nvic@29

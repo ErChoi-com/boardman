@@ -1,0 +1,215 @@
+// The nRF52840, as boardman simulates it: what the maker's register file doesn't say, each figure with its source.
+// PS: nRF52840 Product Specification v1.11. ZEP: Zephyr's measured radio delays, subsys/bluetooth/controller/ll_sw/nordic/hal/nrf5/radio/radio_nrf52840.h at 6ca1ee1.
+// What every setting is, its unit and limits: settings.json here. How to make one of your own: docs/chip-configs.md.
+{
+ "chip": "nRF52840",                    // its name, as answers say it
+ "parts": "^NRF52840",                  // the part numbers that are this chip, as a regular expression
+ "svd": "nrf52/nrf52840/nrf52840.svd",  // the maker's file of registers, in its folder; only modelgen/nrf/build.py reads it
+ "core": "cortex-m4",                   // cortex-m0 or cortex-m0+ or cortex-m1 or cortex-m3 or cortex-m4 or cortex-m4f or cortex-m7 or cortex-m23 or cortex-m33 or cortex-m55 or cortex-m85: the processor
+ "clock_mhz": 64,                       // MHz, 1 to 1000: the processor's clock, which SysTick counts
+ "mips": 42,                            // MIPS, 1 to 1000: how many million instructions the simulated processor does in a second
+ "priority_bits": 3,                    // 2 to 8: bits of an interrupt's priority that the chip has
+ // From: PS 4.1: Cortex-M4F at 64 MHz; mips: two instructions in three cycles, which is what the waiting loops of Nordic (nrfx_coredep.h) and Zephyr take, so that their
+ // waits come out right
+
+ // From: PS 4.2 memory map
+ "memory": {
+  "flash": {"at": "0x0", "size": "0x100000", "written_by": "nvmc"},                 // 1024 KB
+  "ram": {"at": "0x20000000", "size": "0x40000"}                                    // 256 KB
+ },
+ // The pins' electrical figures, for the co-simulation with the board's circuit. From: PS 6.9.3 GPIO electrical specification: VIL, VIH, 2 mA (1 to 4) at 0.4 V in
+ // standard drive, RPU 13 k (11 to 16), CPAD; PS 5.2.1.1 ICPU1: 6.3 mA running from flash on the LDO, 3.3 mA on the DC/DC converter. Each is nominal, least, most; a share
+ // of VDD and volts for the thresholds
+ "io": {
+  "vil": [0.3, 0],                        // highest voltage that reads as low: [share of the supply, volts on top]
+  "vih": [0.7, 0],                        // lowest voltage that reads as high: [share of the supply, volts on top]
+  "ron_ohms": [200, 100, 400],            // ohm: resistance of an output that is on: [usual, least, most]
+  "pull_up_ohms": [13000, 11000, 16000],  // ohm: the pull resistors: [usual, least, most]
+  "pin_farad": [3e-12, 3e-12, 3e-12],     // F: capacitance of a pin: [usual, least, most]
+  "idd_amp": [0.0063, 0.0033, 0.0063]     // A: what the chip draws while it runs: [usual, least, most]
+ },
+ // [from, to] of addresses that only the maker's errata name: a program that reads there isn't told off
+ "unlisted": [["0x12000000", "0x1A000000"], ["0x40000000", "0x40080000"], ["0xF0000C00", "0xF0001000"]],
+
+ // what stands beside the processor. A model is explained where it comes first
+ "blocks": {
+  // what the factory wrote into the chip
+  // From: PS 4.4 FICR; the roots and the ID are made up, each real chip has its own. unlisted: the chip family and revision that nrf52_erratas.h reads; 2 is taken for
+  // revision 3 (AAF0)
+  "ficr": {
+   "svd": "FICR", "model": "BoardmanNrfFicr",
+   "unlisted": {"0x130": 8, "0x134": 2},  // {offset: value} of words that no register list has
+   // {register: value}
+   "values": {
+    "CODEPAGESIZE": 4096, "CODESIZE": 256, "DEVICEADDRTYPE": 1, "INFO.PART": "0x52840", "INFO.VARIANT": "0x41414630", "INFO.PACKAGE": "0x2004",
+    "INFO.RAM": 256, "INFO.FLASH": 1024, "DEVICEID0": "0x12345678", "DEVICEID1": "0x9abcdef0", "ER0": "0x11111111", "ER1": "0x22222222",
+    "ER2": "0x33333333", "ER3": "0x44444444", "IR0": "0x55555555", "IR1": "0x66666666", "IR2": "0x77777777", "IR3": "0x88888888"
+   },
+   "from": {"TEMP.": "TEMP."}             // {register's first letters: block.} whose reset values are copied here
+  },
+  // writes and erases the flash
+  // From: PS 4.3.9: the longest times, with the crystal on
+  "nvmc": {
+   "svd": "NVMC", "model": "BoardmanNrfNvmc",
+   "page": 4096,           // bytes, 256 to 65536: how much one erase clears
+   "write_us": 41,         // us, 0 to 1000000: time to write a word
+   "erase_us": 85000,      // us, 0 to 10000000: time to erase a page
+   "erase_all_us": 169000  // us, 0 to 100000000: time to erase everything
+  },
+  // the words that the user writes once: reset pin, supply
+  "uicr": {
+   "svd": "UICR", "model": "BoardmanNrfUicr",
+   "nvmc": "nvmc"  // the block that writes it
+  },
+  // the chip's clocks, supply and resets
+  // From: PS 5.4.4: crystal start-up 50 to 210 us by crystal plus 16 x 16 us debounce at reset settings; LFXO 0.25 s typical; LFRC 0.6 ms
+  "clock": {
+   "svd": ["CLOCK", "POWER"], "model": "BoardmanNrfClockPower",
+   "hfxo_power_up_us": 104,  // us, 0 to 100000: the 32 MHz crystal's start, before the debounce time that the firmware sets
+   "lfxo_us": 250000,        // us, 0 to 10000000: the 32768 Hz crystal's start
+   "lfrc_us": 600,           // us, 0 to 10000000: the 32768 Hz RC oscillator's start
+   "cal_us": 16000           // us, 0 to 10000000: a calibration of the RC oscillator
+  },
+  // the 2.4 GHz radio
+  // From: ramp-up, start, end and receive delays: ZEP; PS 6.20.15 gives 40 us fast, 140 us default with the hardware's gap, 6 / 4 / 0 us to disable, and the
+  // sensitivities. rx_early: BabbleSim opens 3 us before the packet. rx_preamble: an assumption, how much of the preamble the receiver still has to hear. NimBLE opens up
+  // to 5 us into it by these delays and works on real chips (its own table has 6 us sending and 4 to 6 us receiving where Zephyr's has 0.6 and 9.4: only the sum, 10 us at
+  // 1M, is agreed)
+  "radio": {
+   "svd": "RADIO", "model": "BoardmanNrfRadio",
+   // us: what the radio takes between a task and the air, and back, by kind of packet: ramp-up (tx_ramp, rx_ramp; _gap: with the gap between two packets kept by the radio), first bit, address, end, switching off
+   "delays_us": {
+    "tx_ramp": {"fast": 40.1, "default": 129.5},
+    "rx_ramp": {"fast": 40.3, "default": 129.7},
+    "tx_ramp_gap": {"nrf_1m": 140.1, "nrf_2m": 145, "ble_1m": 140.1, "ble_2m": 145, "ble_lr500k": 130, "ble_lr125k": 119.6},
+    "rx_ramp_gap": {"nrf_1m": 140.3, "nrf_2m": 144.8, "ble_1m": 140.3, "ble_2m": 144.8, "ble_lr500k": 130.2, "ble_lr125k": 120.2},
+    "tx_start": {"nrf_1m": 0.8, "nrf_2m": -0.1, "ble_1m": 0.8, "ble_2m": -0.1, "ble_lr125k": 2.2, "ble_lr500k": 2.2}, "tx_end": 0.6, "rx_early": 3.0,
+    "rx_preamble": 3.0,
+    "rx_address": {"nrf_1m": 9.4, "nrf_2m": 5.0, "ble_1m": 9.4, "ble_2m": 5.0, "ble_lr125k": 54.563, "ble_lr500k": 54.563},
+    "rx_end": {"nrf_1m": 9.4, "nrf_2m": 5.0, "ble_1m": 9.4, "ble_2m": 5.0, "ble_lr125k": 29.6, "ble_lr500k": 24.6},
+    "tx_disable": {"nrf_1m": 6, "nrf_2m": 4, "ble_1m": 6, "ble_2m": 4, "ble_lr125k": 6, "ble_lr500k": 6}, "rx_disable": 0
+   },
+   // dBm: the weakest packet that it still hears, by kind of packet
+   "sensitivity_dbm": {"nrf_1m": -93, "nrf_2m": -89, "ble_1m": -95, "ble_2m": -92, "ble_lr125k": -103, "ble_lr500k": -99}
+  },
+  // a timer and counter
+  "timer0": {
+   "svd": "TIMER0", "model": "BoardmanNrfTimer",
+   "cc": 4  // 1 to 12: how many compare and capture registers it has
+  },
+  "timer1": {"svd": "TIMER1", "model": "BoardmanNrfTimer", "cc": 4},
+  "timer2": {"svd": "TIMER2", "model": "BoardmanNrfTimer", "cc": 4},
+  "timer3": {"svd": "TIMER3", "model": "BoardmanNrfTimer", "cc": 6},
+  // From: nrf52840_peripherals.h TIMERn_CC_NUM: 4, 4, 4, 6, 6; the SVD gives 6 to all
+  "timer4": {"svd": "TIMER4", "model": "BoardmanNrfTimer", "cc": 6},
+  // the counter that runs from the 32768 Hz clock
+  "rtc0": {
+   "svd": "RTC0", "model": "BoardmanNrfRtc",
+   "cc": 3  // 1 to 4: how many compare registers it has
+  },
+  "rtc1": {"svd": "RTC1", "model": "BoardmanNrfRtc", "cc": 4},
+  // From: nrf52840_peripherals.h RTCn_CC_NUM: 3, 4, 4
+  "rtc2": {"svd": "RTC2", "model": "BoardmanNrfRtc", "cc": 4},
+  // the thermometer in the chip
+  // From: PS 6.28.3
+  "temp": {
+   "svd": "TEMP", "model": "BoardmanNrfTemp",
+   "us": 36  // us, 0 to 1000000: time of a measurement
+  },
+  // random numbers, the same in every run
+  // From: PS 6.21.3
+  "rng": {
+   "svd": "RNG", "model": "BoardmanNrfRng",
+   "start_us": 128,     // us, 0 to 1000000: from START to the first one's work
+   "raw_us": 30,        // us, 0.1 to 1000000: time of a byte as it comes
+   "corrected_us": 120  // us, 0.1 to 1000000: time of a byte with the correction on
+  },
+  // encrypts one block of 16 bytes
+  // From: PS 6.7.4
+  "ecb": {
+   "svd": "ECB", "model": "BoardmanNrfEcb",
+   "us": 7.2  // us, 0 to 1000000: time of a block
+  },
+  // a packet's encryption (CCM) and a private address's owner (AAR), which share an address
+  // From: PS 6.4: at most 50 us for the key stream; PS 6.2 for the AAR's 1 + 6 us each
+  "ccm": {
+   "svd": ["CCM"], "with": ["AAR"], "model": "BoardmanNrfCcmAar",
+   "keystream_us": 50  // us, 0 to 1000000: CCM: getting ready for a packet
+  },
+  // the watchdog
+  "wdt": {"svd": "WDT", "model": "BoardmanNrfWdt"},
+  // events that the program raises itself
+  "egu0": {"svd": "EGU0", "model": "BoardmanNrfEgu"},
+  "egu1": {"svd": "EGU1", "model": "BoardmanNrfEgu"},
+  "egu2": {"svd": "EGU2", "model": "BoardmanNrfEgu"},
+  "egu3": {"svd": "EGU3", "model": "BoardmanNrfEgu"},
+  "egu4": {"svd": "EGU4", "model": "BoardmanNrfEgu"},
+  "egu5": {"svd": "EGU5", "model": "BoardmanNrfEgu"},
+  // a port of pins
+  "gpio0": {
+   "svd": "P0", "model": "BoardmanNrfGpio", "window": [1280, 768],
+   "port": 0  // 0 to 2: its number: 0 has P0.0 and on
+  },
+  "gpio1": {"svd": "P1", "model": "BoardmanNrfGpio", "window": [1280, 768], "port": 1},
+  // pins' edges as events, and tasks that set pins
+  "gpiote": {"svd": "GPIOTE", "model": "BoardmanNrfGpiote"},
+  // the ADC
+  // From: PS 7.2 pin assignments AIN0 to AIN7; PS 6.23.11: conversion under 2 us, internal reference 0.6 V. calibrate_us is an assumption: the manual gives none
+  "saadc": {
+   "svd": "SAADC", "model": "BoardmanNrfSaadc",
+   "pins": [2, 3, 4, 5, 28, 29, 30, 31],  // the pins of AIN0, AIN1 and so on, counted from P0.0 through P1.0 = 32
+   "reference_v": 0.6,                    // V, 0.1 to 5: the internal reference
+   "convert_us": 2,                       // us, 0 to 10000: time of a conversion, after the time that the firmware sets for taking the voltage
+   "calibrate_us": 100                    // us, 0 to 1000000: a calibration
+  },
+  // pulses on up to four pins
+  "pwm0": {"svd": "PWM0", "model": "BoardmanNrfPwm"},
+  "pwm1": {"svd": "PWM1", "model": "BoardmanNrfPwm"},
+  "pwm2": {"svd": "PWM2", "model": "BoardmanNrfPwm"},
+  "pwm3": {"svd": "PWM3", "model": "BoardmanNrfPwm"},
+  // a serial port
+  "uart0": {
+   "svd": "UARTE0", "with": ["UART0"], "model": "BoardmanNrfUart",
+   "number": "0"  // the maker's number of it
+  },
+  "uart1": {"svd": "UARTE1", "model": "BoardmanNrfUart", "number": "1"},
+  // an I2C and SPI block: the firmware chooses which
+  "twi0": {
+   "svd": "TWIM0", "with": ["TWI0", "SPIM0", "SPI0"], "model": "BoardmanNrfSerial",
+   "number": "0"  // the maker's number of it
+  },
+  "twi1": {"svd": "TWIM1", "with": ["TWI1", "SPIM1", "SPI1"], "model": "BoardmanNrfSerial", "number": "1"},
+  "spi2": {"svd": "SPIM2", "with": ["SPI2"], "model": "BoardmanNrfSerial", "number": "2", "i2c": false},
+  "spi3": {"svd": "SPIM3", "model": "BoardmanNrfSerial", "number": "3", "i2c": false},
+  // the USB device
+  // From: assumptions: the manual gives no times for READY and USBWUALLOWED
+  "usbd": {
+   "svd": "USBD", "model": "BoardmanNrfUsbd",
+   "ready_us": 30,          // us, 0 to 1000000: from switching it on to READY
+   "wakeup_allowed_us": 30  // us, 0 to 1000000: from waking the clock to being allowed to wake the PC
+  },
+  // the fast SPI for a memory chip, with nothing connected
+  // From: an assumption: the manual gives no time for ACTIVATE. Nothing is connected outside
+  "qspi": {
+   "svd": "QSPI", "model": "BoardmanNrfQspi",
+   "activate_us": 10  // us, 0 to 1000000: from ACTIVATE to READY
+  },
+  // links from events to tasks
+  // From: PS 6.16 pre-programmed channels
+  "ppi": {
+   "svd": "PPI", "model": "BoardmanNrfPpi",
+   // channels that the chip has wired for good: {number: [event, task]}
+   "fixed": {
+    "20": ["TIMER0.COMPARE0", "RADIO.TXEN"], "21": ["TIMER0.COMPARE0", "RADIO.RXEN"], "22": ["TIMER0.COMPARE1", "RADIO.DISABLE"],
+    "23": ["RADIO.BCMATCH", "AAR.START"], "24": ["RADIO.READY", "CCM.KSGEN"], "25": ["RADIO.ADDRESS", "CCM.CRYPT"],
+    "26": ["RADIO.ADDRESS", "TIMER0.CAPTURE1"], "27": ["RADIO.END", "TIMER0.CAPTURE2"], "28": ["RTC0.COMPARE0", "RADIO.TXEN"],
+    "29": ["RTC0.COMPARE0", "RADIO.RXEN"], "30": ["RTC0.COMPARE0", "TIMER0.CLEAR"], "31": ["RTC0.COMPARE0", "TIMER0.START"]
+   }
+  }
+ },
+ // entries for the platform file that Renode has models of itself, as it writes them
+ "renode": [
+  "i2s: Sound.NRF52840_I2S @ sysbus 0x40025000\n    -> nvic@37",
+  "pdm: Sound.NRF52840_PDM @ sysbus 0x4001D000\n    -> nvic@29"
+ ]
+}

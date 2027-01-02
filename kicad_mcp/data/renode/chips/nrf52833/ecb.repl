@@ -1,0 +1,6 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+ecb: Miscellaneous.BoardmanNrfEcb @ sysbus 0x4000e000
+    data: "{data}"
+    block: "ECB"
+    IRQ -> nvic@14

@@ -107,7 +107,7 @@ its licence header unchanged.
 ## Nordic Semiconductor register data (nrfx)
 https://github.com/NordicSemiconductor/nrfx (BSD 3-Clause License), commit 5822caf
 
-`kicad_mcp/data/renode/chips/nrf52840.json`, `nrf52833.json` and `nrf54l15.json` hold the register names, offsets, fields and reset values of Nordic's SVD files
+`kicad_mcp/data/renode/chips/nrf52840.json`, `nrf52833.json`, `nrf54l15.json` and the files in the folders of the same names hold the register names, offsets, fields and reset values of Nordic's SVD files
 (`bsp/stable/mdk`), taken out by `modelgen/nrf/build.py`.
 
 ```

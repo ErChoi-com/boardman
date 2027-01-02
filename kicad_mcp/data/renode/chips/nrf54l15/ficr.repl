@@ -1,0 +1,5 @@
+// Part of nrf54l15, used by ../nrf54l15.repl.
+
+ficr: Miscellaneous.BoardmanNrfFicr @ sysbus 0xffc000
+    data: "{data}"
+    block: "FICR"

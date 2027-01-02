@@ -1,0 +1,6 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+radio: Miscellaneous.BoardmanNrfRadio @ sysbus 0x40001000
+    data: "{data}"
+    block: "RADIO"
+    IRQ -> nvic@1

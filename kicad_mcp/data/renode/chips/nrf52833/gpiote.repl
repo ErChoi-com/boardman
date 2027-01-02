@@ -1,0 +1,6 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+gpiote: Miscellaneous.BoardmanNrfGpiote @ sysbus 0x40006000
+    data: "{data}"
+    block: "GPIOTE"
+    IRQ -> nvic@6

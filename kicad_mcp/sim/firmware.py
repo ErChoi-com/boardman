@@ -40,6 +40,7 @@ each UART's output, the changes of the LEDs and output pins (virtual time) and R
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -49,7 +50,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import chip_platforms, fw_pin_rules, peers, renode_chip, stm32_clocks, stm32_setup, usb_overlay
+from . import chip_config, chip_platforms, fw_pin_rules, peers, renode_chip, stm32_clocks, stm32_setup, usb_overlay
 from ..answer import first
 from ..app import mcp
 from ..installed import how_to_get
@@ -93,10 +94,10 @@ RENODE_CPUS = [
     (r"^STM32F042", "stm32f042"), (r"^STM32F072", "stm32f072"), (r"^STM32F0", "stm32f0"),
     (r"^STM32F10[0-3]", "stm32f103"), (r"^STM32F7[45]", "stm32f746"), (r"^STM32F7[67]", "stm32f777"),
     (r"^STM32H753", "stm32h753"), (r"^STM32L072", "stm32l072"),
-    *((c["parts"], cpu) for cpu, c in chip_platforms.index().items()),           # boardman's own files: data/renode/chips
+    *((c["parts"], cpu) for cpu, c in chip_platforms.shipped().items()),           # boardman's own files: data/renode/chips
 ]
 RENODE_FAMILIES = ("STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407/F411/F412/F429/F439), STM32F746, "
-                   "STM32F777, STM32H753, STM32L072, " + ", ".join(c["chip"] for c in chip_platforms.index().values()))
+                   "STM32F777, STM32H753, STM32L072, " + ", ".join(c["chip"] for c in chip_platforms.shipped().values()))
 # running firmware (run_firmware)
 RENODE_ENV = "RENODE"                 # renode executable, or the folder holding it
 RENODE_EXES = ("renode.exe", "renode")
@@ -415,7 +416,7 @@ class _Sch:
     but a connector's or test point's pads are there to be used all the same."""
     head, ground = staticmethod(_head), staticmethod(_ground)
 
-    def __init__(self, schematic: str, mcu: str | None, fitted: bool = False):
+    def __init__(self, schematic: str, mcu: str | None, fitted: bool = False, chips: str | list[str] | None = None):
         from ..sch.netlist import parts_and_nets
         from ..checks.signals import SUPPLY_NAME
         self.schematic = schematic
@@ -446,6 +447,25 @@ class _Sch:
             inside = {c: w for w in re.findall(r"[A-Za-z]+\d\w{3,}", said) if (c := renode_cpu(w))}
             if len(inside) == 1:
                 self.part_names += inside.values()
+        chips = [chips] if isinstance(chips, (str, os.PathLike)) else list(chips or ())
+        configs = [c for c in chips if str(c).lower().endswith(chip_config.SUFFIX)]
+        self.chips = [c for c in chips if c not in configs]
+        self.config = self._own_controller(*configs) if configs else None
+
+    def _own_controller(self, path, *more) -> dict:
+        """Puts a project's own config (chip_config) in the place of boardman's for this board's microcontroller, and says what it is."""
+        if more:
+            raise ValueError(f"chips: one config for the board's microcontroller, not {1 + len(more)}")
+        blocks, text, entry = chip_config.build(path)
+        part = next((n for n in self.part_names if re.match(entry["parts"], n.strip(), re.I)), None)
+        if part is None:
+            raise ValueError(f"{Path(path).name} is for {entry['parts'].strip('^')}, and {self.mcu} on the board is {self.part_names[0]}")
+        code = entry.get("code", [])
+        mark = hashlib.sha256(json.dumps([str(Path(path).resolve()), blocks, text]).encode()).hexdigest()[:6]
+        cpu = re.sub(r"\W+", "_", f"{chip_platforms.cpu_for(part)}_{Path(path).stem}_{mark}").lower()
+        chip_platforms.add(cpu, blocks, text, entry)
+        self.part_names.insert(0, f"{part} as {cpu}")
+        return {"path": str(path), "chip": entry["chip"], "own_code": code}
 
     def pin(self, ref, num) -> dict:
         return self.parts.get(ref, {}).get("pins", {}).get(num, {})
@@ -577,6 +597,8 @@ def check_firmware_pins(schematic: str, firmware: str, mcu: str | None = None) -
 # ----------------------------------------------------------------------------- Renode
 def renode_cpu(part: str) -> str | None:
     """The CPU file for a part name, or None: Renode's (platforms/cpus/<name>.repl) or one of chip_platforms."""
+    if (mine := chip_platforms.cpu_for(part)) and mine not in chip_platforms.shipped():
+        return mine
     for pat, f in RENODE_CPUS:
         if re.match(pat, str(part).strip(), re.I):
             return f
@@ -723,8 +745,9 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     or a list of them); later ones replace earlier ones for the same part.
     chips: the chip.json (or its folder) of each chip of the user's own on the board, written in Verilog
     (check_own_chip): Verilator compiles it and it runs as the part of that part number, on SPI and on plain
-    pins. Only chips named here are used, as compiling and running one runs its code on this computer."""
-    return _export(_Sch(schematic, mcu, fitted=True), schematic, out_dir, firmware, elf, register_tables, chips)
+    pins. Or the .jsonc config of the board's Nordic chip: memory, its blocks' figures, the user's own blocks in C#
+    (docs/chip-configs.md). Only chips named here are used: running one runs its code on this computer."""
+    return _export(_Sch(schematic, mcu, fitted=True, chips=chips), schematic, out_dir, firmware, elf, register_tables)
 
 
 def _cpu_file(cpu: str) -> tuple[set, set] | None:
@@ -738,7 +761,7 @@ def _cpu_file(cpu: str) -> tuple[set, set] | None:
 
 def _cpu_text(cpu: str) -> str:
     try:
-        return "\n".join(renode_chip.lines(cpu, chip_platforms.FOLDER if chip_platforms.source(cpu) else renode_cpus()))
+        return "\n".join(renode_chip.lines(cpu, chip_platforms.FOLDER if chip_platforms.ours(cpu) else renode_cpus()))
     except FileNotFoundError:
         return ""
 
@@ -814,7 +837,7 @@ def _outputs(S: _Sch, fw: dict, leds: dict) -> list[str]:
 
 
 def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: str | None,
-            register_tables: str | list[str] | None = None, chips: str | list[str] | None = None) -> dict:
+            register_tables: str | list[str] | None = None) -> dict:
     part = next((n for n in S.part_names if renode_cpu(n)), None)
     if part is None:
         raise ValueError(f"Renode has no CPU file for {S.mcu} ({S.part_names[0]}); supported here: {RENODE_FAMILIES}")
@@ -850,7 +873,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         d.update(port=port, line=n)
     from ..silicon.renode import load_chips
     from .renode_parts import renode_parts
-    own = load_chips(chips)
+    own = load_chips(S.chips)
     rp = renode_parts(schematic, S.mcu, firmware, cpu, register_tables, own)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -914,7 +937,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu, "clock": unclear,
             "leds": leds, "buttons": buttons, "outputs": _outputs(S, fw, leds), "held": held, "uarts": uarts, "uart_connectors": uart_pins,
             "attached": rp["attached"], "not_modelled": not_modelled, "includes": includes,
-            "usb": usb_overlay.HOST if usb else None,
+            "usb": usb_overlay.HOST if usb else None, **({"chip_config": S.config} if S.config else {}),
             "run": f'renode -e "include {_mon_path(resc_path)}"' if " " in resc_path else f"renode {resc_path}"}
 
 
@@ -1301,7 +1324,7 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float, beside: Peer 
                 if not own and ex["cpu"] not in RENODE_ADC:
                     raise ValueError(f"{w}: no ADC input can be set on {ex['cpu']} in Renode "
                                      f"(only on {', '.join(sorted([*RENODE_ADC, *(c for c in chip_platforms.index() if chip_platforms.adc(c))]))})")
-                adc, vref, chans = (own[0], chip_platforms.SUPPLY, own[1]) if own else RENODE_ADC[ex["cpu"]]
+                adc, vref, chans = (own[0], chip_platforms.supply(ex["cpu"]), own[1]) if own else RENODE_ADC[ex["cpu"]]
                 if pin not in chans:
                     raise ValueError(f"{w}: {pin} has no ADC input on {ex['cpu']} (ADC pins: {', '.join(chans)})")
                 v = e.get("volts")
@@ -1538,7 +1561,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     if not Path(elf).is_file():
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
-    S = _Sch(schematic, mcu, fitted=True)
+    S = _Sch(schematic, mcu, fitted=True, chips=chips)
     not_compared = _refuse_other_chip(S, firmware)
     beside = Peer(peer) if peer is not None else None
     if beside and not chip_platforms.index().get(next(filter(None, map(renode_cpu, S.part_names)), None), {}).get("radio"):
@@ -1551,7 +1574,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         res = run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
         return {**res, "not_modelled": [*res.get("not_modelled", []), *not_compared]}
     _clear_results(out)
-    ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables, chips)
+    ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
     ex["machine"] = Path(schematic).stem
     timed = _event_lines(inputs or [], S, ex, seconds, beside)
     exe = renode_exe()
@@ -1601,6 +1624,8 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         (out / "peer.log").write_text("".join(ln for ln in lines if f"] {peers.MACHINE}/" in ln), encoding="utf-8")
         text = "".join(ln.replace(f"] {ex['machine']}/", "] ", 1) for ln in lines if f"] {peers.MACHINE}/" not in ln)
         log.write_text(text, encoding="utf-8")
+    if S.config and (why := chip_config.faults(text, S.config["own_code"])):
+        raise ValueError(why)
     said = [ln.strip() for ln in text.splitlines()]     # "There was an error executing command '...':", why on the next line
     errors += _some(dict.fromkeys(" ".join([ln, *said[i + 1:i + 2]] if ln.endswith(":") else [ln])
                                   for i, ln in enumerate(said) if RENODE_ERROR.search(ln)), str(log))
@@ -1657,4 +1682,4 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         errors += _some(("peer: " + e for e in host["peer"]["errors"]), str(out / f"peer_{beside.console}.txt"))
     return {"uart": uart, **host, "leds": transitions, "outputs": first(changes, MAX_CHANGES), "inputs": applied, "held": ex["held"], "errors": errors,
             **({"set_up_otherwise": set_up} if set_up else {}), "not_modelled": not_modelled, "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0,
-            "dir": str(out)}
+            **({"chip_config": S.config} if S.config else {}), "dir": str(out)}

@@ -1,14 +1,16 @@
 """Run the manual-written tests (tests/<name>.c) on a chip's model in Renode and compare with tests/<name>.expected.json.
 
-    python3 -I run_tests.py [name ...] [chip=nrf52840] [on=ours|renode] [step_us=10] [work=<folder>] [plant=<name>:<C# text>=><C# text>] [-v]
+    python3 -I run_tests.py [name ...] [chip=nrf52840 or <config.jsonc>] [on=ours|renode] [step_us=10] [work=<folder>] [plant=<name>:<C# text>=><C# text>] [inside=<part>,...|all] [-v]
 
 on=renode: the same firmware on the platform file that Renode itself ships, for the chips it has.
 step_us: the time step between chips (Renode's quantum); the results must not depend on it.
 faults: as the only name, each fault of faults.json is put in by itself, and its test has to fail. The exit code is 1 if a test fails, or doesn't notice its fault.
+inside: the parts that stay in the chip's own file (../gen/parts.py), on a copy of the chip; the results must not depend on it.
 plant: a fault put into the C# of one file before it is loaded, to see whether the tests notice.
 Needs RENODE (the folder), arm-none-eabi-gcc. Several names run side by side.
 """
 import concurrent.futures
+import importlib.util
 import json
 import os
 import re
@@ -19,7 +21,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TESTS = HERE / "tests"
-CS = HERE.parents[1] / "kicad_mcp" / "data" / "renode"
+
+
+def _sim(name):
+    """A module of kicad_mcp/sim by itself: the package needs KiCad."""
+    spec = importlib.util.spec_from_file_location(name, HERE.parents[1] / "kicad_mcp" / "sim" / f"{name}.py")
+    made = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(made)
+    return made
+
+
+CP, CFG = _sim("chip_platforms"), _sim("chip_config")
+sys.path.insert(0, str(HERE.parent / "gen"))
+import parts  # noqa: E402
+
 SECONDS = {"clock": 1.5, "timer": 1.4, "pwm": 1.7, "wdt": 1.0, "nvmc": 1.5, "power": 1.5, "usbd": 2.0, "rtc": 1.0, "contract": 1.0}
 DONE = 0x52F0D0D0
 EXES = ("renode", "Renode.exe", "renode.exe", "bin/Renode.exe")
@@ -33,6 +48,14 @@ def at(path):
 def program():
     there = Path(os.environ["RENODE"])
     return there if there.is_file() else next((there / n for n in EXES if (there / n).is_file()), there / EXES[0])
+
+
+def one_file(files, path):
+    """C# files as one: Renode compiles that in a few seconds, and a file for each part in three times as long."""
+    texts = [Path(f).read_text(encoding="utf-8") for f in files]
+    uses = dict.fromkeys(u for t in texts for u in re.findall(r"^using .*;$", t, re.M))
+    path.write_text("\n".join([*uses, *(re.sub(r"^using .*;$", "", t, flags=re.M) for t in texts)]), encoding="utf-8")
+    return path
 
 
 def words(name):
@@ -49,14 +72,21 @@ def firmware(name, work):
     return elf
 
 
-def platform(chip, on, work, tag):
+def platform(chip, on, work, tag, inside=None):
     """The .repl to load and the C# files it needs."""
+    if chip.endswith(CFG.SUFFIX):
+        config, chip = chip, Path(chip).stem
+        CP.add(chip, *CFG.build(config))
     if on == "renode":
         return Path(os.environ["RENODE"]) / "platforms" / "cpus" / f"{chip}.repl", []
-    text = (CS / "chips" / f"{chip}.repl").read_text(encoding="utf-8")
-    repl = work / f"{tag}.{chip}.repl"
-    repl.write_text(text.replace("{data}", (CS / "chips" / f"{chip}.json").as_posix()), encoding="utf-8")
-    return repl, [CS / "BoardmanUsbDevice.cs"] + sorted(CS.glob("BoardmanNrf*.cs"), key=lambda p: (p.stem != "BoardmanNrf", p.name))
+    folder = work / f"{tag}.chip"
+    folder.mkdir(exist_ok=True)
+    repl = CP.write(chip, folder)
+    if inside is not None:
+        data = folder / f"{chip}.json"
+        parts.write(repl, CP.text(chip).replace("{data}", data.resolve().as_posix()), inside)
+        parts.write_registers(data, parts.registers(CP.FOLDER / data.name))
+    return repl, [Path(f) for f in CP.code(chip)]
 
 
 def planted(files, plant, work, tag):
@@ -120,16 +150,16 @@ def renode(resc, work):
         return out.read() + late
 
 
-def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, extra=()):
+def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, extra=(), inside=None):
     work = Path(work)
     tag = f"{name}.{on}.{step_us}" + (f".{abs(hash(plant)) % 99999}" if plant else "")
     exp = json.loads((TESTS / f"{name}.expected.json").read_text(encoding="utf-8"))
     names, elf = words(name), firmware(name, work)
-    repl, files = platform(chip, on, work, tag)
+    repl, files = platform(chip, on, work, tag, inside)
     files = planted(files, plant, work, tag)
     air = "send" in exp and on == "ours"
     heard = work / f"{tag}.heard.json"
-    lines = [f"include {at(f)}" for f in files] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription {at(repl)}",
+    lines = [f"include {at(one_file(files, work / (tag + '.cs')))}"] * bool(files) + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription {at(repl)}",
                                                 f"sysbus LoadELF {at(elf)}"]
     if air:
         lines += ['emulation CreateBoardmanAir "air"', "connector Connect sysbus.radio air", f'air Play "{(TESTS / (name + ".expected.json")).as_posix()}"']
@@ -298,7 +328,12 @@ def faults(work, opts):
 
 
 def main(argv):
+    if any(a.startswith("inside=") for a in argv):
+        argv, inside = parts.chosen(argv)
+    else:
+        inside = None
     opts = dict(a.split("=", 1) for a in argv[1:] if re.match(r"^(chip|on|step_us|work|plant)=", a))
+    opts |= {"inside": inside} if inside is not None else {}
     names = [a for a in argv[1:] if re.fullmatch(r"\w+", a)] or sorted(p.stem for p in TESTS.glob("*.c"))
     work = Path(opts.pop("work", None) or tempfile.mkdtemp(prefix="nrf_tests_"))
     work.mkdir(parents=True, exist_ok=True)

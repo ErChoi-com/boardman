@@ -1,6 +1,6 @@
 """Build a chip's ADC from its recipe: put a BoardmanAdc block in place of the generated model's ADC block.
 
-    python3 -I build.py <recipe.json> <generated .repl> <out .repl> [name=base:size ...]
+    python3 -I build.py <recipe.json> <generated .repl> <out .repl> [name=base:size ...] [inside=timer,rcc]
 
 The optional name=base:size arguments set a memory block's place and size (the generated models carry
 synthetic memory sized for the interrupt test; the chip's own sizes come from its datasheet).
@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "gen"))
 import check_recipe  # noqa: E402
+import parts  # noqa: E402
 from newchip import drop_block  # noqa: E402
 
 
@@ -68,10 +69,11 @@ def set_memory(text, specs):
 
 
 def main(argv):
+    argv, inside = parts.chosen(argv)
     recipe, repl, out = argv[1:4]
     svd_root = os.environ.get("SVD_ROOT", os.path.join(HERE, "..", "dl"))
     manual_dir = os.environ.get("MANUALS", os.path.join(HERE, "..", "..", "tests", "data", "modelgen_adc", "manuals"))
-    open(out, "w", encoding="utf-8").write(set_memory(build(recipe, open(repl, encoding="utf-8").read(), svd_root, manual_dir), argv[4:]))
+    parts.write(out, set_memory(build(recipe, parts.whole(repl), svd_root, manual_dir), argv[4:]), inside)
     return 0
 
 

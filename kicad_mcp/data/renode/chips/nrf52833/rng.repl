@@ -1,0 +1,6 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+rng: Miscellaneous.BoardmanNrfRng @ sysbus 0x4000d000
+    data: "{data}"
+    block: "RNG"
+    IRQ -> nvic@13

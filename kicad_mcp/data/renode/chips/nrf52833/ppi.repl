@@ -1,0 +1,5 @@
+// Part of nrf52833, used by ../nrf52833.repl.
+
+ppi: Miscellaneous.BoardmanNrfPpi @ sysbus 0x4001f000
+    data: "{data}"
+    block: "PPI"

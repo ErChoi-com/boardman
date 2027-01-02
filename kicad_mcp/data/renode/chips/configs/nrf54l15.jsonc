@@ -1,0 +1,223 @@
+// The nRF54L15 as its application core sees it in secure mode: what the maker's register file doesn't say, each figure with its source.
+// SVD: Nordic's nrf54l15_application.svd. ZEP: Zephyr's measured radio delays, subsys/bluetooth/controller/ll_sw/nordic/hal/nrf5/radio/radio_nrf54lx.h at 6ca1ee1. MDK:
+// nrf54l15 headers of nrfx. Nordic's datasheet wasn't at hand: whatever is marked as an assumption needs its figures.
+// What every setting is, its unit and limits: settings.json here. How to make one of your own: docs/chip-configs.md.
+{
+ "chip": "nRF54L15",                                     // its name, as answers say it
+ "parts": "^NRF54L15",                                   // the part numbers that are this chip, as a regular expression
+ "svd": "nrf54l/nrf54l15/nrf54l15_application.svd",      // the maker's file of registers, in its folder; only modelgen/nrf/build.py reads it
+ "svd_prefix": ["GLOBAL_{}_S", "GLOBAL_{}_NS", "{}_S"],  // how the maker's file writes a block's name, {} being the name here
+ "core": "cortex-m33",                                   // cortex-m0 or cortex-m0+ or cortex-m1 or cortex-m3 or cortex-m4 or cortex-m4f or cortex-m7 or cortex-m23 or cortex-m33 or cortex-m55 or cortex-m85: the processor
+ "clock_mhz": 128,                                       // MHz, 1 to 1000: the processor's clock, which SysTick counts
+ "mips": 85,                                             // MIPS, 1 to 1000: how many million instructions the simulated processor does in a second
+ "priority_bits": 3,                                     // 2 to 8: bits of an interrupt's priority that the chip has
+ // From: MDK system_nrf54l.c: 128 MHz; mips: two instructions in three cycles, which is what Nordic's own waiting loop (nrfx_coredep.h) takes, so that waits come out
+ // right
+
+ // From: MDK nrf54l15_application memory: 1524 KB RRAM, 256 KB RAM
+ "memory": {
+  "rram": {"at": "0x0", "size": "0x17D000", "written_by": "rramc"},                 // 1524 KB
+  "ram": {"at": "0x20000000", "size": "0x40000"}                                    // 256 KB
+ },
+ // The pins' electrical figures, for the co-simulation with the board's circuit. From: PS nRF54L15 GPIO electrical specification. Its drive and pull figures weren't read:
+ // the co-simulation's stand-ins are used
+ "io": {
+  "vil": [0.3, 0],  // highest voltage that reads as low: [share of the supply, volts on top]
+  "vih": [0.7, 0]   // lowest voltage that reads as high: [share of the supply, volts on top]
+ },
+ // [from, to] of addresses that only the maker's errata name: a program that reads there isn't told off
+ "unlisted": [["0x40000000", "0x40180000"], ["0x50000000", "0x50180000"]],
+
+ // registers under new names that do an older chip's work, {list: {new: old}}, for a block's `names`. From: MDK nrfx: the same work under new names; PORT0.SECURE is the
+ // event of a secure pin
+ "names": {
+  "dma": {
+   "DMA.RX.START": "STARTRX", "DMA.TX.START": "STARTTX", "DMA.RX.END": "ENDRX", "DMA.TX.END": "ENDTX", "DMA.RX.READY": "RXSTARTED", "DMA.TX.READY": "TXSTARTED",
+   "DMA.RX.PTR": "RXD.PTR", "DMA.RX.MAXCNT": "RXD.MAXCNT", "DMA.RX.AMOUNT": "RXD.AMOUNT", "DMA.RX.LIST": "RXD.LIST", "DMA.TX.PTR": "TXD.PTR",
+   "DMA.TX.MAXCNT": "TXD.MAXCNT", "DMA.TX.AMOUNT": "TXD.AMOUNT", "DMA.TX.LIST": "TXD.LIST"
+  },
+  "uart": {
+   "DMA.RX.START": "STARTRX", "DMA.TX.START": "STARTTX", "DMA.RX.STOP": "STOPRX", "DMA.TX.STOP": "STOPTX", "DMA.RX.END": "ENDRX", "DMA.TX.END": "ENDTX",
+   "DMA.RX.READY": "RXSTARTED", "DMA.TX.READY": "TXSTARTED", "DMA.RX.PTR": "RXD.PTR", "DMA.RX.MAXCNT": "RXD.MAXCNT", "DMA.RX.AMOUNT": "RXD.AMOUNT",
+   "DMA.TX.PTR": "TXD.PTR", "DMA.TX.MAXCNT": "TXD.MAXCNT", "DMA.TX.AMOUNT": "TXD.AMOUNT"
+  },
+  "pwm": {
+   "DMA.SEQ0.START": "SEQSTART0", "DMA.SEQ0.PTR": "SEQ0.PTR", "DMA.SEQ0.MAXCNT": "SEQ0.CNT", "DMA.SEQ1.START": "SEQSTART1", "DMA.SEQ1.PTR": "SEQ1.PTR",
+   "DMA.SEQ1.MAXCNT": "SEQ1.CNT"
+  },
+  "port": {
+   "PORT0.SECURE": "PORT"
+  }
+ },
+
+ // what stands beside the processor. A model is explained where it comes first
+ "blocks": {
+  // what the factory wrote into the chip
+  // From: SVD; the ID and the roots are made up, each real chip has its own. unlisted: the chip family and revision that nrf54l_erratas.h reads
+  "ficr": {
+   "svd": "FICR", "model": "BoardmanNrfFicr",
+   "unlisted": {"0x340": 28, "0x344": 2},  // {offset: value} of words that no register list has
+   // {register: value}
+   "values": {
+    "DEVICEADDRTYPE": 1, "INFO.PART": "0x54b15", "INFO.VARIANT": "0x41414130", "INFO.RAM": 256, "INFO.RRAM": 1524, "INFO.DEVICEID0": "0x12345678",
+    "INFO.DEVICEID1": "0x9abcdef0", "ER0": "0x11111111", "ER1": "0x22222222", "ER2": "0x33333333", "ER3": "0x44444444", "IR0": "0x55555555",
+    "IR1": "0x66666666", "IR2": "0x77777777", "IR3": "0x88888888"
+   }
+  },
+  // writes the nRF54L's memory, which needs no erase
+  // From: assumptions: how long a line of 16 bytes and an erase take
+  "rramc": {
+   "svd": ["RRAMC", "GLITCHDET"], "model": "BoardmanNrfRramc",
+   "line_us": 22,          // us, 0 to 1000000: time to write a line of 16 bytes
+   "erase_all_us": 300000  // us, 0 to 100000000: time to clear everything
+  },
+  // the nRF54L's clocks, supply and resets
+  // From: assumptions, in the range of the nRF52840's. irq: MDK CLOCK_POWER_IRQn, the SVD leaves it out
+  "clock": {
+   "svd": ["CLOCK", "POWER", "RESET"], "model": "BoardmanNrf54Clock", "irq": 261,
+   "xo_us": 400,       // us, 0 to 100000: the 32 MHz crystal's start
+   "pll_us": 10,       // us, 0 to 100000: the fast clock's start
+   "tune_us": 1000,    // us, 0 to 1000000: the crystal's tuning
+   "lfxo_us": 250000,  // us, 0 to 10000000: the 32768 Hz crystal's start
+   "lfrc_us": 600,     // us, 0 to 10000000: the 32768 Hz RC oscillator's start
+   "cal_us": 16000     // us, 0 to 10000000: a calibration of the RC oscillator
+  },
+  // the 2.4 GHz radio
+  // From: delays: ZEP; rx_early, rx_preamble, tx_disable: as on the nRF52840, assumptions here; tx_dbm: the SVD's names; sensitivity: Nordic's product page, others
+  // assumed
+  "radio": {
+   "svd": "RADIO", "model": "BoardmanNrfRadio",
+   // us: what the radio takes between a task and the air, and back, by kind of packet: ramp-up (tx_ramp, rx_ramp; _gap: with the gap between two packets kept by the radio), first bit, address, end, switching off
+   "delays_us": {
+    "tx_ramp": {"fast": 40.1, "default": 129.5},
+    "rx_ramp": {"fast": 40.1, "default": 129.5},
+    "tx_ramp_gap": {"nrf_1m": 140.1, "nrf_2m": 145, "ble_1m": 140.1, "ble_2m": 145, "ble_lr125k": 119.6, "ble_lr500k": 130},
+    "rx_ramp_gap": {"nrf_1m": 140.1, "nrf_2m": 144.6, "ble_1m": 140.1, "ble_2m": 144.6, "ble_lr125k": 120.0, "ble_lr500k": 130},
+    "tx_start": {"nrf_1m": 0.8, "nrf_2m": -0.1, "ble_1m": 0.8, "ble_2m": -0.1, "ble_lr125k": 2.2, "ble_lr500k": 2.2}, "tx_end": 0.6, "rx_early": 3.0,
+    "rx_preamble": 3.0,
+    "rx_address": {"nrf_1m": 9.4, "nrf_2m": 5.0, "ble_1m": 9.4, "ble_2m": 5.0, "ble_lr125k": 54.563, "ble_lr500k": 54.563},
+    "rx_end": {"nrf_1m": 9.4, "nrf_2m": 5.0, "ble_1m": 9.4, "ble_2m": 5.0, "ble_lr125k": 29.6, "ble_lr500k": 24.6},
+    "tx_disable": {"nrf_1m": 6, "nrf_2m": 4, "ble_1m": 6, "ble_2m": 4, "ble_lr125k": 6, "ble_lr500k": 6}, "rx_disable": 0
+   },
+   // dBm: the weakest packet that it still hears, by kind of packet
+   "sensitivity_dbm": {"nrf_1m": -93, "nrf_2m": -89, "ble_1m": -96, "ble_2m": -93, "ble_lr125k": -103, "ble_lr500k": -99},
+   // dBm: {value of TXPOWER: power sent}, where the register doesn't hold the dBm themselves
+   "tx_dbm": {
+    "63": 8.0, "57": 7.0, "51": 6.0, "45": 5.0, "40": 4.0, "35": 3.0, "31": 2.0, "27": 1.0, "24": 0.0, "21": -1.0, "19": -2.0, "17": -3.0, "15": -4.0,
+    "13": -5.0, "11": -6.0, "10": -7.0, "9": -8.0, "8": -9.0, "7": -10.0, "6": -12.0, "5": -14.0, "4": -16.0, "3": -18.0, "2": -20.0, "1": -28.0,
+    "304": -40.0, "272": -46.0, "0": -46
+   }
+  },
+  // the nRF54L's links, by numbered channels
+  "dppic00": {"svd": "DPPIC00", "model": "BoardmanNrfDppi"},
+  "dppic10": {"svd": "DPPIC10", "model": "BoardmanNrfDppi"},
+  "dppic20": {"svd": "DPPIC20", "model": "BoardmanNrfDppi"},
+  "dppic30": {"svd": "DPPIC30", "model": "BoardmanNrfDppi"},
+  // a bridge that carries links to another part of the nRF54L
+  // From: which bridge ends belong together: MDK, and Zephyr's nrf54l dppic routes
+  "ppib00": {
+   "svd": "PPIB00", "model": "BoardmanNrfPpib",
+   "other_end": "PPIB10"  // the bridge at the other side
+  },
+  "ppib10": {"svd": "PPIB10", "model": "BoardmanNrfPpib", "other_end": "PPIB00"},
+  "ppib01": {"svd": "PPIB01", "model": "BoardmanNrfPpib", "other_end": "PPIB20"},
+  "ppib20": {"svd": "PPIB20", "model": "BoardmanNrfPpib", "other_end": "PPIB01"},
+  "ppib11": {"svd": "PPIB11", "model": "BoardmanNrfPpib", "other_end": "PPIB21"},
+  "ppib21": {"svd": "PPIB21", "model": "BoardmanNrfPpib", "other_end": "PPIB11"},
+  "ppib22": {"svd": "PPIB22", "model": "BoardmanNrfPpib", "other_end": "PPIB30"},
+  "ppib30": {"svd": "PPIB30", "model": "BoardmanNrfPpib", "other_end": "PPIB22"},
+  // a timer and counter
+  // From: nrf54l15_peripherals.h: TIMERxx_MAX_FREQUENCY and CC_NUM
+  "timer00": {
+   "svd": "TIMER00", "model": "BoardmanNrfTimer",
+   "cc": 6,    // 1 to 12: how many compare and capture registers it has
+   "mhz": 128  // MHz, 1 to 1000: its clock before the prescaler
+  },
+  "timer10": {"svd": "TIMER10", "model": "BoardmanNrfTimer", "cc": 8, "mhz": 32},
+  "timer20": {"svd": "TIMER20", "model": "BoardmanNrfTimer", "cc": 6},
+  "timer21": {"svd": "TIMER21", "model": "BoardmanNrfTimer", "cc": 6},
+  "timer22": {"svd": "TIMER22", "model": "BoardmanNrfTimer", "cc": 6},
+  "timer23": {"svd": "TIMER23", "model": "BoardmanNrfTimer", "cc": 6},
+  "timer24": {"svd": "TIMER24", "model": "BoardmanNrfTimer", "cc": 6},
+  // the nRF54L's clock that never stops
+  "grtc": {"svd": "GRTC", "model": "BoardmanNrfGrtc"},
+  // events that the program raises itself
+  "egu10": {"svd": "EGU10", "model": "BoardmanNrfEgu"},
+  "egu20": {"svd": "EGU20", "model": "BoardmanNrfEgu"},
+  // the thermometer in the chip
+  "temp": {
+   "svd": "TEMP", "model": "BoardmanNrfTemp",
+   "us": 36  // us, 0 to 1000000: time of a measurement
+  },
+  // the watchdog
+  "wdt30": {"svd": "WDT30", "model": "BoardmanNrfWdt"},
+  "wdt31": {"svd": "WDT31", "model": "BoardmanNrfWdt"},
+  // the nRF54L's encryption of blocks along a job list
+  // From: an assumption
+  "ecb": {
+   "svd": "ECB00", "model": "BoardmanNrf54Ecb",
+   "block_us": 0.5  // us, 0 to 1000000: time of a block of 16 bytes
+  },
+  // the nRF54L's packet encryption and private addresses
+  // From: assumptions: how long a block and a key take
+  "ccm": {
+   "svd": ["CCM00"], "with": ["AAR00"], "model": "BoardmanNrf54CcmAar",
+   "block_us": 0.5,  // us, 0 to 1000000: CCM: time of a block of 16 bytes
+   "key_us": 0.3,    // us, 0 to 1000000: AAR: trying one key
+   "ccm": "CCM00",   // the maker's name of the CCM's registers
+   "aar": "AAR00"    // the maker's name of the AAR's registers
+  },
+  // registers that keep what is written and do nothing
+  "cracen": {"svd": "CRACEN", "model": "BoardmanNrfPlain"},
+  // the nRF54L's cryptography engine: random numbers and AES
+  // From: assumptions
+  "cracencore": {
+   "svd": "CRACENCORE", "model": "BoardmanNrfCracen",
+   "random_start_us": 50,  // us, 0 to 1000000: until the first random word
+   "random_word_us": 5     // us, 0.001 to 1000000: time of each further one
+  },
+  // a port of pins
+  "gpio0": {
+   "svd": "P0", "model": "BoardmanNrfGpio", "window": [0, 512],
+   "start": 0,  // bytes, 0 to 4095: where its registers start in the block
+   "port": 0    // 0 to 2: its number: 0 has P0.0 and on
+  },
+  "gpio1": {"svd": "P1", "model": "BoardmanNrfGpio", "window": [0, 512], "start": 0, "port": 1},
+  "gpio2": {"svd": ["P2", "GPIOHSPADCTRL"], "model": "BoardmanNrfGpio", "window": [0, 512], "start": 0, "port": 2},
+  // pins' edges as events, and tasks that set pins
+  "gpiote20": {
+   "svd": "GPIOTE20", "model": "BoardmanNrfGpiote", "names": "port",
+   "ports": [1]  // the ports whose pins it takes; all where nothing is said
+  },
+  "gpiote30": {"svd": "GPIOTE30", "model": "BoardmanNrfGpiote", "names": "port", "ports": [0]},
+  // an I2C and SPI block: the firmware chooses which
+  "spi00": {
+   "svd": "SPIM00", "model": "BoardmanNrfSerial", "names": "dma",
+   "mhz": 128,      // MHz, 1 to 1000: SPI's clock before the prescaler
+   "number": "00",  // the maker's number of it
+   "i2c": false     // whether it can be I2C; if not, it is SPI only
+  },
+  "serial21": {"svd": "TWIM21", "with": ["SPIM21"], "model": "BoardmanNrfSerial", "names": "dma", "number": "21"},
+  // From: each SERIAL block can be a UARTE, SPIM or TWIM; here 20 and 30 are the UARTs, 21 and 22 the others
+  "serial22": {"svd": "TWIM22", "with": ["SPIM22"], "model": "BoardmanNrfSerial", "names": "dma", "number": "22"},
+  // a serial port
+  "uart20": {
+   "svd": "UARTE20", "model": "BoardmanNrfUart", "names": "uart",
+   "number": "20"  // the maker's number of it
+  },
+  "uart30": {"svd": "UARTE30", "model": "BoardmanNrfUart", "names": "uart", "number": "30"},
+  "oscillators": {"svd": ["OSCILLATORS", "REGULATORS"], "model": "BoardmanNrfPlain", "follows": {"PLL.CURRENTFREQ": "PLL.FREQ"}, "off": "SYSTEMOFF"},
+  "memconf": {"svd": "MEMCONF", "model": "BoardmanNrfPlain"},
+  "tampc": {"svd": "TAMPC", "model": "BoardmanNrfPlain"},
+  "kmu": {"svd": "KMU", "model": "BoardmanNrfPlain"},
+  "spu00": {"svd": "SPU00", "model": "BoardmanNrfPlain"},
+  "spu10": {"svd": "SPU10", "model": "BoardmanNrfPlain"},
+  "spu20": {"svd": "SPU20", "model": "BoardmanNrfPlain"},
+  "spu30": {"svd": "SPU30", "model": "BoardmanNrfPlain"},
+  "tad": {"svd": "TAD", "model": "BoardmanNrfPlain"},
+  "mpc00": {"svd": "MPC00", "model": "BoardmanNrfPlain"},
+  "uicr": {"svd": "UICR", "model": "BoardmanNrfPlain"},
+  "icache": {"svd": "ICACHE", "model": "BoardmanNrfPlain", "reads": {"STATUS": 1}},
+  "cpuc": {"svd": "CPUC", "model": "BoardmanNrfPlain"}
+ }
+}
