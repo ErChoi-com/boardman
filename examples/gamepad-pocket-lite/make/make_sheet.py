@@ -34,7 +34,7 @@ STEPS = [
     ("5b", "Try it on USB, with no battery", "Both sticks in their plugs. VCC to GND should read 3.2 to 3.4 V, and a computer should see a gamepad. Press everything once. A drive instead of a gamepad: look for a bridge at the Home "
         "switch. Then teach it its sticks: cable out, <b>hold d-pad right while the cable goes in</b>, the light stays on; push each stick right, let go, push it up, let go."),
     ("6", "Last, the battery: 2 wires", "<b>USB out.</b> Cut its plug off <b>one wire at a time</b> and keep the bare ends apart. Check with the meter which wire is plus. Minus to <b>-</b>, then plus to <b>+</b> (the square pad). "
-        "From now on the board is live: no loose metal near it, and before any repair take plus off first."),
+        "From now on the board is live: no loose metal near it, and before any repair take plus off first. Keep the wires out of the patch marked <b>no metal here</b>."),
 ]
 
 

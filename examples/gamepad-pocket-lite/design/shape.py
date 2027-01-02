@@ -14,13 +14,13 @@ FLEX = 12.7                         # the middle of the stick's flat cable, asid
 CAP, WELL = 15.0, 23.0              # the stick's cap, its opening in the case
 BUTTONS = {"A": (FACE[0], FACE[1] - FACE_AT), "B": (FACE[0] + FACE_AT, FACE[1]), "X": (FACE[0] - FACE_AT, FACE[1]), "Y": (FACE[0], FACE[1] + FACE_AT),
            "UP": (DPAD[0], DPAD[1] + DPAD_AT), "DOWN": (DPAD[0], DPAD[1] - DPAD_AT), "LEFT": (DPAD[0] - DPAD_AT, DPAD[1]), "RIGHT": (DPAD[0] + DPAD_AT, DPAD[1]),
-           "SELECT": (-25.0, 17.0), "START": (25.0, 17.0), "HOME": (0.0, -9.6)}
+           "SELECT": (-25.0, 17.0), "START": (25.0, 17.0), "HOME": (0.0, -18.5)}          # HOME keeps well clear of the antenna
 # the radio board lies on ours: its middle, width, height. Its USB socket hangs 1.3 mm over its upper edge and sits in a notch of ours
 RADIO = (0.0, 12.1, 17.8, 33.0)
 NOTCH = (6.35, 19.8)                # half its width, its lower edge
-ANTENNA = (6.0, -6.4, -0.4)         # no copper here: half the width, from y to y
+ANTENNA = (6.0, -13.0, -0.4)        # no copper here: half the width, from y to y. The antenna itself ends at -4.4
 USB_Z = 4.9                         # the socket's middle above the back: 3.6 + 0.1 + half of 1.6 + 0.4. MEASURE your radio board, see README
-BATTERY = (0.0, 9.6, 36.0, 20.4, 5.6)           # middle, width, height, thickness: between the USB socket and the antenna
+BATTERY = (0.0, 12.6, 36.0, 20.4, 5.6)           # middle, width, height, thickness: between the USB socket and the antenna
 
 INSET = 2.2                         # from the case's edge to the board's
 BOARD_W = 99.8                      # JLCPCB's cheap boards end at 100

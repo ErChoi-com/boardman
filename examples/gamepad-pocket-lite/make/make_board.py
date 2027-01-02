@@ -74,7 +74,7 @@ def route(pcb):
 
 WORDS = [("F.SilkS", 23.0, 10.4, "BATTERY", 1.0), ("F.SilkS", 25.6, 4.5, "+", 1.6), ("F.SilkS", 25.6, 8.1, "-", 1.6),
          ("F.SilkS", -44.0, -21.0, "L MOTOR", 1.0), ("F.SilkS", 43.0, -14.8, "R MOTOR", 1.0), ("F.SilkS", -43.0, 10.5, "LEFT STICK", 1.2), ("F.SilkS", 24.3, -11.0, "RIGHT STICK", 1.2),
-         ("F.SilkS", 0.0, 6.0, "RADIO BOARD", 1.2), ("F.SilkS", 0.0, 17.0, "USB THIS END", 1.0), ("F.SilkS", 0.0, 3.8, "chip on top", 1.0),
+         ("F.SilkS", 0.0, 6.0, "RADIO BOARD", 1.2), ("F.SilkS", 0.0, 17.0, "USB THIS END", 1.0), ("F.SilkS", 0.0, 3.8, "chip on top", 1.0), ("F.SilkS", 0.0, -8.0, "antenna:", 1.0), ("F.SilkS", 0.0, -10.0, "no metal here", 0.9),
          ("B.SilkS", -18.3, 23.6, "RESET", 1.0),
          ("B.SilkS", 30.0, 2.0, "boardman pocket pad lite", 1.8), ("B.SilkS", 30.0, -1.5, "rev 1", 1.4)]
 # where a part's number stands, from its middle, when the usual place above it is taken

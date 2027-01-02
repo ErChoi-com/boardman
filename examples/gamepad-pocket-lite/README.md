@@ -67,7 +67,8 @@ for it are 26 mm long and have no room in this case, and plugs with wider legs s
    **shield taped onto its back: it keeps the battery off the radio board**. Look once more that every pin there is cut to 1 mm and smooth.
    Never press on the battery. If the back doesn't close easily, something is in the way: don't pull it shut with the screws.
 4. A strip of thin tape on the board where each stick lies, the stick on it, its flat cable into the plug, lid closed.
-5. Board over the front, so that the posts go through the sticks' ears. Fold the battery's spare wire beside the Home button, away from the radio board's lower end.
+5. Board over the front, so that the posts go through the sticks' ears. Fold the battery's spare wire
+   down beside the Home button, and keep it out of the bare patch between the radio board and Home: that's where the antenna sends.
 6. Back on, seven M2 x 8 screws. Press everything once more on a computer before the last ones.
 7. **Once, when it is closed: show it its sticks.** Hold d-pad right while you switch it on. The light stays on. Push each stick right, let go, push it
    up, let go. It remembers that, and forgets what it learned on the bench.
@@ -88,6 +89,9 @@ car, and not under a pillow. The battery's own protection looks after short circ
 | Cable | seen as an Xbox-type pad or a plain one, every button at its place | the program's USB side asked what Windows and Linux ask |
 | Case | 15 printed pieces, 92 bodies with everything pressed and tilted, springs included, nothing collides, no supports needed | 3D check against a model of the stick |
 | Joints | none under 1.27 mm apart for your friend | the board file |
+
+**The antenna** is the radio board's own, and it ends up in the middle of the gamepad, not at an edge, which is the one weak spot of this layout. So nothing
+metal is allowed near it: the boards have no copper from there to 8.6 mm past its end, Home sits 11 mm below it and the battery ends 2.8 mm above it. What that gives in metres, only a real one shows.
 
 ## Only a real board can show
 
