@@ -143,6 +143,33 @@ def parts_and_nets(schematic_path: str) -> tuple[dict, dict]:
     return _own(_by_name, schematic_path)
 
 
+# A label OUT of the root sheet is KiCad's net /OUT, and the checks call it OUT. Beside a global OUT, which is another net, it is root/OUT to them.
+_ROOT = "/root"
+
+
+def nets_apart(parts: dict, nets: dict) -> tuple[dict, dict]:
+    """parts_and_nets' answer for what calls a net by its name without the '/' in front: no two nets have one such name."""
+    for full in [n for n in nets if n.startswith("/") and n[1:] in nets]:
+        there = _ROOT + full
+        nets[there] = nets.pop(full)
+        for ref, pin, _ in nets[there]:
+            if p := parts.get(ref, {}).get("pins", {}).get(str(pin)):
+                p["net"] = there[1:]
+            fns = parts.get(ref, {}).get("pinfn", {})
+            fns.update({fn: there for fn, n in fns.items() if n == full})
+    return parts, nets
+
+
+def called(net: str, nets) -> str:
+    """What the checks call a net of the board or of the user's: its name without the '/' in front, by nets_apart where nets, the names they know, has two."""
+    return there[1:] if net.startswith("/") and (there := _ROOT + net)[1:] in nets else net.lstrip("/")
+
+
+def on_sheet(net: str) -> str:
+    """The name KiCad gives a net that nets_apart renamed."""
+    return net.removeprefix(_ROOT) if net.startswith(_ROOT) else net
+
+
 def pin_alternates(schematic_path: str, lib_id: str) -> dict[str, set[str]]:
     """pin number -> alternate function names of lib_id's embedded symbol in the project."""
     out: dict = {}

@@ -812,3 +812,68 @@ def test_parts_with_no_number_yet_are_named(work):
     Path(sch).write_text(re.sub(r'"R[12]"(?=[\s)])', '"R?"', Path(sch).read_text(encoding="utf-8")), encoding="utf-8")
     with pytest.raises(ValueError, match=r"no number yet \(R\?\).*annotate"):
         M.check_voltages(sch)
+
+
+def test_a_supply_pin_its_symbol_calls_passive_is_one(work):
+    """KiCad draws the supplies of some chips as passive pins (the 6N138's, the CY8CMBR3108's). Catches: VDD marked no-connect and nobody saying so; a spare
+    ground pad, or the second pin of a supply that is wired by its first, failing the board."""
+    passive = lambda *names: lambda t: re.sub(rf'\(pin power_in line(?=(?:(?!\(pin ).)*?\(name "(?:{"|".join(names)})")', "(pin passive line", t, flags=re.S)  # noqa: E731
+    both = passive("GND", "VDD", "VDDIO")
+    rest = {"SDA": ["U1.3"], "SCL": ["U1.4"], "CS": ["U1.2"], "AD": ["U1.5"]}
+    assert _opened(work, {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1", "U1.7"], **rest}, edit=both) == [[], []]
+    assert _opened(work, {"+3V3": ["U1.6"], "GND": ["U1.1", "U1.7"], **rest}, ("U1.8",), edit=both) == [["U1.8"], []]       # VDD; U1.6 is VDDIO
+    assert _opened(work, {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1"], **rest}, ("U1.7",), edit=both) == [[], ["U1.7"]]       # the other GND is wired
+    assert _opened(work, {"+3V3": ["U1.6", "U1.8"], **rest}, ("U1.1", "U1.7"), edit=both) == [["U1.1", "U1.7"], []]
+    assert _opened(work, {"+3V3": ["U1.6"], "GND": ["U1.1", "U1.7"], "LOOSE": ["U1.8"], **rest}, edit=both) == [["U1.8"], []]
+
+
+def _two_named_out(work):
+    """5 V through 1k to OUT and 3k to ground on the root sheet, a local label: 3.75 V. 5 V through 3k to OUT and 1k to ground on another sheet, a global one:
+    1.25 V. KiCad has two nets, /OUT and OUT."""
+    from pathlib import Path
+    import _validation as V
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.sch.hierarchy import add_sheet
+    plug = ("Connector_Generic:Conn_01x02", "IN", "")
+    sch = V.schematic(work / "two", {"J1": plug, "R1": "1k", "R2": "3k"}, {"+5V": ["J1.1", "R1.1"], "GND": ["J1.2", "R2.2"], "OUT": ["R1.2", "R2.1"]})
+    add_sheet(sch, "sub")
+    sub = str(Path(sch).with_name("sub.kicad_sch"))
+    for i, (ref, value) in enumerate((("R3", "3k"), ("R4", "1k"))):
+        SC.add_symbol(sub, "Device:R", 60 + 40 * i, 60, ref=ref, value=value, footprint="Resistor_SMD:R_0603_1608Metric")
+    SC.connect_power(sub, "R3.1", "+5V")
+    SC.connect_power(sub, "R4.2", "GND")
+    for pin in ("R3.2", "R4.1"):
+        SC.label_pin(sub, pin, "OUT", kind="global")
+    return sch
+
+
+def test_two_nets_that_differ_by_their_slash_are_two_to_every_check(work):
+    """Catches: both given one voltage, a wanted range held against the other's, and a board view in which one has the parts of one sheet only. The root sheet's
+    is root/OUT in the answers; an intent may say /OUT, as simulate does."""
+    from kicad_mcp.checks import design_check as D, stress as ST
+    from kicad_mcp.generated_tests import circuit_props as CP
+    sch = _two_named_out(work)
+    got = M.check_voltages(sch, expect={"/OUT": [3.7, 3.8], "OUT": [1.2, 1.3]})
+    assert got["passed"] is True and abs(got["nets"]["root/OUT"] - 3.75) < 1e-3 and abs(got["nets"]["OUT"] - 1.25) < 1e-3, got
+    assert {v["net"] for v in M.check_voltages(sch, expect={"/OUT": [1.2, 1.3], "OUT": [1.2, 1.3]})["violations"]} == {"root/OUT"}
+    intent = {"nets": {"/OUT": [3.6, 3.9], "OUT": [1.1, 1.4]}}
+    worst = D.worst_case(sch, intent)
+    assert worst["passed"] is True and {n: round(r["nominal"], 2) for n, r in worst["nets"].items()} == {"root/OUT": 3.75, "OUT": 1.25}, worst
+    b = D._Board(sch, D.load_intent(intent, sch))
+    assert {r for r, _ in b.nets["root/OUT"]} == {"R1", "R2"} and {r for r, _ in b.nets["OUT"]} == {"R3", "R4"}
+    assert set(b.two_pin("R1")) == {"+5V", "root/OUT"} and set(b.two_pin("R4")) == {"OUT", "GND"}
+    power = {f["part"]: f["value"] for f in ST.check_stress(sch, intent)["findings"] if f["check"] == "resistor_power"}
+    assert abs(power["R1"] / power["R4"] - 1) < 0.01 and abs(power["R2"] / power["R1"] - 3) < 0.05, power        # 1.25 V on 1k each, 3.75 V on 3k
+    assert {"OUT", "root/OUT"} <= CP.Board(sch, D.load_intent(intent, sch)).nets
+
+
+def test_the_boards_name_of_a_net_is_found_from_the_checks(work):
+    """The board calls the two nets /OUT and OUT. Catches: the copper of one held against the current of the other."""
+    from kicad_mcp.app import find_net, load
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
+    from kicad_mcp.sch.netlist import called, nets_apart, parts_and_nets
+    sch = _two_named_out(work)
+    b = load(sync_pcb_from_schematic(sch)["board"])
+    names = {n.lstrip("/") for n in nets_apart(*parts_and_nets(sch))[1]}
+    assert {str(n): called(str(n), names) for n in b.GetNetsByName() if str(n)} == {"/OUT": "root/OUT", "OUT": "OUT", "+5V": "+5V", "GND": "GND"}
+    assert find_net(b, "root/OUT").GetNetname() == "/OUT" and find_net(b, "OUT").GetNetname() == "OUT"

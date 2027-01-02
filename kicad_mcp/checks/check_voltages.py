@@ -37,7 +37,7 @@ from ..kicad.files import read_text
 from ..kicad.given import finite as _finite
 from . import simulate as SIM
 from ..app import mcp
-from ..sch.netlist import parts_and_nets
+from ..sch.netlist import called, nets_apart, on_sheet, parts_and_nets
 from .verdict import verdict
 
 _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector", "open_emitter"}
@@ -185,7 +185,8 @@ def _joined_inside(schematic_path: str) -> dict:
 
 def open_supplies(schematic_path: str, parts: dict, knets: dict) -> tuple[list, list]:
     """(violations, warnings): supply and ground pins of fitted chips that are wired to nothing. A net with no other pin
-    than supply pins of the same chip is nothing too, unless it is a power net or the pin's own name (a hidden pin)."""
+    than supply pins of the same chip is nothing too, unless it is a power net or the pin's own name (a hidden pin).
+    A symbol may type such a pin as passive: then its name says it (VDD, GND), and it is a fault when no pin of that name is wired."""
     power, where, inside = _power_names(schematic_path), {}, _joined_inside(schematic_path)
     for full, pins in knets.items():
         for ref, pin, typ in pins:
@@ -196,17 +197,23 @@ def open_supplies(schematic_path: str, parts: dict, knets: dict) -> tuple[list, 
         if not info or ref.startswith("#") or info.get("dnp") or CONNECTOR_REF.match(ref) or info["lib"].startswith("Connector"):
             continue
 
+        def called_supply(pin, typ):
+            return typ.split("+")[0] == "passive" and bool(_MAIN_SUPPLY.fullmatch(str(info["pins"].get(str(pin), {}).get("name", "")).strip("~{}").upper()))
+
         def loose(pin):
             for full, typ in pins[pin]:
                 short, name = full.lstrip("/"), str(info["pins"].get(pin, {}).get("name", ""))
-                alone = all(r == ref and t.split("+")[0] == "power_in" for r, _, t in knets[full])
+                alone = all(r == ref and (t.split("+")[0] == "power_in" or called_supply(p, t)) for r, p, t in knets[full])
                 if not short.startswith("unconnected-") and (not alone or full in power or short in power or short == name
                                                              or _rail_volts(full) is not None):
                     return False
             return True
         for pin in sorted(pins):
-            if pins[pin][0][1].split("+")[0] != "power_in" or not loose(pin):
+            named_so = called_supply(pin, pins[pin][0][1])
+            if not named_so and pins[pin][0][1].split("+")[0] != "power_in" or not loose(pin):
                 continue
+            if named_so and any(t.split("+")[0] == "power_in" for full, _ in pins[pin] for _, _, t in knets[full]):
+                continue            # drawn on top of a power pin, which is told
             if any(pin in g and any(q in pins and not loose(q) for q in g - {pin}) for g in inside.get(info["lib"], ())):
                 continue
             name = str(info["pins"].get(pin, {}).get("name", "")).strip("~{}")
@@ -215,7 +222,7 @@ def open_supplies(schematic_path: str, parts: dict, knets: dict) -> tuple[list, 
             item = {"check": "open_supply", "part": ref, "pin": f"{ref}.{pin}", "why": f"{ref}'s supply pin {pin} ({name}) is wired to nothing"
                     + (", and marked no-connect" if said else "")}
             # a module's spare ground pins, and supplies a chip may do without, are left open on purpose
-            if said and (not _MAIN_SUPPLY.fullmatch(name.upper()) or twin and "Module" in info["lib"].split(":")[0]):
+            if said and (not _MAIN_SUPPLY.fullmatch(name.upper()) or twin and (named_so or "Module" in info["lib"].split(":")[0])):
                 marked.append(item)
             else:
                 bad.append(item)
@@ -532,31 +539,34 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
     margin = _finite(margin_v, "margin_v")
     if margin < 0:
         raise ValueError("margin_v must be >= 0")
-    want = {str(k).lstrip("/"): _range(v, str(k)) for k, v in (expect or {}).items()}
-    given = {str(k).lstrip("/"): _finite(v, f"rails[{k!r}]") for k, v in (rails or {}).items()}
 
     with tempfile.TemporaryDirectory(prefix="kicad_vchk_") as tmp:
         work = Path(tmp)
-        parts, knets = parts_and_nets(schematic_path)
+        parts, knets = nets_apart(*parts_and_nets(schematic_path))
+        names = {n.lstrip("/"): n for n in knets}
+        want = {called(str(k), names): _range(v, str(k)) for k, v in (expect or {}).items()}
+        given = {called(str(k), names): _finite(v, f"rails[{k!r}]") for k, v in (rails or {}).items()}
         power = _power_names(schematic_path)
         skipped: list[str] = []
         try:
             body = SIM._netlist(schematic_path, skipped)
         except SIM.NothingToSimulate:
             body = [".title kicad-mcp", ".end"]
+        for n in knets:
+            if (drawn := on_sheet(n)) != n:
+                body = [re.sub(rf"(?<![^\s(,]){re.escape(SIM._spice_node(drawn))}(?![^\s),])", SIM._spice_node(n), ln, flags=re.I) for ln in body]
         body, dropped = _board_lines(body, parts)
         # a part naming a model nobody defined: a diode / LED gets a stated generic one, anything
         # else is left out (its nets become unknown); then run again
         assumed, vecs = {}, {}
         has_gnd = any("GND" in ns for _, _, ns, _ in _elements(body))
-        full_net = {n.lstrip("/"): n for n in knets}
         shorts = [r for r, why in dropped.items() if why is None]
         for ref in shorts:
             del dropped[ref]
         if then and not closed:      # check_analog and check_stress have their own model of a bead or a fuse: none here,
             shorts = []      # so what is behind it is unknown to them unless they put theirs in
         for ref in shorts:
-            a, z = (full_net[p["net"]] for p in parts[ref]["pins"].values())
+            a, z = (names[p["net"]] for p in parts[ref]["pins"].values())
             node = [("0" if n == "GND" and not has_gnd else SIM._spice_node(n)) for n in (a, z)]
             body.insert(-1, f"RSHORT_{ref} {node[0]} {node[1]} {SHORT_OHM:g}")
             assumed[ref] = f"closed, {SHORT_OHM:g} ohm"
@@ -575,7 +585,6 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         kn = {sp(n): n for n in knets}  # spice node -> kicad net name
 
         driven = {nd for _, k, ns, _ in elems if k in "VEHB" for nd in ns}
-        names = {n.lstrip("/"): n for n in knets}
         for k in given:
             if k not in names:
                 raise KeyError(f"rails: no net {k!r}; nets: {near(names, k)}")
@@ -672,7 +681,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         rail_v.update({names[n]: hi for n, (_, hi) in inputs.items()})
         fixed |= {sp(names[n]) for n in inputs}
         # what a closed fuse, a ferrite or a 0 ohm resistor joins to a rail is at its voltage, whatever pin is on it
-        closed_ = [[sp(full_net[p["net"]]) for p in parts[ref]["pins"].values()] for ref in shorts] + \
+        closed_ = [[sp(names[p["net"]]) for p in parts[ref]["pins"].values()] for ref in shorts] + \
             [ns for n_, k, ns, v in elems if k == "R" and n_ in parts and SIM.ngspice_value(v) == 0]
         for _ in closed_:
             fixed |= {n for pair in closed_ if fixed & set(pair) for n in pair}
@@ -722,7 +731,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 unknown[full] = "touches only parts with no SPICE model"
             elif sp(full) not in seen:
                 unknown[full] = "no DC path to ground or a rail (only capacitors or nothing)"
-        moved = _not_its_dc(parts, {n.lstrip("/"): n for n in knets}, unknown, lambda n: sp(n) in fixed or n in rail_v, adj, sp, kn)
+        moved = _not_its_dc(parts, names, unknown, lambda n: sp(n) in fixed or n in rail_v, adj, sp, kn)
         plugged = {n: want[n] for n in sorted(plug) if n not in inputs and names[n] not in unknown}
         said = {n: r for n, r in want.items() if names[n] in unknown}
         plug_lines = [f"VRAILPL{i} {sp(names[n])} 0 DC {SIM._num(hi, n)}" for i, (n, (_, hi)) in enumerate(plugged.items()) if sp(names[n]) in spice_nodes]
