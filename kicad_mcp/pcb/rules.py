@@ -157,6 +157,25 @@ def nets_not_on_board(board, nets, wild: bool = False) -> dict:
     return {"not_on_board": out} if out else {}
 
 
+def _patterns_without_net(b, patterns) -> dict:
+    """{'patterns_without_net': [...]}: those that put no net of the board into their class, as KiCad itself reads them; {} when each has one.
+    Leaves the loaded board's pattern assignments empty: set them afterwards."""
+    if not patterns:
+        return {}
+    from ..sch.schematic import near_names
+    ns, nets, out = _net_settings(b), [str(n) for n in b.GetNetsByName() if str(n)], []
+    probe = "boardman: does it match"
+    for p in patterns:
+        ns.ClearNetclassPatternAssignments()
+        ns.SetNetclassPatternAssignment(p, probe)
+        ns.ClearAllCaches()
+        if not any(ns.GetEffectiveNetClass(n).ContainsNetclassWithName(probe) for n in nets):
+            near = near_names(p.replace("*", "").replace("?", ""), nets)
+            out.append(f"{p}: matches no net of the board" + (f"; near: {', '.join(near)}" if near else ""))
+    ns.ClearNetclassPatternAssignments()
+    return {"patterns_without_net": out} if out else {}
+
+
 @mcp.tool()
 def set_net_class(board_path: str, name: str, track_width_mm: float | None = None,
                   clearance_mm: float | None = None, via_diameter_mm: float | None = None,
@@ -167,7 +186,7 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
     assign nets to it. nets are exact net names (e.g. ['VCC', '+5V']); patterns are KiCad
     wildcard/regex patterns (e.g. ['/PWR_*']). A net named here leaves the class it was named in before; one that a pattern puts
     in another class too is in both, and other_class_first says which of its values KiCad takes from there. not_on_board lists the nets the board doesn't have (a local
-    label VCC is the net '/VCC'): the class holds for them only once it does. Saved in the .kicad_pro; DRC, route_pads, add_track,
+    label VCC is the net '/VCC'): the class holds for them only once it does; patterns_without_net the patterns no net matches. Saved in the .kicad_pro; DRC, route_pads, add_track,
     add_via and route_board use these widths."""
     _require_project(board_path)
     b = load(board_path)
@@ -191,7 +210,8 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
     own = {p for n in nets or [] for p in (n, netclass_pattern_for_net(n))}
     saved = [p for p in _saved_patterns(board_path) if "pattern" in p]
     keep = [p for p in saved if p["pattern"] not in own]
-    if len(keep) != len(saved):     # left in both, KiCad takes the values of the class that comes first in the alphabet
+    idle = _patterns_without_net(b, patterns)
+    if len(keep) != len(saved) or patterns:     # left in both, KiCad takes the values of the class that comes first in the alphabet
         _set_patterns(ns, keep)
     for n in nets or []:
         ns.SetNetclassPatternAssignment(netclass_pattern_for_net(n), name)
@@ -201,7 +221,7 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
         ns.ClearAllCaches()
     b.SynchronizeNetsAndNetClasses(True)
     save(b, board_path)
-    return _class_info(nc) | {"assigned_nets": nets or [], "patterns": patterns or []} | nets_not_on_board(b, nets) \
+    return _class_info(nc) | {"assigned_nets": nets or [], "patterns": patterns or []} | nets_not_on_board(b, nets) | idle \
         | _other_class_first(b, name, nets, [a for a in _CLASS_FIELDS if args[a] is not None])
 
 
@@ -290,12 +310,14 @@ def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
     """Set board-wide minimum rules checked by run_drc. preset fills in a fab's typical limits first:
     'jlcpcb' (0.127 mm track/space, 0.3 mm via drill, 0.45 mm via; on 2 oz copper what JLCPCB needs there), 'pcbway',
     'oshpark', or a fab described in boardman_fabs.json beside the board. fab_package holds the board to the fab's own limits besides.
-    Explicit arguments override the preset. Saved in the .kicad_pro."""
+    Explicit arguments override the preset. besides_these: that fab's limits that KiCad has no such setting for, so run_drc passes a spot below
+    one and fab_package doesn't. Saved in the .kicad_pro."""
     _require_project(board_path)
-    values = {}
+    values, besides = {}, {}
     if preset:
         entry = fab_entry(preset, board_path, needs="preset")
         values.update(preset_rules(board_path, preset))
+        besides = {k: v for k, v in (fab_limits(board_path, preset)[0] or {}).items() if k not in _RULE_FIELDS}
     args = locals()
     values.update({k: args[k] for k in _RULE_FIELDS if args[k] is not None})
     if not values:
@@ -306,6 +328,7 @@ def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
         setattr(ds, _RULE_FIELDS[k], iu(v))
     save(b, board_path)
     return {**{arg: mm(getattr(ds, attr)) for arg, attr in _RULE_FIELDS.items()},
+            **({"besides_these": besides} if besides else {}),
             **({"preset_source": entry.get("source", "older values, never compared with the fab's own page")} if preset else {})}
 
 
