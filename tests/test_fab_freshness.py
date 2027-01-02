@@ -315,3 +315,86 @@ def test_an_unreadable_record_counts_as_none(work):
     (work / "fab" / "jlcpcb" / F.MANIFEST).write_text("{not json", encoding="utf-8")
     assert F.stale_packages(pcb) == ["fab/jlcpcb has no record of the board it was made from: run fab_package "
                                      "again, or delete the folder if it is not an order package"]
+
+
+def test_the_package_of_another_board_is_not_replaced(work):
+    """Two boards that share an out_dir: a second one in the folder, and one of the same name in another project. Catches: the first one's order files
+    gone without a word. A board that was only renamed still replaces its own, and so does one whose project was moved whole."""
+    import shutil
+    import pytest
+    for d in ("one", "two"):
+        (work / d).mkdir()
+    one, two, orders = _project(work / "one", "drawing"), _project(work / "two", "drawing"), work / "orders"
+    assert F.fab_package(str(one), out_dir=str(orders))["ok"] is True
+    was = (orders / "p-JLCPCB.zip").read_bytes()
+    with pytest.raises(ValueError, match="order package of another board") as e:
+        F.fab_package(str(two), out_dir=str(orders))
+    assert str(one.resolve()) in str(e.value) and (orders / "p-JLCPCB.zip").read_bytes() == was
+    beside = one.with_name("q.kicad_pcb")
+    for ext in (".kicad_pcb", ".kicad_sch", ".kicad_pro"):
+        shutil.copy2(one.with_suffix(ext), beside.with_suffix(ext))
+    with pytest.raises(ValueError, match="order package of another board"):
+        F.fab_package(str(beside), out_dir=str(orders))
+    assert F.fab_package(str(one), out_dir=str(orders))["ok"] is True
+    for ext in (".kicad_pcb", ".kicad_sch", ".kicad_pro"):      # renamed: p is gone, q is what it was
+        one.with_suffix(ext).unlink()
+    out = F.fab_package(str(beside), out_dir=str(orders))
+    assert out["ok"] is True and any("p.kicad_pcb" in n for n in out["notes"]), out["notes"]
+    shutil.copytree(work, moved := work.with_name(work.name + "_moved"))
+    try:
+        assert F.fab_package(str(moved / "one" / "q.kicad_pcb"), out_dir=str(moved / "orders"))["ok"] is True
+    finally:
+        shutil.rmtree(moved)
+
+
+def test_gerbers_made_by_hand_are_not_taken_for_a_packages(work):
+    """A folder with no record, its zip named as a package's and gerbers/<board>-*.gbr beside it, as KiCad's own plot names them: this tool writes .gtl
+    and the like. Catches: the hand-made files deleted; a record whose "files" holds something else than names stopping the order."""
+    pcb, out = _project(work, datasheet="drawing"), work / "fab" / "jlcpcb"
+    (out / "gerbers").mkdir(parents=True)
+    (out / "p-JLCPCB.zip").write_bytes(b"")
+    (out / "gerbers" / "p-F_Cu.gtl").write_text("x", encoding="utf-8")
+    assert F._foreign(out) == []
+    (out / "gerbers" / "p-F_Cu.gbr").write_text("x", encoding="utf-8")
+    assert F._foreign(out) == ["gerbers/p-F_Cu.gbr"]
+    (out / "gerbers" / "p-F_Cu.gbr").unlink()
+    (out / F.MANIFEST).write_text(json.dumps({"board": "p.kicad_pcb", "files": ["p-JLCPCB.zip", "gerbers/p-F_Cu.gtl", ["x"], None, {}]}), encoding="utf-8")
+    assert F._foreign(out) == [] and F.fab_package(str(pcb))["ok"] is True
+
+
+def test_an_error_excluded_in_kicad_is_accepted_and_told(work):
+    """An ERC error that the user excluded in KiCad's own window. Catches: the order and check_board refusing it all the same; it passing unmentioned;
+    another error of the same kind let through with it."""
+    from kicad_mcp.checks.cli_tools import run_erc
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch import schematic as SC
+    p = create_project(str(work / "x"), "x")
+    for i, ref in enumerate(("U1", "U2")):
+        SC.add_symbol(p["schematic"], "Regulator_Linear:AMS1117-3.3", 60 + 60 * i, 60, ref=ref, footprint="Package_TO_SOT_SMD:SOT-223-3_TabPin2")
+        for n in (1, 2, 3):
+            SC.label_pin(p["schematic"], f"{ref}.{n}", f"{ref}_{n}")      # two supply pins each that nothing drives: an error
+    fab = lambda: {x["code"]: x["why"] for x in F.fab_package(p["board"], waive=["outline", "empty", "parity"]).get("blocked_by", [])}  # noqa: E731
+    errs = [d for d in run_erc(p["schematic"], max_items=None)["details"] if d["severity"] == "error"]
+    assert len(errs) == 4 and "erc" in fab()
+    rep = json.loads(Path(p["schematic"]).with_suffix(".erc.json").read_text(encoding="utf-8"))
+    pro = Path(p["schematic"]).with_suffix(".kicad_pro")
+    data = json.loads(pro.read_text(encoding="utf-8"))
+
+    def exclude(n):
+        """The first n of them as eeschema writes it: type|x|y|first item|second item|their sheets, and a comment."""
+        rows = []
+        for s in rep["sheets"]:
+            for v in [v for v in s["violations"] if v["severity"] == "error"][:n]:
+                pin, = v["items"]
+                x, y = (round(pin["pos"][k] * 1e6) for k in "xy")
+                rows.append(["|".join([v["type"], str(x), str(y), pin["uuid"], "00000000-0000-0000-0000-000000000000", s["uuid_path"], ""]), ""])
+        data.setdefault("erc", {})["erc_exclusions"] = rows
+        pro.write_text(json.dumps(data), encoding="utf-8")
+    exclude(99)
+    shown = run_erc(p["schematic"], max_items=None)
+    assert shown["by_severity"].get("excluded") == len(errs), shown
+    assert "erc" not in fab()
+    told = DC.check_board(p["project"], skip=[s for s in DC._SECTIONS if s != "erc"])["sections"]["erc"]
+    assert sum("excluded in KiCad's ERC" in w for w in told["warnings"]) == len(errs) and not [f for f in told["failures"] if not f.startswith("lint")], told
+    exclude(1)
+    assert "erc" in fab()

@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import math
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -341,3 +342,72 @@ def test_a_small_change_a_second_layer_and_a_new_rule_make_a_fill_old(work):
     dru = Path(pcb).with_suffix(".kicad_dru")
     dru.write_text("(version 1)\n(rule wide (condition \"A.Type == 'Zone'\") (constraint clearance (min 1mm)))\n", encoding="utf-8")
     assert [x.split(" (")[0] for x in F._outdated_zones(pcb)] == ["GND on F.Cu"]
+
+
+R0603 = "Resistor_SMD:R_0603_1608Metric"
+
+
+def test_what_was_changed_by_hand_on_the_board_alone_is_told(work):
+    """Random parts at any angle and on both sides, each with at most one thing changed on the board: a mask opening or the paste taken off a pad, a pad made
+    smaller, the part taken out of the placement file. Catches: any of them in the order without a word; a part told that was only turned, put on the
+    other side, left unfitted, or drawn so in the library."""
+    from quality import properties as P
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
+    p = create_project(str(work / "h"), "h")
+    kinds = {"R1": ("Device:R", R0603), "R2": ("Device:R", R0603), "Q1": ("Transistor_BJT:MMBT3904", LOPSIDED), "J1": ("Connector_Generic:Conn_02x05_Odd_Even", HEADER)}
+    for i, (ref, (sym, fp)) in enumerate(kinds.items()):
+        SC.add_symbol(p["schematic"], sym, 50.8 + 50.8 * i, 50.8, ref=ref, footprint=fp)
+    sync_pcb_from_schematic(p["schematic"])
+    told = {"mask": "no solder mask opening on pad 1", "paste": "no solder paste on pad 1", "small": "smaller pads", "unplaced": "on the board alone", "dnp": None, "": None}
+
+    def gen(rng):
+        return {ref: (rng.choice([0, 30, 90, 137.5, 270]), rng.random() < 0.5, rng.choice([k for k in told if k != "paste" or ref != "J1"])) for ref in kinds}
+
+    def run(c):
+        path = str(work / "h" / "case.kicad_pcb")
+        shutil.copy2(p["board"], path)
+        b = load(path)
+        for fp in b.GetFootprints():
+            angle, flipped, what = c[fp.GetReference()]
+            if flipped:
+                fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+            fp.SetOrientationDegrees(angle)
+            pad = fp.FindPadByNumber("1")
+            if what in ("mask", "paste"):
+                ls = pad.GetLayerSet()
+                for layer in (pcbnew.F_Mask, pcbnew.B_Mask) if what == "mask" else (pcbnew.F_Paste, pcbnew.B_Paste):
+                    ls.RemoveLayer(layer)
+                pad.SetLayerSet(ls)
+            elif what == "small":
+                pad.SetSize(pcbnew.VECTOR2I(pad.GetSizeX() - 50000, pad.GetSizeY()))
+            elif what == "unplaced":
+                fp.SetExcludedFromPosFiles(True)
+            fp.SetDNP(what == "dnp")
+        save(b, path)
+        return F.changed_by_hand(load(path), Path(p["schematic"]), work / "h")
+
+    def holds(c, out):
+        want = {ref: told[what] for ref, (_, _, what) in c.items() if told[what]}
+        assert len(out) == len(want) and all(any(x.startswith(f"{ref} ") and text in x for x in out) for ref, text in want.items()), (c, out)
+    P.postcondition(run, gen, holds, seeds=range(40))
+    b = load(p["board"])
+    b.FindFootprintByReference("R1").SetExcludedFromPosFiles(True)
+    save(b, p["board"])
+    got = F.fab_package(p["board"], waive=["all"])
+    assert [x.split()[0] for x in got["changed_by_hand"]] == ["R1"] and any("changed on the board alone" in n for n in got["notes"]), got
+
+
+def test_a_drc_error_excluded_in_kicad_is_accepted_and_told(work):
+    """Two parts one on the other, excluded as KiCad's window does it. Catches: the order refused all the same, or given without a word of it."""
+    from kicad_mcp.pcb.pcb_more import exclude_drc_violations
+    pcb = _board(work)
+    b = load(pcb)
+    for i, ref in enumerate(("R1", "R2")):
+        _put(b, R0603, ref, 50, 50 + 1.3 * i)
+    save(b, pcb)
+    waive = [c for c in F.CHECKS if c != "drc"]
+    assert [x["code"] for x in F.fab_package(pcb, waive=waive)["blocked_by"]] == ["drc"]
+    assert exclude_drc_violations(pcb, types=["courtyards_overlap"])["excluded"] == 1
+    got = F.fab_package(pcb, waive=waive)
+    assert got["ok"] is True and any(a["code"] == "drc" and "excluded in KiCad" in a["why"] for a in got["accepted"]), got
