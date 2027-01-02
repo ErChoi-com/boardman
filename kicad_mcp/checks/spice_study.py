@@ -235,6 +235,8 @@ def run(schematic_path: str, analysis: str, params: dict, cmd: str, probes: list
     if vary is None or analysis != "op":
         figures = list(measure or [])
         out["measure"] = {m: _figure(m, analysis, *base) for m in figures}
+        if creeps := list(dict.fromkeys(c for m in figures if not isinstance(out["measure"][m], str) and (c := MEAS.creep(m, analysis, *base)))):
+            out["notes"] = creeps
     else:
         figures = list(names)
         out["nodes"] = {n: _sig(base[1][n][0]) for n in figures}

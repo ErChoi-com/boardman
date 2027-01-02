@@ -107,6 +107,29 @@ def _still_going(x, y, within: float) -> str | None:
         f", with about {100 * left / (step + left):.2g} % of its way to go" if q < 0.99 else "") + ": simulate longer"
 
 
+CREEP = 2e-5        # of the step over a whole run: less is the solver's own
+
+
+def creep(text: str, analysis: str, x, signals: dict) -> str | None:
+    """What a figure that takes the last value for the final one leaves out, though it stands: the curve ends in a slope that hardly bends, so some part of
+    the circuit is far slower than the run, and how far it still goes can't be told from here."""
+    import numpy as np
+    name, args, named = parse(text, analysis)
+    if analysis != "tran" or name not in ("rise", "fall", "overshoot", "settle") or named or len(signals_in(text, analysis)) > 1:
+        return None
+    x, y = np.asarray(x, float), np.asarray(signals[args[0]], float)
+    span, step = float(x[-1] - x[0]), abs(float(y[-1] - y[0]))
+    if not span or step <= 0.5 * float(y.max() - y.min()):
+        return None
+    moves = np.diff(y[x >= x[-1] - 0.2 * span])
+    a, b, c = np.interp([x[-1] - 0.2 * span, x[-1] - 0.1 * span, x[-1]], x, y)
+    d1, d2 = float(b - a), float(c - b)
+    if not (np.all(moves >= 0) or np.all(moves <= 0)) or not 0.9 < (d2 / d1 if d1 else 0) < 1.1 or 10 * abs(d2) <= CREEP * step:
+        return None
+    return (f"{args[0]} still creeps at the end of the run, by {1000 * abs(d2) / step:.2g} % of its step in the time of one run: something in the circuit is far slower "
+            f"than the run, and where that ends isn't in {name}, which takes the last value for the final one")
+
+
 def _edge(x, y, way: int, name: str) -> float:
     lo, hi = float(y.min()), float(y.max())
     if abs(y[-1] - y[0]) > 0.5 * (hi - lo):     # a step: between its first and last value, whatever it overshoots
