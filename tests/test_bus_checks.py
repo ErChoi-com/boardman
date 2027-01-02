@@ -496,3 +496,24 @@ def test_two_like_chips_fail_only_when_every_pin_is_held_alike():
         else:
             assert len(findings) == 1 and findings[0][2] == ["U1", "U2"] and not needs, out
     P.postcondition(run, gen, holds, seeds=range(300))
+
+
+def test_a_resistors_value_is_read_out_of_its_makers_name():
+    """Catches: 44 messages on KiCad's Jetson demo that R0402_4K7_1% says no resistance; the case size or the tolerance taken for it; a guess where two could be."""
+    from kicad_mcp.checks import bus_checks as BC
+    for text, want in (("R0402_4K7_1%", 4700), ("R_0R_0402", 0), ("R_22R_0402", 22), ("RES 4.7K 0402", 4700), ("4k7", 4700), ("10K0", 10000), ("0", 0), ("R0402", None),
+                       ("R", None), ("", None), ("DNP", None), ("R_10R_22R", None), ("R_0402_1%", None)):
+        assert BC._ohms(text) == want, text
+
+
+def test_straps_are_compared_by_what_they_are_not_by_how_they_are_written():
+    """Catches: two chips held by 10k and 10K0, or by a wire and 0 ohm, not seen to share an address; two whose strap resistors were both left at "R" called alike."""
+    from kicad_mcp.checks import bus_checks as BC
+
+    def said(a, b):
+        findings, needs = [], []
+        BC.i2c_addresses(_two_chips({"pins": [("ADCIN1", "input", (a, b))]}), findings, needs, None, lambda *x: x)
+        return len(findings), len(needs)
+    for a, b, alike in (("R 10k GND", "R 10K0 GND", True), ("R 0R GND", "GND", True), ("R 0 GND", "R 0R0 GND", True), ("R 10k GND", "R 10k +3V3", False),
+                        ("R R GND", "R R GND", False), ("R 0R GND", "+3V3", False)):
+        assert said(a, b) == ((1, 0) if alike else (0, 1)), (a, b, said(a, b))

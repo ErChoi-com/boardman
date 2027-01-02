@@ -228,9 +228,23 @@ def _joined(b, ref, pin) -> list:
     return [d["net"] for q, d in pins.items() if q != pin and (not m[1] or q in m[1]) and d.get("net") not in (None, pins[pin].get("net"))]
 
 
+def _in_a_name(value: str) -> float | None:
+    """The ohms in a Value that is a part's name, R0402_4K7_1% or R_0R_0402: of its one word that can only be ohms. None where none or several can."""
+    from . import simulate as SIM
+    words = {w for w in re.split(r"[_\s;,/]+", str(value)) if re.fullmatch(r"\d+[RKMΩ]\d*|\d+\.\d+[RKMΩ]", w.replace("k", "K").replace("r", "R"))}
+    return SIM.read_value(words.pop(), "R") if len(words) == 1 else None
+
+
+def _ohms(value) -> float | None:
+    from . import simulate as SIM
+    try:
+        return SIM.read_value(value, "R")
+    except ValueError:
+        return _in_a_name(value)
+
+
 def _in_series(b, net, needs) -> set:
     """The nets a slow bus line goes on to: past a resistor up to I2C_SERIES (0 ohm links too), a bead, a bridged jumper."""
-    from . import simulate as SIM
     out = set()
     for r, p in b.nets.get(net, []):
         if not _fitted(b, r):
@@ -240,11 +254,11 @@ def _in_series(b, net, needs) -> set:
         if o and "FERRITE" in str(b.parts[r].get("lib", "")).upper():
             out.add(o)
         elif o and r[:1] == "R":
-            try:
-                if SIM.read_value(b.parts[r].get("value", ""), "R") <= I2C_SERIES:
-                    out.add(o)
-            except ValueError as e:
-                needs.append({"check": "i2c_order", "part": net, "why": f"{r}: {e}: what is behind it is not looked at"})
+            ohms = _ohms(b.parts[r].get("value", ""))
+            if ohms is None:
+                needs.append({"check": "i2c_order", "part": net, "why": f"{r}: value {b.parts[r].get('value', '')!r} says no resistance: what is behind it is not looked at"})
+            elif ohms <= I2C_SERIES:
+                out.add(o)
     return out
 
 
@@ -358,12 +372,13 @@ _ADDRESS_PIN = re.compile(r"A\d|AD\d?|AD(D|R|DR|DRESS)?_?(SEL)?\d?|ADDR\w*|SA\d|
 _WAKE_PIN = re.compile(r"X?SHUTD?N?|XSHUT|N?RE?SE?T|EN|ENABLE|CE|N?CS|CSB|SHDN|LDAC|POR|SDWN")
 
 
-def _held_by(b, ref: str, net: str):
+def _held_by(b, ref: str, net: str, past=()):
     """What sets a pin's level, so that two pins on nets of their own can be told alike or not: the rail it is on, else the two-pin parts there (a
-    resistor of this value to that net); the net itself when any other chip or connector is on it."""
+    resistor of this value to that net; one of 0 ohm is a wire); the net itself when any other chip or connector is on it. A value that can't be read
+    is like no other: two parts left at "R" may be fitted with anything."""
     if b.ground(net) or b.rail(net) is not None:
         return net
-    far = []
+    far, wire = [], None
     for r, _ in b.nets.get(net, []):
         ends = b.two_pin(r)
         if r != ref and not (ends and re.match(r"(R|C|L|FB)\d", r)):
@@ -371,8 +386,13 @@ def _held_by(b, ref: str, net: str):
         if r != ref and ends[0] != ends[1]:
             end = ends[ends[0] == net]
             own = sorted(p for x, p in b.nets.get(end, []) if x == ref) if not (b.ground(end) or b.rail(end) is not None) else []
-            far.append((re.match(r"[A-Z]+", r)[0], str(b.parts[r].get("value", "")).strip().upper(), str(own) if own else end))      # own: a charge pump's capacitor
-    return tuple(sorted(far)) or net
+            kind, value = re.match(r"[A-Z]+", r)[0], str(b.parts[r].get("value", "")).strip().upper()
+            if kind == "R":
+                value = ohms if (ohms := _ohms(b.parts[r].get("value", ""))) is not None else f"{r}: not known"
+                if value == 0 and not own and r not in past:
+                    wire = (end, (*past, r))
+            far.append((kind, value, str(own) if own else end))      # own: a charge pump's capacitor
+    return _held_by(b, ref, *wire) if wire else tuple(sorted(far, key=str)) or net
 
 
 def i2c_addresses(b, findings, needs, corners, finding):
