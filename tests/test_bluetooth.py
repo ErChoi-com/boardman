@@ -94,7 +94,8 @@ def test_a_button_goes_over_the_air_and_rumble_comes_back():
 
 
 def test_the_same_run_is_the_same_every_time():
-    """Two processors on one air, run in turns. Catches: threads racing, an address or a key out of the host's own random numbers."""
+    """Two processors on one air, run in turns. Catches: threads racing (each program resets its chip once, at its start), an address or a key out of the
+    host's own random numbers."""
     got = [F.run_firmware(_board(), PAD, seconds=1.0, peer="ble_hid_host", out_dir=str(fw_boards.DIR / f"same{i}")) for i in range(2)]
     assert got[0]["peer"]["log"] == got[1]["peer"]["log"] and len(got[0]["peer"]["log"]) >= 4
 
