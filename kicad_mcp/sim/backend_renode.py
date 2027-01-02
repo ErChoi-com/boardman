@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import chip_platforms, renode_chip
+from . import chip_config, chip_platforms, renode_chip
 from .backend import Backend, BackendError, Snapshot
 from .firmware import BOARD_PY, LOADED, _mon_path, nothing_at, renode_args, renode_exe, watch_owner
 from .peers import MACHINE, Peer
@@ -501,7 +501,9 @@ class RenodeBackend(Backend):
         r.cmd("logLevel 3")             # errors, and once the machine is there, accesses to what it hasn't got
         name = re.sub(r"\W", "_", Path(self.plan["schematic"]).stem) or "board"
         for c in renode_chip.load_models(self.plan["includes"], renode_exe()):
-            r.cmd(c, RENODE_START_S)
+            out = r.cmd(c, RENODE_START_S, check=False)
+            if MONITOR_ERROR.search(out):
+                raise RenodeError(chip_config.faults(out, chip_platforms.index().get(self.plan["cpu"], {}).get("code", [])) or out.strip()[-2000:])
         for line in [*self.peer.load(self.dir, _mon_path, LOADED), *chip_platforms.together([self.plan["cpu"], self.peer.cpu])] if self.peer else ():
             r.cmd(line, RENODE_START_S)
         self._machine, self._peer_rest = name, b""

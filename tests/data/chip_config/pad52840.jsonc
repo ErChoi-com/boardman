@@ -1,0 +1,21 @@
+// An nRF52840 with a block of its own, a warmer thermometer and no fourth PWM.
+{
+ "like": "nrf52840",
+ "chip": "Pad52840",
+ "memory": {"ram": {"size": "0x20000"}},
+ "blocks": {
+  "temp": {"celsius": 41.5},
+  "pwm3": null,
+  "steps": {
+   "code": "StepCounter.cs", "at": "0x40030000", "irq": 48,
+   "settings": {"step_us": [20, "us", "time between two steps"]},
+   "tasks": {"START": "0x000", "STOP": "0x004", "CLEAR": "0x008"},
+   "events": {"FULL": "0x100"},
+   "shorts": {"0": ["FULL", "CLEAR"]},
+   "registers": {
+    "COUNT": {"at": "0x504", "access": "r", "what": "steps so far"},
+    "LIMIT": {"at": "0x508", "reset": "0xFFFF", "what": "the count at which FULL happens", "fields": {"LIMIT": [0, 16]}},
+   },
+  },
+ },
+}

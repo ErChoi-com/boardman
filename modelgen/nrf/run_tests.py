@@ -1,6 +1,6 @@
 """Run the manual-written tests (tests/<name>.c) on a chip's model in Renode and compare with tests/<name>.expected.json.
 
-    python3 -I run_tests.py [name ...] [chip=nrf52840] [on=ours|renode] [step_us=10] [work=<folder>] [plant=<name>:<C# text>=><C# text>] [inside=<part>,...|all] [-v]
+    python3 -I run_tests.py [name ...] [chip=nrf52840 or <config.jsonc>] [on=ours|renode] [step_us=10] [work=<folder>] [plant=<name>:<C# text>=><C# text>] [inside=<part>,...|all] [-v]
 
 on=renode: the same firmware on the platform file that Renode itself ships, for the chips it has.
 step_us: the time step between chips (Renode's quantum); the results must not depend on it.
@@ -21,9 +21,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TESTS = HERE / "tests"
-_spec = importlib.util.spec_from_file_location("chip_platforms", HERE.parents[1] / "kicad_mcp" / "sim" / "chip_platforms.py")     # by itself: the package needs KiCad
-CP = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(CP)
+
+
+def _sim(name):
+    """A module of kicad_mcp/sim by itself: the package needs KiCad."""
+    spec = importlib.util.spec_from_file_location(name, HERE.parents[1] / "kicad_mcp" / "sim" / f"{name}.py")
+    made = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(made)
+    return made
+
+
+CP, CFG = _sim("chip_platforms"), _sim("chip_config")
 sys.path.insert(0, str(HERE.parent / "gen"))
 import parts  # noqa: E402
 
@@ -66,6 +74,9 @@ def firmware(name, work):
 
 def platform(chip, on, work, tag, inside=None):
     """The .repl to load and the C# files it needs."""
+    if chip.endswith(CFG.SUFFIX):
+        config, chip = chip, Path(chip).stem
+        CP.add(chip, *CFG.build(config))
     if on == "renode":
         return Path(os.environ["RENODE"]) / "platforms" / "cpus" / f"{chip}.repl", []
     folder = work / f"{tag}.chip"

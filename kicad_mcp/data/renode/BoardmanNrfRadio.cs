@@ -1,6 +1,6 @@
 //
 // The radio of Nordic's nRF chips and the air between them (BoardmanAir).
-// Registers come as data (BoardmanNrf.cs); delays and sensitivities are the recipe's, each with its source there.
+// Registers come as data (BoardmanNrf.cs); delays and sensitivities are the chip config's, each with its source there.
 //
 // On the air are bits: access address, whitened header, payload and CRC, as the chip would send them, each packet with its own start time. A receiver takes
 // a packet only if it listened, on that frequency and mode, before the packet began, and one of its addresses fits. CRC and whitening
@@ -327,7 +327,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             regs.On("START", Start);
             regs.On("STOP", Stop, 1);
             regs.On("DISABLE", Disable, 2);
-            regs.On("RSSISTART", () => regs.After(NrfChip.Us / 4, () =>
+            regs.On("RSSISTART", () => regs.After(regs.OptionPs("rssi_us", 0.25), () =>
             {
                 var p = air?.OnAir(chip.Now + offset, Mhz, this);
                 var dbm = p == null ? -100 : air.Level(p, this);
@@ -924,7 +924,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 t = o[key ?? mode] ?? o["*"];
             }
-            return t == null ? throw new RecoverableException($"RADIO: the recipe gives no delay {what} for {key ?? mode}") : (double)t * NrfChip.Us;
+            return t == null ? throw new RecoverableException($"RADIO: the chip's config gives no delay {what} for {key ?? mode}") : (double)t * NrfChip.Us;
         }
 
         private ulong Delay(string what, string key = null) => (ulong)Math.Max(0, Signed(what, key));

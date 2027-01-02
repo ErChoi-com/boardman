@@ -1,6 +1,6 @@
 //
 // Nordic nRF chips, described as data: the register blocks come out of the maker's SVD (modelgen/nrf/layout.py), what the SVD doesn't say out of
-// a recipe (modelgen/nrf/recipes), and this file holds only behaviour, written against names. A block never knows its chip or its addresses.
+// the chip's config (chips/configs), and this file holds only behaviour, written against names. A block never knows its chip or its addresses.
 //
 // What every block shares (NrfRegs): a task acts when 1 is written or a link fires it; an event sets its register, runs the shortcuts that are
 // on, goes out to the links (PPI, or a DPPI channel where registers PUBLISH_* exist) and raises the interrupt while flag and enable are both set. Only
@@ -12,6 +12,7 @@
 //
 // Here is what every chip and every block is made of, and the switch for functions that share an address. Each block itself has a file of its own, BoardmanNrf<Block>.cs, that
 // uses this one and says what else it needs by using it; the nRF54L's own ones are BoardmanNrf54<Block>.cs. Blocks meet over links (INrfLink), pins (NrfPins) and the bus.
+// A project's own block is built on the same classes: docs/chip-configs.md.
 // What isn't modelled is logged as a warning when firmware switches it on.
 //
 using System;

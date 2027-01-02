@@ -26,7 +26,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             DeviceAddress = deviceAddress;
         }
 
-        // words that Nordic's start-up code reads and the manual doesn't list: the recipe has them by address
+        // words that Nordic's start-up code reads and the manual doesn't list: the chip's config has them by address
         public override uint ReadDoubleWord(long offset)
         {
             var hidden = regs.Options["unlisted"]?["0x" + offset.ToString("X")];

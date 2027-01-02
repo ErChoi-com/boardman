@@ -114,7 +114,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             regs.On("CTSTART", () =>
             {
                 var mine = ++ct;
-                regs.After(NrfChip.Us * 31, () => regs.Event("CTSTARTED"));
+                regs.After(regs.OptionPs("ct_us", 31), () => regs.Event("CTSTARTED"));
                 regs.After((ulong)Math.Max(regs.Reg("CTIV").Value, 1u) * 250000 * NrfChip.Us, () =>
                 {
                     if(mine == ct)
@@ -126,7 +126,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             regs.On("CTSTOP", () =>
             {
                 ct++;
-                regs.After(NrfChip.Us * 31, () => regs.Event("CTSTOPPED"));
+                regs.After(regs.OptionPs("ct_us", 31), () => regs.Event("CTSTOPPED"));
             });
             regs.On("CONSTLAT", () => { });
             regs.On("LOWPWR", () => { });

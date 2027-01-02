@@ -84,15 +84,14 @@ def _close_all():
 def cosimulate(id: str | None = None, path: str | None = None, elf: str | None = None, firmware: str | None = None, run_s: float | None = None,
                set: dict | None = None, bounce_ms: float = 0.0, usb: str | None = None, watch: list[str] | None = None,
                circuit: dict | None = None, slice_s: float | None = None, engine: str = "exact", peer: str | None = None, say: str | None = None,
-               close: bool = False) -> dict:
-    """The board's real circuit and its firmware simulated together: ngspice's voltages reach the chip's pins and ADC, and
-    what the firmware drives (levels, pulls, PWM) switches the circuit. For what bench_open's ideal inputs can't show:
-    filters, debounce, a motor pulling a rail down, a wrong pull-up. Start with path (the board's folder or .kicad_sch),
-    elf and firmware (its pin file): returns an id for the next calls, what can be set and watched.
+               chips: str | list[str] | None = None, close: bool = False) -> dict:
+    """The board's real circuit and its firmware simulated together: its voltages reach the chip's pins and ADC, what the
+    firmware drives switches the circuit. For what bench_open's ideal inputs can't show:
+    filters, debounce, a motor pulling a rail down. Start with path, elf and firmware as
+    bench_open's: returns an id for the next calls, what can be set and watched.
     set, before the run: {'STICK_X': 0.3 (of its track), 'SW5': true, 'supply': 4.6, 'rumble': 128, 'cable': false (USB's)}; bounce_ms: how long those
     switches bounce; usb: the host's output report in hex.
-    peer, at the start: a second device on the air, as run_firmware's ("ble_hid_host");
-    say: a line for it. run_s: circuit time to run (at most 2; a second takes half a minute, far more with a motor's PWM).
+    peer and chips, at the start: as bench_open's; say: a line for the peer. run_s: circuit time to run (at most 2; a second takes half a minute, far more with a motor's PWM).
     engine='live', at the start: about real time, by a small model of the circuit; `circuit` in the answer says how far off it is,
     or why ngspice ('exact') runs after all. Returns min, mean and max of the supply rails, the nets in watch and the
     load currents, new reports and serial lines, and what can't be trusted.
@@ -120,7 +119,7 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         kind = C.Cosim
         if engine == "live":
             from .cosim_live import LiveCosim as kind
-        c = kind(sch, elf, fw, slice_s=slice_s, peer=peer, **extra)
+        c = kind(sch, elf, fw, slice_s=slice_s, peer=peer, chips=chips, **extra)
         try:
             _known_parts(c, circuit)
             _watch(c, watch)
@@ -136,7 +135,7 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         c.told = _said(c)
     else:
         c = _get(id)
-        if path or elf or firmware or peer:
+        if path or elf or firmware or peer or chips:
             raise ValueError("an open co-simulation keeps its board and firmware: close it and start another")
         if engine == "live" and not hasattr(c, "live"):
             raise ValueError("engine is chosen at the start: close this one and start another")

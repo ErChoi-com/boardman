@@ -29,7 +29,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                         hit = i;
                     }
                 }
-                regs.After((ulong)(1 + 6 * (hit < 0 ? n : hit + 1)) * NrfChip.Us, () =>
+                regs.After(regs.OptionPs("start_us", 1) + regs.OptionPs("key_us", 6) * (ulong)(hit < 0 ? n : hit + 1), () =>
                 {
                     if(mine != run)
                     {

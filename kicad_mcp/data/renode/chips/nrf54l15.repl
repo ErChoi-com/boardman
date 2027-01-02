@@ -1,4 +1,4 @@
-// nRF54L15, made by modelgen/nrf/build.py from Nordic's SVD (nrf54l/nrf54l15/nrf54l15_application.svd) and recipes/nrf54l15.json. Don't edit.
+// nRF54L15, made by modelgen/nrf/build.py from Nordic's SVD (nrf54l/nrf54l15/nrf54l15_application.svd) and chips/configs/nrf54l15.jsonc. Don't edit.
 
 using "./nrf54l15/ficr.repl"
 using "./nrf54l15/rramc.repl"

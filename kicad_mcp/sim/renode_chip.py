@@ -43,7 +43,7 @@ _ADDRESS = re.compile(r"sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
 
 @functools.lru_cache(maxsize=None)
 def describe(cpu: str) -> dict:
-    if chip_platforms.source(cpu):
+    if chip_platforms.ours(cpu):
         return {}
     f = CHIPS / f"{cpu}.json"
     return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
@@ -227,7 +227,7 @@ def _selects(cpu: str) -> str:
 
 def lines(cpu: str, folder: Path) -> list[str]:
     """The chip's file, for what it says of the chip. folder: Renode's platforms/cpus."""
-    if chip_platforms.source(cpu):
+    if chip_platforms.ours(cpu):
         return chip_platforms.text(cpu).splitlines()
     return list(_platform(cpu, folder))
 
@@ -236,7 +236,7 @@ def write(cpu: str, out: Path, part: str, clock: dict, folder: Callable[[], Path
     """Writes <cpu>.repl into out; returns (our C# models that it takes, what has to be said of it). clock: said and hse, in Hz, as BoardmanClocks.cs has them.
     folder: what finds Renode's platforms/cpus."""
     from .fw_chips import limits_of
-    if chip_platforms.source(cpu):
+    if chip_platforms.ours(cpu):
         chip_platforms.write(cpu, out)
         return chip_platforms.code(cpu), []
     d = describe(cpu)

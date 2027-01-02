@@ -2,7 +2,7 @@
 
     python3 -I compare_bsim.py <nrfx folder> [scenario ...] [step_us=10] [work=<folder>] [-v]
 
-BabbleSim rounds to whole microseconds, so an event agrees within 1.05 us; what follows a packet on the air within 2 us, because Zephyr's measured delays, which our recipe has, put
+BabbleSim rounds to whole microseconds, so an event agrees within 1.05 us; what follows a packet on the air within 2 us, because Zephyr's measured delays, which our config has, put
 events 0.6 us after the air when sending and 9.4 us when receiving, and BabbleSim 1 us before and 8 us after
 (3 us for a packet sent after a received one). What its models say they get wrong (oracle/README.md) isn't compared. Needs RENODE, arm-none-eabi-gcc.
 """

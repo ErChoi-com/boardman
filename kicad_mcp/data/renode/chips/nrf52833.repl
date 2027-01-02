@@ -1,4 +1,4 @@
-// nRF52833, made by modelgen/nrf/build.py from Nordic's SVD (nrf52/nrf52833/nrf52833.svd) and recipes/nrf52833.json. Don't edit.
+// nRF52833, made by modelgen/nrf/build.py from Nordic's SVD (nrf52/nrf52833/nrf52833.svd) and chips/configs/nrf52833.jsonc. Don't edit.
 
 using "./nrf52833/ficr.repl"
 using "./nrf52833/nvmc.repl"

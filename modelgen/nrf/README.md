@@ -1,13 +1,13 @@
 # Nordic's radio chips as generated models
 
-A chip with its Bluetooth radio, made the way `../adc` makes an ADC: registers out of the maker's own data, what that data leaves out in a recipe with its
+A chip with its Bluetooth radio, made the way `../adc` makes an ADC: registers out of the maker's own data, what that data leaves out in a config with its
 sources, behaviour in C# written against names. [PLAN.md](PLAN.md) has the rules it was built by, [../reports/nordic_radio.md](../reports/nordic_radio.md) what came out.
 
-| chip | recipe | blocks |
+| chip | config | blocks |
 |---|---|---|
-| nRF52840 | `recipes/nrf52840.json` | 50 |
-| nRF52833 | `recipes/nrf52833.json`: 20 lines that say where it differs | 49 |
-| nRF54L15 | `recipes/nrf54l15.json`: another family, whose own block kinds are in `BoardmanNrf54*.cs`, `BoardmanNrfDppi.cs`, `BoardmanNrfGrtc.cs`, `BoardmanNrfRramc.cs` and `BoardmanNrfCracen.cs` | 59 |
+| nRF52840 | [`nrf52840.jsonc`](../../kicad_mcp/data/renode/chips/configs/nrf52840.jsonc) | 50 |
+| nRF52833 | [`nrf52833.jsonc`](../../kicad_mcp/data/renode/chips/configs/nrf52833.jsonc): what says where it differs | 49 |
+| nRF54L15 | [`nrf54l15.jsonc`](../../kicad_mcp/data/renode/chips/configs/nrf54l15.jsonc): another family, whose own block kinds are in `BoardmanNrf54*.cs`, `BoardmanNrfDppi.cs`, `BoardmanNrfGrtc.cs`, `BoardmanNrfRramc.cs` and `BoardmanNrfCracen.cs` | 59 |
 
 Modelled: the radio (1, 2 Mbit/s and coded) with every bit, CRC and whitening on a shared air, encryption (CCM, AAR, ECB), event links (PPI, DPPI, PPIB, EGU), TIMER, RTC,
 GRTC, clocks, power, RNG, TEMP, WDT, flash or RRAM with their times, GPIO with GPIOTE, PWM, TWIM and TWI, SPIM and SPI, UARTE and UART with flow control, and on the
@@ -45,7 +45,7 @@ By hand:
 
 ```
 export RENODE=<folder>
-python3 -I build.py <nrfx>/bsp/stable/mdk                       # SVD and recipes -> kicad_mcp/data/renode/chips/
+python3 -I build.py <nrfx>/bsp/stable/mdk                       # SVD and chips/configs -> kicad_mcp/data/renode/chips/
 python3 -I run_tests.py [name ...] [chip=nrf52833] [on=renode]  # the tests from Nordic's manual
 python3 -I run_tests.py faults                                  # each fault of faults.json has to be noticed
 python3 -I run_pair.py 5 <elf> <elf> [loss=30]                  # two chips on one air
@@ -56,8 +56,10 @@ nrfx is https://github.com/NordicSemiconductor/nrfx at 5822caf. Firmware to run:
 
 ## Another chip
 
-1. Copy the recipe of the nearest chip, or write `"like": "nrf52840"` and only the differences, each with the page of the manual it is from.
-2. `build.py`. It stops at a register the recipe names and the SVD hasn't got.
+0. For one board, without the SVD, and with blocks of your own: [docs/chip-configs.md](../../docs/chip-configs.md). What follows is for a chip that boardman is to have.
+1. In `kicad_mcp/data/renode/chips/configs/`, copy the config of the nearest chip, or write `"like": "nrf52840"` and only the differences, each with the page of the manual it is from.
+   A new kind of setting gets its line in `settings.json`: what it is, unit, limits.
+2. `build.py`. It stops at a block the config names and the SVD hasn't got.
 3. `run_tests.py chip=<new>`: what fails is a difference of the chips (say which page), or a fault.
 4. A pair of programs built for it, `run_pair.py`, with itself and with an older one.
 

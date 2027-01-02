@@ -94,7 +94,7 @@ Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `repor
 
 ## A whole radio chip (`nrf/`)
 
-Nordic's nRF52840, nRF52833 and nRF54L15 from Nordic's SVDs and a recipe each, Bluetooth radio included: [nrf/README.md](nrf/README.md), result in
+Nordic's nRF52840, nRF52833 and nRF54L15 from Nordic's SVDs and a config each, Bluetooth radio included: [nrf/README.md](nrf/README.md), result in
 [reports/nordic_radio.md](reports/nordic_radio.md). Unlike the chip models above, `run_firmware`, the bench and the co-simulation use these.
 
 ## Inputs (not in the repo)

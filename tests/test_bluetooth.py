@@ -43,7 +43,7 @@ def _usb_board() -> str:
 # ---------------------------------------------------------------------------- what is described as data
 @pytest.mark.parametrize("cpu", sorted(CP.index()))
 def test_what_the_index_names_is_in_the_chips_platform(cpu):
-    """boardman addresses blocks by the index's names. Catches: a block renamed in the recipe and not built again, an entry for a chip whose files are not there."""
+    """boardman addresses blocks by the index's names. Catches: a block renamed in the config and not built again, an entry for a chip whose files are not there."""
     chip, repl = CP.index()[cpu], CP.text(cpu)
     there = set(re.findall(r"^(\w+): ", repl, re.M))
     assert set(chip["ports"] + chip["uarts"] + chip["radio"] + chip["usb"]) | set(chip["buses"]) <= there

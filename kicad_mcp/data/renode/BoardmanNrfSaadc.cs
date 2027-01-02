@@ -19,6 +19,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             this.machine = machine;
             pins = NrfPins.Of(chip);
             analog = regs.Options["pins"].Select(p => (int)p).ToArray();
+            acquire = regs.Options["acquire_us"]?.Select(t => (double)t).ToArray() ?? new double[] { 3, 5, 10, 15, 20, 40 };
             regs.On("START", () =>
             {
                 if(!On)
@@ -129,7 +130,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var ch = list[i];
             var more = 1 << (int)regs.Reg("OVERSAMPLE").Value;
             var burst = more > 1 && Of(ch, "BURST") != 0;
-            var us = new[] { 3, 5, 10, 15, 20, 40, 40, 40 }[Of(ch, "TACQ")] + regs.Option("convert_us", 2);
+            var us = acquire[Math.Min((int)Of(ch, "TACQ"), acquire.Length - 1)] + regs.Option("convert_us", 2);
             var left = burst ? more : 1;
             void One()
             {
@@ -264,6 +265,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private uint at;
         private int room, count, run, waiting;
         private readonly int[] analog;
+        private readonly double[] acquire;
         private readonly Dictionary<int, (double Sum, int N)> held = new Dictionary<int, (double, int)>();
         private readonly Dictionary<int, double> volts = new Dictionary<int, double>();
         private readonly HashSet<int> told = new HashSet<int>();

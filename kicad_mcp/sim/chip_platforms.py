@@ -4,6 +4,7 @@ data/renode/chips/index.json has an entry for each: the part numbers it takes, t
 analog, and what the real chip has at which address. A new chip is a new entry there; nothing here knows a chip by name.
 <chip>.repl and .json are the main chip; what stands beside it (ADC, timers, radio ...) has files of its own in <chip>/, which they name. modelgen/gen/parts.py chooses which.
 Where Renode has a file for the same chip, this one is taken.
+A project's own chip (chip_config.py) is added to these while the program runs: a name of its own, which only the board that names its config gets.
 """
 from __future__ import annotations
 
@@ -20,18 +21,36 @@ AIR = "CreateBoardmanAir"
 SUPPLY = 3.3                    # volts: what the chip is taken to run from where nothing says it
 
 
+_mine: dict = {}                 # cpu -> {"entry": as in index.json, "text", "blocks"} of a project's own chip
+
+
 @cache
-def index() -> dict:
+def shipped() -> dict:
     return json.loads((FOLDER / "index.json").read_text(encoding="utf-8"))
 
 
+def index() -> dict:
+    return {**shipped(), **{cpu: m["entry"] for cpu, m in _mine.items()}}
+
+
+def add(cpu: str, blocks: dict, text: str, entry: dict):
+    """A chip of a project's own, as chip_config.build gives it."""
+    _mine[cpu] = {"entry": entry, "text": text, "blocks": blocks}
+
+
 def cpu_for(part: str) -> str | None:
-    return next((cpu for cpu, c in index().items() if re.match(c["parts"], str(part).strip(), re.I)), None)
+    if mine := re.search(r" as (\w+)$", str(part)):            # "nRF52840-QIAA as nrf52840_pad_1a2b3c": a board whose config was named
+        return mine[1] if mine[1] in _mine else None
+    return next((cpu for cpu, c in shipped().items() if re.match(c["parts"], str(part).strip(), re.I)), None)
 
 
 def source(cpu: str) -> Path | None:
     """The chip's main platform file as shipped; text() has all of it, write() makes the one that Renode loads."""
-    return FOLDER / f"{cpu}.repl" if cpu in index() else None
+    return FOLDER / f"{cpu}.repl" if cpu in shipped() else None
+
+
+def ours(cpu: str) -> bool:
+    return cpu in shipped() or cpu in _mine
 
 
 def _files(cpu: str) -> list[str]:
@@ -42,12 +61,16 @@ def _files(cpu: str) -> list[str]:
 
 def text(cpu: str) -> str:
     """The whole platform, its parts in place of the `using` of each."""
+    if cpu in _mine:
+        return _mine[cpu]["text"]
     return "\n".join(re.sub(r'^using .*\n', "", (FOLDER / f).read_text(encoding="utf-8"), flags=re.M) for f in _files(cpu))
 
 
 @cache
 def blocks(cpu: str) -> dict:
     """The maker's register data of every block: {"TIMER0": {"base", "tasks", "events", "regs", ...}}"""
+    if cpu in _mine:
+        return _mine[cpu]["blocks"]
     main = json.loads((FOLDER / f"{cpu}.json").read_text(encoding="utf-8"))
     out = dict(main["blocks"])
     for f in main.get("parts", ()):
@@ -57,6 +80,11 @@ def blocks(cpu: str) -> dict:
 
 def write(cpu: str, folder: Path) -> Path:
     """The platform in folder, with the path of its data filled in."""
+    if cpu in _mine:
+        data = Path(folder) / f"{cpu}.json"
+        data.write_text(json.dumps({"blocks": _mine[cpu]["blocks"]}), encoding="utf-8")
+        (Path(folder) / f"{cpu}.repl").write_text(_mine[cpu]["text"].replace("{data}", data.resolve().as_posix()), encoding="utf-8")
+        return Path(folder) / f"{cpu}.repl"
     for f in _files(cpu):
         path = Path(folder) / f
         path.parent.mkdir(exist_ok=True)
@@ -64,17 +92,22 @@ def write(cpu: str, folder: Path) -> Path:
     return Path(folder) / f"{cpu}.repl"
 
 
+def supply(cpu: str) -> float:
+    return index().get(cpu, {}).get("supply_v", SUPPLY)
+
+
 def ready(cpu: str, plugged: bool = False) -> list[str]:
     """Monitor lines for a machine of ours once it is loaded. plugged: a USB host's cable is in it from the start."""
     a = adc(cpu)
-    return ([f"sysbus.{a[0]} Supply {SUPPLY}", f"sysbus.{a[0]} SupplyHigh {SUPPLY}"] if a else []) + [x for x in (plugged and cable(cpu, True),) if x]
+    volts = supply(cpu)
+    return ([f"sysbus.{a[0]} Supply {volts}", f"sysbus.{a[0]} SupplyHigh {volts}"] if a else []) + [x for x in (plugged and cable(cpu, True),) if x]
 
 
 def code(cpu: str) -> list[str]:
     """The models, in the order in which Renode can compile them: each file may use the ones before."""
     if cpu not in index():
         return []
-    return [p.resolve().as_posix() for p in in_order([CS / "BoardmanUsbDevice.cs", *CS.glob("BoardmanNrf*.cs")])]
+    return [p.resolve().as_posix() for p in in_order([CS / "BoardmanUsbDevice.cs", *CS.glob("BoardmanNrf*.cs"), *map(Path, index()[cpu].get("code", ()))])]
 
 
 def classes(text: str) -> list[str]:

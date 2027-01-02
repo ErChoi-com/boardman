@@ -6,7 +6,7 @@
 Everything about a block that Nordic's file states is taken from it: each register's offset and reset value, each field's place, which
 registers are tasks, events, shortcuts, interrupt enables and (nRF53, nRF54) channel links. Arrays are written out: TASKS_CAPTURE[%s]
 becomes the tasks CAPTURE0, CAPTURE1 and so on, PSEL.SCK stays PSEL.SCK, CH[%s].PSELP is CH0.PSELP. Nothing about behaviour is in the SVD, and nothing is
-added here; what has to be said by hand is in recipes/.
+added here; what has to be said by hand is in the chips' configs.
 """
 import json
 import re

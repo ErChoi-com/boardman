@@ -80,7 +80,7 @@ def platforms_dir() -> Path:
 def platforms(match: str | None = None) -> dict[str, list[str]]:
     """Renode's own chip and board files by kind, those whose name holds every word of match; boardman: chips with models made here (chip_platforms)."""
     words = (match or "").lower().split()
-    return {"boardman": [n for n in chip_platforms.index() if all(w in n for w in words)]} | {kind: sorted(p.stem for p in (platforms_dir() / kind).glob("*.repl") if all(w in p.stem.lower() for w in words))
+    return {"boardman": [n for n in chip_platforms.shipped() if all(w in n for w in words)]} | {kind: sorted(p.stem for p in (platforms_dir() / kind).glob("*.repl") if all(w in p.stem.lower() for w in words))
             for kind in ("cpus", "boards")}
 
 

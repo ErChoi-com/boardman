@@ -11,6 +11,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     {
         public BoardmanNrfTemp(IMachine machine, string data, string block = "TEMP") : base(machine, data, block)
         {
+            Temperature = regs.Option("celsius", 25);
             regs.On("START", () =>
             {
                 var mine = ++run;
@@ -26,7 +27,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             regs.On("STOP", () => run++, 1);
         }
 
-        public double Temperature { get; set; } = 25;
+        public double Temperature { get; set; }
         private int run;
     }
 }
