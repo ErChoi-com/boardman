@@ -5,6 +5,8 @@ and a board open in the PCB editor.
 """
 from __future__ import annotations
 
+import gc
+
 from ..app import mcp
 from ..installed import how_to_get
 
@@ -35,10 +37,12 @@ def _live_board():
     except ImportError as e:
         raise RuntimeError(f"editing the board that is open in KiCad needs the package kicad-python. {how_to_get('live')}") from e
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(
-            "Could not reach a running KiCad PCB editor over the IPC API. Open the board in KiCad "
-            "(open_in_kicad), and make sure Preferences > Plugins > 'Enable KiCad API' is on. "
-            f"Detail: {e}") from e
+        why = str(e)
+    # The socket of a failed call hangs on the error's own traceback, a loop. Left for later it may be cleared up in a process forked meanwhile (a ProcessPoolExecutor's),
+    # and the socket library ends that process.
+    gc.collect()
+    raise RuntimeError("Could not reach a running KiCad PCB editor over the IPC API. Open the board in KiCad (open_in_kicad), and make sure Preferences > Plugins > "
+                       f"'Enable KiCad API' is on. Detail: {why}")
 
 
 def _info(fp) -> dict:
