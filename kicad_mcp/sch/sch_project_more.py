@@ -1170,7 +1170,8 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     sheet on that net (joined through wires, junctions and same-named labels or power symbols),
     every pin of the net in the project (net_pins), and the labels involved. When things meet at the
     point without connecting (a pin end on the middle of a wire, with no junction) the pin's net is
-    reported and the others are listed in not_connected_here. Nothing there: net is null."""
+    reported and the others are listed in not_connected_here. Nothing there: net is null. On a sheet that the project doesn't
+    use, net is null too and a note says so: KiCad's netlist has other parts under the same references."""
     from .netlist import read
     x, y = _num(x_mm, "x_mm"), _num(y_mm, "y_mm")
     sch = _sch(schematic_path)
@@ -1190,6 +1191,9 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
                     and c.find(nm) == comp})
     others = sorted({p["pin"] for p, node, pw in c.pins
                      if not pw and c.find(node) != comp and any(c.find(h) == c.find(node) for h in here)})
+    if not _in_project(sch.path):
+        return {"x_mm": x, "y_mm": y, "net": None, "pins": pins, "net_pins": pins, "labels": labels, "not_connected_here": others,
+                "note": f"no sheet of this project places {sch.path.name}, so KiCad gives its nets no names: this is what the sheet's own drawing joins", **_not_read(sch)}
     _, nets = read(str(sch.path))
     net = None
     for p in pins:
@@ -1203,6 +1207,16 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     return {"x_mm": x, "y_mm": y, "net": net["name"] if net else None, "pins": pins,
             "net_pins": sorted(f"{r}.{p}" for r, p in net["nodes"]) if net else [], "labels": labels,
             "not_connected_here": others, **_not_read(sch)}
+
+
+def _in_project(sheet: Path) -> bool:
+    """Whether the design that the sheet's folder holds has it: as its root, or placed by a sheet of it."""
+    from .sheets import project_root, tree
+    root = Path(project_root(str(sheet))).resolve()
+    try:
+        return sheet.resolve() in {root, *(Path(s["file"]).resolve() for s in tree(root))}
+    except ValueError:          # a root with no uuid: nothing says what it places
+        return True
 
 
 def _not_read(sch: SC.Sch, refs=None) -> dict:

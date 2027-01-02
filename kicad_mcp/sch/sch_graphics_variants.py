@@ -683,7 +683,8 @@ def update_symbol_from_library(schematic_path: str, lib_id: str | None = None) -
     library can be found, but for those whose pins stand elsewhere now, so that a wire would end beside
     them: these stay as they are and are listed in would_rewire with the first connection each would change.
     One named by lib_id is refreshed all the same, and nets_changed says what to wire again.
-    Returns updated / unchanged / missing lib_ids."""
+    Returns updated / unchanged / missing lib_ids; own_drawing: those with a drawing of their own in this schematic (edited here, or kept from an
+    older library) and whose symbol each is. They are not refreshed: replace_symbol puts the library's in."""
     from . import schematic as sc
     from .nets_kept import joins, unlike
     sch = Sch(schematic_path)
@@ -738,7 +739,12 @@ def update_symbol_from_library(schematic_path: str, lib_id: str | None = None) -
     updated = [lid for lid in fresh if lid not in rewired or lib_id is not None]
     if updated:
         sch.save()
-    return {"updated": updated, "unchanged": unchanged, "missing": missing,
+    own: dict = {}
+    for _, _, t in sch.placed():
+        if S.first(t, "lib_name") and (name := str(S.first(t, "lib_name")[1])) in missing:
+            own.setdefault(name, (str(S.first(t, "lib_id")[1]), []))[1].append(sc._prop(t, "Reference"))
+    return {"updated": updated, "unchanged": unchanged, "missing": [m for m in missing if ":" in m],
+            **({"own_drawing": {n: f"{lid} ({', '.join(sorted(refs))})" for n, (lid, refs) in own.items()}} if own else {}),
             **({"nets_changed" if lib_id is not None else "would_rewire": rewired} if rewired else {})}
 
 
