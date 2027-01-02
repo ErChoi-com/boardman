@@ -152,10 +152,12 @@ def load_models(sources: list[str], exe: Path) -> list[str]:
     if not sources:
         return []
     texts = {s: Path(s).read_bytes() for s in sources}
+    has = {s: {Path(s).stem, *chip_platforms.classes(t.decode("utf-8", "replace"))} for s, t in texts.items()}
+    words = {s: set(re.findall(r"\w+", t.decode("utf-8", "replace"))) for s, t in texts.items()}
     groups: list = []
-    for s, text in texts.items():
+    for s in texts:
         mine = {s}
-        for g in [g for g in groups if any(Path(o).stem.encode() in text or Path(s).stem.encode() in texts[o] for o in g)]:
+        for g in [g for g in groups if any(has[o] & words[s] or has[s] & words[o] for o in g)]:
             groups.remove(g)
             mine |= g
         groups.append(mine)

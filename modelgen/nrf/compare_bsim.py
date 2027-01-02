@@ -76,7 +76,7 @@ def firmware(nrfx, work):
 
 def run(part, elf, order, want, work, step, t0, tag):
     repl, files = T.platform("nrf52840", "ours", work, tag)
-    lines = [f"include @{f}" for f in files] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step) / 1e6:.7f}"']
+    lines = [f"include @{T.one_file(files, work / (tag + '.cs'))}", "using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step) / 1e6:.7f}"']
     at = 0.0
     for n in part:
         end = max(t for t, _ in want[n])

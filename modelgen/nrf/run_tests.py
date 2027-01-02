@@ -42,6 +42,14 @@ def program():
     return there if there.is_file() else next((there / n for n in EXES if (there / n).is_file()), there / EXES[0])
 
 
+def one_file(files, path):
+    """C# files as one: Renode compiles that in a few seconds, and a file for each part in three times as long."""
+    texts = [Path(f).read_text(encoding="utf-8") for f in files]
+    uses = dict.fromkeys(u for t in texts for u in re.findall(r"^using .*;$", t, re.M))
+    path.write_text("\n".join([*uses, *(re.sub(r"^using .*;$", "", t, flags=re.M) for t in texts)]), encoding="utf-8")
+    return path
+
+
 def words(name):
     text = (TESTS / f"{name}.c").read_text(encoding="utf-8")
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
@@ -140,7 +148,7 @@ def run(name, chip="nrf52840", on="ours", step_us="10", work=None, plant=None, e
     files = planted(files, plant, work, tag)
     air = "send" in exp and on == "ours"
     heard = work / f"{tag}.heard.json"
-    lines = [f"include {at(f)}" for f in files] + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription {at(repl)}",
+    lines = [f"include {at(one_file(files, work / (tag + '.cs')))}"] * bool(files) + ["using sysbus", "emulation SetGlobalAdvanceImmediately true", "emulation SetGlobalSerialExecution true", f'emulation SetGlobalQuantum "{float(step_us) / 1e6:.7f}"', "mach create", f"machine LoadPlatformDescription {at(repl)}",
                                                 f"sysbus LoadELF {at(elf)}"]
     if air:
         lines += ['emulation CreateBoardmanAir "air"', "connector Connect sysbus.radio air", f'air Play "{(TESTS / (name + ".expected.json")).as_posix()}"']

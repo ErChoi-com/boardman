@@ -2,7 +2,7 @@
 radio ...) in <chip>/<part>.repl, which the main file uses, with its registers in <chip>/<part>.json where the chip's are kept as data. Together they are the chip; where a part stands changes nothing about it.
 
     python3 -I parts.py <chip.repl>                    # says which parts the chip has, and which are inside the main file
-    python3 -I parts.py <chip.repl> inside=ecb,ccm     # these in the main file, every other one outside
+    python3 -I parts.py <chip.repl> inside=ecb,ccmaar  # these in the main file, every other one outside
     python3 -I parts.py <chip.repl> inside=            # every one outside; inside=all: one file
 
 The generators (../nrf/build.py, newchip.py, ../adc/build.py) write a chip this way and take the same `inside=`. A part is what shares a model: all timers of a chip are one part.

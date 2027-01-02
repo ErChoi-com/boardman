@@ -77,10 +77,15 @@ def code(cpu: str) -> list[str]:
     return [p.resolve().as_posix() for p in in_order([CS / "BoardmanUsbDevice.cs", *CS.glob("BoardmanNrf*.cs")])]
 
 
+def classes(text: str) -> list[str]:
+    """What a C# file has for others."""
+    return re.findall(r"^    public .*?\b(?:class|interface) (\w+)", text, re.M)
+
+
 def in_order(files: list) -> list[Path]:
     """C# files, each after those whose classes it uses."""
     text = {p: re.sub(r"//.*", "", p.read_text(encoding="utf-8")) for p in sorted(files)}
-    home = {name: p for p, t in text.items() for name in re.findall(r"^    public .*?\b(?:class|interface) (\w+)", t, re.M)}
+    home = {name: p for p, t in text.items() for name in classes(t)}
     needs = {p: {home[w] for w in set(re.findall(r"\w+", t)) & set(home)} - {p} for p, t in text.items()}
     out: list = []
     while len(out) < len(text):
