@@ -85,7 +85,24 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             entry = new ClockEntry(ulong.MaxValue, TimeInterval.TicksPerSecond, RunDue, machine as IEmulationElement, "nRF events",
                 enabled: false, workMode: WorkMode.OneShot);
             machine.ClockSource.AddClockEntry(entry);
+            machine.StateChanged += AwaitProcessors;
         }
+
+        // A reset gives each processor a new thread. With several chips in turns, one whose thread isn't there yet misses a turn or not as the
+        // host happens to run it, and the same run comes out otherwise: so the chips go on once it is there.
+        private void AwaitProcessors(IMachine machine, MachineStateChangedEventArgs e)
+        {
+            if(e.CurrentState != MachineStateChangedEventArgs.State.Started)
+            {
+                return;
+            }
+            foreach(var cpu in Machine.SystemBus.GetCPUs().OfType<BaseCPU>())
+            {
+                System.Threading.SpinWait.SpinUntil(() => cpu.IsHalted || cpu.TimeHandle.SinkSideActive, ThreadStartMs);
+            }
+        }
+
+        private const int ThreadStartMs = 2000;    // at most: one that never starts must not hang the others
 
         // Inside an event: that event's own time. Otherwise the machine's, with the processor's instructions so far counted.
         public ulong Now
