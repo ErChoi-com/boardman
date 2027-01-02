@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import flip, get_or_create_net, load, load_footprint, mcp, mm, pt, save
+from ..app import flip, load, load_footprint, mcp, mm, pt, save
 from ..pcb.part import spare_pads
 from ..sch import netlist as NL
 
@@ -154,7 +154,11 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         pins.update(n["pins"])
         for ref, pin in n["nodes"]:
             pad_net[(ref, pin)] = n["name"]
-    net_objs = {name: get_or_create_net(b, name) for name in {n["name"] for n in nets}}
+    net_objs = {}
+    for name in sorted({n["name"] for n in nets}):      # by its exact name: /OUT of the root sheet is not the OUT of a global label
+        if not (net := b.FindNet(name)):
+            b.Add(net := pcbnew.NETINFO_ITEM(b, name))
+        net_objs[name] = net
     assigned = 0
     went: dict = {}         # old net -> {new net: how many pads went there}
     for ref, fp in on_board.items():

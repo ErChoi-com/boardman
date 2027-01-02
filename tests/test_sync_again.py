@@ -212,3 +212,19 @@ def test_pads_without_a_pin_are_told(work):
     out = design_from_netlist(str(work / "n"), "n", "D1 Device:LED red Package_TO_SOT_SMD:SOT-23\nR1 R 1k 0603\nJ1 Connector_Generic:Conn_01x02 IN "
                               "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\n+5V: J1.1 R1.1\nA: R1.2 D1.2\nGND: J1.2 D1.1")
     assert out["pcb"]["pads_without_pin"] == {"D1": ["3"]}, out
+
+
+def test_a_sheets_own_net_and_a_global_one_of_that_name_stay_two(project):
+    """The label OUT of the root sheet is /OUT to KiCad, a global label OUT on another sheet is OUT. Catches: the second taken for the first as its name was looked up
+    loosely, which joins two nets of the schematic on the board."""
+    from kicad_mcp.sch.hierarchy import add_sheet
+    sch = project["schematic"]
+    sub = str(Path(sch).with_name("sub.kicad_sch"))
+    for sheet, ref, kind in ((sch, "R1", "local"), (sub, "R2", "global")):
+        if sheet == sub:
+            add_sheet(sch, "sub")
+        SC.add_symbol(sheet, "Device:R", 50.8, 50.8, ref=ref, footprint=KINDS["R"][1][0])
+        SC.label_pin(sheet, f"{ref}.1", "OUT", kind=kind)
+        b = load(sync_pcb_from_schematic(sch)["board"])
+    nets = {f.GetReference(): f.FindPadByNumber("1").GetNetname() for f in b.GetFootprints()}
+    assert nets == {"R1": "/OUT", "R2": "OUT"}
