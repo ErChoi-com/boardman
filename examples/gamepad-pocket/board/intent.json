@@ -1,0 +1,182 @@
+{
+ "rails": {
+  "+3V3": {
+   "nom": 3.3,
+   "min": 3.0,
+   "max": 3.37
+  },
+  "+1V8": 1.8,
+  "VBUS": {
+   "nom": 5.0,
+   "min": 4.75,
+   "max": 5.25
+  },
+  "VSYS": {
+   "nom": 5.0,
+   "min": 3.3,
+   "max": 5.25
+  },
+  "power/VBAT": {
+   "nom": 3.7,
+   "min": 3.2,
+   "max": 4.2
+  },
+  "power/CELL+": {
+   "nom": 3.7,
+   "min": 3.2,
+   "max": 4.2
+  }
+ },
+ "nets": {
+  "STICK_LX": [
+   0,
+   1.8
+  ],
+  "STICK_LY": [
+   0,
+   1.8
+  ],
+  "STICK_RX": [
+   0,
+   1.8
+  ],
+  "STICK_RY": [
+   0,
+   1.8
+  ]
+ },
+ "sources": [
+  "VBUS",
+  "power/CELL+"
+ ],
+ "loads": {
+  "VBUS": 0.5,
+  "VSYS": 0.35,
+  "power/VBAT": 0.4,
+  "+3V3": 0.04,
+  "+1V8": 0.01,
+  "rumble/MOTOR_L": 0.12,
+  "rumble/MOTOR_R": 0.12
+ },
+ "leds": {
+  "D4": {
+   "vf": 2.1,
+   "vf_tol": 0.3,
+   "cathode_v": [
+    0,
+    0.4
+   ],
+   "min_ma": 0.4,
+   "max_ma": 5
+  },
+  "D5": {
+   "vf": 2.1,
+   "vf_tol": 0.5,
+   "anode_v": [
+    3.0,
+    3.3
+   ],
+   "min_ma": 0.5,
+   "max_ma": 5
+  }
+ },
+ "i2c": {
+  "radio/SCL": {
+   "mode": "fast",
+   "cb_pf": 40
+  },
+  "radio/SDA": {
+   "mode": "fast",
+   "cb_pf": 40
+  }
+ },
+ "usb": {
+  "pullup": "internal"
+ },
+ "signals": {
+  "pulled_internally": [
+   "BTN_A",
+   "BTN_B",
+   "BTN_X",
+   "BTN_Y",
+   "BTN_UP",
+   "BTN_DOWN",
+   "BTN_LEFT",
+   "BTN_RIGHT",
+   "BTN_L",
+   "BTN_R",
+   "BTN_SELECT",
+   "BTN_START",
+   "BTN_HOME",
+   "BTN_LS",
+   "BTN_RS"
+  ]
+ },
+ "copper": {
+  "feeds": {
+   "+1V8": "U4",
+   "GND": "J1"
+  }
+ },
+ "parts": {
+  "U1": {
+   "vin_max": 28
+  },
+  "U2": {
+   "i_max": 0.2,
+   "vdo": 0.25,
+   "tj_max": 125,
+   "vin_max": 6.0
+  },
+  "U4": {
+   "i_max": 0.5,
+   "vin_max": 6.5
+  },
+  "D1": {
+   "vrwm": 6.5,
+   "clamp": [
+    [
+     1,
+     8.5
+    ],
+    [
+     17.9,
+     11.2
+    ]
+   ]
+  },
+  "D6": {
+   "vrrm": 40,
+   "if_avg": 1.0,
+   "vf": 0.6
+  },
+  "D7": {
+   "vrrm": 40,
+   "if_avg": 1.0,
+   "vf": 0.6
+  }
+ },
+ "adc": {
+  "STICK_LX": {
+   "full_scale": 1.8
+  },
+  "STICK_LY": {
+   "full_scale": 1.8
+  },
+  "STICK_RX": {
+   "full_scale": 1.8
+  },
+  "STICK_RY": {
+   "full_scale": 1.8
+  },
+  "TRIGGER_L": {
+   "full_scale": 1.8
+  },
+  "TRIGGER_R": {
+   "full_scale": 1.8
+  },
+  "VBAT_ADC": {
+   "full_scale": 2.4
+  }
+ }
+}

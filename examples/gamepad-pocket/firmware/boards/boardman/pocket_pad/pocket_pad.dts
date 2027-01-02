@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * The gamepad's own board, without its pins: those are made from design/pins.py (pins_to_overlay.py). */
+/dts-v1/;
+#include <nordic/nrf52840_qiaa.dtsi>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	model = "Boardman pocket gamepad";
+	compatible = "boardman,pocket-pad";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &program;
+	};
+
+	/* the cable's plain gamepad mode */
+	cable_hid: cable_hid {
+		compatible = "zephyr,hid-device";
+		label = "Boardman Pad";
+		protocol-code = "none";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
+		out-report-size = <16>; /* more than rumble's 9, or Zephyr waits for the rest of it */
+		out-polling-period-us = <1000>;
+	};
+};
+
+/* P0.09 and P0.10 are ordinary pins here, P0.18 is the reset pin of the programming header. */
+&uicr {
+	nfct-pins-as-gpios;
+	gpio-as-nreset;
+};
+
+&gpiote {
+	status = "okay";
+};
+&gpio0 {
+	status = "okay";
+};
+&gpio1 {
+	status = "okay";
+};
+&wdt0 {
+	status = "okay";
+};
+&pwm0 {
+	status = "okay";
+};
+&i2c0 {
+	compatible = "nordic,nrf-twim";
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_FAST>;
+};
+zephyr_udc0: &usbd {
+	compatible = "nordic,nrf-usbd";
+	status = "okay";
+};
+
+/* The places the "UF2" start program expects, without Nordic's radio program (SoftDevice):
+   its first 4 KB, the gamepad's program, what the gamepad remembers, and the start program itself at the end. */
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0 {
+			label = "mbr";
+			reg = <0x0 0x1000>;
+			read-only;
+		};
+		program: partition@1000 {
+			label = "program";
+			reg = <0x1000 0xeb000>;
+		};
+		storage_partition: partition@ec000 {
+			label = "storage";
+			reg = <0xec000 0x8000>;
+		};
+		partition@f4000 {
+			label = "uf2";
+			reg = <0xf4000 0xc000>;
+			read-only;
+		};
+	};
+};

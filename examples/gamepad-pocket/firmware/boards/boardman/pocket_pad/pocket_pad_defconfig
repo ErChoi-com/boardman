@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+CONFIG_ARM_MPU=y
+CONFIG_HW_STACK_PROTECTION=y
+CONFIG_GPIO=y
+# start at 0x1000, behind the start program's first part
+CONFIG_USE_DT_CODE_PARTITION=y
+
+# The module has no 32 kHz crystal (its pins are buttons here): the chip's own clock, corrected now and then.
+CONFIG_CLOCK_CONTROL_NRF_K32SRC_RC=y
+
+# One file to drop on the drive that the start program shows.
+CONFIG_BUILD_OUTPUT_UF2=y
+CONFIG_BUILD_OUTPUT_HEX=y

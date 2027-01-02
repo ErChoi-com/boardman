@@ -1,0 +1,6 @@
+board:
+  name: pocket_pad
+  full_name: Boardman pocket gamepad
+  vendor: boardman
+  socs:
+    - name: nrf52840
