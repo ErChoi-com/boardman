@@ -25,7 +25,7 @@ static union {
 	struct pad_in plain;
 	uint8_t sinput[SINPUT_LEN];
 } last = { .plain = PAD_IN_REST };
-static atomic_t listening, waiting; /* waiting: for room in the radio part */
+static atomic_t listening, waiting, fresh; /* waiting: for room in the radio part. fresh: the host has just begun to listen */
 
 /* ---- who made it ---- */
 
@@ -128,6 +128,7 @@ static void ccc_changed(const struct bt_gatt_attr *a, uint16_t v)
 {
 	bool on = v & BT_GATT_CCC_NOTIFY; /* a host may set the other bit too */
 
+	atomic_set(&fresh, on);
 	atomic_set(&listening, on);
 	printk("host %s\n", on ? "listens" : "stopped listening");
 }
@@ -184,7 +185,7 @@ static void answer(struct k_work *w)
 	bt_id_get(me, &n);
 	sinput_features(7500, me[sinput].a.val, to);
 
-	int err = bt_gatt_notify(NULL, &sinput_list[REPORT_ANSWER], to, sizeof(to));
+	int err = bt_gatt_notify(host, &sinput_list[REPORT_ANSWER], to, sizeof(to));
 
 	printk("asked what it can do%s\n", err ? ", but the answer failed" : "");
 }
@@ -493,21 +494,30 @@ bool ble_now(void)
 
 void ble_send(const void *report)
 {
-	static bool was_listening;
+	static uint32_t since, sent; /* ms */
+	uint32_t now = k_uptime_get_32();
 	uint16_t len = sinput ? sizeof(last.sinput) : sizeof(last.plain);
 	struct bt_gatt_notify_params p = {
 		.attr = &(sinput ? sinput_list : plain_list)[REPORT_IN], .data = &last, .len = len, .func = taken,
 	};
-	bool on = ble_listening();
 
-	if (on && (!was_listening || memcmp(&last, report, len))) { /* a fresh listener gets the state at once */
+	if (!ble_listening()) {
+		return;
+	}
+	if (atomic_cas(&fresh, 1, 0)) {
+		since = now;
+		sent = now - 1000;
+	}
+	/* A fresh listener gets the state at once. A known host counts as listening from the moment that the link is encrypted, but may still be getting
+	 * ready and miss it. So it hears it again once a second for ten seconds, or a button held since before the link would stay unseen. */
+	if (memcmp(&last, report, len) || (now - since < 10000 && now - sent >= 1000)) {
 		memcpy(&last, report, len);
+		sent = now;
 		atomic_set(&waiting, 1);
 		handed_at = k_uptime_ticks();
-		if (bt_gatt_notify_cb(NULL, &p)) {
+		if (bt_gatt_notify_cb(host, &p)) { /* without the host's name Zephyr passes over one that set the other bit too */
 			atomic_set(&waiting, 0);
-			on = false; /* no room: try again */
+			atomic_set(&fresh, 1); /* no room: try again */
 		}
 	}
-	was_listening = on;
 }

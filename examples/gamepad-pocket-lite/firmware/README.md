@@ -75,6 +75,33 @@ python3 test/usb/check.py build-usb/zephyr/zephyr.exe [xpad.c]  # asks it what W
 west build -b native_sim/native/64 test/flash -d build-flash  # saving, while the power goes away
 python3 test/flash/run.py build-flash/zephyr/zephyr.exe 15000   # a minute
 ```
+Random play, and rules that must hold whatever comes (each file says which at its top):
+
+```
+sh test/air/build.sh FOLDER && test/air/air.py FOLDER          # the real Bluetooth code, two simulated phones: 40 rounds in two to four minutes
+python ../simulate/at_random.py build/zephyr/zephyr.elf        # the finished program in the whole circuit: six short rounds, about six minutes
+```
+Both name the seed of a round that fails: `--seed N --rounds 1 -v` plays it again, and `air.py --shorten` leaves out what the failure doesn't need.
+`test/air` needs BabbleSim, the radio simulator that Zephyr itself is tested with.
+
+Old faults put back in, one at a time, to see whether these rules notice:
+
+| Fault | Noticed |
+|---|---|
+| Asking for a new host without a link freezes the program | in 6 rounds of 8 |
+| A button held since before a reconnect stays unseen (new, found by `air.py`) | in every round of `air.py` |
+| A host that asks for notifications in the less usual way gets none | in 5 rounds of 8 |
+| Switched off without telling the host | in every round of `air.py` |
+| Deaf to hosts after the cable was in | in every round of `air.py` |
+| The whole program as it was before its 24 faults were found | in every round of `air.py` |
+| Anybody may pair, asked or not | in 7 rounds of 8 |
+| The old host keeps the link when a new one is wanted | in 3 rounds of 8 |
+| Rumble goes on after the host is gone | with both of its two guards taken out: in every round. With one: no, and nothing happens then |
+| HOME reads as held for good | at once by `at_random.py` |
+| The first rumble stays at full power when only one motor runs | in 2 of 8 short rounds of `at_random.py`; always by `whole.py` |
+| A report that still waits when the link ends blocks the next link | no: Zephyr itself clears it |
+| Starting to advertise again without a pause after it failed | no: it never fails in BabbleSim. `test/run.sh` doesn't cover it either |
+
 `check.py` needs a network card "zeth" with the address 198.51.100.2 (Zephyr's `net-setup.sh`, root).
 
 The program starts at 0x26000 (or 0x27000), where the radio board's own start program looks for it (Zephyr's layout `nrf52840_partition_uf2_sdv6`).

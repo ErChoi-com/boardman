@@ -33,7 +33,8 @@ The older README says about 163 for two: its board price and shipping were estim
 - Not kept here, because they are made from the above: the order files (`make_order.py board/pocket.kicad_pcb FOLDER`), the pieces to print
   (`make_case.py FOLDER`, then `FOLDER/print`) and the program (`west build`, see its README).
 - `simulate/circuit.py`: the circuit's questions, answered by ngspice. `simulate/whole.py`: the finished program running in the whole circuit, step by
-  step, in boardman's co-simulation (needs boardman's main of 2 January 2027 or later, for its model of this radio chip).
+  step, in boardman's co-simulation. `simulate/at_random.py`: the same with random play. Both need boardman's main of 2 January 2027 or later, for its
+  model of this radio chip.
 
 ## How the work is split
 
@@ -88,10 +89,12 @@ car, and not under a pillow. The battery's own protection looks after short circ
 | The program's logic | 1.1 million checks, and 38.5 million of its whole loop with a pretended player, none wrong | plain C, `firmware/test` |
 | Settings when the power goes away while they are saved | 30 000 cuts: always the old setting or the new one | Zephyr's flash simulator, `firmware/test/flash` |
 | Program and circuit together | every button, stick, trigger and motor does its own job and no other's | co-simulation, `simulate/whole.py` |
+| ... with random play | 6 rounds on the finished program, each from switching on: buttons, sticks, motors and supply keep to the rules | the same, `simulate/at_random.py` |
 | ... against a real Linux | pairs, comes back after a lost link, sleeps and wakes, pairs anew, keeps changed buttons | the same, with Linux 6.8 and BlueZ behind a second simulated radio chip |
 | ... playing a game | one level of Freedoom from start to exit, every move chosen from the picture on the screen | the same, 10 times slower than real time |
 | From switch to the end of the radio packet | 4 ms usual, 8.4 at most, on a link with a turn every 7.5 ms | the same, 115 changes |
 | The quick circuit model against ngspice | firing, being hit and opening a door, 0.16 s each: what the program measures differs by under 6 mV in 99.9 % of the looks, by up to 83 mV for a moment while the switch chip turns; motor current by 3.5 mA at most | the same inputs at the same times |
+| Bluetooth with random play | 100 rounds on the finished program, 4 hours of play with two hosts, 10 401 presses, 308 pairings: it never froze, no button stayed down, and a host always got back in | the gamepad's own Bluetooth code and Zephyr's whole radio part in BabbleSim, `firmware/test/air` |
 | Bluetooth against a real Linux | pairs, encrypts, rumbles; 1200 presses over all 15 buttons, none missed | an earlier version of the program, in an earlier simulator |
 | Cable | seen as an Xbox-type pad or a plain one, every button at its place | the program's USB side asked what Windows and Linux ask |
 | Case | 15 printed pieces, 92 bodies with everything pressed and tilted, springs included, nothing collides, no supports needed | 3D check against a model of the stick |
