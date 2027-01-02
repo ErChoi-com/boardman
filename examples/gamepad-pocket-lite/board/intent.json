@@ -1,0 +1,130 @@
+{
+ "rails": {
+  "+3V3": {
+   "nom": 3.3,
+   "min": 3.0,
+   "max": 3.37
+  },
+  "VBAT": {
+   "nom": 3.7,
+   "min": 3.2,
+   "max": 4.2
+  },
+  "power/CELL+": {
+   "nom": 3.7,
+   "min": 3.2,
+   "max": 4.2
+  }
+ },
+ "nets": {
+  "STICK_LX": [
+   0,
+   3.3
+  ],
+  "STICK_LY": [
+   0,
+   3.3
+  ],
+  "STICK_RX": [
+   0,
+   3.3
+  ],
+  "STICK_RY": [
+   0,
+   3.3
+  ],
+  "BTN_LS": [
+   0,
+   3.3
+  ],
+  "BTN_RS": [
+   0,
+   3.3
+  ]
+ },
+ "sources": [
+  "power/CELL+",
+  "+3V3"
+ ],
+ "loads": {
+  "VBAT": {
+   "U3": 0.06,
+   "M3": 0.12,
+   "M4": 0.12
+  },
+  "power/CELL+": {
+   "Q1": 0.3
+  },
+  "+3V3": {
+   "U8": 0.001,
+   "U5": 0.005,
+   "U6": 0.005,
+   "J3": 0.001,
+   "J4": 0.001
+  },
+  "rumble/MOTOR_L": 0.12,
+  "rumble/MOTOR_R": 0.12
+ },
+ "leds": {
+  "D5": {
+   "vf": 2.0,
+   "vf_tol": 0.3,
+   "cathode_v": [
+    0,
+    0.4
+   ],
+   "min_ma": 0.4,
+   "max_ma": 5
+  }
+ },
+ "signals": {
+  "pulled_internally": [
+   "BTN_A",
+   "BTN_B",
+   "BTN_X",
+   "BTN_Y",
+   "BTN_UP",
+   "BTN_DOWN",
+   "BTN_LEFT",
+   "BTN_RIGHT",
+   "BTN_L",
+   "BTN_R",
+   "BTN_HOME"
+  ]
+ },
+ "parts": {
+  "D6": {
+   "vrrm": 40,
+   "if_avg": 1.0,
+   "vf": 0.55
+  },
+  "D7": {
+   "vrrm": 40,
+   "if_avg": 1.0,
+   "vf": 0.55
+  },
+  "Q2": {
+   "vin_max": 12,
+   "vih": 1.5
+  },
+  "Q3": {
+   "vin_max": 12,
+   "vih": 1.5
+  }
+ },
+ "adc": {
+  "MUX_OUT": {
+   "full_scale": 3.6
+  },
+  "VBAT_ADC": {
+   "full_scale": 2.4
+  }
+ },
+ "copper": {
+  "feeds": {
+   "+3V3": "U3",
+   "power/CELL+": "J2",
+   "GND": "J2"
+  }
+ }
+}

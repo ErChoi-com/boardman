@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * The ready-made radio board (Pro Micro nRF52840, SuperMini, nice!nano compatible) as this gamepad uses it, without the gamepad's
+ * pins: those are made from design/pins.py (pins_to_overlay.py). */
+/dts-v1/;
+#include <nordic/nrf52840_qiaa.dtsi>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	model = "Boardman pocket gamepad";
+	compatible = "boardman,pocket-pad";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &program;
+	};
+
+	zephyr,user {
+		supply-gpios = <&gpio0 13 GPIO_ACTIVE_HIGH>; /* inside the radio board: the 3.3 V at its hole VCC */
+	};
+
+	/* the cable's plain gamepad mode */
+	cable_hid: cable_hid {
+		compatible = "zephyr,hid-device";
+		label = "Boardman Pad";
+		protocol-code = "none";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
+		out-report-size = <16>; /* more than rumble's 9, or Zephyr waits for the rest of it */
+		out-polling-period-us = <1000>;
+	};
+};
+
+/* P0.09 and P0.10 are ordinary pins here, P0.18 is the reset pin. */
+&uicr {
+	nfct-pins-as-gpios;
+	gpio-as-nreset;
+};
+
+&gpiote {
+	status = "okay";
+};
+&gpio0 {
+	status = "okay";
+};
+&gpio1 {
+	status = "okay";
+};
+&wdt0 {
+	status = "okay";
+};
+&pwm0 {
+	status = "okay";
+};
+zephyr_udc0: &usbd {
+	compatible = "nordic,nrf-usbd";
+	status = "okay";
+};
+
+/* The places the factory's "UF2" start program expects: Nordic's radio program (SoftDevice S140 version 6), which stays there unused, the
+   gamepad's program, what the gamepad remembers, and the start program itself at the end. As in Zephyr's nrf52840_partition_uf2_sdv6.dtsi. */
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0 {
+			label = "softdevice";
+			reg = <0x0 0x26000>;
+			read-only;
+		};
+		program: partition@26000 {
+			label = "program";
+			reg = <0x26000 0xc6000>;
+		};
+		storage_partition: partition@ec000 {
+			label = "storage";
+			reg = <0xec000 0x8000>;
+		};
+		partition@f4000 {
+			label = "uf2";
+			reg = <0xf4000 0xc000>;
+			read-only;
+		};
+	};
+};

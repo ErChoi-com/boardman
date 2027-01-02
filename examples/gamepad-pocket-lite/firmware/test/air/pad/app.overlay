@@ -1,0 +1,26 @@
+/* the same order as the board's own list; the pins are this test's */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+/ {
+	zephyr,user {
+		button-gpios = <&gpio0 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>, <&gpio0 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			       <&gpio0 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>, <&gpio0 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			       <&gpio0 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>, <&gpio0 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			       <&gpio0 8 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>, <&gpio0 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			       <&gpio0 12 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>, <&gpio0 13 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			       <&gpio0 14 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		button-bits = <0 1 2 3 4 5 8 11 12 13 14>;
+	};
+};
+/* as big as the gamepad's own */
+/delete-node/ &storage_partition;
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		storage_partition: partition@0 {
+			label = "storage";
+			reg = <0x00000000 DT_SIZE_K(32)>;
+		};
+	};
+};

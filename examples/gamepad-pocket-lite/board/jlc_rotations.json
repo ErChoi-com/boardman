@@ -1,0 +1,6 @@
+{
+ "_about": "JLCPCB's own drawing of a three-legged SOT-23 is KiCad's turned half round: read from its footprints for C15127 and C20917, and two open projects saw 270, boardman's usual value, lie across the pads in JLCPCB's preview. Look at Q1, Q2, Q3, U5 and U6 in the preview all the same.",
+ "rules": [
+  {"pattern": "^SOT-23(_|$)", "rotation": 180}
+ ]
+}
