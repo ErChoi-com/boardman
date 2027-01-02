@@ -93,7 +93,8 @@ def test_the_workflows_install_from_the_list_alone():
              for v in (g.get("hash", "").partition(":")[2], g.get("at"), g.get("download"), g.get("deb"), *g.get("pip", []), *g.get("apt", [])) if v and len(str(v)) > 6}
     for f in (ROOT / ".github" / "workflows").glob("*.yml"):
         text = "\n".join(ln.partition(" #")[0] for ln in f.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("#"))
-        assert "install.py --yes" in text, f.name
+        # one that runs no command of its own, as the web page's, has nothing to install
+        assert "install.py --yes" in text or not re.search(r"^\s*(- )?run:", text, re.M), f.name
         assert not [n for n in named if n in text], f.name
         assert not re.findall(r"choco install|winget install|pacman -S|pip install|add-apt-repository", text), f.name
 

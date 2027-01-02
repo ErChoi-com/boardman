@@ -11,11 +11,11 @@ simulated PC gets the USB report.
 *One press of A in the [test bench](docs/bench.md#looking-inside), followed through the schematic, the chip and the firmware. All of it is
 simulated, and recorded from one run. On the board it takes 5.5 milliseconds; here it is slowed down to about 20 seconds.*
 
-**Play with it yourself:** [the gamepad in one HTML file](docs/demo/gamepad.html). Download it (the arrow at the top right of that page) and open
-it in a browser, on a computer or a phone. Press its buttons, move its sticks, and follow each through the circuit, the chip and the firmware. It
-needs nothing installed. It plays back recorded runs of the simulation; [how to make one of your board](docs/bench.md#one-file-to-give-away).
+**[Play with it yourself](https://erchoi-com.github.io/boardman/gamepad.html)**, in your browser, on a computer or a phone. Press the gamepad's buttons, move its sticks, and
+follow each through the circuit, the chip and the firmware. It plays back recorded runs of the simulation, one control at a time. The page is
+[a single HTML file](docs/demo/gamepad.html); [here is how to make one of your board](docs/bench.md#one-file-to-give-away).
 
-[![The gamepad's page: the left stick is held to the right, the computer receives X = 253, and beside the board the schematic, the chip and the firmware show the line that read it](docs/images/gamepad-demo.jpg)](docs/demo/gamepad.html)
+[![The gamepad's page: the left stick is held to the right, the computer receives X = 253, and beside the board the schematic, the chip and the firmware show the line that read it](docs/images/gamepad-demo.jpg)](https://erchoi-com.github.io/boardman/gamepad.html)
 
 Boardman is an MCP server: a set of tools that Claude uses while you say what you want. It is for people who design small microcontroller boards
 and want to find the mistakes before they pay for the board.
