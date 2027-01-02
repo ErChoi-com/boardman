@@ -102,8 +102,13 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, se
 def brief(v: dict) -> dict:
     """One violation in a line."""
     items = v.get("items", [])
-    return {"type": v.get("type"), "severity": v.get("severity"), "description": v.get("description"), **_items(items),
+    return {"type": v.get("type"), "severity": v.get("severity"), **({"excluded": True} if v.get("excluded") else {}), "description": v.get("description"), **_items(items),
             "at_mm": [items[0]["pos"]["x"], items[0]["pos"]["y"]] if items and "pos" in items[0] else None}
+
+
+def counts(v: dict) -> bool:
+    """Whether a message of run_erc or run_drc is an error that nobody excluded in KiCad."""
+    return v.get("severity") == "error" and not v.get("excluded")
 
 
 def picked(violations: list, severity: str = "all", types: list[str] | None = None) -> list[tuple]:

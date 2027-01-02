@@ -1029,7 +1029,9 @@ def check_copper_board(sch: Path, pcb: Path, it: dict, stale=stale_zones) -> dic
             if amps > 0:
                 if not consumers[net]:
                     needs.append({"check": "load", "net": net, "power_path": True,
-                                  "why": f"{amps} A on {net} and no part on it to draw it: name it in loads"})
+                                  "why": f"{amps:g} A on {net} and no part on it to draw it: " + (
+                                      f"{', '.join(off)} on it {'is' if len(off) == 1 else 'are'} not fitted (do not populate). If that was the load, take it out of loads, or give "
+                                      f"it as {{{off[0]!r}: {amps:g}}}, which counts only while the part is fitted" if (off := [r for r in b.left_open.get(net, ()) if not _is_passive(r)]) else "name it in loads")})
                 else:
                     groups[net] = {"amps": amps, "cands": consumers[net]}
     for ref, r in regs.items():

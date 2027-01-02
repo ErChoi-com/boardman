@@ -1124,3 +1124,35 @@ def test_a_net_behind_a_divider_is_told_at_the_rails_nominal_voltage(work):
         SC.label_pin(sch, pin, "HALF")
     b = _D()._Board(sch, _D().load_intent({"rails": {"+9V": {"nom": 9, "min": 5, "max": 12}}}, sch))
     assert b.volts("+9V") == (9, 5, 12) and all(abs(v - 4.5) < 0.01 for v in b.volts("HALF")), b.volts("HALF")
+
+
+def test_an_led_whose_feed_is_not_fitted_is_off_not_overdriven(work):
+    """A fuse marked do-not-populate in front of R1 and a red LED, straight or behind a ferrite. Catches: "led_current -6.06 mA", a fault of a current that isn't
+    there; the same said of an LED drawn the wrong way round, which is one."""
+    import _validation as V
+    from kicad_mcp.sch.sch_project_more import set_symbol_flags
+    plug = ("Connector_Generic:Conn_01x02", "IN", "")
+    parts = {"J1": plug, "F1": "1A", "FB1": "600R", "R1": "330", "D1": "red"}
+    nets = {"+5V": ["J1.1", "F1.1"], "GND": ["J1.2", "D1.1"], "FUSED": ["F1.2", "FB1.1"], "CLEAN": ["FB1.2", "R1.1"], "A": ["R1.2", "D1.2"]}
+    sch = V.schematic(work / "a", parts, nets)
+    led = lambda s, **more: [(f["ok"], f["value"]) for f in _D().check_design(s, more)["findings"] if f["check"] == "led_current"]  # noqa: E731
+    (ok, ma), = led(sch)
+    assert ok and 8 < ma < 10
+    set_symbol_flags(sch, "F1", dnp=True)
+    got = _D().check_design(sch, {})
+    assert not got["findings"] and got["passed"] is None and "off: F1 is not fitted" in got["needs"][0]["why"], got
+    assert led(sch, leds={"D1": {"anode_v": 5}})[0][0] is True          # fed otherwise, as the intent says
+    wrong = V.schematic(work / "b", {"J1": plug, "R1": "330", "D1": "red"}, {"+5V": ["J1.1", "D1.1"], "GND": ["J1.2", "R1.2"], "A": ["R1.1", "D1.2"]})
+    assert led(wrong)[0][0] is False
+
+
+def test_a_test_point_at_an_led_hides_nothing(work):
+    """30 mA through a red LED with a test point on its anode. Catches: "no single series resistor", so not checked. A connector there can feed it: still not judged."""
+    import _validation as V
+    plug = ("Connector_Generic:Conn_01x02", "IN", "")
+    for more, judged in ((("Connector:TestPoint", "A", ""), True), (("Connector_Generic:Conn_01x01", "A", ""), False)):
+        ref = "TP1" if judged else "J2"
+        sch = V.schematic(work / ref, {"J1": plug, "R1": "100", "D1": "red", ref: more},
+                          {"+5V": ["J1.1", "R1.1"], "GND": ["J1.2", "D1.1"], "A": ["R1.2", "D1.2", f"{ref}.1"]})
+        got = _D().check_design(sch, {})
+        assert [f["ok"] for f in got["findings"]] == ([False] if judged else []) and bool(got["needs"]) is not judged, got

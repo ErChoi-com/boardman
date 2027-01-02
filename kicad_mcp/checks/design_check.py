@@ -60,7 +60,7 @@ from . import check_voltages as CV
 from . import simulate as SIM
 from ..app import mcp
 from ..kicad.cli import meanwhile
-from ..sch.netlist import parts_and_nets
+from ..sch.netlist import called, nets_apart, parts_and_nets
 from .verdict import NO_SUCH_THING, not_there, overall, unchecked, verdict
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
@@ -266,7 +266,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None, known:
             raise ValueError(f"{f.name} is not valid JSON: {e}") from None
     it = _dict(intent, "intent")
     _only(it, _KEYS, "intent")
-    parts, knets = known or parts_and_nets(schematic_path)
+    parts, knets = known or nets_apart(*parts_and_nets(schematic_path))
     nets = {n.lstrip("/") for n in knets}
     by_label: dict = {}         # a net inside one sheet is '/usb/VBUS_HOST' to KiCad and VBUS_HOST to whoever named it
     for n in sorted(nets):
@@ -279,13 +279,13 @@ def load_intent(intent, schematic_path: str, missing: list | None = None, known:
             if len(by_label[n]) > 1:
                 raise KeyError(f"{what}: {n!r} names a net on more than one sheet: {by_label[n]}; give its sheet too")
             return by_label[n][0]
-        if not isinstance(n, str) or n.lstrip("/") not in nets:
+        if not isinstance(n, str) or called(n, nets) not in nets:
             if missing is not None and isinstance(n, str):
                 gone.append((what, n.lstrip("/"), f"intent {what} names net {n!r}, which is not in the schematic "
                                                   f"(renamed or removed?)"))
                 return n.lstrip("/")
             raise KeyError(f"{what}: no net {n!r}; nets: {near(nets, n)}")
-        return n.lstrip("/")
+        return called(n, nets)
 
     def ref(r, what):
         if not isinstance(r, str) or r not in parts:
@@ -395,17 +395,24 @@ def load_intent(intent, schematic_path: str, missing: list | None = None, known:
 
 
 # ----------------------------------------------------------------------------- netlist helpers
+def fitted_loads(it: dict, fitted) -> tuple[dict, list[str]]:
+    """(the intent without what its loads give to parts that are not in `fitted`, what was left out)."""
+    per_net = it.get("load_parts", {})
+    gone = [f"loads.{n}: {r} is not fitted (do not populate): its {a:g} A are left out" for n, per in per_net.items() for r, a in per.items() if r not in fitted]
+    if not gone:
+        return it, []
+    left = {n: {r: a for r, a in per.items() if r in fitted} for n, per in per_net.items()}
+    return {**it, "load_parts": left, "loads": {**it.get("loads", {}), **{n: sum(per.values()) for n, per in left.items()}}}, gone
+
+
 class _Board:
     def __init__(self, schematic_path: str, it: dict):
         self.path = schematic_path
-        parts, knets = parts_and_nets(schematic_path)
+        parts, knets = nets_apart(*parts_and_nets(schematic_path))
         self.parts = {r: info for r, info in parts.items() if not info.get("dnp")}      # one not fitted connects nothing and carries nothing
         self.not_fitted = set(parts) - set(self.parts)
-        fitted = {n: {r: a for r, a in per.items() if r in self.parts} for n, per in it.get("load_parts", {}).items()}
-        self.not_drawn = [f"loads.{n}: {r} is not fitted (do not populate): its {a:g} A are left out"
-                          for n, per in it.get("load_parts", {}).items() for r, a in per.items() if r not in self.parts]
-        self.it = {**it, "load_parts": fitted, "loads": {**it.get("loads", {}), **{n: sum(per.values()) for n, per in fitted.items()}}} \
-            if self.not_drawn else it
+        self.left_open = {n.lstrip("/"): gone for n, pins in knets.items() if (gone := sorted({r for r, *_ in pins if r in self.not_fitted}))}
+        self.it, self.not_drawn = fitted_loads(it, self.parts)
         self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins if r in self.parts] for n, pins in knets.items()}
         self.pins: dict = {}
         for n, pins in self.nets.items():
@@ -427,6 +434,19 @@ class _Board:
             if ns and net in ns and ns[0] != ns[1]:
                 out.append((r, ns[1] if ns[0] == net else ns[0]))
         return sorted(set(out))
+
+    def cut_off_by(self, net) -> list[str]:
+        """The parts that are not fitted and would join this net, or one that fitted two-pin parts join it to, to something: what it has no
+        voltage for. None of a rail's: that has its own."""
+        seen, todo, gone = set(), [net], set()
+        while todo:
+            n = todo.pop()
+            if n in seen or self.rail(n) is not None:
+                continue
+            seen.add(n)
+            gone |= set(self.left_open.get(n, ()))
+            todo += [x for r, _ in self.nets.get(n, []) for x in self.two_pin(r) or ()]
+        return sorted(gone)
 
     def dc_dead_end(self, net, via) -> bool:
         """True when net's only connections besides part `via` are capacitor pins: no DC path on."""
@@ -702,7 +722,7 @@ def _leds(b: _Board, findings, needs):
             guessed = f"Vf {d['vf']:g} V is a guess from the value {info.get('value')!r}, not this part's figure: give leds.{ref}.vf from its datasheet"
         series = None
         for side, net, other in (("A", a, k), ("K", k, a)):
-            pins = b.nets.get(net, [])
+            pins = [(r, p) for r, p in b.nets.get(net, []) if not CV._NO_PART.search(b.parts[r].get("lib", ""))]      # a test point drives nothing
             rs = b.on(net, "R")
             if len(pins) == 2 and len(rs) == 1:
                 series = (side, rs[0][0], rs[0][1], other)
@@ -737,6 +757,10 @@ def _leds(b: _Board, findings, needs):
         f = lambda s, k_, v, rr: (s - v - k_) / rr * 1000  # noqa: E731
         rng = _corners(f, [(vs[1], vs[2]), (vk[1], vk[2]), (vf - vft, vf + vft), (R * (1 - t), R * (1 + t))])
         least = _LED_DARK_MA if d["min_ma"] is None else d["min_ma"]
+        if rng[1] <= 0 and (gone := [x for n in (src, sink) if n not in b.it["rails"] for x in b.cut_off_by(n)]):
+            needs.append({"check": "led_current", "part": ref, "why": f"off: {', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not fitted (do not populate), and nothing "
+                          f"else known feeds it. If something does, give leds.{ref}.anode_v or cathode_v [min, max]"})
+            continue
         findings.append(_finding("led_current", ref, [ref, r],
                                  f"({src} {vs[0]:g} V − Vf {vf:g} V − {sink} {vk[0]:g} V) / {r} {R:g} Ω",
                                  f(vs[0], vk[0], vf, R), "mA", rng, (least, d["max_ma"])))
@@ -1406,7 +1430,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         return None if any(not r.startswith("#") for r in parts) else "the schematic has no parts"
 
     def erc(fails, warns):
-        from .cli_tools import not_reported, run_erc
+        from .cli_tools import counts, not_reported, run_erc
         from ..sch.schematic_extra import lint_schematic
         gaps = []
         rep = run_erc(str(sch), max_items=None)
@@ -1414,9 +1438,10 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             gaps.append(off)
         for v in rep["details"]:
             twice, joined = v.get("type") == "multiple_net_names", joins_two_nets(v)
-            (fails if joined or v.get("severity") == "error" else warns).append(
+            (fails if joined or counts(v) else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
                 + (" (KiCad names two names per net, there may be more)" if twice else "")
+                + (" (an error, excluded in KiCad's ERC)" if v.get("excluded") and v.get("severity") == "error" else "")
                 + (" - two nets are joined here; if that is meant, exclude this message in KiCad's ERC" if joined else ""))
         for i in lint_schematic(str(sch)).get("issues", []):
             if i.get("severity") == "error":
@@ -1564,7 +1589,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     def board(fails, warns):
         if not has_parts:
             return {"skipped": True, "why": no_board}
-        from .cli_tools import PARITY_KINDS, not_reported
+        from .cli_tools import PARITY_KINDS, counts, not_reported
         from ..app import load
         from ..output.fab import differences, stale_packages, unsourced_footprints, unsourced_say
         from ..pcb.edge_check import check_edge_connectors
@@ -1574,8 +1599,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         gaps = [f"edge connector {x}" for x in edge["not_checked"]]
         rep = drc.result()
         for v in rep["details"]:
-            (fails if v.get("severity") == "error" else warns).append(
-                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
+            (fails if counts(v) else warns).append(
+                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
+                + (" (an error, excluded in KiCad's DRC)" if v.get("excluded") and v.get("severity") == "error" else ""))
         if rep["unconnected"]:
             fails.append(f"{rep['unconnected']} unrouted connection(s)")
         fps = load(str(pcb))
@@ -1589,6 +1615,13 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             gaps.append(off)
         if rep.get("schematic_parity_not_checked"):
             gaps.append(f"schematic against PCB: {rep['schematic_parity_not_checked']}")
+        from ..pcb.part import spare_pads
+        drawn = nets_apart(*parts_and_nets(str(sch)))[0] if sch.exists() else {}
+        for fp in sorted(fps.GetFootprints(), key=lambda f: f.GetReference()):
+            pins = drawn.get(fp.GetReference(), {}).get("pins", {})
+            if spare := spare_pads([p.GetNumber() for p in fp.Pads() if p.IsOnCopperLayer()], pins):
+                warns.append(f"{fp.GetReference()}'s footprint {fp.GetFPID().GetLibItemName()} has pad{'s' * (len(spare) > 1)} {', '.join(spare[:6])}{' ...' if len(spare) > 6 else ''}, "
+                             f"and its symbol ({len(pins)} pins) has none of that number: joined to nothing. Hold the symbol's pin numbers against the datasheet")
         old = stale_packages(pcb)
         fails += old
         for lib_name, refs in unsourced_footprints(fps, pcb.parent).items():

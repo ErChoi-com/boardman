@@ -765,7 +765,8 @@ class _Tree:
         return down
 
     def volts(self, net):
-        """(nom, min, max) of a net: its own rail, else the rail of its component's supply side."""
+        """(nom, min, max) of a net: its own rail, else the rail of its component's supply side, else the range the intent's nets give for
+        what comes in there by a connector, as check_voltages takes it."""
         v = self.b.rail(net)
         if v is not None:
             return v
@@ -776,6 +777,10 @@ class _Tree:
             v = self.b.rail(n)
             if v is not None:
                 return v
+        for n in self.supply(comp):
+            if n in self.b.it.get("nets", {}) and any(CV.CONNECTOR_REF.match(r) for r, _ in self.b.nets.get(n, [])):
+                lo, hi = self.b.it["nets"][n]
+                return (lo + hi) / 2, lo, hi
         return None
 
 

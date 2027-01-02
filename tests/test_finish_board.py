@@ -21,6 +21,8 @@ from kicad_mcp.app import forget, load, mm
 from kicad_mcp.pcb.board import set_board_outline
 from kicad_mcp.checks.cli_tools import run_drc
 from kicad_mcp.design.netlist_design import design_from_netlist
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch.sch_project_more import set_symbol_flags
 
 NET = """U1 Regulator_Linear:AMS1117-3.3 AMS1117-3.3
 J1 Connector_USB:PLACEHOLDER USB-C Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12
@@ -562,6 +564,11 @@ def test_a_clean_board_with_power_copper_too_thin_is_tried_again_and_told(work, 
     told, unknown = F._power_copper(base)
     assert told and all(t.startswith("VBUS: track") for t in told) and "allowed" in told[0], told
     assert unknown == ["1.5 A on +3V3 and no part on it to draw it: name it in loads"]
+    sch = str(Path(base).with_suffix(".kicad_sch"))
+    SC.add_symbol(sch, "Timer:NE555D", 250, 150, ref="U9", footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+    SC.connect_power(sch, "U9.8", "+3V3")
+    set_symbol_flags(sch, "U9", dnp=True)
+    assert "U9 on it is not fitted" in F._power_copper(base)[1][0] and "{'U9': 1.5}" in F._power_copper(base)[1][0]
     for loads, says in (({"+3V": 1.5}, "no net '+3V'"), ({"+3V3": "much"}, "loads")):         # why not, instead of a silence that reads as fine
         intent.write_text(json.dumps({**it, "loads": loads}), encoding="utf-8")
         told, unknown = F._power_copper(base)
