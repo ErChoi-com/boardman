@@ -149,3 +149,29 @@ def test_a_class_that_a_wildcard_overrules_says_so(board):
     by = {c["name"]: c["nets"] for c in rules.list_net_classes(board)["classes"]}
     assert "GND" in by["All"] and "GND" in by["Sig"], by
     assert "other_class_first" not in rules.set_net_class(board, "Aa", track_width_mm=0.3, nets=["GND"])
+
+
+def test_a_pattern_that_matches_no_net_is_named(board):
+    """Catches: patterns=['PWR_*'] where the nets are /PWR_A and /PWR_B saved without a word, every track at the Default width. What matches is asked of KiCad,
+    which reads wildcards and regular expressions; the class it makes for that, and the patterns of others, must not stay or go."""
+    from kicad_mcp.pcb import routing as R, rules
+    for i, n in enumerate(("/PWR_A", "/PWR_B", "GND")):
+        R.add_track(board, [[110 + 2 * i, 110], [110 + 2 * i, 112]], width_mm=0.25, net=n)
+    rules.set_net_class(board, "GROUND", track_width_mm=0.5, patterns=["G*"])
+    r = rules.set_net_class(board, "PWR", track_width_mm=0.8, patterns=["/PWR_*", "PWR_*", "/PWR_[AB]", "/pwr_a"])
+    assert [x.split(":")[0] for x in r["patterns_without_net"]] == ["PWR_*", "/pwr_a"] and "/PWR_A" in r["patterns_without_net"][0], r
+    assert "patterns_without_net" not in rules.set_net_class(board, "PWR", patterns=["*PWR*"])
+    got = rules.list_net_classes(board)
+    assert {c["name"]: c["nets"] for c in got["classes"]} == {"Default": [], "GROUND": ["GND"], "PWR": ["/PWR_A", "/PWR_B"]} or \
+        {c["name"]: c["nets"] for c in got["classes"] if c["name"] != "Default"} == {"GROUND": ["GND"], "PWR": ["/PWR_A", "/PWR_B"]}, got
+    assert {p["pattern"] for p in got["patterns"]} == {"G*", "/PWR_*", "PWR_*", "/PWR_[AB]", "/pwr_a", "*PWR*"}, got
+
+
+def test_the_preset_says_what_it_does_not_cover(board):
+    """JLCPCB wants 0.28 mm from a part's hole to a track, and KiCad's one setting for holes is the 0.2 that vias need. Catches: a board that passes its DRC by the
+    preset and is then refused by fab_package, with nothing said of it before."""
+    from kicad_mcp.pcb import rules
+    got = rules.set_design_rules(board, preset="jlcpcb")
+    limits, _ = rules.fab_limits(board, "jlcpcb")
+    assert got["besides_these"] == {k: v for k, v in limits.items() if not k.startswith("min_")} and got["besides_these"]["part_hole_to_track_mm"] == 0.28, got
+    assert "besides_these" not in rules.set_design_rules(board, min_clearance_mm=0.2)

@@ -695,7 +695,8 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
         cut = set(out["unrouted"])
         checked(m, text0, sch, [set(ps) - cut for ps in nets.values()])
         sch.save()
-    return out
+    from .sch_project_more import _not_read
+    return out | _not_read(SC.Sch(schematic_path))
 
 
 def checked(m: _Model, before: str, sch, asked: list[set]) -> None:

@@ -4,22 +4,17 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 
 2. VBAT on a connector [0, 3.6] feeding an MCU plus a 10k pull-up to a GPIO: "not checked", the hint says to list the pin's net under adc.
 3. VIN [0, 12] -> series Schottky -> 10k/10k -> ADC 3.3 V: "not checked", reaches about 5.8 V.
-4. Regulator behind a fuse or ferrite: stress fails "no voltage known for VF" although VBUS has a range (main too).
-5. i2c_order: messages about resistors whose Value it can't read (R0402_4K7_1%, R_0R_0402): 44 on jetson, 8 on vme-wren.
-6. VDD typed passive passes when marked no-connect.
 8. Windows CI: circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
 11. XL4016's reference (1.25 V) has no limits in the table: its datasheet is not read, so ±1 % is taken and said. MP1584's, XL4015's and TPS562200's limits hold at 25 °C only.
 
 ## From the whole-version audit of 1684ddf (none worse than main)
 - stale copper is judged twice, with different tolerances
-- set_design_rules gives JLCPCB boards 0.2 mm hole clearance where its limits ask 0.28 for part holes (data/fabs.json); 1 oz is 0.0347 or 0.035 mm
+- set_design_rules gives JLCPCB boards 0.2 mm hole clearance where its limits ask 0.28 for part holes: KiCad has one setting for both. The answer names it (besides_these), and fab_package holds the board to it
 - value parsing, ground lists and MOSFET handling exist twice
-- excluded ERC errors still count (same on main)
 - release notes: passed may be None; sublayers is a list; net_lengths raises on unknown nets; "1M" is mega; run_firmware refuses another chip's pin file
 
 ## In the simulation
 - generated I2C models: a second register pointer after a repeated START with no read in between is taken as data (Renode doesn't tell a model of that START)
-- the design, stress and voltage checks still take nets /OUT and OUT for one; the simulations tell them apart
 - Renode 1.17.1 fails by itself on an RTC that gives the time base (ST's RTC_ALARM examples on F407, F767 and H753: "un-representable DateTime") and on the L072's RTC wake-up timer (a division by zero)
 - an interrupt of the clock control (HSE ready) never comes, so a program that waits for it stands still
 - an RP2040's PWM or PIO that changes a pin tens of millions of times a second is followed edge by edge: 30 to 70 s of work for a simulated second and more
@@ -30,31 +25,18 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 - the clock that a program sets (PLL) is held against the pin file's sysclk_hz in run_firmware; not on the bench or in cosimulate
 - a design file that has a second name (a hard link): the other name keeps the old text
 - an STM32F1 as SPI slave with its inputs floating is judged as three dead lines, and a timer's input capture on an F1 is listed as set up otherwise
-- parts list: a part with a tolerance or an MPN among like ones without it goes into their line, or gets a line whose label doesn't say what differs; like parts whose references start with other letters (SW, RST_SW) get lines of their own
+- parts list: like parts whose references start with other letters (SW, RST_SW) get lines of their own when neither has a part number
 - a program that slows its clock at the end of a run is told that its ticks are wrong (F0, F4, F7, L0; read, not run)
-- I2C address resistors: two whose Value was never filled in count as alike; 0 ohm and a wire, 10k and 10K0 don't
-- a step response with a slow part of 1000 runs gives rise and overshoot without a word (settling is refused)
-- "exclude from placement" set on the board alone, a pad's mask opening removed or a pad shrunk by hand: fab says nothing
 
 ## Left out of the connection fixes (0e40d2b)
-- the router and moving a part with its wires pass over a part whose drawing is missing, without naming it; auto_layout_schematic stops and says only the drawing's name
+- auto_layout_schematic stops at a part whose drawing is missing and says only the drawing's name
 - sheets used more than once: pins are named by one of the copies
-- set_net_class patterns that match no net are not reported
-- update_symbol_from_library calls drawings with a name of their own "missing" and does not refresh them
+- update_symbol_from_library names the parts that have a drawing of their own (own_drawing) and does not refresh them
 - tidy(grid=...) refuses a sheet drawn on half steps, as putting it on 1.27 mm would join pins: it has no smaller grid of its own accord
 - 14 of 15 stock barrel jacks don't tell their mouth: boards stay "partly checked" until the footprint has a PCB Edge marker
 
 ## From the audit of 8bb0474
-- a DNP fuse in front of an LED: check_design fails with "led_current -6.06 mA"; the LED is off
-- an overloaded LED with a test point or header on its anode net is "not checked"; a bare test point drives nothing
-- a package of another board in the same out_dir is replaced without a word
-- sch_nets.py (name_net, reconnect_pin: each `_Conn(sch, by_name=False)`) builds connections without the project's own references
-- schematic_connections_at on a sheet no project uses mixes its pins with another part's net (jetson usb.kicad_sch)
-
-## From the check of 1f4c803 (GO)
-- fab.py _foreign: drop .gbr from the pattern (closes the last way to lose hand-made files: no manifest, <board>-JLCPCB.zip and gerbers/<board>-*.gbr); ignore entries of "files" that are not text
-- circuit_props.py reads the intent's loads directly: unfitted parts still count there
-- a load given as a number on a rail whose only consumer is unfitted: the message should say so
+- an overloaded LED with a header or connector on its anode net is "not checked"
 
 ## From the stress test on other people's designs (pull request 66)
 - a redraw leaves alone: a sheet that is placed more than once, and one whose sheet boxes carry a bus
@@ -82,7 +64,6 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 - each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
 - a narrow way through a pour is not held to a current: its volts are counted, its warmth isn't. check_copper names each supply net that has a pour (needs, "pour_current"); for ground it only says so in not_checked
 - a load that a transistor to ground switches is followed through one transistor and its sense resistor; a net a chip drives (a motor driver's output) is laid wide enough and named as not judged
-- a two-pin LED on a three-pad footprint is taken without a word
 - with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
 - place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
   other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out

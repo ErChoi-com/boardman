@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pcbnew
 
-from ..app import flip, get_or_create_net, load, load_footprint, mcp, mm, pt, save
+from ..app import flip, load, load_footprint, mcp, mm, pt, save
+from ..pcb.part import spare_pads
 from ..sch import netlist as NL
 
 _FLAGS = {"exclude_from_bom": pcbnew.FP_EXCLUDE_FROM_BOM, "exclude_from_pos_files": pcbnew.FP_EXCLUDE_FROM_POS_FILES,
@@ -15,6 +16,8 @@ _FLAGS = {"exclude_from_bom": pcbnew.FP_EXCLUDE_FROM_BOM, "exclude_from_pos_file
 _APART = ("old_tracks_join: nets that tracks drawn before now short, with pads at their ends. The schematic has parted them, or a replaced "
           "footprint numbers its pads otherwise: take those tracks up, or put the old footprint back in the schematic.")
 _NO_PAD = "pins_without_pad: the footprint has no pad of that number, so the pin is joined to nothing: another footprint, or other pin numbers."
+_NO_PIN = ("pads_without_pin: the symbol has no pin of that number, so the pad is joined to nothing. A chip's pad for heat wants a pin to ground; on an LED, a "
+           "diode or a transistor in such a case, hold the symbol's pin numbers against the datasheet's: the part's legs may be numbered otherwise.")
 
 
 def _joined_by_tracks(b) -> list:
@@ -151,7 +154,11 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
         pins.update(n["pins"])
         for ref, pin in n["nodes"]:
             pad_net[(ref, pin)] = n["name"]
-    net_objs = {name: get_or_create_net(b, name) for name in {n["name"] for n in nets}}
+    net_objs = {}
+    for name in sorted({n["name"] for n in nets}):      # by its exact name: /OUT of the root sheet is not the OUT of a global label
+        if not (net := b.FindNet(name)):
+            b.Add(net := pcbnew.NETINFO_ITEM(b, name))
+        net_objs[name] = net
     assigned = 0
     went: dict = {}         # old net -> {new net: how many pads went there}
     for ref, fp in on_board.items():
@@ -178,6 +185,11 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
     for ref, pin in sorted(pad_net):
         if ref in on_board and ref not in not_found and not on_board[ref].FindPadByNumber(pin):
             no_pad.setdefault(ref, []).append(pin)
+    drawn_pins: dict = {}
+    for ref, pin in pad_net:
+        drawn_pins.setdefault(ref, set()).add(pin)
+    no_pin = {ref: spare for ref, pins_ in sorted(drawn_pins.items()) if ref in on_board and ref not in not_found
+              and (spare := spare_pads([p.GetNumber() for p in on_board[ref].Pads() if p.IsOnCopperLayer()], pins_))}
 
     removed = []
     if remove_extra:
@@ -207,10 +219,11 @@ def sync_pcb_from_schematic(schematic_path: str, board_path: str | None = None,
             **({"footprint_not_found": {r: f"{w}{' The one on the board stays.' if r in on_board else ' It is not on the board.'}"
                                         for r, w in not_found.items()}} if not_found else {}),
             **({"pins_without_pad": no_pad} if no_pad else {}),
+            **({"pads_without_pin": no_pin} if no_pin else {}),
             **({"old_tracks_join": apart} if apart else {}),
             "nets": len(nets), "pads_assigned": assigned,
             "note": " ".join(["New footprints are in a staging grid to the right of the board; move them into place.",
-                              *([_APART] if apart else []), *([_NO_PAD] if no_pad else [])])}
+                              *([_APART] if apart else []), *([_NO_PAD] if no_pad else []), *([_NO_PIN] if no_pin else [])])}
 
 
 @mcp.tool()

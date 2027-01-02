@@ -13,6 +13,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import tempfile
@@ -22,7 +23,7 @@ from pathlib import Path
 import pcbnew
 
 from ..answer import first
-from ..app import FOOTPRINT_DIR, cli, forget, iu, load, mcp, mm, save
+from ..app import FOOTPRINT_DIR, cli, forget, iu, load, load_footprint, mcp, mm, save
 from ..pcb.fabs import fab as fab_entry, fabs, order
 from ..checks.verdict import unchecked, verdict
 from ..kicad.files import read_text
@@ -62,10 +63,29 @@ def stale_packages(pcb: Path) -> list[str]:
     return out
 
 
+def _place(pcb: Path, out: Path) -> str:
+    """The board's file as seen from a package's folder: it tells a board from one of the same name in another project, wherever both are moved together."""
+    try:
+        return Path(os.path.relpath(pcb.resolve(), out.resolve())).as_posix()
+    except ValueError:          # another drive of Windows
+        return pcb.resolve().as_posix()
+
+
+def _others(pcb: Path, out: Path) -> str | None:
+    """The board file that the package in out was made from when that is another board than pcb and still there; None when a new package may replace it.
+    One whose board is gone (renamed, or the project was moved without its packages) was most likely this board's."""
+    try:
+        made = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
+        other = out / made["board_at"] if "board_at" in made else pcb.parent / made["board"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return str(other.resolve()) if other.is_file() and not (pcb.exists() and other.samefile(pcb)) else None
+
+
 def _foreign(out: Path) -> list[str]:
     """What stands in out that no fab_package put there, so out may only be replaced when this is empty. A package names
     its files in its manifest. One from before that is known by its names: <board>-<FAB>.zip, its two csv files, and in
-    gerbers only <board>-*.<a Gerber, drill or job file>."""
+    gerbers only <board>-*.<a Gerber, drill or job file>, with the endings a package's have (.gtl, .gbs ...): a .gbr is someone else's."""
     if out.is_symlink() or out.exists() and not out.is_dir():
         return [out.name]
     if not out.exists():
@@ -78,12 +98,12 @@ def _foreign(out: Path) -> list[str]:
         made = {}
     known = "|".join(re.escape(f.upper()) for f in {*fabs(out.parent), *([str(made["fab"])] if made.get("fab") else [])})
     if isinstance(made.get("files"), list):
-        ours = {*made["files"], MANIFEST, OLD_NOTE}.__contains__
+        ours = {*(f for f in made["files"] if isinstance(f, str)), MANIFEST, OLD_NOTE}.__contains__
     else:
         zips = [m.group(1) for n in there if (m := re.fullmatch(rf"([^/]+)-(?:{known})\.zip", n))]
         stem = re.escape(Path(str(made["board"])).stem if made.get("board") else zips[0] if zips else "")
         ours = re.compile(rf"{re.escape(MANIFEST)}|{re.escape(OLD_NOTE)}|{re.escape(PLACEMENT_NOTE)}|{stem}-(?:{known})\.zip|"
-                          rf"{stem}-(?:BOM|CPL)-(?:{known})\.csv|gerbers/{stem}-[^/]+\.(?:g[a-z0-9]{{1,3}}|gbrjob|drl)", re.I).fullmatch if stem else \
+                          rf"{stem}-(?:BOM|CPL)-(?:{known})\.csv|gerbers/{stem}-[^/]+\.(?:g(?!br\b)[a-z0-9]{{1,3}}|gbrjob|drl)", re.I).fullmatch if stem else \
             {}.get
     return [n for n, p in there.items() if p.is_symlink() or not (n == "gerbers" if p.is_dir() else ours(n))]
 
@@ -395,6 +415,51 @@ def _left_out(b) -> list[dict]:
     return [{"why": why, "refs": sorted(refs, key=_natkey)} for why, refs in sorted(by.items())]
 
 
+def changed_by_hand(b, sch: Path, project_dir: Path) -> list[str]:
+    """What was changed on the board alone of the parts that get fitted, and alters what the fab makes or places: a pad smaller than its footprint's in the
+    library, one whose mask or paste opening is gone, a part taken out of the placement file. Each can be meant so, and none shows in the files
+    at a glance. A footprint that is in no library here has nothing to be held against."""
+    from ..sch import netlist as NL
+    placed = {c["ref"] for c in NL.read(str(sch))[0] if "exclude_from_pos_files" not in c["flags"]} if sch.exists() else set()
+    sides = ((pcbnew.F_Mask, pcbnew.B_Mask, "solder mask opening"), (pcbnew.F_Paste, pcbnew.B_Paste, "solder paste"))
+
+    def facts(fp):
+        """[(number, place in the footprint, size, {opening: on how many sides})] of the pads."""
+        return [(p.GetNumber(), p.GetFPRelativePosition(), (p.GetSizeX(), p.GetSizeY()), {w: p.IsOnLayer(f) + p.IsOnLayer(k) for f, k, w in sides})
+                for p in fp.Pads() if p.IsOnCopperLayer()]
+    out = []
+    for fp in b.GetFootprints():
+        if not _assembled(fp):
+            continue
+        ref = fp.GetReference()
+        try:
+            drawn = load_footprint(f"{fp.GetFPID().GetLibNickname()}:{fp.GetFPID().GetLibItemName()}", project_dir)
+        except (ValueError, FileNotFoundError, KeyError, OSError):
+            drawn = None
+        if ref in placed and fp.IsExcludedFromPosFiles() and not (drawn and drawn.IsExcludedFromPosFiles()):
+            out.append(f"{ref} is excluded from the placement file on the board alone; the schematic has it placed")
+        if drawn is None:
+            continue
+        mine = pcbnew.FOOTPRINT(fp)
+        if mine.IsFlipped():
+            mine.Flip(mine.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+        mine.SetOrientationDegrees(0)
+        library, gone, small = facts(drawn), {}, []
+        for number, at, size, has in facts(mine):
+            same = [x for x in library if x[0] == number]
+            if not same:
+                continue
+            _, _, whole, had = min(same, key=lambda x: (x[1] - at).SquaredEuclideanNorm())
+            for what in (w for w in has if has[w] < had[w]):
+                gone.setdefault(what, []).append(number or "without a number")
+            if min(a - w for a, w in zip(sorted(size), sorted(whole))) < -iu(0.001):
+                small.append(f"{number or 'without a number'} ({mm(size[0]):g} x {mm(size[1]):g} mm, {mm(whole[0]):g} x {mm(whole[1]):g} in the library)")
+        out += [f"{ref} has no {what} on pad{'s' * (len(pads) > 1)} {', '.join(dict.fromkeys(pads))}, where its library footprint has one" for what, pads in gone.items()]
+        if small:
+            out.append(f"{ref} has smaller pads than its library footprint: {', '.join(small[:3])}{f' and {len(small) - 3} more' if len(small) > 3 else ''}")
+    return sorted(out, key=_natkey)
+
+
 def _filled(board) -> dict:
     """{(net, layer name): what the zones fill there, joined}. By net and layer, not by zone: old boards give every zone
     the same UUID, and a teardrop gets a new one each time the board is loaded."""
@@ -661,7 +726,7 @@ CHECKS = ("outline", "empty", "unsourced", "erc", "parity", "drc", "unrouted", "
 def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]:
     """(what is wrong, facts about the board, how each of CHECKS ended). Every check is made whatever
     the user waives, so what they accept is found and stays on record."""
-    from ..checks.cli_tools import DRC_ERROR_KINDS, PARITY_KINDS, SILK_KINDS, not_reported, run_drc, run_erc
+    from ..checks.cli_tools import DRC_ERROR_KINDS, PARITY_KINDS, SILK_KINDS, counts, not_reported, run_drc, run_erc
     blockers, facts = [], {}
     gaps: dict[str, str] = {}   # check -> why it could not be made
     b = load(board_path)
@@ -683,7 +748,7 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
                                 "waive=['unsourced']"})
     sch = Path(board_path).with_suffix(".kicad_sch")
     checked = meanwhile(run_drc, board_path, max_items=None, refill_zones=False)
-    erc = None
+    erc, meant = None, []
     if panel := not sch.exists() and _is_panel(b):
         gaps["erc"] = "a panel has no schematic of its own: check the single board with check_board"
     elif not sch.exists():
@@ -697,7 +762,8 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
         if off := not_reported(erc.get("ignored_by_project", [])):
             gaps["erc"] = off
         from ..checks.design_check import joins_two_nets
-        errs = [d for d in erc["details"] if d["severity"] == "error" or joins_two_nets(d)]
+        errs = [d for d in erc["details"] if counts(d) or joins_two_nets(d)]
+        meant += [("erc", d) for d in erc["details"] if d["severity"] == "error" and d.get("excluded")]
         facts["erc"] = {"violations": erc["violations"], "errors": len(errs)}
         if errs:
             blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {_told([d['description'] for d in errs], 3)}",
@@ -707,7 +773,8 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     limits, held_to = fab_limits(board_path, fab)
     under = below_fab_limits(board_path, fab) if limits else []
     drc = checked.result()
-    errs = [d for d in drc["details"] if d.get("severity") == "error"]
+    errs = [d for d in drc["details"] if counts(d)]
+    meant += [("drc", d) for d in drc["details"] if d["severity"] == "error" and d.get("excluded")]
     facts["drc"] = {"violations": drc["violations"], "errors": len(errs), "unconnected": drc["unconnected"],
                     "schematic_parity": drc["schematic_parity"]}
     off = drc.get("ignored_by_project", [])
@@ -763,6 +830,9 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
                              **_all(stale, 6), "fix": "fill_zones, then run this again (the DRC and the Gerbers use the saved fill); or waive=['zones']"})
     except RuntimeError as e:
         gaps["zones"] = f"the copper areas could not be filled again to compare: {e}"
+    if meant:       # the way KiCad itself has of accepting one: told, and no reason to refuse
+        facts["excluded_in_kicad"] = [{"code": code, "why": f"{len(said)} error(s) excluded in KiCad: {_told(said, 3)}"} for code in ("erc", "drc")
+                                      if (said := [f"{d['description']} ({'; '.join(map(str, d.get('items') or ()))})" for c, d in meant if c == code])]
     failed = {x["code"] for x in blockers if x["code"] != "parity" or said}
     return blockers, facts, {c: verdict(c in failed, gaps.get(c)) for c in CHECKS}
 
@@ -802,7 +872,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
         w = set(CHECKS)
     found, facts, checks = _gate(board_path, fab)
     one = {c.partition(":")[2] for c in w if c.startswith("fab_limits:")}       # accepted for these parts only
-    blockers, accepted = [], []
+    blockers, accepted = [], list(facts.pop("excluded_in_kicad", []))
     for x in found:
         spots = x.pop("spots", [])
         held_to = x.pop("held_to", "")
@@ -821,7 +891,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     from ..checks.design_check import design_files, last_check
     pcb = Path(board_path)
     out = Path(out_dir) if out_dir else pcb.parent / "fab" / fab
-    reviewed = last_check(board_path)
+    reviewed, replaced = last_check(board_path), None
     if blockers:
         old = _left_behind(pcb, out)
         return {"ok": False, "blocked_by": blockers, "board": facts, "checks": checks, "not_checked": unchecked(checks),
@@ -833,12 +903,18 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     if alien := _foreign(out):
         raise ValueError(f"{out} holds files that fab_package did not put there ({', '.join(alien[:5])}{', ...' if len(alien) > 5 else ''}), "
                          "and a new package replaces the whole folder: move them, or give out_dir a new or empty folder")
+    if theirs := _others(pcb, out):
+        raise ValueError(f"{out} holds the order package of another board, {theirs}, and a new package replaces the whole folder: give out_dir a folder of this "
+                         "board's own, or delete that package first if it is not wanted any more")
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        if (was := json.loads((out / MANIFEST).read_text(encoding="utf-8")).get("board", pcb.name)) != pcb.name:
+            replaced = f"This package took the place of one made from {was}, which is no longer there"
     made_from = design_files(pcb.with_suffix(".kicad_sch"), pcb) if pcb.with_suffix(".kicad_sch").exists() else {pcb.name: _sha(pcb)}
     if out.exists():
         shutil.rmtree(out)
     gdir = out / "gerbers"
     gdir.mkdir(parents=True)
-    (out / MANIFEST).write_text(json.dumps({"board": pcb.name}), encoding="utf-8")      # an export that breaks off is still known as ours
+    (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_at": _place(pcb, out)}), encoding="utf-8")      # an export that breaks off is still known as ours
     b = load(board_path)
     copper = [pcbnew.BOARD.GetStandardLayerName(l) for l in b.GetEnabledLayers().CuStack()]      # a name of the board's own may hold a comma
     layers = copper + ["F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"]
@@ -854,11 +930,17 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
             z.write(f, f.name)
     res = {"ok": True, "dir": str(out), "zip": str(zpath), "gerber_files": [f.name for f in files], "board": facts,
            "checks": checks, "not_checked": unchecked(checks), "accepted": accepted, "waived": sorted(w), "check_board": reviewed, "notes": list(prof["notes"])}
+    if replaced:
+        res["notes"].append(replaced)
     if reviewed["passed"] is not True:
         wrong = reviewed.get("failures", [])
         more = f"; and {len(wrong) - 3} more" if len(wrong) > 3 else ""
         res["notes"].append(" ".join([f"check_board: {reviewed['status']}.", *([f"{'; '.join(wrong[:3])}{more}."] if wrong else []),
                                       *([reviewed["why"]] if reviewed.get("why") else [])]))
+    if by_hand := changed_by_hand(b, pcb.with_suffix(".kicad_sch"), pcb.parent):
+        res["changed_by_hand"] = by_hand
+        res["notes"].append(f"{len(by_hand)} thing(s) were changed on the board alone and go into the order so, in changed_by_hand: {'; '.join(by_hand[:3])}. Tell the user, "
+                            "who knows whether each is meant")
     missing_layers = [l for l in ("Edge_Cuts", "F_Cu") if not any(l in f.name for f in files)]
     if missing_layers or not any(f.suffix.lower() in (".drl", ".xln") for f in files):
         res["warning"] = f"check the Gerber set: missing {missing_layers or 'drill file'}"
@@ -903,7 +985,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
         tht = [fp.GetReference() for fp in b.GetFootprints() if _assembled(fp) and fp.GetAttributes() & pcbnew.FP_THROUGH_HOLE]
         if tht:
             res["notes"].append(f"Through-hole parts {', '.join(tht)} are hand-soldered at extra cost by most assembly services.")
-    (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_sha256": _sha(pcb), "fab": fab,
+    (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_at": _place(pcb, out), "board_sha256": _sha(pcb), "fab": fab,
                                             "waived": sorted(w), "accepted": accepted,
                                             "not_checked": unchecked(checks), "check_board": reviewed,
                                             "made_from": made_from,
@@ -935,7 +1017,9 @@ def _told_apart(fp) -> tuple[str, dict]:
 def bom_lines(b) -> dict[tuple, list[str]]:
     """The assembled parts of a loaded board grouped into BOM lines: {(value, footprint, part number):
     [refs]}, refs in natural order, lines ordered by their first ref. Parts of one value and footprint that something else tells apart (a thermistor among
-    the resistors: _told_apart, or without that the letters of the reference) are lines of their own, and the value of all but the largest then says it."""
+    the resistors: _told_apart, or without that the letters of the reference) are lines of their own. Without the fab's part number the value is all it has to
+    choose a part by, so there it holds what tells the line's parts from others and what is asked of any of them: the maker's number, or else the tolerance, the voltage
+    and the like. With one, the value of all but the largest line of that number says what differs."""
     groups: dict[tuple, list] = {}
     for fp in sorted(b.GetFootprints(), key=lambda f: _natkey(f.GetReference())):
         if _assembled(fp):
@@ -966,7 +1050,16 @@ def bom_lines(b) -> dict[tuple, list[str]]:
         kinds.sort(key=lambda k: (-len(k[2]), _natkey(min(k[2], key=_natkey))))
         for n, (mpn, said, refs, _) in enumerate(kinds):
             label, usual = value, kinds[0]
-            for more in (mpn if mpn != usual[0] else "", *(v for k, v in said.items() if usual[1].get(k) != v), f"({refs[0]})") if n else ():
+            if part:
+                told = (*(v for k, v in said.items() if usual[1].get(k) != v), f"({refs[0]})") if n else ()
+            else:
+                there = re.sub(r"±|(?<=\d)\s+(?=%|[A-Za-z]+\b)", "", value).upper().replace(",", " ").split()
+                asked = [mpn] if mpn else [v for k, v in said.items() if k not in ("kind", "prefix")]
+                label = " ".join([value, *(v for v in asked if re.sub(r"[\s±]", "", v).upper() not in there)]).strip()
+                if not mpn and said.get("kind") and len({k[1].get("kind") for k in kinds if not k[0]}) > 1:
+                    label = f"{label} {said['kind']}"       # on every line of them: a board can hold more thermistors than resistors
+                told = (*([said["prefix"]] if "prefix" in said and said["prefix"] != usual[1].get("prefix") else []), f"({min(refs, key=_natkey)})")
+            for more in told if part or (label, name, part) in lines or label != value and (label, name, part) in groups else ():
                 label = f"{label} {more}".strip()
                 if (label, name, part) not in lines and (label, name, part) not in groups:
                     break

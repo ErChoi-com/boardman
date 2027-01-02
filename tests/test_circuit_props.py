@@ -247,3 +247,13 @@ def test_a_two_pin_clamp_on_a_data_line_counts_for_the_strike(monkeypatch):
     monkeypatch.setattr(C, "Board", lambda *_: B)
     rows = {r["name"]: r for r in C.circuit_layer(sch, it, seeds=range(1))[0]}
     assert "has no ESD rating" in rows["esd_on_data_lines"]["failure"], rows["esd_on_data_lines"]
+
+
+def test_the_load_of_a_part_that_is_not_fitted_is_left_out(work):
+    """The gamepad's chip draws its share of +3V3; marked do-not-populate it draws nothing. Catches: these properties still loading the rail with it, when the other
+    checks leave it out."""
+    from kicad_mcp.checks.design_check import load_intent
+    it = {**_intent(), "loads": {"+3V3": {"U1": 0.1, "U4": 0.01}}}
+    fitted = str(BOARD / "gamepad.kicad_sch")
+    without = _copy(work, "U1", "(dnp no)", "(dnp yes)")
+    assert [C.Board(s, load_intent(it, s)).it["loads"]["+3V3"] for s in (fitted, without)] == pytest.approx([0.11, 0.01])

@@ -718,3 +718,17 @@ def test_whether_a_buck_needs_a_catch_diode_is_read_however_it_is_written():
         return {"need": need, "text": f"{rng.choice(['3A', '2MHz', '', '4.5 to 28V input,'])} {word} {rng.choice(['step-down', 'buck converter', 'Step Down Regulator'])}, SOT-23"}
     P.matches_reference(lambda c: _S()._needs_catch({"value": "XYZ1", "description": c["text"]}), lambda c: c["need"], gen, seeds=range(60))
     assert _S()._needs_catch({"value": "XYZ1", "description": "3A buck converter"}) is None
+
+
+def test_a_regulator_behind_a_fuse_knows_what_the_plug_brings(work):
+    """VBUS comes in by J1, its range given in the intent's nets, and the regulator stands behind a fuse or a ferrite. Catches: "no voltage known for VF: give it in
+    rails" for a board whose intent says it. A range for a net that no connector is on is a wish, and not taken."""
+    import _validation as V
+    plug = ("Connector_Generic:Conn_01x02", "IN", "")
+    ldo = ("Regulator_Linear:AMS1117-3.3", "AMS1117-3.3", "Package_TO_SOT_SMD:SOT-223-3_TabPin2")
+    for ref in ("F1", "FB1"):
+        sch = V.schematic(work / ref, {"J1": plug, ref: "1A", "U1": ldo}, {"VBUS": ["J1.1", f"{ref}.1"], "GND": ["J1.2", "U1.1"], "VF": [f"{ref}.2", "U1.3"], "+3V3": ["U1.2"]})
+        at = lambda it, s=sch: {f["check"]: f["value"] for f in _S().check_stress(s, {**it, "loads": {"+3V3": 0.1}})["findings"] if f["part"] == "U1"}  # noqa: E731
+        as_rail, as_net = at({"rails": {"VBUS": {"min": 4.7, "max": 5.5}}}), at({"nets": {"VBUS": [4.7, 5.5]}})
+        assert as_net == as_rail and "linear_heat" in as_net, (as_rail, as_net)
+        assert "linear_heat" not in at({"nets": {"VF": [4.7, 5.5]}})

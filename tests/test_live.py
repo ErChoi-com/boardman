@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import gc
 import json
 import os
 import shutil
@@ -153,3 +154,19 @@ def test_what_the_person_sees(board):
 def test_without_a_kicad_the_answer_says_what_to_switch_on(monkeypatch, tmp_path):
     monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path / 'nobody.sock'}")
     assert "Enable KiCad API" in refused(items={"kind": "nets"})
+
+
+def test_a_call_that_fails_leaves_no_socket_behind(monkeypatch, tmp_path):
+    """Catches: the socket of the failed call kept alive by its own error. When a process forked later clears it up, the socket library ends that process: modelgen's pool
+    of processes broke off that way ("nng is not fork-reentrant safe")."""
+    pynng = pytest.importorskip("pynng")
+    from kicad_mcp.pcb import live
+    monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path / 'nobody.sock'}")
+    gc.collect()
+    gc.disable()
+    try:
+        with pytest.raises(RuntimeError, match="Enable KiCad API"):
+            live._live_board()
+        assert not [o for o in gc.get_objects() if isinstance(o, pynng.Socket)]
+    finally:
+        gc.enable()

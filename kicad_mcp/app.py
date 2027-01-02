@@ -815,7 +815,7 @@ def find_net(board, name: str):
     '/VSUPPLY'. None when neither exists."""
     net = board.FindNet(name)
     if net is None and isinstance(name, str) and name and not name.startswith("/"):
-        net = board.FindNet("/" + name)
+        net = board.FindNet("/" + name) or board.FindNet("/" + name.removeprefix("root/"))      # sch/netlist.py, nets_apart
     return net
 
 

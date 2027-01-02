@@ -616,7 +616,7 @@ def connect_pins(schematic_path: str, from_pin: str, to_pin: str, vertical_first
     pts = [r["segments"][0][0]] + [s[1] for s in r["segments"]] if r["segments"] else []
     return {"from": from_pin, "to": to_pin, "points": pts, "wired": bool(r["wired"]),
             "labelled": bool(r["labelled"]), "already_connected": bool(r["skipped_already_connected"]),
-            "segments": r["segments"]}
+            "segments": r["segments"]} | {k: r[k] for k in ("not_looked_at",) if k in r}
 
 
 def _label_block(kind: str, text: str, x: float, y: float, angle: float) -> str:

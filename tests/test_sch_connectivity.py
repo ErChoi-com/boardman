@@ -16,6 +16,8 @@ from kicad_mcp.sch import sch_project_more as M
 from kicad_mcp.sch import sch_units_buses as U
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.sch.nets_kept import joins
+from kicad_mcp.sch.sch_move import move_schematic_symbol
+from kicad_mcp.sch.sch_router import route_schematic_nets
 from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.app import KICAD_CLI
 
@@ -126,7 +128,8 @@ def test_a_part_whose_drawing_is_missing_is_named(project):
              "at a point": lambda: M.schematic_connections_at(sch, pins[1]["x_mm"], pins[1]["y_mm"]),
              "at nothing": lambda: M.schematic_connections_at(sch, 5.08, 5.08), "layout": lambda: M.check_schematic_layout(sch),
              "the part": lambda: M.get_schematic_symbol(sch, "C1"), "fields": lambda: M.autoplace_fields(sch),
-             "replace": lambda: M.replace_symbol(sch, "C1", "Device:C_Small")}
+             "move": lambda: move_schematic_symbol(sch, "R1", 0, 2.54, relative=True), "wire": lambda: SC.connect_pins(sch, "R1.1", "R1.2"),
+             "wires": lambda: route_schematic_nets(sch, {"N": ["R1.1", "R1.2"]}), "replace": lambda: M.replace_symbol(sch, "C1", "Device:C_Small")}
     whole = Path(sch).read_text(encoding="utf-8")
     assert not [n for n, f in tools.items() if "not_looked_at" in f()]
     Path(sch).write_text(whole, encoding="utf-8")
@@ -227,3 +230,23 @@ def test_pins_stand_where_kicad_has_them_however_a_part_is_turned(project):
     assert len(want) == 36 and {k: nets.get(k) for k in want} == want
     pins = [(p["number"], p["unit"]) for p in get_symbol_info("74xx:74LS00")["pins"]]
     assert len(pins) == len(set(pins)) == 14        # its De Morgan drawing has them again
+
+
+def test_a_sheet_the_project_does_not_use_takes_no_net_of_another_part(project):
+    """A sheet left in the folder whose R1 is not the design's R1 (usb.kicad_sch of KiCad's Jetson demo). Catches: the design's net given for it, with the pins that are
+    on that one."""
+    import shutil
+    from kicad_mcp.sch.hierarchy import add_sheet
+    sch = project["schematic"]
+    left = Path(sch).with_name("left.kicad_sch")
+    shutil.copy2(sch, left)
+    for path, net in ((sch, "HERE"), (str(left), "THERE")):
+        SC.add_symbol(path, "Device:R", 50.8, 50.8, ref="R1" if path == sch else "R2")
+        SC.label_pin(path, "R1.1" if path == sch else "R2.1", net)
+    left.write_text(left.read_text(encoding="utf-8").replace('"R2"', '"R1"'), encoding="utf-8")
+    at = lambda path: M.schematic_connections_at(path, *(next(p for p in SC.get_symbol_pins(path, "R1") if p["pin"] == "R1.1")[k] for k in ("x_mm", "y_mm")))  # noqa: E731
+    assert at(sch)["net"] == "/HERE" and "note" not in at(sch)
+    got = at(str(left))
+    assert got["net"] is None and got["labels"] == ["THERE"] and got["net_pins"] == ["R1.1"] and "left.kicad_sch" in got["note"], got
+    add_sheet(sch, "used", file="left.kicad_sch")
+    assert "note" not in at(str(left))

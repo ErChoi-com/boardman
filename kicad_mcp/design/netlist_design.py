@@ -789,5 +789,5 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
         sy = sync_pcb_from_schematic(str(root))
         result["pcb"] = {"added": len(sy.get("added", [])), "nets": sy.get("nets"),
                          "no_fp": sy.get("symbols_without_footprint"),
-                         **({"footprint_not_found": sy["footprint_not_found"]} if "footprint_not_found" in sy else {})}
+                         **{k: sy[k] for k in ("footprint_not_found", "pins_without_pad", "pads_without_pin") if k in sy}}
     return result

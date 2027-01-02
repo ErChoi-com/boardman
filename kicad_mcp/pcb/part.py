@@ -16,6 +16,12 @@ class _holes:  # from copper's pcb/holes.py
     def is_hole(footprint_id, ref: str = "") -> bool:
         return bool(_holes._HOLE_RE.search(footprint_id or ""))
 
+
+def spare_pads(pads, pins) -> list[str]:
+    """The numbered pads of a footprint that the symbol has no pin for: joined to nothing, whatever the part has there. Shields and lugs have letters (MP, SH)."""
+    return sorted({p for p in map(str, pads) if p.isdigit()} - set(map(str, pins)), key=int) if pins else []
+
+
 GROUND_RE = re.compile(r"^/?(.*/)?(GND\w*|\w*GND|VSS\w*|0V|EARTH|COM)$", re.I)
 POWER_RE = re.compile(r"^/?(.*/)?(\+.*|.*VCC.*|.*VDD.*|.*VBUS.*|.*VIN.*|.*VBAT.*|.*VSYS.*|.*3V3.*|.*5V.*|.*12V.*|"
                       r".*1V8.*|.*VOUT.*|.*VREG.*|.*VMOT.*|.*PWR.*)$", re.I)

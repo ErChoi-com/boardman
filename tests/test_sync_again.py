@@ -192,3 +192,39 @@ def test_parts_with_no_number_yet_are_not_put_on_one_footprint(work):
         assert "R?" in str(e) and "annotate" in str(e) and Path(p["board"]).read_bytes() == was
     else:
         raise AssertionError("one footprint for all of them")
+
+
+def test_pads_without_a_pin_are_told(work):
+    """An LED of two pins on SOT-23, whose third pad may be its anode, and a chip whose pad for heat the symbol lacks. Catches: taken without a word, here, by
+    design_from_netlist and by check_board. Shields and lugs have letters, and are not told."""
+    from kicad_mcp.checks import design_check as DC
+    from kicad_mcp.design.netlist_design import design_from_netlist
+    p = create_project(str(work / "spare"), "g")
+    for i, (ref, sym, fp) in enumerate((("D1", "Device:LED", "Package_TO_SOT_SMD:SOT-23"), ("R1", "Device:R", "Resistor_SMD:R_0805_2012Metric"),
+                                        ("U1", "Timer:NE555D", "Package_SO:SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.29x3mm"),
+                                        ("J1", "Connector_Generic:Conn_01x02", "Connector_JST:JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal"))):
+        SC.add_symbol(p["schematic"], sym, 50.8 + 50.8 * i, 50.8, ref=ref, footprint=fp)
+        SC.label_pin(p["schematic"], f"{ref}.1", "N1")
+    got = sync_pcb_from_schematic(p["schematic"])
+    assert got["pads_without_pin"] == {"D1": ["3"], "U1": ["9"]} and "datasheet" in got["note"], got
+    warned = DC.check_board(p["project"], skip=[s for s in DC._SECTIONS if s != "pcb"])["sections"]["pcb"]["warnings"]
+    assert [w.split("'")[0] for w in warned if "joined to nothing" in w] == ["D1", "U1"], warned
+    out = design_from_netlist(str(work / "n"), "n", "D1 Device:LED red Package_TO_SOT_SMD:SOT-23\nR1 R 1k 0603\nJ1 Connector_Generic:Conn_01x02 IN "
+                              "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\n+5V: J1.1 R1.1\nA: R1.2 D1.2\nGND: J1.2 D1.1")
+    assert out["pcb"]["pads_without_pin"] == {"D1": ["3"]}, out
+
+
+def test_a_sheets_own_net_and_a_global_one_of_that_name_stay_two(project):
+    """The label OUT of the root sheet is /OUT to KiCad, a global label OUT on another sheet is OUT. Catches: the second taken for the first as its name was looked up
+    loosely, which joins two nets of the schematic on the board."""
+    from kicad_mcp.sch.hierarchy import add_sheet
+    sch = project["schematic"]
+    sub = str(Path(sch).with_name("sub.kicad_sch"))
+    for sheet, ref, kind in ((sch, "R1", "local"), (sub, "R2", "global")):
+        if sheet == sub:
+            add_sheet(sch, "sub")
+        SC.add_symbol(sheet, "Device:R", 50.8, 50.8, ref=ref, footprint=KINDS["R"][1][0])
+        SC.label_pin(sheet, f"{ref}.1", "OUT", kind=kind)
+        b = load(sync_pcb_from_schematic(sch)["board"])
+    nets = {f.GetReference(): f.FindPadByNumber("1").GetNetname() for f in b.GetFootprints()}
+    assert nets == {"R1": "/OUT", "R2": "OUT"}

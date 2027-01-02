@@ -46,7 +46,8 @@ def move_schematic_symbol(schematic_path: str, ref: str, x_mm: float, y_mm: floa
     if drag_wires:
         out.update(wires_moved=counts.get("moved", 0), wires_rerouted=counts.get("rerouted", 0))
     now = {q: on for q, on in now.items() if q.startswith(f"{ref}.")} or now
-    return out | ({"now_connected": now} if now else {})
+    from .sch_project_more import _not_read
+    return out | ({"now_connected": now} if now else {}) | _not_read(sch)
 
 
 def _bent(o, newp, flat: bool, way: int) -> list:

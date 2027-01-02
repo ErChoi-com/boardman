@@ -77,3 +77,19 @@ def test_the_sensor_is_a_line_of_the_order_with_its_number_in_it(work):
         out = F.fab_package(b, fab=fab, waive=["all"], out_dir=str(work / fab))
         with open(out["bom"], newline="", encoding="utf-8") as f:
             assert [r[:2] for r in csv.reader(f)][1:] == [["10k", "R1,R2,R3"], ["10k NCP18XH103F03RB", "TH1"]]
+
+
+def test_a_line_without_the_fabs_number_says_what_its_parts_must_be(work):
+    """Catches: one 0.1 % resistor among plain ones ordered as "10k", its tolerance in no column; a maker's number known on the board and not in the file; the line
+    of the parts that say nothing told apart by a reference while the other, called "10k", says nothing of its 1 %; "1%" taken for said in "10k 0.1%"."""
+    plain, r = {}, "Resistor"
+    for parts, want in [
+        ([("R1", "10k", r, {"Tolerance": "0.1 %"}), ("R2", "10k", r, plain)], {"10k 0.1%": ["R1", "R2"]}),
+        ([("R1", "10k", r, {"MPN": "ERA3AEB103V"})], {"10k ERA3AEB103V": ["R1"]}),
+        ([("R1", "10k", r, {"Tolerance": "1%"}), ("R2", "10k", r, {"Tolerance": "5%"}), ("R3", "10k", r, plain)], {"10k 1%": ["R1"], "10k 5%": ["R2"], "10k": ["R3"]}),
+        ([("R1", "10k 0.1%", r, {"Tolerance": "1%"})], {"10k 0.1% 1%": ["R1"]}),
+        ([("C1", "100n 50 V", "Capacitor", {"Voltage": "50V"})], {"100n 50 V": ["C1"]}),
+        ([("R1", "10k", r, {"LCSC": "C25804", "Tolerance": "1%"})], {"10k": ["R1"]}),
+        ([("R1", "10k", r, plain), ("TH1", "10k", "Thermistor", plain), ("TH2", "10k", "Thermistor", plain)], {"10k Resistor": ["R1"], "10k Thermistor": ["TH1", "TH2"]}),
+    ]:
+        assert {value: refs for (value, *_), refs in F.bom_lines(load(_board(work, parts))).items()} == want

@@ -511,3 +511,23 @@ def test_variants_follow_each_copy_of_a_reused_sheet(project):
     assert out["changed"] and not out["not_found"], out
     assert all(row["MPN"] == "RC0603" for row in _bom(root).values()), "one symbol, two instances: both get it"
     _cli("sch", "erc", "-o", str(Path(root).with_suffix(".erc.rpt")), root)
+
+
+def test_a_part_with_a_drawing_of_its_own_is_not_called_missing(project):
+    """KiCad keeps an edited part's drawing under a name of its own (R_1) beside the library's. Catches: "missing": ["R_1"], as if the library lacked it; the way
+    the answer gives to put the library's in not doing that."""
+    from kicad_mcp.sch.sch_project_more import replace_symbol
+    sch = project["schematic"]
+    r1, r2 = (SC.add_symbol(sch, "Device:R", 50.8 + 25.4 * i, 50.8)["ref"] for i in range(2))
+    text = Path(sch).read_text(encoding="utf-8")
+    i = text.index('(symbol "Device:R"')
+    own = text[i:SC.S.block_end(text, i)]
+    text = text.replace(own, own + "\n\t\t" + own.replace('"Device:R"', '"R_1"', 1).replace('"R_0_1"', '"R_1_0_1"').replace('"R_1_1"', '"R_1_1_1"'), 1)
+    at = text.rindex('(lib_id "Device:R")')
+    Path(sch).write_text(text[:at] + '(lib_name "R_1")\n\t\t' + text[at:], encoding="utf-8")
+    out = M.update_symbol_from_library(sch)
+    assert out["missing"] == [] and out["own_drawing"] == {"R_1": f"Device:R ({r2})"}, out
+    replace_symbol(sch, r2, "Device:R")
+    out = M.update_symbol_from_library(sch)
+    assert "own_drawing" not in out and out["missing"] == [], out
+    _loads(sch)

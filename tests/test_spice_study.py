@@ -357,3 +357,25 @@ def test_the_short_forms_mean_the_same():
     assert S.plan({"r1": ["1k", "2k"], "temp": [0]}, have) == S.plan({"parts": {"R1": ["1k", "2k"]}, "temp": [0]}, have)
     from kicad_mcp.checks.simulate import _analysis_cmd
     assert _analysis_cmd("ac", {"start": 10, "stop": "1meg"}) == _analysis_cmd("ac", {"fstart": 10, "fstop": "1meg"})
+
+
+def test_a_part_far_slower_than_the_run_is_told(work):
+    """A tenth of the step behind a time constant of a thousand runs. Catches: rise and overshoot given as if the curve had ended; a word about a plain step that
+    has settled or is measured in a window of its own."""
+    t = np.linspace(0, 20, 8001)
+    note = lambda y, of="rise(X)": MEAS.creep(of, "tran", t, {"X": y})  # noqa: E731
+    for way in (1, -1):
+        for of in ("rise(X)" if way > 0 else "fall(X)", "overshoot(X)", "settle(X)"):
+            slow = way * (1 - np.exp(-t) + 0.1 * (1 - np.exp(-t / 20000)))
+            assert fig(of, slow, x=t) is not None and "0.01 %" in note(slow, of), of
+    assert note(1 - np.exp(-t)) is None and note(1 - np.exp(-t / 2)) is None and note(np.sin(t)) is None and note(t * 0) is None
+    assert note(1 - np.exp(-t) + 1e-7 * t) is None and note(1 - np.exp(-t) + 1e-3 * t, "rise(X, from=0, to=5)") is None
+    sch = two_parts(work, "Simulation_SPICE:VPULSE", "1", "Device:C", "1k", "10n")
+    SC.set_symbol_field(sch, "V1", "Sim.Params", "y1=0 y2=1 td=1u tr=1n tf=1n tw=1 per=2")
+    for ref, lib, value, x in (("R5", "Device:R", "10k", 120), ("C5", "Device:C", "10u", 140)):        # 10k and 10 uF: 0.1 s beside a run of 400 us
+        SC.add_symbol(sch, lib, x, 70, ref=ref, value=value)
+    for pin, net in (("R5.1", "OUT"), ("R5.2", "SLOW"), ("C5.1", "SLOW")):
+        SC.label_pin(sch, pin, net)
+    SC.connect_power(sch, "C5.2", "GND")
+    got = simulate(sch, "tran", {"step": "50n", "stop": "400u"}, measure=["rise(OUT)", "max(OUT)"])
+    assert got["measure"]["rise(OUT)"] == pytest.approx(math.log(9) * 1e-5, rel=0.12) and len(got["notes"]) == 1 and "OUT still creeps" in got["notes"][0], got

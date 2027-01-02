@@ -11,6 +11,7 @@ from ..app import iu, load, save
 from ..calc.calculators import ALPHA_CU, MIL, RHO_CU, ipc2221_area_mil2, ipc2221_current_a
 from ..calc.copper_heat import MOST_OVER, rises
 from ..pcb.rules import net_class_widths
+from ..sch.netlist import called, nets_apart, parts_and_nets
 
 MARGIN = 1.02          # over the IPC-2221 width, so the check that judges it never fails it by a rounding
 PIECE_MM = 1.0         # a long track is widened in pieces this long, each as far as there is room
@@ -99,7 +100,8 @@ def _carried(board_path: str) -> list[tuple]:
     it = load_intent(None, str(sch), missing=[])
     if not it.get("loads"):
         return []
-    amps = net_currents(stress._Tree(_Board(str(sch), it)))
+    drawn = _Board(str(sch), it)
+    amps = net_currents(stress._Tree(drawn))
     rise = (it.get("copper") or {}).get("temp_rise_c", DT_DEFAULT)
     copper = {x["name"]: x["thickness_mm"] for x in board_stackup(board_path) if x.get("type") == "copper" and x.get("thickness_mm")}
     outer = min((t for n, t in copper.items() if n in ("F.Cu", "B.Cu")), default=0.035)
@@ -108,7 +110,7 @@ def _carried(board_path: str) -> list[tuple]:
     rho = RHO_CU * (1 + ALPHA_CU * ((stress.AMBIENT_C_MAX if it.get("ambient_c_max") is None else it["ambient_c_max"]) + rise - 20))
     out, poured = [], {z.GetNetname() for z in board.Zones()}
     for name in (str(n) for n in board.GetNetsByName().keys()):
-        i = amps.get(name.lstrip("/"))
+        i = amps.get(called(name, drawn.nets))
         if not i:
             continue
         bare = ipc2221_area_mil2(i, rise) / (outer / MIL) * MIL
@@ -166,7 +168,7 @@ def too_thin(board_path: str, mine: set | None = None) -> list[dict]:
         return []
     sch = Path(board_path).with_suffix(".kicad_sch")
     r = check_copper_board(sch, Path(board_path), load_intent(None, str(sch), missing=[]))
-    followed = {n.lstrip("/") for n in r["nets"]}
+    followed, drawn = {n.lstrip("/") for n in r["nets"]}, {n.lstrip("/") for n in nets_apart(*parts_and_nets(str(sch)))[1]}
     over = {f["item"].split()[-1]: f for f in r["findings"] if f["check"] == "track_current" and not f["ok"]}
     b, out = load(board_path), []
     for t in b.GetTracks():
@@ -175,7 +177,7 @@ def too_thin(board_path: str, mine: set | None = None) -> list[dict]:
             continue
         if f := over.get(uuid[:8]):
             amps, need = f["value"], w * (f["value"] / f["limit"]) ** (1 / 0.725)       # I = k dT^0.44 A^0.725
-        elif net in whole and net.lstrip("/") not in followed and w < whole[net][1][pcbnew.IsInnerCopperLayer(t.GetLayer())] - 0.01:
+        elif net in whole and called(net, drawn) not in followed and w < whole[net][1][pcbnew.IsInnerCopperLayer(t.GetLayer())] - 0.01:
             amps, need = whole[net][0], whole[net][1][pcbnew.IsInnerCopperLayer(t.GetLayer())]
         else:
             continue
