@@ -119,12 +119,14 @@ bool ble_listening(void) { return host && air_on; }
 bool ble_open(void) { return false; }
 void ble_pair_new(void) { pairings++; }
 void ble_battery(uint8_t p) { told_percent = p; }
-bool ble_now(void) { return ble_listening() && now_ms % 8 == 0; }
-void ble_send(const void *r)
+static uint32_t turn = 8; /* ms: how often the host gives the radio a turn */
+bool ble_now(void) { return ble_listening() && now_ms % turn == 0; }
+bool ble_send(const void *r)
 {
 	if (!mode.sinput) memcpy(&on_air, r, sizeof(on_air));
 	sinput_sent = mode.sinput, air_at = now_ms;
 	if (between) between = false, now_ms++, rumble_from_host(255, 255, 0, 0, 0);
+	return true;
 }
 
 static bool started_plain;
@@ -336,6 +338,28 @@ static void change_x(uint32_t t)
 }
 static void x_held(uint32_t t) { fingers = t > 100 ? BIT(BTN_X) : 0; if (t > 200) CHECK(on_air.buttons == (mode.sinput ? 0 : 1), "%x", on_air.buttons); }
 static void x_own(uint32_t t) { fingers = t < 100 ? BIT(BTN_DOWN) : t > 300 ? BIT(BTN_X) : 0; if (t > 400) CHECK(on_air.buttons == 8, "%x", on_air.buttons); }
+
+static uint32_t taps, seen, neither;
+static void quick_taps(uint32_t t)
+{
+	static uint16_t was;
+	static const uint8_t which[] = { BTN_A, BTN_B, BTN_X, BTN_Y, BTN_L, BTN_R };
+	uint32_t k = t / 170, b = which[k % 6];
+
+	if (t > 1000 && t % 170 == 0) taps++;
+	fingers = t > 1000 && t % 170 < 20 ? BIT(b) : 0;
+	if (on_air.buttons && on_air.buttons != was) seen++;
+	neither += !!(on_air.buttons & (on_air.buttons - 1)); /* never two at once */
+	was = on_air.buttons;
+}
+
+static void test_slow_host(void)
+{
+	quiet();
+	turn = 50;
+	CHECK(live("taps of 20 ms, a turn every 50", 60000, quick_taps) == STOPPED && taps > 300 && seen == taps && !neither, "%u taps, %u seen, %u", taps, seen, neither);
+	turn = 8;
+}
 
 static void test_changed_buttons(void)
 {
@@ -606,6 +630,7 @@ int main(void)
 	test_on_off();
 	test_battery();
 	test_hosts();
+	test_slow_host();
 	test_changed_buttons();
 	test_lesson();
 	test_bench();

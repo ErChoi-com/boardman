@@ -77,7 +77,7 @@ static void end(const char *how)
 
 static void dog(struct k_timer *t)
 {
-	if (k_uptime_get_32() - fed > 2000) {
+	if ((int32_t)(k_uptime_get_32() - fed) > 2000) { /* in here the clock may be a little behind */
 		end("THE WATCHDOG HAD TO RESTART IT");
 	}
 }

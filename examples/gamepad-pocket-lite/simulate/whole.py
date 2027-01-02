@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BOARDMAN = Path(os.environ.get("BOARDMAN", HERE.parents[2]))
 sys.path.insert(0, str(BOARDMAN))
-from kicad_mcp.sim import cosim, cosim_live_chips  # noqa: E402
+from kicad_mcp.sim import cosim, cosim_live_chips, usb_overlay  # noqa: E402
 from kicad_mcp.sim.backend_renode import RenodeBackend  # noqa: E402
 from kicad_mcp.sim.cosim_live import LiveCosim  # noqa: E402
 
@@ -29,6 +29,7 @@ AXES = {"LX": ("STICK_LY", 0.515, 0.38), "LY": ("STICK_LX", 0.49, 0.38), "RX": (
 KEYS = dict(A="SW1", B="SW2", X="SW3", Y="SW4", UP="SW5", DOWN="SW6", LEFT="SW7", RIGHT="SW8", L="SW9", R="SW10", SELECT="SW11", START="SW12", HOME="SW13",
             LS="J3", RS="J4")
 MOTORS = {"M3": "MOTOR_L", "M4": "MOTOR_R"}
+SPREAD = None           # a random.Random: every resistor, capacitor and coil of the next gamepad gets a value of its own, as edges.py has them
 
 
 class Board(cosim.Board):
@@ -52,11 +53,11 @@ class Board(cosim.Board):
                 add(f"B{side}{axis}b {w} 0 I=v({w})/(10000*v({pos[1:]})+50)")
                 self.sticks[f"STICK_{side}{axis}"] = {"source": pos, "part": j, "axis": axis.lower()}
             self._switch(j, net[f"BTN_{side}S"], "GND")
-        # the magnet sensors give a share of their supply; 50 ohm out (assumed)
+        # the magnet sensors give a share of their supply, 10 k out (their data sheet)
         for u, side in (("U5", "L"), ("U6", "R")):
             pos = self._src(f"vpos_T{side}", 0.5)
             add(f"B{u} hall{side}_s 0 V=v({v33})*v({pos[1:]})")
-            add(f"R{u} hall{side}_s {n[f'HALL_{side}']} 50")
+            add(f"R{u} hall{side}_s {n[f'HALL_{side}']} 10000")
             self.sticks[f"TRIGGER_{side}"] = {"source": pos, "part": u, "axis": "x"}
         # 74HC4051: eight switches of 90 ohm at 3.3 V, 4 pF at each input and 25 pF at the common leg (its datasheet), the track's 30 pF (assumed)
         out = n["MUX_OUT"]
@@ -73,7 +74,22 @@ class Board(cosim.Board):
             self.save |= {f"i(vi_{m})", f"v({b})", f"v({m}_w)"}
         modelled = {"J2", "J3", "J4", "M3", "M4", "U5", "U6", "U8"}
         self.skipped = [x for x in self.skipped if x[0] not in modelled]
+        if SPREAD:
+            self.lines = [spread(x, SPREAD) for x in self.lines]
         self.save |= {"i(vi_cell)", f"v({vbat})", f"v({out})"} | {f"v({n[x]})" for x in [*SELECT, "MUX_A", "MUX_B", "MUX_C", "RUMBLE_L", "RUMBLE_R"]}
+
+
+def spread(line, r):
+    """One line of the circuit with its part somewhere in its range, mostly at one end."""
+    m = re.fullmatch(r"([RCL])(\S*) (\S+) (\S+) ([\d.eE+-]+)(.*)", line)
+    if not m:
+        m = re.fullmatch(r"(Bmux)(\d) (\S+) (\S+) (I=.*/)90()", line)
+        return f"Bmux{m[2]} {m[3]} {m[4]} {m[5]}{r.choice((50, 300))}" if m else line
+    kind, name, value = m[1], m[2], float(m[5])
+    lo, hi = {"R": (0.985, 1.015), "C": (0.76, 1.24), "L": (0.33, 3)}[kind]
+    lo, hi = {"cell": (0.8, 3.6), "m3": (0.73, 1.5), "m4": (0.73, 1.5), "U5": (0.7, 1.4), "U6": (0.7, 1.4)}.get(name, (lo, hi)) if kind == "R" else (lo, hi)
+    lo, hi = (0.4, 1.2) if kind == "C" and value > 5e-6 and value < 1e-3 else (lo, hi)
+    return f"{kind}{name} {m[3]} {m[4]} {value * (r.choice((lo, hi)) if r.random() < 0.75 else r.uniform(lo, hi)):.6g}{m[6]}"
 
 
 def prompt_circuit(text: str) -> str:
@@ -156,6 +172,12 @@ def told_pins(pins):
     return {k: {a: 0 if a in ("hz", "duty") and isinstance(b, str) else b for a, b in v.items()} for k, v in AS_TOLD(pins).items()}
 
 
+def with_usb(cpu, fw_pins, wired, usb_pins=()):
+    """The radio board's own USB socket isn't in the drawing. bench.cable(True) plugs a simulated computer into it."""
+    return AS_LAID(cpu, fw_pins, wired, ("D+", "D-"))
+
+
+AS_LAID = usb_overlay.overlay
 AS_TOLD = RenodeBackend._as_told
 RenodeBackend._as_told = staticmethod(told_pins)
 
@@ -173,6 +195,7 @@ class Gamepad(LiveCosim):
             f = mine / "LiveCircuit.cs"
             f.write_text(prompt_circuit(f.read_text(encoding="utf-8")), encoding="utf-8")
             cosim_live_chips.BAKE = mine
+        usb_overlay.overlay = with_usb
         super().__init__(str(LITE / "board/pocket.kicad_sch"), str(elf), peer=peer, **{"slice_s": 0.5e-3, "warm_up_s": 0.5, "link_s": 12, **how})
         for a in AXES:
             self.axis(a, 0)

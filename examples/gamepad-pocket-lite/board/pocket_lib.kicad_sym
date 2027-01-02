@@ -132,7 +132,7 @@
 		(on_board yes)
 		(property "Reference" "U" (at -5.08 11.43 0) (effects (font (size 1.27 1.27)) (justify left bottom)))
 		(property "Value" "HAL403SO" (at 5.08 11.43 0) (effects (font (size 1.27 1.27)) (justify right bottom)))
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23_Handsoldering" (at 0 -15.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Footprint" "pocket_lib:SOT-23_HAL403SO" (at 0 -15.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "Datasheet" "https://www.lcsc.com/product-detail/C42387470.html" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "Description" "Linear hall sensor, 1.6 to 3.6 V, out in proportion to the supply" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(symbol "HAL403SO_0_1"

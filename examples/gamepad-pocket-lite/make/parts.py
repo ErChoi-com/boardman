@@ -22,6 +22,8 @@ STICK = """(footprint "Stick_JoyCon" (version 20240108) (generator "boardman") (
 
 
 def make(project):
+    import pcbnew
+    from kicad_mcp.kicad.paths import FOOTPRINT_DIR
     from kicad_mcp.lib import custom_parts as own
     lib = dict(library="pocket_lib", overwrite=True)
     kind = {"GND": "power_in", "B-": "power_in", "B+": "power_in", "RAW": "power_in", "VCC": "power_in", "RST": "input"}      # its pins swing to VCC, the 3.3 V it makes itself
@@ -29,7 +31,7 @@ def make(project):
     own.create_symbol(project, "ProMicro_nRF52840", pins, footprint="pocket_lib:ProMicro_nRF52840", datasheet="https://docs.zephyrproject.org/latest/boards/others/promicro_nrf52840/doc/index.html",
                       description="Ready-made radio board with Nordic's nRF52840, USB-C socket and battery charger; also sold as SuperMini or nice!nano compatible", **lib)
     own.create_symbol(project, "HAL403SO", [{"number": "1", "name": "VDD", "type": "power_in"}, {"number": "2", "name": "GND", "type": "power_in"},
-                                            {"number": "3", "name": "OUT", "type": "output"}], footprint="Package_TO_SOT_SMD:SOT-23_Handsoldering",
+                                            {"number": "3", "name": "OUT", "type": "output"}], footprint="pocket_lib:SOT-23_HAL403SO",
                       description="Linear hall sensor, 1.6 to 3.6 V, out in proportion to the supply", datasheet="https://www.lcsc.com/product-detail/C42387470.html", **lib)
     own.create_footprint(project, "ProMicro_nRF52840", [{"number": str(i + 1 + 13 * (x > 0)), "type": "tht", "x_mm": x, "y_mm": round(-15.24 + 2.54 * i, 2), "w_mm": 1.6, "h_mm": 1.6, "drill_mm": 1.0}
                                                         for x in (-7.62, 7.62) for i in range(13)], body_mm=[17.8, 33.0],
@@ -42,6 +44,14 @@ def make(project):
     pretty = os.path.join(os.path.dirname(project) if project.endswith(".kicad_pro") else project, "pocket_lib.pretty")
     with open(os.path.join(pretty, "Stick_JoyCon.kicad_mod"), "w", encoding="utf-8") as f:
         f.write(STICK)
+    # a SOT-23 numbered the maker's way: the lone leg is 2, ground, where KiCad's has 3
+    f = pcbnew.FootprintLoad(os.path.join(FOOTPRINT_DIR, "Package_TO_SOT_SMD.pretty"), "SOT-23_Handsoldering")
+    for p in f.Pads():
+        p.SetNumber({"1": "1", "2": "3", "3": "2"}[p.GetNumber()])
+    f.SetFPID(pcbnew.LIB_ID("pocket_lib", "SOT-23_HAL403SO"))
+    f.SetLibDescription("HAL403SO: 1 supply, 3 out, and the lone leg is 2, ground. Long pads for an iron")
+    f.SetField("Datasheet", "Hallwee HAL403S data sheet V1.0, drawings on pages 1 and 5: https://www.lcsc.com/product-detail/C42387470.html")
+    pcbnew.FootprintSave(pretty, f)
 
 
 def netlist():

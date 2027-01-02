@@ -52,6 +52,24 @@ def test_the_boards_part_numbers_are_the_netlists(board):
     assert {f.GetReference(): f.GetFieldText("LCSC") for f in board.GetFootprints() if f.HasField("LCSC") and f.GetFieldText("LCSC")} == want
 
 
+def test_three_legged_parts_have_the_right_net_on_their_lone_leg(board):
+    """Their makers' drawings: AO3400A and AO3401A have the drain there, HAL403SO its ground (and not its output, as most sensors do).
+    The sensors' footprint was once KiCad's ordinary one, whose numbers count another way round: both triggers would have been dead."""
+    want = {"Q1": "CELL+", "Q2": "MOTOR_L", "Q3": "MOTOR_R", "U5": "GND", "U6": "GND"}
+    for ref, net in want.items():
+        pads = list(board.FindFootprintByReference(ref).Pads())
+        x = sorted(pads, key=lambda p: p.GetX())
+        lone = x[0] if x[1].GetX() == x[2].GetX() else x[2]
+        assert len(pads) == 3 and lone.GetNetname().split("/")[-1] == net, ref
+
+
+def test_the_factory_lays_the_three_legged_parts_as_drawn(tmp_path):
+    """JLCPCB's own drawing of a SOT-23 is KiCad's turned half round. boardman's usual 270 laid all of them across their pads."""
+    subprocess.run([sys.executable, str(HERE / "make" / "make_order.py"), str(HERE / "board" / "pocket.kicad_pcb"), str(tmp_path)], check=True, capture_output=True)
+    rows = dict(re.findall(r"^(\w+),.*,(\d+)$", (tmp_path / "factory" / "pocket-CPL-JLCPCB.csv").read_text(encoding="utf-8"), re.M))
+    assert {k: rows[k] for k in ("Q1", "Q2", "Q3", "U5", "U6")} == {"Q1": "180", "Q2": "180", "Q3": "0", "U5": "180", "U6": "0"}
+
+
 def test_one_side_and_all_joined(board):
     assert not [f.GetReference() for f in board.GetFootprints() if f.IsFlipped()]
     board.BuildConnectivity()
@@ -60,6 +78,12 @@ def test_one_side_and_all_joined(board):
 
 def test_the_circuits_figures_are_inside_their_limits():
     run = subprocess.run([sys.executable, str(HERE / "simulate" / "circuit.py")], capture_output=True, text=True, encoding="utf-8",
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_the_circuit_still_works_with_every_part_at_the_end_of_its_range():
+    run = subprocess.run([sys.executable, str(HERE / "simulate" / "edges.py"), "2"], capture_output=True, text=True, encoding="utf-8",
                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     assert run.returncode == 0, run.stdout + run.stderr
 

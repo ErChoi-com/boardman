@@ -1,8 +1,8 @@
-"""python run.py PROGRAM [lives]: the power goes away in the middle of a write, again and again. Every value must be the old or the new one. About one cut in
+"""python run.py PROGRAM [lives [seed]]: the power goes away in the middle of a write, again and again. Every value must be the old or the new one. About one cut in
 ten thousand leaves flash in a state that Zephyr's store refuses; then everything must be gone at once and saving must work again."""
 import os, random, subprocess, sys, tempfile
 exe, lives = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 2000
-rnd, bad, cut, emptied = random.Random(1), 0, 0, 0
+rnd, bad, cut, emptied = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1), 0, 0, 0
 for junk in ('', '0', 'x'):
     with tempfile.TemporaryDirectory() as d:
         have = {}; doing = None

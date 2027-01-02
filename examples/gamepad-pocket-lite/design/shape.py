@@ -20,7 +20,7 @@ RADIO = (0.0, 12.1, 17.8, 33.0)
 NOTCH = (6.35, 19.8)                # half its width, its lower edge
 ANTENNA = (6.0, -13.0, -0.4)        # no copper here: half the width, from y to y. The antenna itself ends at -4.4
 USB_Z = 4.9                         # the socket's middle above the back: 3.6 + 0.1 + half of 1.6 + 0.4. MEASURE your radio board, see README
-BATTERY = (0.0, 12.6, 36.0, 20.4, 5.6)           # middle, width, height, thickness: between the USB socket and the antenna
+BATTERY = (0.0, 12.8, 37.6, 20.8, 5.6)           # middle, width, height, thickness: between the USB socket and the antenna. Real "552035" cells come up to 37.5 x 21 x 5.7
 
 INSET = 2.2                         # from the case's edge to the board's
 BOARD_W = 99.8                      # JLCPCB's cheap boards end at 100

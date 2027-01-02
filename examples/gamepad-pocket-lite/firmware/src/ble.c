@@ -13,6 +13,7 @@
 #include <hal/nrf_radio.h>
 #include <nrfx_ppi.h>
 #include <string.h>
+#include "host/keys.h" /* Zephyr's own, for other_gamepad() */
 #include "ble.h"
 
 BUILD_ASSERT(sizeof(CONFIG_BT_DEVICE_NAME) == sizeof(PAD_NAME) && CONFIG_BT_DEVICE_APPEARANCE == PAD_APPEARANCE);
@@ -410,6 +411,17 @@ BT_CONN_CB_DEFINE(conn_cb) = {
 	.le_param_updated = param_updated,
 };
 
+/* A phone that changes its address may pair with both gamepads, the standard and the SInput one. Zephyr refuses the second: its list for the radio part
+ * can't hold a phone twice. That list isn't in use here (BT_CTLR_PRIVACY=n), so the other gamepad's phones are taken off it. They stay remembered. */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_CTLR_PRIVACY));
+
+static void other_gamepad(struct bt_keys *k, void *unused)
+{
+	if (k->id != sinput) {
+		k->state &= ~(BT_KEYS_ID_ADDED | BT_KEYS_ID_PENDING_ADD);
+	}
+}
+
 int ble_start(bool sinput_mode)
 {
 	static const struct bt_conn_auth_cb ask = { .pairing_accept = may_pair, .cancel = cancel };
@@ -430,6 +442,7 @@ int ble_start(bool sinput_mode)
 	if (n < 2) {
 		bt_id_create(NULL, NULL); /* the SInput gamepad's own address, kept from now on */
 	}
+	bt_keys_foreach_type(BT_KEYS_IRK, other_gamepad, NULL);
 	bt_conn_auth_cb_register(&ask);
 	bt_conn_auth_info_cb_register(&tell);
 	bt_set_name(sinput ? SINPUT_NAME : PAD_NAME);
@@ -492,7 +505,7 @@ bool ble_now(void)
 	return left >= BEFORE_MIN && left <= BEFORE_MAX && !atomic_cas(&piled_up, 1, 0);
 }
 
-void ble_send(const void *report)
+bool ble_send(const void *report)
 {
 	static uint32_t since, sent; /* ms */
 	uint32_t now = k_uptime_get_32();
@@ -502,7 +515,7 @@ void ble_send(const void *report)
 	};
 
 	if (!ble_listening()) {
-		return;
+		return false;
 	}
 	if (atomic_cas(&fresh, 1, 0)) {
 		since = now;
@@ -518,6 +531,8 @@ void ble_send(const void *report)
 		if (bt_gatt_notify_cb(host, &p)) { /* without the host's name Zephyr passes over one that set the other bit too */
 			atomic_set(&waiting, 0);
 			atomic_set(&fresh, 1); /* no room: try again */
+			return false;
 		}
 	}
+	return true;
 }

@@ -19,3 +19,4 @@ endif()
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(pocket_pad C)
 target_sources(app PRIVATE src/main.c src/logic.c src/report.c src/analog.c src/power.c src/ble.c src/usb.c)
+target_include_directories(app PRIVATE ${ZEPHYR_BASE}/subsys/bluetooth) # host/keys.h, for ble.c

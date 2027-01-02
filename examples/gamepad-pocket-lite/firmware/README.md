@@ -73,14 +73,19 @@ sh test/run.sh                        # the logic, then the whole loop with a pr
 west build -b native_sim/native/64 test/usb -d build-usb      # the cable side as a Linux program
 python3 test/usb/check.py build-usb/zephyr/zephyr.exe [xpad.c]  # asks it what Windows and Linux ask
 west build -b native_sim/native/64 test/flash -d build-flash  # saving, while the power goes away
-python3 test/flash/run.py build-flash/zephyr/zephyr.exe 15000   # a minute
+python3 test/flash/run.py build-flash/zephyr/zephyr.exe 15000   # a minute; a number behind it gives other cuts
 ```
 Random play, and rules that must hold whatever comes (each file says which at its top):
 
 ```
 sh test/air/build.sh FOLDER && test/air/air.py FOLDER          # the real Bluetooth code, two simulated phones: 40 rounds in two to four minutes
+test/air/questions.py FOLDER                                   # what Android, Windows, Linux and Steam ask: a quarter of a minute
 python ../simulate/at_random.py build/zephyr/zephyr.elf        # the finished program in the whole circuit: six short rounds, about six minutes
+python ../simulate/cable.py build/zephyr/zephyr.elf            # the cable in and out during play, a computer or a charger behind it
 ```
+`air.py --hosts phone old` takes other simulated hosts: one that changes its address every few seconds, as phones do, and one that pairs as before Bluetooth 4.2.
+`at_random.py --edges` takes another gamepad each round, with its parts at the ends of their ranges.
+
 Both name the seed of a round that fails: `--seed N --rounds 1 -v` plays it again, and `air.py --shorten` leaves out what the failure doesn't need.
 `test/air` needs BabbleSim, the radio simulator that Zephyr itself is tested with.
 
@@ -97,6 +102,8 @@ Old faults put back in, one at a time, to see whether these rules notice:
 | Anybody may pair, asked or not | in 7 rounds of 8 |
 | The old host keeps the link when a new one is wanted | in 3 rounds of 8 |
 | Rumble goes on after the host is gone | with both of its two guards taken out: in every round. With one: no, and nothing happens then |
+| A phone that changes its address pairs with the standard or the SInput gamepad, never with both (new, found with `--hosts phone phone`) | by `questions.py`; in 2 rounds of 12 |
+| A tap shorter than the host's rhythm, 50 ms on some, gets lost (new, found in an hour of `air.py`) | at once by `test/run.sh`: of 347 taps of 20 ms 139 arrived |
 | HOME reads as held for good | at once by `at_random.py` |
 | The first rumble stays at full power when only one motor runs | in 2 of 8 short rounds of `at_random.py`; always by `whole.py` |
 | A report that still waits when the link ends blocks the next link | no: Zephyr itself clears it |

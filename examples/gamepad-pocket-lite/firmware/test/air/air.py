@@ -16,6 +16,7 @@ pair, rumble, all in any order. Then these must hold, whatever came:
     ./air.py FOLDER                            # 40 rounds, from seed 1
     ./air.py FOLDER --seed 7 --rounds 1 -v     # one round again, as it was
     ./air.py FOLDER --seed 7 --shorten         # which of its actions does a failure need?
+    ./air.py FOLDER --hosts phone old          # other kinds of hosts
 """
 import argparse
 import concurrent.futures
@@ -26,9 +27,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 BUTTONS = "A B X Y L R SELECT START HOME LS RS UP DOWN LEFT RIGHT".split()
+HOSTS = {"h1": "host", "h2": "host"}
 QUIET = 2200            # ms: a rumble without a length of its own ends then
 
 
@@ -159,9 +162,10 @@ def simulate(folder, work, scripts, away, ms, seed, wall):
     try:
         for d, who in enumerate(("pad", "h1", "h2")):
             (work / f"{who}.txt").write_text("".join(f"{t} {x}\n" for t, x in scripts[who]))
-            exe = folder / ("pad" if who == "pad" else "host") / "zephyr/zephyr.exe"
+            # real encryption, or every phone that changes its address would pass for every other one
+            exe = folder / ("pad" if who == "pad" else HOSTS[who]) / "zephyr/zephyr.exe"
             procs.append(subprocess.Popen([exe, f"-s={name}", f"-d={d}", f"-rs={seed * 3 + d + 1}", f"-script={work / who}.txt", f"-flash={work / who}.bin",
-                                           "-disconnect_on_exit=1"], stdout=open(work / f"{who}.out", "w"), stderr=subprocess.STDOUT, env=env))
+                                           "-disconnect_on_exit=1", "-RealEncryption=1"], stdout=open(work / f"{who}.out", "w"), stderr=subprocess.STDOUT, env=env))
         # the air between the gamepad and each host: 60 dB, or 100 more while that one is away
         paths = ""
         for d, who in enumerate(("h1", "h2"), 1):
@@ -176,13 +180,18 @@ def simulate(folder, work, scripts, away, ms, seed, wall):
             (work / f"{who}.air").write_text("".join(f"{t} {db}\n" for t, db in steps))
             paths += "".join(f'{a} {b} : "{work / who}.air"\n' for a, b in ((0, d), (d, 0)))
         (work / "air").write_text(paths)
-        air = subprocess.Popen(["./bs_2G4_phy_v1", f"-s={name}", "-D=3", f"-sim_length={ms}e3", "-channel=multiatt", "-argschannel", f"-file={work / 'air'}"], cwd=Path(os.environ["BSIM_OUT_PATH"]) / "bin", env=env,
+        air = subprocess.Popen(["./bs_2G4_phy_v1", f"-s={name}", "-D=3", f"-sim_length={ms}e3", "-nodump", "-channel=multiatt", "-argschannel", f"-file={work / 'air'}"], cwd=Path(os.environ["BSIM_OUT_PATH"]) / "bin", env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(air)
         try:
-            air.wait(wall)
-            for p in procs:
-                p.wait(10)
+            began = time.monotonic()
+            while air.poll() is None and procs[0].poll() is None:          # once the gamepad is off, the hosts alone are of no interest
+                if time.monotonic() - began > wall:
+                    raise subprocess.TimeoutExpired("air", wall)
+                time.sleep(0.02)
+            if air.poll() is not None:
+                for p in procs:
+                    p.wait(10)
         except subprocess.TimeoutExpired:
             froze = True
     finally:
@@ -204,7 +213,7 @@ def play(folder, lines, end, seed, wall):
     """All its lives one after the other, flash kept. Gives the log in one time, with what the hands and the script did in it."""
     log = [(t, who, f"> {x}") for t, who, x in lines]
     with tempfile.TemporaryDirectory(prefix="air") as tmp:
-        work, now, life = Path(tmp), 0, 0
+        work, now, life, went = Path(tmp), 0, 0, 0
         while True:
             # it sleeps until HOME goes down or the cable goes in
             on = next((t for t, who, x in lines if t >= now and who == "pad" and (x == "+ HOME" or x.startswith("cable") and x != "cable 0")), None)
@@ -216,7 +225,7 @@ def play(folder, lines, end, seed, wall):
             for who in ("pad", "h1", "h2"):
                 if life > 1 and (work / f"s{seed}_{life - 1}/{who}.bin").exists():
                     shutil.copy(work / f"s{seed}_{life - 1}/{who}.bin", w / f"{who}.bin")
-            scripts = {who: [(0, x) for x in as_it_is(who, lines, on)] + [(t - on, x) for t, a, x in lines if a == who and t > on] for who in ("pad", "h1", "h2")}
+            scripts = {who: [(0, x) for x in as_it_is(who, lines, on, went)] + [(t - on, x) for t, a, x in lines if a == who and t > on] for who in ("pad", "h1", "h2")}
             away = {h: [(t - on, x) for t, a, x in lines if a == h and x in ("gone", "back")] for h in ("h1", "h2")}
             log.append((on, "pad", "* on"))
             got, froze = simulate(folder, w, scripts, away, end - on, seed * 100 + life, wall)
@@ -235,12 +244,12 @@ def play(folder, lines, end, seed, wall):
                 return sorted(log, key=lambda x: x[0]), "the watchdog had to restart it" if dog else "it crashed"
             if off is None or stop >= end:
                 break
-            now = stop
+            now, went = stop, on + off
     return sorted(log, key=lambda x: x[0]), None
 
 
-def as_it_is(who, lines, t):
-    """The state at time t, as script lines."""
+def as_it_is(who, lines, t, went):
+    """The state at time t, as script lines. The gamepad went off at `went`: what a host has forgotten since, it forgets now."""
     if who == "pad":
         last = {}
         for at, a, x in lines:
@@ -252,7 +261,7 @@ def as_it_is(who, lines, t):
     for at, a, x in lines:
         if a == who and at <= t:
             on, new = {"on": True, "off": False}.get(x, on), {"new": True, "known": False}.get(x, new)
-    return ["new"] * new + ["on"] * on
+    return ["forget"] * any(a == who and x == "forget" and went < at <= t for at, a, x in lines) + ["new"] * new + ["on"] * on
 
 
 # ---------------------------------------------------------------- what must hold
@@ -383,6 +392,7 @@ def judge(log, must, end):
             elif x.startswith("listening"):
                 s["ear"], s["told"] = t, False           # the first report may have come just before
             elif x == "deaf":
+                wanted[:] = [w for w in wanted if w[1] != who]         # pressed while that was on its way
                 s["ear"], s["last"] = None, None
             elif x == "paired":
                 s["new bond"] = t
@@ -445,10 +455,12 @@ def main():
     p.add_argument("--seconds", type=int, default=60, help="of random play in each round, before the end that is always the same")
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     p.add_argument("--wall", type=int, default=90, help="real seconds after which its time counts as standing still")
+    p.add_argument("--hosts", nargs=2, default=("host", "host"), choices=("host", "phone", "old"), help="phone: changes its address all the time; old: pairs as before Bluetooth 4.2")
     p.add_argument("--shorten", action="store_true")
     p.add_argument("-v", action="store_true", help="the whole log")
     a = p.parse_args()
     folder = a.folder.resolve()
+    HOSTS.update(h1=a.hosts[0], h2=a.hosts[1])
     if a.shorten:
         got = shorten(folder, a.seed, a.seconds, a.wall, a.jobs)
         if not got:

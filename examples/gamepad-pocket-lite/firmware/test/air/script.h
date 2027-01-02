@@ -13,7 +13,7 @@
 #include "nsi_host_trampolines.h"
 
 static char *script_file;
-static char script_text[65536], *script_at = script_text;
+static char script_text[1 << 22], *script_at = script_text;
 
 static void script_args(void)
 {

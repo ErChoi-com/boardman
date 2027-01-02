@@ -248,6 +248,7 @@ int main(void)
 {
 	struct buttons buttons;
 	struct pad_state s = { 0 };
+	uint16_t pressed = 0, tapped = 0;
 	struct home home;
 	bool cable = false, was_in_use = true, was_quick = true;
 	uint32_t changed, active, learned, second = 0;
@@ -314,21 +315,30 @@ int main(void)
 		/* out with it */
 		bool on_cable = usb_in_use(), in_use = on_cable || ble_listening();
 
+		/* A host may give the radio a turn only every 50 ms. What was pressed and let go again in between still goes out once, as pressed. */
+		tapped = on_cable || !in_use ? 0 : tapped | (s.buttons & ~pressed);
+		pressed = s.buttons;
+
 		ble_run(!on_cable);
 		if (on_cable) {
 			usb_send(&s);
 		} else if (ble_now()) {
+			struct pad_state seen = s;
+			bool sent;
+
+			seen.buttons |= tapped;
 			if (mode.sinput) {
 				uint8_t r[SINPUT_LEN];
 
-				report_sinput(&s, percent, r);
-				ble_send(r);
+				report_sinput(&seen, percent, r);
+				sent = ble_send(r);
 			} else {
 				struct pad_in r;
 
-				report_plain(&s, &r);
-				ble_send(&r);
+				report_plain(&seen, &r);
+				sent = ble_send(&r);
 			}
+			tapped = sent ? 0 : tapped;
 		}
 
 		/* motors */

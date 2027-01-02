@@ -6,7 +6,10 @@
  *   forget         deletes every gamepad it knew
  *   rumble S W TIME REPEATS     strong and weak 0 to 100, in 10 ms
  *   deaf, listen   stops taking reports, and takes them again
- *   slow, fast     wants a turn every 50 ms, every 7.5 ms */
+ *   slow, fast     wants a turn every 50 ms, every 7.5 ms
+ *   small          asks for everything in the shortest pieces, as a host does that never agrees on longer ones
+ *   stubborn       won't hear of another rhythm than its own
+ *   ask            reads all there is, and tries what a curious host tries: see questions.py */
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
@@ -15,7 +18,7 @@
 #include "script.h"
 #include "bsim_args_runner.h"
 
-static bool on, pairing, scanning, sinput;
+static bool on, pairing, scanning, sinput, small, stubborn;
 static struct bt_conn *pad;
 static uint16_t to_pad;
 static struct bt_gatt_subscribe_params reports;
@@ -95,6 +98,15 @@ static uint8_t report(struct bt_conn *c, struct bt_gatt_subscribe_params *p, con
 	return BT_GATT_ITER_CONTINUE;
 }
 
+static uint8_t answer_came(struct bt_conn *c, struct bt_gatt_subscribe_params *p, const void *data, uint16_t len)
+{
+	if (data) {
+		printk("answer %u: %02x %02x%02x\n", len, ((const uint8_t *)data)[0], ((const uint8_t *)data)[1], ((const uint8_t *)data)[2]);
+	}
+	return BT_GATT_ITER_CONTINUE;
+}
+static struct bt_gatt_subscribe_params answers = { .notify = answer_came, .value = BT_GATT_CCC_NOTIFY };
+
 static void subscribed(struct bt_conn *c, uint8_t err, struct bt_gatt_subscribe_params *p)
 {
 	printk(err ? "can't listen, %d\n" : p->value ? "listening, %s\n" : "deaf\n", err ? (void *)(intptr_t)err : sinput ? "sinput" : "plain");
@@ -129,6 +141,7 @@ static uint8_t found(struct bt_conn *c, const struct bt_gatt_attr *a, struct bt_
 		in = ch->value_handle, to_pad = 0, sinput = false;
 	} else if (ch->properties & BT_GATT_CHRC_NOTIFY) {
 		sinput = true;
+		answers.value_handle = ch->value_handle;
 	} else {
 		to_pad = ch->value_handle;
 	}
@@ -192,7 +205,7 @@ static void security(struct bt_conn *c, bt_security_t level, enum bt_security_er
 	} else {
 		static struct bt_gatt_exchange_params ask = { .func = bigger };
 
-		if (bt_gatt_exchange_mtu(c, &ask)) {
+		if (small || bt_gatt_exchange_mtu(c, &ask)) {
 			k_work_submit(&explore_work); /* they have agreed on it already */
 		}
 	}
@@ -200,7 +213,7 @@ static void security(struct bt_conn *c, bt_security_t level, enum bt_security_er
 
 static bool params(struct bt_conn *c, struct bt_le_conn_param *p)
 {
-	return true;
+	return !stubborn;
 }
 
 BT_CONN_CB_DEFINE(cb) = {
@@ -210,11 +223,112 @@ BT_CONN_CB_DEFINE(cb) = {
 static void paired(struct bt_conn *c, bool bonded) { printk("paired%s\n", bonded ? "" : ", not kept"); }
 static void not_paired(struct bt_conn *c, enum bt_security_err reason) { printk("pairing failed, reason %d\n", reason); }
 
+/* ---- asking for everything ---- */
+
+static struct { uint16_t handle; char uuid[BT_UUID_STR_LEN]; } there[64];
+static int there_are, got_len;
+static uint8_t got[600], got_err;
+static K_SEM_DEFINE(answered, 0, 1);
+
+static uint8_t one_more(struct bt_conn *c, const struct bt_gatt_attr *a, struct bt_gatt_discover_params *p)
+{
+	if (!a || there_are == ARRAY_SIZE(there)) {
+		k_sem_give(&answered);
+		return BT_GATT_ITER_STOP;
+	}
+	there[there_are].handle = a->handle;
+	bt_uuid_to_str(a->uuid, there[there_are++].uuid, BT_UUID_STR_LEN);
+	return BT_GATT_ITER_CONTINUE;
+}
+
+static uint8_t piece(struct bt_conn *c, uint8_t err, struct bt_gatt_read_params *p, const void *data, uint16_t len)
+{
+	got_err = err;
+	if (!data) {
+		k_sem_give(&answered);
+		return BT_GATT_ITER_STOP;
+	}
+	memcpy(got + got_len, data, MIN(len, sizeof(got) - got_len));
+	got_len = MIN(got_len + len, sizeof(got));
+	return BT_GATT_ITER_CONTINUE;
+}
+
+static void written(struct bt_conn *c, uint8_t err, struct bt_gatt_write_params *p)
+{
+	got_err = err;
+	k_sem_give(&answered);
+}
+
+static void read_it(uint16_t handle, const char *what)
+{
+	static struct bt_gatt_read_params p;
+
+	p = (struct bt_gatt_read_params){ .func = piece, .handle_count = 1, .single.handle = handle };
+	got_len = got_err = 0;
+	if (!pad || bt_gatt_read(pad, &p) || k_sem_take(&answered, K_SECONDS(5))) {
+		printk("no answer for %u\n", handle);
+		return;
+	}
+	printk("%u %s: ", handle, what);
+	for (int i = 0; i < got_len; i++) { /* a longer line would be cut off */
+		if (i && i % 64 == 0) {
+			printk("\n%u %s: ", handle, what);
+		}
+		printk("%02x", got[i]);
+	}
+	printk(got_err ? "error %u\n" : "\n", got_err);
+}
+
+static void write_it(uint16_t handle, const void *data, uint16_t len, uint16_t offset, const char *what)
+{
+	static struct bt_gatt_write_params p;
+
+	p = (struct bt_gatt_write_params){ .func = written, .handle = handle, .offset = offset, .data = data, .length = len };
+	if (!pad || bt_gatt_write(pad, &p) || k_sem_take(&answered, K_SECONDS(5))) {
+		printk("no answer for %s\n", what);
+	} else {
+		printk("%s: error %u\n", what, got_err);
+	}
+}
+
+static void ask_everything(void)
+{
+	static struct bt_gatt_discover_params p;
+	static const uint8_t long_one[60] = { 3 }, kick[8] = { 3, 0, 0, 50, 50, 20, 0, 0 };
+	uint16_t control = 0, protocol = 0;
+
+	there_are = 0;
+	p = (struct bt_gatt_discover_params){ .func = one_more, .start_handle = 1, .end_handle = 0xFFFF, .type = BT_GATT_DISCOVER_ATTRIBUTE };
+	if (!pad || bt_gatt_discover(pad, &p) || k_sem_take(&answered, K_SECONDS(20))) {
+		printk("no list\n");
+		return;
+	}
+	printk("%d things, pieces of %u\n", there_are, bt_gatt_get_mtu(pad));
+	for (int i = 0; i < there_are; i++) {
+		read_it(there[i].handle, there[i].uuid);
+		control = strcmp(there[i].uuid, "2a4c") ? control : there[i].handle;
+		protocol = strcmp(there[i].uuid, "2a4e") ? protocol : there[i].handle;
+	}
+	for (uint8_t v = 0; v < 2 && pad; v++) { /* to sleep, awake; the simple kind of report, and back */
+		printk("control %u: %d\n", v, bt_gatt_write_without_response(pad, control, &v, 1, false));
+		printk("protocol %u: %d\n", v, bt_gatt_write_without_response(pad, protocol, &v, 1, false));
+	}
+	write_it(to_pad, kick, 8, 0, "rumble, answered");
+	write_it(to_pad, kick, 1, 0, "rumble, too short");
+	write_it(to_pad, long_one, small ? 20 : 60, 0, "rumble, too long");
+	write_it(to_pad, kick, 4, 2, "rumble, from its middle");
+	write_it(there[there_are - 1].handle + 1, kick, 8, 0, "nothing there");
+	read_it(protocol, "protocol after that");
+	printk("asked\n");
+}
+
 static void start(void)
 {
 	bt_addr_le_t me = { .type = BT_ADDR_LE_RANDOM, .a.val = { get_device_nbr(), 2, 3, 4, 5, 0xC6 } }; /* the same after each start */
 
-	bt_id_create(&me, NULL);
+	uint8_t key[16] = { get_device_nbr(), 7 }; /* by which others know a phone that changes its address */
+
+	bt_id_create(&me, IS_ENABLED(CONFIG_BT_PRIVACY) ? key : NULL);
 
 	int err = bt_enable(NULL);
 
@@ -260,6 +374,21 @@ static void act(char *w[])
 		if (pad) {
 			bt_conn_le_param_update(pad, w[0][0] == 's' ? BT_LE_CONN_PARAM(40, 40, 0, 400) : BT_LE_CONN_PARAM(6, 6, 0, 400));
 		}
+	} else if (!strcmp(w[0], "small")) {
+		small = true;
+	} else if (!strcmp(w[0], "stubborn")) {
+		stubborn = true;
+	} else if (!strcmp(w[0], "features")) { /* what SDL, and with it Steam, asks an SInput gamepad first; without an answer it stays unused */
+		static const uint8_t ask[48] = { 2 };
+
+		if (pad && sinput && !answers.ccc_handle) {
+			answers.ccc_handle = answers.value_handle + 1;
+			bt_gatt_subscribe(pad, &answers);
+			k_msleep(300);
+		}
+		printk("asks for its features: %d\n", pad ? bt_gatt_write_without_response(pad, to_pad, ask, 48, false) : -1);
+	} else if (!strcmp(w[0], "ask")) {
+		ask_everything();
 	} else {
 		bs_trace_error_line("what is %s?\n", w[0]);
 	}

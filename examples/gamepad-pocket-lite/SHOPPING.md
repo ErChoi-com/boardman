@@ -14,7 +14,7 @@ Prices in US dollars as the shops' own pages showed them, with the day they were
 | Trigger sensors HAL403SO, C42387470 | LCSC (1 Jan) | 5 | 0.51 | 0.51 |
 | Radio boards, "Pro Micro nRF52840" or "SuperMini nRF52840", USB-C | AliExpress (9 Nov), shipping ? | 2 | 5.79, no spare | 5.79, one spare |
 | Sticks for the first Joy-Con (Switch 1, not Switch 2) | eBay.ca (1 Jan), free shipping | 6, or single | 15.99 (C$23.13) | 8.88 (2 x C$6.42) |
-| Battery 552035 or 502035, 3.7 V, 400 to 450 mAh, with protection | AliExpress (20 Oct), shipping ? | 1 | 12.98 | 6.49 |
+| Battery 502035, 3.7 V, 350 to 450 mAh, with protection (552035 only as told below) | AliExpress (20 Oct), shipping ? | 1 | 12.98 | 6.49 |
 | Coin motors 1027: 10 x 2.7 mm, 3 V, with wires 6 cm or longer | AliExpress (4 Dec), shipping ? | 2 | 2.18 | 1.09 |
 | Magnets 4 x 2 mm (two for each gamepad) | Bambu Lab Canada, C$2.01 | 20 | 1.39 | 1.39 |
 | Springs 3 mm wide, 10 mm long, 0.3 mm wire (two for each gamepad) | Bambu Lab Canada, BB003, C$1.99 | ? | 1.38 | 1.38 |
@@ -28,8 +28,10 @@ is $3.07 for loading each of three more kinds of part, and the LCSC lines go awa
 
 - **LCSC and JLCPCB belong together.** With the same account, LCSC can put its parts into JLCPCB's parcel at checkout, so that you pay one
   shipping. What that comes to shows only once you are signed in.
-- **The battery must be no thicker than 5.6, no wider than 20.4 and no longer than 36 mm**, and the listing must say that it has a protection
-  board (PCB or PCM). The plug doesn't matter, it gets cut off.
+- **The battery must be no thicker than 5.6, no wider than 20.8 and no longer than 37.6 mm**, protection board and tape included, and the listing must
+  say that it has a protection board (PCB or PCM). The plug doesn't matter, it gets cut off. The number on a cell is thickness, width and length without
+  those: take a **502035**, 5 mm thick, which leaves room to swell a little with age. Many called 552035 are 5.7 mm in their maker's own drawing and don't fit:
+  only take one whose seller writes 5.6 or less.
 - Elecrow has the same radio board for $4.40 with airmail from $3.18 (1 Jan), if the AliExpress ones are gone. It comes with the two pin strips.
 - **Look at the pack sizes marked "?"**: two gamepads need 14 screws and 4 springs.
 - Radio boards: some are faulty. With two gamepads there is no spare in the list; another pack is 5.79.

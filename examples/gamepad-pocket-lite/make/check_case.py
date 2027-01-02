@@ -60,7 +60,7 @@ def main(board, stick=None):
     boxes = {n: p.val().BoundingBox() if p.solids().size() == 1 else p.combine().val().BoundingBox() for n, p in {**things, **case, **moved}.items()}
     every = {**things, **case, **moved}
     for a, b in itertools.combinations(every, 2):
-        if a in things and b in things or a.split(",")[0] == b.split(",")[0] or "spring" in a and "trigger" in b and ("pressed" in a) != ("pressed" in b) or "pressed" in a and "pressed" in b and a[:4] == b[:4] == "cap_":
+        if a in things and b in things and "cell" not in (a, b) or a.split(",")[0] == b.split(",")[0] or "spring" in a and "trigger" in b and ("pressed" in a) != ("pressed" in b) or "pressed" in a and "pressed" in b and a[:4] == b[:4] == "cap_":
             continue
         p, q = boxes[a], boxes[b]
         if p.xmax < q.xmin or q.xmax < p.xmin or p.ymax < q.ymin or q.ymax < p.ymin or p.zmax < q.zmin or q.zmax < p.zmin:

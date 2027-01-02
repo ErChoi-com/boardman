@@ -15,6 +15,7 @@ import math
 import random
 import sys
 
+import whole
 from whole import AXES, KEYS, Gamepad
 
 BITS = dict(A=0, B=1, X=3, Y=4, L=6, R=7, SELECT=10, START=11, HOME=12, LS=13, RS=14)
@@ -22,8 +23,9 @@ HAT = {(0, 0): 0, (0, 1): 1, (1, 1): 2, (1, 0): 3, (1, -1): 4, (0, -1): 5, (-1, 
 FIELDS = dict(zip(AXES, ("X", "Y", "Z", "Rz", "Brake", "Accelerator")))
 
 
-def a_round(elf, seed, seconds, tell):
+def a_round(elf, seed, seconds, tell, edges=False):
     r, bad = random.Random(seed), []
+    whole.SPREAD = random.Random(seed) if edges else None
     with Gamepad(elf) as g:
         g.run(1.2)
         out = g.bench.beside.out
@@ -128,9 +130,10 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--rounds", type=int, default=6)
     p.add_argument("--seconds", type=float, default=3)
+    p.add_argument("--edges", action="store_true", help="every part at some end of its range, another gamepad each round")
     p.add_argument("-v", action="store_true")
     a = p.parse_args()
-    return bool([b for s in range(a.seed, a.seed + a.rounds) for b in a_round(a.elf, s, a.seconds, a.v)])
+    return bool([b for s in range(a.seed, a.seed + a.rounds) for b in a_round(a.elf, s, a.seconds, a.v, a.edges)])
 
 
 if __name__ == "__main__":

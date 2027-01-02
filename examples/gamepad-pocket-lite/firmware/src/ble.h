@@ -14,7 +14,7 @@ void ble_battery(uint8_t percent);
 
 /* Now is the moment to hand over the newest state: it will just catch the radio's next turn. */
 bool ble_now(void);
-/* report: struct pad_in or SINPUT_LEN bytes, as the mode is. Goes out only if it differs from the last one. */
-void ble_send(const void *report);
+/* report: struct pad_in or SINPUT_LEN bytes, as the mode is. Goes out only if it differs from the last one. False: no room, try again. */
+bool ble_send(const void *report);
 
 #endif
