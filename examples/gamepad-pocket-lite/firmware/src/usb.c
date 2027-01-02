@@ -15,6 +15,7 @@
 #include <zephyr/usb/msos_desc.h>
 #include <zephyr/usb/usbd.h>
 #include <string.h>
+#include "logic.h"
 #include "rumble.h"
 #include "usb.h"
 
@@ -85,7 +86,7 @@ static int xbox_done(struct usbd_class_data *const c, struct net_buf *const b, c
 	if (!out) {
 		atomic_set(&sending, 0);
 	} else if (!err && b->len >= RUMBLE_LEN && b->data[0] == 0 && b->data[1] == RUMBLE_LEN) {
-		rumble_from_host(b->data[3], b->data[4], 0, 0, 0); /* 01 03 xx would be the light ring, which we don't have */
+		rumble_from_host(b->data[3], b->data[4], 0, RUMBLE_STAYS, 0); /* 01 03 xx would be the light ring, which we don't have */
 	}
 	net_buf_unref(b);
 	if (out && !err) {
@@ -136,19 +137,21 @@ static const struct usbd_class_api xbox_api = {
 };
 USBD_DEFINE_CLASS(xbox_pad, &xbox_api, NULL, NULL);
 
-static void xbox_send(const uint8_t *report)
+static bool xbox_send(const uint8_t *report)
 {
 	struct net_buf *b = usbd_ep_buf_alloc(&xbox_pad, xbox.in.bEndpointAddress, XINPUT_LEN);
 
 	if (!b) {
-		return;
+		return false;
 	}
 	net_buf_add_mem(b, report, XINPUT_LEN);
 	atomic_set(&sending, 1);
 	if (usbd_ep_enqueue(&xbox_pad, b)) {
 		net_buf_unref(b);
 		atomic_set(&sending, 0);
+		return false;
 	}
+	return true;
 }
 
 /* ---- Microsoft OS 2.0: "use the driver for XUSB10" ---- */
@@ -312,20 +315,24 @@ void usb_stop(void)
 	usbd_disable(&device);
 }
 
+static bool told; /* the host has what usb_send keeps as its last report */
+
+/* Not while the computer sleeps, though its socket may still give power: then the radio takes over. */
 bool usb_in_use(void)
 {
-	return atomic_get(&ready);
+	bool use = atomic_get(&ready) && !usbd_is_suspended(&device);
+
+	told = told && use;
+	return use;
 }
 
 void usb_send(const struct pad_state *s)
 {
 	static uint8_t last[XINPUT_LEN];
-	static bool was_ready;
 	uint8_t now[XINPUT_LEN] = { PAD_REPORT_IN };
 	struct pad_in plain;
 
 	if (!atomic_get(&ready)) {
-		was_ready = false;
 		return;
 	}
 	if (atomic_get(&sending)) {
@@ -337,19 +344,18 @@ void usb_send(const struct pad_state *s)
 	} else {
 		report_xinput(s, now);
 	}
-	if (was_ready && !memcmp(now, last, sizeof(now))) {
+	if (told && !memcmp(now, last, sizeof(now))) {
 		return;
 	}
-	was_ready = true;
 	memcpy(last, now, sizeof(now));
 	if (plain_mode) {
 		memcpy(hid_report, now, 1 + sizeof(plain));
 		atomic_set(&sending, 1);
-		if (hid_device_submit_report(hid, 1 + sizeof(plain), hid_report)) {
+		told = !hid_device_submit_report(hid, 1 + sizeof(plain), hid_report);
+		if (!told) {
 			atomic_set(&sending, 0);
-			was_ready = false;
 		}
 	} else {
-		xbox_send(now);
+		told = xbox_send(now);
 	}
 }

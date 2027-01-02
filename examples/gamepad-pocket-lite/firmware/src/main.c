@@ -6,8 +6,10 @@
  *   A: Bluetooth, standard gamepad     B: Bluetooth, SInput for Steam and SDL
  *   X: cable, plain gamepad (phones)   Y: cable, Xbox way (computers)
  *   SELECT: forget what the sticks and triggers learned
- *   d-pad right: forget that and which way the sticks lie too. Then push each stick right, let go, push it up. The light stays on until both know.
- * Later: HOME 3 s = off. HOME + START 3 s = pair a new host. HOME while the cable goes in = drive for a new program.
+ *   d-pad down: every button does its own job again, no quick-fire
+ *   d-pad right: forget what they learned and which way the sticks lie too. Then push each stick right, let go, push it up. The light stays on until both know.
+ * Later: HOME 3 s = off. HOME + START 3 s = pair a new host. HOME + SELECT 3 s = change what a button does (keys_change_start in logic.h).
+ * HOME while the cable goes in = drive for a new program.
  */
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
@@ -16,11 +18,12 @@
 #include <stdlib.h>
 #include "analog.h"
 #include "ble.h"
+#include "memory.h"
 #include "power.h"
 #include "usb.h"
 
-#define HOLD_MS 3000
 #define OFF_IDLE_MS (10 * 60 * 1000)
+#define OFF_HELD_MS (30 * 60 * 1000) /* something is held all the time: a long drive, or it lies under a book */
 #define OFF_ALONE_MS (5 * 60 * 1000)
 
 /* ---- kept in flash ---- */
@@ -29,10 +32,13 @@ static struct {
 	uint8_t sinput, cable_plain;
 } mode;
 static struct calibration kept;
+static struct keymap keymap;
 
 static int load(const char *key, size_t len, settings_read_cb read, void *arg)
 {
-	void *to = !strcmp(key, "mode") && len == sizeof(mode) ? (void *)&mode : !strcmp(key, "cal") && len == sizeof(kept) ? &kept : NULL;
+	void *to = !strcmp(key, "mode") && len == sizeof(mode) ? (void *)&mode
+		 : !strcmp(key, "cal") && len == sizeof(kept) ? (void *)&kept
+		 : !strcmp(key, "keys") && len == sizeof(keymap.keys) ? &keymap.keys : NULL;
 
 	return to ? MIN(read(arg, to, len), 0) : -ENOENT;
 }
@@ -40,6 +46,19 @@ SETTINGS_STATIC_HANDLER_DEFINE(pad, "pad", NULL, load, NULL, NULL);
 
 static void pick_mode(uint16_t held, bool lesson)
 {
+	/* what was kept may be from another program, or damaged */
+	mode.sinput = mode.sinput == 1;
+	mode.cable_plain = mode.cable_plain == 1;
+	if (!calibration_check(&kept)) {
+		printk("what the sticks had learned made no sense: forgotten\n");
+	}
+	if (HELD(held, BTN_DOWN)) {
+		keys_default(&keymap.keys);
+		settings_save_one("pad/keys", &keymap.keys, sizeof(keymap.keys));
+	} else {
+		keys_check(&keymap.keys); /* also when there was nothing */
+	}
+
 	uint8_t sinput = HELD(held, BTN_B) || (mode.sinput && !HELD(held, BTN_A));
 	uint8_t plain = HELD(held, BTN_X) || (mode.cable_plain && !HELD(held, BTN_Y));
 
@@ -49,7 +68,7 @@ static void pick_mode(uint16_t held, bool lesson)
 		settings_save_one("pad/mode", &mode, sizeof(mode));
 	}
 	if (HELD(held, BTN_SELECT) || lesson) {
-		kept = (struct calibration){ .stick = { { .turned = lesson ? 0 : kept.stick[LEFT].turned }, { .turned = lesson ? 0 : kept.stick[RIGHT].turned } } };
+		kept = (struct calibration){ .stick = { { .turned = kept.stick[LEFT].turned }, { .turned = kept.stick[RIGHT].turned } } };
 	}
 	printk("Bluetooth: %s. Cable: %s.\n", sinput ? "SInput" : "standard", plain ? "plain" : "Xbox way");
 }
@@ -86,7 +105,16 @@ static void learn_rest(void)
 	uint32_t sum[IN_PAIR_L] = { 0 };
 	uint16_t v[IN_COUNT], low[IN_PAIR_L], high[IN_PAIR_L] = { 0 };
 	struct first_look look[IN_PAIR_L];
+	uint32_t began = k_uptime_get_32();
 
+	/* the sensors' supply has just been switched on: wait until it stands still */
+	for (float was = 0; (supply.reads > was * 1.002f || supply.reads < was * 0.998f) && k_uptime_get_32() - began < 200;) {
+		was = supply.reads;
+		k_msleep(2);
+		analog_read(v);
+		supply = (struct supply){ 0 };
+		pairs_step(&supply, v[IN_PAIR_L], v[IN_PAIR_R]);
+	}
 	memset(low, 0xFF, sizeof(low));
 	for (int n = 0; n < 64; n++) {
 		analog_read(v);
@@ -156,6 +184,16 @@ void rumble_plain(const struct pad_rumble *r)
 	rumble_from_host(strong * 255 / 100, weak * 255 / 100, r->delay * 10, r->time * 10, r->repeats);
 }
 
+/* ---- off ---- */
+
+static void switch_off(void)
+{
+	keep_what_was_learned();
+	ble_run(false); /* so that the host knows at once, and nothing stays pressed there */
+	k_msleep(100);
+	power_off();
+}
+
 /* ---- once a second ---- */
 
 static uint32_t battery_mv;
@@ -167,14 +205,14 @@ static void look_after_power(bool cable, bool motors_run)
 	static uint8_t empty;
 	uint32_t mv = analog_battery_mv();
 
-	battery_mv = !battery_mv ? mv : motors_run ? battery_mv : (battery_mv * 7 + mv) / 8;
+	/* the motors pull the battery down a little: what it gives meanwhile counts only when it stays low */
+	battery_mv = !battery_mv ? mv : !motors_run ? (battery_mv * 7 + mv) / 8 : mv < battery_mv ? (battery_mv * 31 + mv) / 32 : battery_mv;
 	percent = battery_percent(battery_mv);
 	ble_battery(percent);
 	empty = mv < BATTERY_OFF_MV && !cable ? empty + 1 : 0;
 	if (empty >= 3) {
 		printk("the battery is empty\n");
-		keep_what_was_learned();
-		power_off();
+		switch_off();
 	}
 	full = cable && (full || battery_mv >= BATTERY_FULL_MV); /* the charger starts and stops by itself, and says nothing */
 	tell_wandering();
@@ -186,6 +224,9 @@ static bool light(bool in_use, bool cable, uint32_t since_change, uint32_t now)
 {
 	if (stick[LEFT].lesson || stick[RIGHT].lesson) {
 		return true;
+	}
+	if (keymap.step == KEYS_FIRST || keymap.step == KEYS_SECOND) {
+		return now % 250 >= 50; /* on, with short gaps: tap or hold a button now */
 	}
 	if (cable && !in_use && !ble_open()) {
 		return full || now % 2000 < 1000; /* on the charger: slow and even, steady once full */
@@ -207,9 +248,11 @@ int main(void)
 {
 	struct buttons buttons;
 	struct pad_state s = { 0 };
-	bool cable = false, was_in_use = true, long_press_done = false;
-	uint32_t changed, active, held_since, learned, second = 0;
+	struct home home;
+	bool cable = false, was_in_use = true, was_quick = true;
+	uint32_t changed, active, learned, second = 0;
 	int16_t rested[2][2] = { 0 };
+	uint16_t pulled[2] = { 0 };
 
 	power_start();
 	for (int i = 0; i < ARRAY_SIZE(pin); i++) {
@@ -228,7 +271,9 @@ int main(void)
 	if (power_cable() && HELD(held, BTN_HOME)) {
 		power_update();
 	}
-	settings_subsys_init();
+	if (memory_start()) {
+		printk("nothing can be remembered\n");
+	}
 	settings_load_subtree("pad");
 	bool lesson = HELD(held, BTN_RIGHT), lessons = lesson;
 
@@ -242,7 +287,8 @@ int main(void)
 	uint32_t now = k_uptime_get_32();
 
 	buttons_start(&buttons, held, now);
-	changed = active = held_since = learned = now;
+	home_start(&home, held);
+	changed = active = learned = now;
 	k_timer_start(&tick, K_MSEC(1), K_MSEC(1));
 
 	for (;;) {
@@ -252,7 +298,11 @@ int main(void)
 		power_alive();
 		analog_read(v);
 		now = k_uptime_get_32();
-		s.buttons = buttons_step(&buttons, look_at_buttons(v), now); /* last, so that they are the freshest */
+
+		uint16_t down = buttons_step(&buttons, look_at_buttons(v), now); /* last, so that they are the freshest */
+		bool keys_changed;
+
+		s.buttons = keys_step(&keymap, down, now, &keys_changed);
 		for (int i = 0; i < IN_PAIR_L; i++) {
 			v[i] = of_supply(&supply, v[i]);
 		}
@@ -286,24 +336,34 @@ int main(void)
 			if (!in_use) {
 				rumble.level[LEFT] = rumble.level[RIGHT] = 0;
 			}
-			rumble_step(&rumble, battery_mv, !cable, now, duty); /* the motors hang on the battery, also on the cable */
+			rumble_step(&rumble, battery_mv, !cable, k_uptime_get_32(), duty); /* the motors hang on the battery, also on the cable */
 		}
 		power_motors(duty);
 
 		/* the cable comes and goes */
 		if (power_cable() != cable) {
 			cable = !cable;
-			if (cable && HELD(s.buttons, BTN_HOME)) {
+			if (cable && HELD(down, BTN_HOME)) {
 				power_update();
 			}
 			cable ? (void)usb_start(mode.cable_plain) : usb_stop();
 			second = now - 1000; /* look at the battery now */
+			active = now;
 		}
 
 		/* somebody plays? */
-		bool moved = s.buttons != was || s.trigger[LEFT] > 200 || s.trigger[RIGHT] > 200;
+		bool moved = down != was, holds = down;
+
+		for (int side = 0; side < 2; side++) {
+			holds |= s.trigger[side] > 200;
+			if (abs(s.trigger[side] - pulled[side]) > 100) {
+				moved = true;
+				pulled[side] = s.trigger[side];
+			}
+		}
 
 		for (int i = 0; i < 4; i++) {
+			holds |= abs(s.stick[i / 2][i % 2]) > 8000;
 			if (abs(s.stick[i / 2][i % 2] - rested[i / 2][i % 2]) > 3000) {
 				moved = true;
 				rested[i / 2][i % 2] = s.stick[i / 2][i % 2];
@@ -313,33 +373,41 @@ int main(void)
 		if (in_use != was_in_use) {
 			was_in_use = in_use;
 			changed = now;
+		}
+
+		bool quick = in_use || stick[LEFT].lesson || stick[RIGHT].lesson; /* a lesson counts the looks as milliseconds */
+
+		if (quick != was_quick) {
+			was_quick = quick;
 			/* nobody listens: a look every 10 ms is enough, and saves the battery */
-			k_timer_start(&tick, K_MSEC(1), in_use ? K_MSEC(1) : K_MSEC(10));
+			k_timer_start(&tick, K_MSEC(1), quick ? K_MSEC(1) : K_MSEC(10));
 		}
 
-		/* HOME held, alone or with START */
-		uint16_t both = BIT(BTN_HOME) | BIT(BTN_START);
-
-		if ((s.buttons & both) != (was & both) || !HELD(s.buttons, BTN_HOME)) {
-			held_since = now;
-			long_press_done = false;
-		} else if (now - held_since >= HOLD_MS && !long_press_done) {
-			long_press_done = true;
-			if (HELD(s.buttons, BTN_START)) {
-				ble_pair_new();
-			} else if (!cable) { /* on the cable it stays awake to show the charging */
-				keep_what_was_learned();
-				power_off();
+		switch (home_step(&home, down, now)) {
+		case WISH_PAIR:
+			ble_pair_new();
+			break;
+		case WISH_KEYS:
+			keys_change_start(&keymap, down, now);
+			break;
+		case WISH_OFF:
+			if (!cable) { /* on the cable it stays awake to show the charging */
+				switch_off();
 			}
+			break;
+		default:
+			break;
 		}
-		if (!cable && (now - active > OFF_IDLE_MS || (!in_use && now - MAX(changed, active) > OFF_ALONE_MS))) {
-			keep_what_was_learned();
-			power_off();
+		if (!cable && (now - active > (holds ? OFF_HELD_MS : OFF_IDLE_MS) || (!in_use && now - MAX(changed, active) > OFF_ALONE_MS))) {
+			switch_off();
 		}
 
 		if (now - second >= 1000) {
 			second = now;
 			look_after_power(cable, duty[LEFT] || duty[RIGHT]);
+		}
+		if (keys_changed) {
+			settings_save_one("pad/keys", &keymap.keys, sizeof(keymap.keys));
 		}
 		if (lessons && !stick[LEFT].lesson && !stick[RIGHT].lesson) {
 			lessons = false;

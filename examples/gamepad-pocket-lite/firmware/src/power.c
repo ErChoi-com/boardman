@@ -22,8 +22,16 @@ static const struct device *const dog = DEVICE_DT_GET(DT_NODELABEL(wdt0));
 #define HOME_PIN NRF_DT_GPIOS_TO_PSEL(PINS, home_gpios)
 static void line(bool down)
 {
-	/* what it drives is always "low", so the only question is whether it drives */
-	nrf_gpio_pin_dir_set(HOME_PIN, down ? NRF_GPIO_PIN_DIR_OUTPUT : NRF_GPIO_PIN_DIR_INPUT);
+	/* What it drives is always "low", so the only question is whether it drives. Not nrf_gpio_pin_dir_set: that takes the pull-up off too, and
+	 * then the line only rises to 2 V through the light, which the chip may still read as pressed. */
+	uint32_t pin = HOME_PIN;
+	NRF_GPIO_Type *port = nrf_gpio_pin_port_decode(&pin);
+
+	if (down) {
+		nrf_gpio_port_dir_output_set(port, BIT(pin));
+	} else {
+		nrf_gpio_port_dir_input_set(port, BIT(pin));
+	}
 }
 
 /* The chip runs on its own regulator, which gives 1.8 V unless a word in its settings says 3.3 V. The factory's start program writes that
@@ -57,7 +65,11 @@ void power_start(void)
 	nrf_gpio_pin_clear(HOME_PIN);
 	wdt_install_timeout(dog, &two_seconds);
 	wdt_setup(dog, WDT_OPT_PAUSE_HALTED_BY_DBG);
+	/* Nordic's driver may take the stop that comes with a first full-power kick for the end of the slower run after it, and then the motor stays at
+	 * full power. So the generator runs once here, with pulses of 0.06 us that no motor feels. */
+	pwm_set_pulse_dt(&motor[0], 63);
 	k_msleep(5); /* until the sensors have their supply */
+	pwm_set_pulse_dt(&motor[0], 0);
 }
 
 void power_alive(void)
@@ -103,7 +115,10 @@ void power_off(void)
 	power_motors((uint16_t[2]){ 0, 0 });
 	power_led(false);
 	/* HOME would wake it at once, so wait until it is let go. With a cable plugged in meanwhile, it's an update. */
-	while (power_home()) {
+	bool stuck = false;
+
+	for (int n = 0; power_home() && !stuck; n++) {
+		stuck = n > 3000; /* half a minute: something lies on it. Then sleep, and wake when it is let go */
 		power_alive();
 		k_msleep(10);
 		if (power_cable()) {
@@ -114,7 +129,7 @@ void power_off(void)
 	analog_stop();
 	gpio_pin_set_dt(&supply, 0);
 	gpio_pin_configure_dt(&home, GPIO_INPUT);
-	gpio_pin_interrupt_configure_dt(&home, GPIO_INT_LEVEL_ACTIVE);
+	gpio_pin_interrupt_configure_dt(&home, stuck ? GPIO_INT_LEVEL_INACTIVE : GPIO_INT_LEVEL_ACTIVE);
 	hwinfo_clear_reset_cause();
 	sys_poweroff();
 }

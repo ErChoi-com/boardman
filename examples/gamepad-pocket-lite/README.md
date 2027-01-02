@@ -32,7 +32,8 @@ The older README says about 163 for two: its board price and shipping were estim
 - `firmware/`: the program, for Zephyr. Its [README](firmware/README.md) has the button combinations.
 - Not kept here, because they are made from the above: the order files (`make_order.py board/pocket.kicad_pcb FOLDER`), the pieces to print
   (`make_case.py FOLDER`, then `FOLDER/print`) and the program (`west build`, see its README).
-- `simulate/circuit.py`: the circuit's questions, answered by ngspice.
+- `simulate/circuit.py`: the circuit's questions, answered by ngspice. `simulate/whole.py`: the finished program running in the whole circuit, step by
+  step, in boardman's co-simulation (needs boardman's main of 2 January 2027 or later, for its model of this radio chip).
 
 ## How the work is split
 
@@ -84,14 +85,23 @@ car, and not under a pillow. The battery's own protection looks after short circ
 |---|---|---|
 | Tracks, gaps, all parts joined | no fault | KiCad's own checks, `check_board` |
 | Worst cases: supplies, filters, motors, battery the wrong way round | 20 figures, all inside their limits | ngspice, `simulate/circuit.py` |
-| The program's logic | 142 654 checks, none wrong | plain C, `firmware/test` |
-| Bluetooth against a real Linux | pairs, encrypts, rumbles; 1200 presses over all 15 buttons, none missed; 5.3 ms usual, 12.4 worst from switch to the end of the radio packet | simulated chip and radio, trial models where the simulator lacks a unit |
+| The program's logic | 1.1 million checks, and 38.5 million of its whole loop with a pretended player, none wrong | plain C, `firmware/test` |
+| Settings when the power goes away while they are saved | 30 000 cuts: always the old setting or the new one | Zephyr's flash simulator, `firmware/test/flash` |
+| Program and circuit together | every button, stick, trigger and motor does its own job and no other's | co-simulation, `simulate/whole.py` |
+| ... against a real Linux | pairs, comes back after a lost link, sleeps and wakes, pairs anew, keeps changed buttons | the same, with Linux 6.8 and BlueZ behind a second simulated radio chip |
+| ... playing a game | one level of Freedoom from start to exit, every move chosen from the picture on the screen | the same, 10 times slower than real time |
+| From switch to the end of the radio packet | 4 ms usual, 8.4 at most, on a link with a turn every 7.5 ms | the same, 115 changes |
+| The quick circuit model against ngspice | firing, being hit and opening a door, 0.16 s each: what the program measures differs by under 6 mV in 99.9 % of the looks, by up to 83 mV for a moment while the switch chip turns; motor current by 3.5 mA at most | the same inputs at the same times |
+| Bluetooth against a real Linux | pairs, encrypts, rumbles; 1200 presses over all 15 buttons, none missed | an earlier version of the program, in an earlier simulator |
 | Cable | seen as an Xbox-type pad or a plain one, every button at its place | the program's USB side asked what Windows and Linux ask |
 | Case | 15 printed pieces, 92 bodies with everything pressed and tilted, springs included, nothing collides, no supports needed | 3D check against a model of the stick |
 | Joints | none under 1.27 mm apart for your friend | the board file |
 
 **The antenna** is the radio board's own, and it ends up in the middle of the gamepad, not at an edge, which is the one weak spot of this layout. So nothing
 metal is allowed near it: the boards have no copper from there to 8.6 mm past its end, Home sits 11 mm below it and the battery ends 2.8 mm above it. What that gives in metres, only a real one shows.
+
+**Left out of the co-simulation:** the antenna and the air's losses, the charger, the resistance of the wires, and everything you touch. Sticks, trigger
+sensors, motors and the cell are simple stand-ins built from their data sheets, some of it assumed, as `whole.py` says line by line.
 
 ## Only a real board can show
 

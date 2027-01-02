@@ -68,9 +68,16 @@ def test_the_circuits_figures_are_inside_their_limits():
 def test_the_programs_logic(tmp_path):
     cc = next(c for c in ("cc", "gcc", "clang") if shutil.which(c))
     extra = ["-mno-ms-bitfields"] if sys.platform == "win32" else ["-fsanitize=undefined"]      # Windows' gcc has no sanitizer
-    program = HERE / "firmware"
-    built = subprocess.run([cc, "-std=gnu11", "-O1", "-Wall", "-Wextra", *extra, "-o", str(tmp_path / "t.exe"), str(program / "test" / "test_logic.c"),
-                            str(program / "src" / "logic.c"), str(program / "src" / "report.c"), "-lm"], capture_output=True, text=True)
-    assert built.returncode == 0, built.stderr
-    run = subprocess.run([str(tmp_path / "t.exe")], capture_output=True, text=True)
-    assert run.returncode == 0, run.stdout + run.stderr
+    test, src = HERE / "firmware" / "test", HERE / "firmware" / "src"
+    for name, more in (("logic", []), ("main", ["-I", str(test / "fake"), "-Wno-unused-parameter", "-Wno-sign-compare"])):      # main: the whole loop, a pretended chip
+        out = str(tmp_path / f"{name}.exe")
+        built = subprocess.run([cc, "-std=gnu11", "-O1", "-Wall", "-Wextra", *extra, *more, "-o", out, str(test / f"test_{name}.c"), str(src / "logic.c"),
+                                str(src / "report.c"), "-lm"], capture_output=True, text=True)
+        assert built.returncode == 0, built.stderr
+        run = subprocess.run([out], capture_output=True, text=True)
+        assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_home_keeps_its_pull_up():
+    """nrf_gpio_pin_dir_set writes the pin's whole setting and so takes HOME's pull-up away: after the first press HOME read as held for good."""
+    assert "nrf_gpio_pin_dir_set(" not in (HERE / "firmware" / "src" / "power.c").read_text(encoding="utf-8")

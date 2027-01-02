@@ -26,6 +26,126 @@ uint16_t buttons_step(struct buttons *b, uint16_t raw, uint32_t now)
 	return b->down;
 }
 
+/* ---- what each button does ---- */
+
+void keys_default(struct keys *k)
+{
+	*k = (struct keys){ 0 };
+	for (int i = 0; i < BTN_COUNT; i++) {
+		k->acts_as[i] = i;
+	}
+}
+
+bool keys_check(struct keys *k)
+{
+	bool good = !(k->turbo & (1u << BTN_HOME | 1u << BTN_COUNT));
+
+	for (int i = 0; i < BTN_COUNT; i++) {
+		good = good && k->acts_as[i] < BTN_COUNT && (k->acts_as[i] == BTN_HOME) == (i == BTN_HOME);
+	}
+	if (!good) {
+		keys_default(k);
+	}
+	return good;
+}
+
+void keys_change_start(struct keymap *m, uint16_t down, uint32_t now)
+{
+	m->step = KEYS_FIRST;
+	m->was = down; /* what is still held from before counts only after it was let go */
+	m->seen = 0;
+	m->since = now;
+}
+
+static bool keys_change(struct keymap *m, uint16_t down, uint32_t now)
+{
+	uint16_t fresh = down & ~m->was;
+	bool changed = false;
+
+	if (now - m->since >= KEYS_WAIT_MS || HELD(fresh, BTN_HOME)) {
+		m->step = KEYS_LET_GO;
+		return false;
+	}
+	for (int i = 0; i < BTN_COUNT && m->step != KEYS_LET_GO; i++) {
+		if (HELD(fresh, i)) {
+			m->pressed[i] = now;
+			m->since = now;
+			m->seen |= 1u << i;
+			if (m->step == KEYS_SECOND) {
+				changed = m->keys.acts_as[m->first] != i;
+				m->keys.acts_as[m->first] = i;
+				m->step = KEYS_LET_GO;
+			}
+		} else if (!HELD(m->seen, i)) {
+			continue;
+		} else if (HELD(down, i) && now - m->pressed[i] >= KEYS_HOLD_MS) {
+			m->keys.turbo ^= 1u << i;
+			changed = true;
+			m->step = KEYS_LET_GO;
+		} else if (m->step == KEYS_FIRST && !HELD(down, i) && HELD(m->was, i)) {
+			m->first = i;
+			m->step = KEYS_SECOND;
+		}
+	}
+	return changed;
+}
+
+uint16_t keys_step(struct keymap *m, uint16_t down, uint32_t now, bool *changed)
+{
+	uint16_t fresh = down & ~m->was, out = 0;
+
+	*changed = false;
+	if (m->step == KEYS_LET_GO && !down) {
+		m->step = KEYS_IDLE;
+	} else if (m->step == KEYS_FIRST || m->step == KEYS_SECOND) {
+		*changed = keys_change(m, down, now);
+	}
+	m->was = down;
+	if (m->step != KEYS_IDLE) {
+		return 0; /* the host sees none of this */
+	}
+	for (int i = 0; i < BTN_COUNT; i++) {
+		if (HELD(fresh, i)) {
+			m->pressed[i] = now;
+		}
+		if (HELD(down, i) && !(HELD(m->keys.turbo, i) && (now - m->pressed[i]) / TURBO_MS % 2)) {
+			out |= 1u << m->keys.acts_as[i];
+		}
+	}
+	return out;
+}
+
+/* ---- HOME ---- */
+
+void home_start(struct home *h, uint16_t held)
+{
+	*h = (struct home){ .with = held & ~(1u << BTN_HOME), .done = true, .early = true, .chord = true };
+}
+
+enum wish home_step(struct home *h, uint16_t down, uint32_t now)
+{
+	uint16_t with = down & ~(1u << BTN_HOME);
+
+	if (!HELD(down, BTN_HOME)) {
+		*h = (struct home){ .since = now, .down_since = now };
+		return NO_WISH;
+	}
+	if (!h->early && now - h->down_since >= SURELY_MS) {
+		h->early = true; /* once */
+		return WISH_OFF;
+	}
+	h->chord |= with;
+	if (with != h->with) {
+		h->with = with;
+		h->since = now;
+		h->done = false;
+	} else if (now - h->since >= HOLD_MS && !h->done) {
+		h->done = true;
+		return with == 1u << BTN_START ? WISH_PAIR : with == 1u << BTN_SELECT ? WISH_KEYS : h->chord ? NO_WISH : WISH_OFF;
+	}
+	return NO_WISH;
+}
+
 /* ---- two buttons on one reading ---- */
 
 static uint8_t pair(float part)
@@ -36,14 +156,24 @@ static uint8_t pair(float part)
 uint16_t pairs_step(struct supply *s, uint16_t left, uint16_t right)
 {
 	float most = left > right ? left : right;
+	bool first = !s->reads;
 
-	if (!s->reads) {
+	if (first) {
 		s->reads = most > 0.8f * SUPPLY_READS ? most : SUPPLY_READS; /* both pairs held while it starts: suppose 3.3 V */
 	} else if (most > 0.9f * s->reads) {
 		s->reads += (most - s->reads) / 64;
 	}
 
-	uint8_t l = pair(left / s->reads), r = pair(right / s->reads);
+	for (int i = 0; i < 2; i++) {
+		uint8_t now = pair((i ? right : left) / s->reads);
+
+		if (first || now == s->last[i]) {
+			s->sure[i] = now;
+		}
+		s->last[i] = now;
+	}
+
+	uint8_t l = s->sure[0], r = s->sure[1];
 
 	return (l & FRONT ? 1u << BTN_SELECT : 0) | (l & PRESS ? 1u << BTN_LS : 0) | (r & FRONT ? 1u << BTN_START : 0) | (r & PRESS ? 1u << BTN_RS : 0);
 }
@@ -117,6 +247,7 @@ static void follow(uint16_t *centre, struct input *in)
 
 #define FIRST_REACH 4000 /* before the edge was ever touched. A Joy-Con stick should give about 6000 */
 #define REST_ZONE 0.06f  /* a still stick this near to the centre is at rest, and the centre follows it */
+#define NEAR 300         /* a centre this near to the known one is a centre. Further off a thumb may lie on the stick */
 #define FAR 0.10f        /* a centre this far from the first one has wandered */
 
 void stick_start(struct stick *s, const struct stick_cal *kept, const struct first_look look[2])
@@ -126,7 +257,7 @@ void stick_start(struct stick *s, const struct stick_cal *kept, const struct fir
 		struct stick_cal *c = &s->cal;
 		int from_kept = (int)look[a].mean - c->centre[a];
 		bool calm = look[a].spread <= 2 * STILL;
-		bool near = c->centre[a] ? from_kept < FIRST_REACH / 4 && from_kept > -FIRST_REACH / 4
+		bool near = c->home[a] ? from_kept < NEAR && from_kept > -NEAR
 					 : look[a].mean > ADC_MAX / 4 && look[a].mean < ADC_MAX * 3 / 4;
 
 		if (calm && near) {
@@ -150,21 +281,25 @@ static void stick_lesson(struct stick *s, const float way[2])
 	int a = size_of(way[X]) > size_of(way[Y]) ? X : Y;
 	bool meant = size_of(way[a]) > SHOWN && size_of(way[!a]) < SHOWN / 2;
 	bool now = s->lesson == SHOW_RIGHT ? meant
-		 : s->lesson == SHOW_UP ? meant && a == (s->cal.turned & TURN_SWAPPED ? X : Y)
+		 : s->lesson == SHOW_UP ? meant && a == (s->learning & TURN_SWAPPED ? X : Y)
 					: size_of(way[a]) < 0.2f;
 
+	if (++s->taking > LESSON_MS) {
+		s->lesson = NO_LESSON;
+		return;
+	}
 	s->shown = now ? s->shown + 1 : 0;
 	if (s->shown < SHOWN_MS) {
 		return;
 	}
 	s->shown = 0;
 	if (s->lesson == SHOW_RIGHT) {
-		s->cal.turned = TURN_TAUGHT | (a == Y ? TURN_SWAPPED : 0) | (way[a] < 0 ? TURN_X : 0);
+		s->learning = TURN_TAUGHT | (a == Y ? TURN_SWAPPED : 0) | (way[a] < 0 ? TURN_X : 0);
 		s->lesson = LET_GO;
 	} else if (s->lesson == LET_GO) {
 		s->lesson = SHOW_UP;
 	} else {
-		s->cal.turned |= way[a] > 0 ? TURN_Y : 0; /* it was pushed up, and down is the positive one */
+		s->cal.turned = s->learning | (way[a] > 0 ? TURN_Y : 0); /* it was pushed up, and down is the positive one */
 		s->lesson = NO_LESSON;
 	}
 }
@@ -217,14 +352,16 @@ void stick_step(struct stick *s, const uint16_t raw[2], int16_t out[2])
 /* ---- triggers ---- */
 
 #define PULLED 400        /* a movement this big is a finger, not warmth */
+#define FIRST_SPAN (3 * PULLED) /* grows with every deeper pull */
 #define TRIGGER_DEAD 0.04f
+#define NO_PULL_MS 10000 /* the first pull ever, and it stays like this without a tremble: it was let go, after being held from the start */
 
 void trigger_start(struct trigger *t, const struct trigger_cal *kept, struct first_look look)
 {
 	int away = (int)look.mean - kept->rest;
 	int wide = kept->span < 0 ? -kept->span : kept->span;
 
-	*t = (struct trigger){ .cal = *kept };
+	*t = (struct trigger){ .cal = *kept, .returned = kept->span != 0 };
 	/* Held down while the gamepad starts: keep the rest from last time. */
 	if (!kept->rest || (look.spread <= 2 * STILL && away < wide / 8 && away > -wide / 8)) {
 		t->cal.rest = look.mean;
@@ -239,9 +376,10 @@ uint16_t trigger_step(struct trigger *t, uint16_t raw)
 
 	if (!c->span) { /* the very first pull tells which way the reading goes */
 		if (size_of(d) < PULLED) {
+			t->returned |= t->in.still >= NO_PULL_MS;
 			return 0;
 		}
-		c->span = d > 0 ? PULLED * 3 : -PULLED * 3;
+		c->span = d > 0 ? FIRST_SPAN : -FIRST_SPAN;
 	}
 
 	float pulled = d / c->span;
@@ -250,12 +388,43 @@ uint16_t trigger_step(struct trigger *t, uint16_t raw)
 		c->span += (int16_t)((d - c->span) / 4);
 		pulled = 1;
 	} else if (pulled < -0.1f) { /* below rest: it had been held down at the start */
-		c->span -= (int16_t)d;
+		c->span = (int16_t)clamp(c->span - d, -ADC_MAX, ADC_MAX);
 		c->rest = t->in.held;
 	} else if (pulled < 0.08f && t->in.still >= STILL_MS) {
 		follow(&c->rest, &t->in);
 	}
+	if (!t->returned && pulled > 0.5f && t->in.still >= NO_PULL_MS) {
+		c->rest = t->in.held;
+		c->span = 0;
+		t->in.still = 0;
+		return 0;
+	}
+	t->returned |= pulled < 0.1f && t->in.still >= NO_PULL_MS;
 	return (uint16_t)(clamp((pulled - TRIGGER_DEAD) / (1 - 2 * TRIGGER_DEAD), 0, 1) * 1023 + 0.5f);
+}
+
+bool calibration_check(struct calibration *c)
+{
+	bool good = true;
+
+	for (int i = 0; i < 2; i++) {
+		const struct stick_cal *s = &c->stick[i];
+		const struct trigger_cal *t = &c->trigger[i];
+
+		for (int k = 0; k < 2; k++) {
+			good = good && s->centre[k] <= ADC_MAX && s->home[k] <= ADC_MAX;
+			for (int d = 0; d < 2; d++) {
+				/* never learned, or from FIRST_REACH to all there is */
+				good = good && (!s->reach[k][d] || (s->reach[k][d] >= FIRST_REACH && s->reach[k][d] <= ADC_MAX));
+			}
+		}
+		good = good && !(s->turned & ~(TURN_TAUGHT | TURN_SWAPPED | TURN_X | TURN_Y));
+		good = good && t->rest <= ADC_MAX && (!t->span || (t->span >= FIRST_SPAN && t->span <= ADC_MAX) || (t->span <= -FIRST_SPAN && t->span >= -ADC_MAX));
+	}
+	if (!good) {
+		*c = (struct calibration){ 0 };
+	}
+	return good;
 }
 
 static bool off(int a, int b, int by)
@@ -320,11 +489,11 @@ void rumble_set(struct rumble *r, uint8_t left, uint8_t right, uint32_t delay, u
 
 void rumble_step(struct rumble *r, uint32_t battery_mv, bool alone, uint32_t now, uint16_t duty[2])
 {
-	uint32_t t = now - r->from, round = r->delay + r->time;
-	bool play = (r->level[LEFT] || r->level[RIGHT]) && t < RUMBLE_MAX_MS && t < round * (r->repeats + 1) &&
+	uint32_t t = now - r->from, round = r->delay + r->time, most = r->time == RUMBLE_STAYS ? RUMBLE_STAYS : RUMBLE_MAX_MS;
+	bool play = (r->level[LEFT] || r->level[RIGHT]) && t < most && t < round * (r->repeats + 1) &&
 		    !(alone && battery_mv < BATTERY_RUMBLE_MV);
 
-	if (!play && t >= RUMBLE_MAX_MS) {
+	if (!play && t >= most) {
 		r->level[LEFT] = r->level[RIGHT] = 0; /* so that it can't come back when the clock has gone round */
 	}
 	play = play && t % round >= r->delay;

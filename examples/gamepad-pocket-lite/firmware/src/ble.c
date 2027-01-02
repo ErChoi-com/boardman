@@ -126,8 +126,10 @@ static ssize_t wr_sinput(struct bt_conn *c, const struct bt_gatt_attr *a, const 
 
 static void ccc_changed(const struct bt_gatt_attr *a, uint16_t v)
 {
-	atomic_set(&listening, v == BT_GATT_CCC_NOTIFY);
-	printk("host %s\n", v == BT_GATT_CCC_NOTIFY ? "listens" : "stopped listening");
+	bool on = v & BT_GATT_CCC_NOTIFY; /* a host may set the other bit too */
+
+	atomic_set(&listening, on);
+	printk("host %s\n", on ? "listens" : "stopped listening");
 }
 
 static void ccc_ignore(const struct bt_gatt_attr *a, uint16_t v)
@@ -211,6 +213,9 @@ bool ble_open(void)
 	return open_wanted || known_hosts() == 0;
 }
 
+static bool on_air; /* hosts can hear it, or will at once */
+static bool refused; /* the last try failed */
+
 static void advertise(struct k_work *w)
 {
 	static const uint8_t open = BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR, closed = BT_LE_AD_NO_BREDR;
@@ -228,13 +233,16 @@ static void advertise(struct k_work *w)
 		return;
 	}
 	how.id = sinput;
-	bt_le_adv_stop();
+	bt_le_adv_stop(); /* this may call recycled() */
 
 	int err = bt_le_adv_start(&how, ad, ARRAY_SIZE(ad), NULL, 0);
 
+	on_air = !err;
+	refused = err;
 	printk(err ? "can't advertise, error %d\n" : "waiting for a host\n", err);
 }
 static K_WORK_DEFINE(advertise_work, advertise);
+static K_WORK_DELAYABLE_DEFINE(advertise_later, advertise);
 
 static void close_again(struct k_work *w)
 {
@@ -342,6 +350,7 @@ static void connected(struct bt_conn *c, uint8_t err)
 {
 	struct bt_conn_info i;
 
+	on_air = false;
 	if (err) {
 		k_work_submit(&advertise_work);
 		return;
@@ -367,9 +376,13 @@ static void disconnected(struct bt_conn *c, uint8_t reason)
 	atomic_set(&waiting, 0);
 }
 
+/* There is room for a connection again. After one has ended that is the moment to be heard again. But stopping to advertise gives its room back
+ * too, and starting again for that would go round for ever. */
 static void recycled(void)
 {
-	k_work_submit(&advertise_work);
+	if (!on_air) {
+		k_work_reschedule(&advertise_later, refused ? K_MSEC(200) : K_NO_WAIT); /* a try that fails ends here too */
+	}
 }
 
 static void security_changed(struct bt_conn *c, bt_security_t level, enum bt_security_err err)
@@ -433,6 +446,7 @@ void ble_run(bool on)
 		k_work_submit(&advertise_work);
 	} else {
 		bt_le_adv_stop();
+		on_air = false;
 		if (host) {
 			bt_conn_disconnect(host, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 		}

@@ -46,6 +46,169 @@ static void test_buttons(void)
 	CHECK(buttons_step(&b, 1 << 14, 5) == 1 << 14);
 }
 
+/* ---- what each button does ---- */
+
+#define B(b) (1u << BTN_##b)
+static uint32_t clock_ms;
+static int writes;
+
+/* Holds these buttons for so long, and gives all that the host saw meanwhile. */
+static uint16_t keys_hold(struct keymap *m, uint16_t down, int ms)
+{
+	uint16_t seen = 0;
+	bool changed;
+
+	while (ms--) {
+		seen |= keys_step(m, down, clock_ms++, &changed);
+		writes += changed;
+	}
+	return seen;
+}
+
+static void test_keys(void)
+{
+	struct keymap m = { 0 };
+	bool changed;
+
+	CHECK(!keys_check(&m.keys), "nothing kept yet isn't a map");
+	for (int i = 0; i < BTN_COUNT; i++) {
+		CHECK(m.keys.acts_as[i] == i && keys_hold(&m, 1u << i, 20) == 1u << i && !keys_hold(&m, 0, 5));
+	}
+
+	/* tap A, then B: A acts as B, and B still does */
+	writes = 0;
+	keys_change_start(&m, B(HOME) | B(SELECT), clock_ms);
+	CHECK(!keys_hold(&m, B(HOME) | B(SELECT), 2000), "what was held to get here counts for nothing");
+	CHECK(!keys_hold(&m, 0, 300) && !keys_hold(&m, B(A), 100) && !keys_hold(&m, 0, 200));
+	CHECK(!keys_hold(&m, B(B), 300) && writes == 1 && m.step == KEYS_LET_GO, "the host doesn't see the second tap either");
+	CHECK(!keys_hold(&m, 0, 2) && m.step == KEYS_IDLE);
+	CHECK(keys_hold(&m, B(A), 50) == B(B) && keys_hold(&m, B(B), 50) == B(B) && keys_hold(&m, B(A) | B(X), 50) == (B(B) | B(X)));
+	keys_hold(&m, 0, 10);
+
+	/* hold A: quick-fire, on the button pressed, with the job it has now */
+	keys_change_start(&m, 0, clock_ms);
+	CHECK(!keys_hold(&m, B(A), KEYS_HOLD_MS + 200) && writes == 2 && m.keys.turbo == B(A));
+	keys_hold(&m, 0, 10);
+	int edges = 0;
+	uint16_t was = 0;
+	for (int t = 0; t < 1000; t++) {
+		uint16_t o = keys_step(&m, B(A) | B(L), clock_ms++, &changed);
+
+		CHECK(HELD(o, BTN_L) && !(o & ~(B(B) | B(L))));
+		if (t == 0) CHECK(HELD(o, BTN_B), "the first press goes out at once");
+		edges += HELD(o, BTN_B) && !HELD(was, BTN_B);
+		was = o;
+	}
+	CHECK(edges == 16, "%d presses in the first second", edges);
+	CHECK(!keys_hold(&m, 0, 1), "let go is let go");
+	CHECK(keys_hold(&m, B(A), 1) == B(B), "and every press starts afresh");
+	keys_hold(&m, 0, 10);
+	keys_change_start(&m, 0, clock_ms);
+	keys_hold(&m, B(A), KEYS_HOLD_MS + 200);
+	CHECK(writes == 3 && !m.keys.turbo, "off again");
+	keys_hold(&m, 0, 10);
+
+	/* twice the same: its own job */
+	keys_change_start(&m, 0, clock_ms);
+	keys_hold(&m, B(A), 100), keys_hold(&m, 0, 100), keys_hold(&m, B(A), 100), keys_hold(&m, 0, 10);
+	CHECK(writes == 4 && keys_hold(&m, B(A), 50) == B(A));
+	keys_hold(&m, 0, 10);
+
+	/* ways out that change nothing: HOME at either step, waiting, twice the same when it was so already */
+	struct keys before = m.keys;
+	keys_change_start(&m, 0, clock_ms);
+	keys_hold(&m, B(HOME), 100), keys_hold(&m, 0, 2);
+	CHECK(m.step == KEYS_IDLE);
+	keys_change_start(&m, 0, clock_ms);
+	keys_hold(&m, B(X), 100), keys_hold(&m, 0, 100), keys_hold(&m, B(HOME), 100), keys_hold(&m, 0, 2);
+	CHECK(m.step == KEYS_IDLE);
+	keys_change_start(&m, 0, clock_ms);
+	keys_hold(&m, 0, KEYS_WAIT_MS + 2);
+	CHECK(m.step == KEYS_IDLE);
+	keys_change_start(&m, 0, clock_ms);
+	keys_hold(&m, B(X), 100), keys_hold(&m, 0, 100), keys_hold(&m, B(X), 100), keys_hold(&m, 0, 2);
+	CHECK(m.step == KEYS_IDLE && writes == 4 && !memcmp(&before, &m.keys, sizeof(before)));
+
+	/* whatever is pressed while changing, in any order and at any pace: the map stays a map, HOME stays HOME, and it always ends */
+	for (int round = 0; round < 3000; round++) {
+		uint16_t down = 0;
+
+		keys_change_start(&m, rand() & 0x7FFF, clock_ms);
+		for (int k = 0; k < 30; k++) {
+			down ^= 1u << rand() % BTN_COUNT;
+			clock_ms += rand() % 20; /* the program doesn't look every millisecond while nobody listens */
+			keys_hold(&m, down, rand() % 400);
+		}
+		keys_hold(&m, 0, KEYS_WAIT_MS + 2);
+		struct keys copy = m.keys;
+		CHECK(m.step == KEYS_IDLE && keys_check(&copy) && keys_hold(&m, B(HOME), 5) == B(HOME), "round %d", round);
+		keys_hold(&m, 0, 2);
+	}
+
+	/* rubbish from flash */
+	for (int i = 0; i < 20000; i++) {
+		struct keys k;
+
+		for (size_t b = 0; b < sizeof(k); b++) ((uint8_t *)&k)[b] = i & 1 ? rand() : rand() % BTN_COUNT;
+		keys_check(&k);
+		for (int b = 0; b < BTN_COUNT; b++) CHECK(k.acts_as[b] < BTN_COUNT && (k.acts_as[b] == BTN_HOME) == (b == BTN_HOME));
+		CHECK(!(k.turbo & (1 << 15 | B(HOME))));
+	}
+	/* two taps that overlap: the first is the one that is changed, the second counts only as a tap of its own */
+	m = (struct keymap){ 0 };
+	keys_default(&m.keys);
+	keys_change_start(&m, 0, clock_ms);
+	keys_hold(&m, B(A), 50), keys_hold(&m, B(A) | B(B), 50), keys_hold(&m, B(B), 50), keys_hold(&m, 0, 100);
+	CHECK(m.keys.acts_as[BTN_B] == BTN_B);
+	if (m.step == KEYS_SECOND) keys_hold(&m, B(B), 50), keys_hold(&m, 0, 5);
+	CHECK(m.keys.acts_as[BTN_A] == BTN_B && m.keys.acts_as[BTN_B] == BTN_B && m.step == KEYS_IDLE);
+}
+
+static void test_home(void)
+{
+	struct home h = { 0 };
+	static const struct { uint16_t down; enum wish want; } way[] = {
+		{ B(HOME), WISH_OFF }, { B(HOME) | B(START), WISH_PAIR }, { B(HOME) | B(SELECT), WISH_KEYS }, { B(HOME) | B(SELECT) | B(START), NO_WISH },
+		{ B(HOME) | B(A), NO_WISH }, { B(HOME) | B(START) | B(B), NO_WISH }, { B(START) | B(SELECT), NO_WISH },
+	};
+	uint32_t now = UINT32_MAX - 20000; /* and the clock goes round meanwhile */
+
+	for (size_t i = 0; i < sizeof(way) / sizeof(*way); i++) {
+		int times = 0;
+
+		home_step(&h, 0, now++);
+		for (int t = 0; t < 8000; t++) {
+			enum wish w = home_step(&h, way[i].down, now++);
+
+			CHECK(w == NO_WISH || (w == way[i].want && (t == HOLD_MS || t == HOLD_MS - 1)), "%zu at %d: %d", i, t, w);
+			times += w != NO_WISH;
+		}
+		CHECK(times == (way[i].want != NO_WISH));
+	}
+	/* START comes later: its three seconds begin then, and letting go of it doesn't turn to "off" at once */
+	home_step(&h, 0, now++);
+	for (int t = 0; t < 2900; t++) CHECK(home_step(&h, B(HOME), now++) == NO_WISH);
+	for (int t = 0; t < 2900; t++) CHECK(home_step(&h, B(HOME) | B(START), now++) == NO_WISH);
+	for (int t = 0; t < 4000; t++) CHECK(home_step(&h, B(HOME), now++) == NO_WISH, "HOME stays down after it: still not off");
+	/* what was held to switch it on does nothing, however long */
+	static const uint16_t on_with[] = { B(HOME), B(HOME) | B(SELECT), B(HOME) | B(START), B(HOME) | B(B) };
+	for (int i = 0; i < 4; i++) {
+		home_start(&h, on_with[i]);
+		for (int t = 0; t < 9000; t++) CHECK(home_step(&h, on_with[i], now++) == NO_WISH);
+		for (int t = 0; t < 9000; t++) CHECK(home_step(&h, B(HOME), now++) == NO_WISH);
+		home_step(&h, 0, now++);
+		for (int t = 0; t < 30000; t++) { /* a button is stuck: ten seconds do it */
+			enum wish w = home_step(&h, B(HOME) | B(A), now++);
+
+			CHECK((w == WISH_OFF) == (t == SURELY_MS - 1), "%d at %d", w, t);
+		}
+		home_step(&h, 0, now++);
+		int off = 0;
+		for (int t = 0; t < 9000; t++) off += home_step(&h, B(HOME), now++) == WISH_OFF;
+		CHECK(off == 1);
+	}
+}
+
 /* ---- two buttons on one reading ---- */
 
 static void test_pairs(void)
@@ -65,6 +228,7 @@ static void test_pairs(void)
 					uint16_t rest = full, left = full * to_ground[l] / (to_ground[l] + up), right = full * to_ground[r] / (to_ground[r] + up);
 
 					pairs_step(&s, rest, rest);
+					CHECK(!pairs_step(&s, left, right), "one look is not enough");
 					uint16_t got = pairs_step(&s, left, right);
 					uint16_t is = (want[l] & FRONT ? 1 << BTN_SELECT : 0) | (want[l] & PRESS ? 1 << BTN_LS : 0) |
 						      (want[r] & FRONT ? 1 << BTN_START : 0) | (want[r] & PRESS ? 1 << BTN_RS : 0);
@@ -90,6 +254,19 @@ static void test_pairs(void)
 		CHECK(abs(of_supply(&s, full / 2) - 8192) < 30, "%d", of_supply(&s, full / 2));
 	}
 	CHECK(of_supply(&s, 16383) == ADC_MAX);
+	/* a contact that closes or opens between the eight samples of one reading: no stick's press comes out of it */
+	s = (struct supply){ 0 };
+	pairs_step(&s, 15018, 15018);
+	for (int k = 0; k <= 8; k++) {
+		uint16_t part = 15018 * (8 - k + k * 0.338) / 8, way[] = { part, 5076, 5076, 5076, part, 15018, 15018 };
+
+		for (int i = 0; i < 7; i++) {
+			uint16_t got = pairs_step(&s, way[i], way[i]);
+
+			CHECK(!(got & (1 << BTN_LS | 1 << BTN_RS)), "%d of 8 samples, look %d: %x", k, i, got);
+			CHECK(i != 3 || got == (1 << BTN_SELECT | 1 << BTN_START));
+		}
+	}
 }
 
 /* ---- sticks ---- */
@@ -252,6 +429,55 @@ static void test_sticks(void)
 	CHECK(s.cal.reach[X][1] < 6100, "%d", s.cal.reach[X][1]);
 }
 
+/* ---- rubbish from flash, and a stick that wasn't shown to the end ---- */
+
+static void test_kept(void)
+{
+	struct calibration c = { 0 };
+
+	CHECK(calibration_check(&c), "nothing learned is fine");
+	c.stick[LEFT] = (struct stick_cal){ .centre = { 8000, 8100 }, .home = { 8000, 8100 }, .reach = { { 6000, 6100 }, { 5900, 4000 } }, .turned = 15 };
+	c.trigger[RIGHT] = (struct trigger_cal){ .rest = 7000, .span = -2600 };
+	struct calibration good = c;
+	CHECK(calibration_check(&c) && !memcmp(&c, &good, sizeof(c)));
+	c.stick[RIGHT].reach[Y][1] = 3; /* the slightest touch would be full deflection */
+	CHECK(!calibration_check(&c) && !c.stick[LEFT].centre[X]);
+
+	for (int i = 0; i < 20000; i++) {
+		struct stick s;
+		struct trigger t;
+		int16_t o[2];
+
+		c = good;
+		for (int n = rand() % 6; n >= 0; n--) ((uint8_t *)&c)[rand() % sizeof(c)] = rand();
+		calibration_check(&c);
+		stick_start(&s, &c.stick[LEFT], (struct first_look[2]){ { HALF, 10 }, { HALF, 10 } });
+		trigger_start(&t, &c.trigger[RIGHT], (struct first_look){ 7000, 10 });
+		for (int k = 0; k < 20; k++) {
+			uint16_t raw[2] = { rand() % (ADC_MAX + 1), rand() % (ADC_MAX + 1) };
+
+			stick_step(&s, raw, o);
+			CHECK(trigger_step(&t, raw[0]) <= 1023);
+		}
+		struct calibration now = { .stick = { s.cal }, .trigger = { { 0 }, t.cal } };
+		CHECK(calibration_check(&now), "what it learned from that is worth keeping");
+	}
+
+	/* a lesson that stops half way: the stick goes on as it was before, and nothing of it is kept */
+	struct stick s;
+	int16_t o[2];
+
+	stick_start(&s, &(struct stick_cal){ .turned = TURN_TAUGHT | TURN_X }, (struct first_look[2]){ { HALF, 10 }, { HALF, 10 } });
+	s.lesson = SHOW_RIGHT;
+	hold(&s, 0, 1, HALF, HALF, 500, o);
+	hold(&s, 0, 0, HALF, HALF, 500, o);
+	CHECK(s.lesson == SHOW_UP && s.cal.turned == (TURN_TAUGHT | TURN_X));
+	hold(&s, 0, 0, HALF, HALF, LESSON_MS, o);
+	CHECK(s.lesson == NO_LESSON && s.cal.turned == (TURN_TAUGHT | TURN_X));
+	hold(&s, 1, 0, HALF, HALF, 50, o);
+	CHECK(o[X] < -32000, "%d", o[X]);
+}
+
 /* ---- triggers ---- */
 
 static uint16_t pull(struct trigger *t, double way, int rest, int end, int ms)
@@ -359,6 +585,11 @@ static void test_rumble(void)
 	CHECK(!d[0], "not with a low battery");
 	rumble_step(&r, 3390, false, 5001, d);
 	CHECK(d[0], "but on the cable");
+	rumble_set(&r, 255, 0, 0, RUMBLE_STAYS, 0, 1000);
+	rumble_step(&r, 4000, false, 200000, d);
+	CHECK(d[0], "an Xbox gamepad goes on until it is told");
+	rumble_step(&r, 4000, false, 1000 + RUMBLE_STAYS, d);
+	CHECK(!d[0] && !r.level[LEFT], "but not for ever");
 	/* the plain gamepad's message: wait 100 ms, 200 ms on, twice */
 	rumble_set(&r, 0, 128, 100, 200, 1, 0);
 	static const struct { int at, on; } want[] = { { 50, 0 }, { 150, 1 }, { 299, 1 }, { 350, 0 }, { 450, 1 }, { 600, 0 }, { 900, 0 } };
@@ -419,8 +650,11 @@ static void test_reports(void)
 int main(void)
 {
 	test_buttons();
+	test_keys();
+	test_home();
 	test_pairs();
 	test_sticks();
+	test_kept();
 	test_triggers();
 	test_power();
 	test_rumble();
